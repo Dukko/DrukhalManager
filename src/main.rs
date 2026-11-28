@@ -17,6 +17,7 @@ mod collections_view;
 mod conflicts_view;
 mod crash_hunt_view;
 mod housekeeping_view;
+mod ignore_rules_view;
 mod library;
 mod logs_view;
 mod mod_details;
@@ -645,6 +646,7 @@ impl App {
                     conflicts(t!("Next conflict"), "J", conflicts_view::Message::Step(1)),
                     conflicts(t!("Previous conflict"), "K", conflicts_view::Message::Step(-1)),
                     conflicts(t!("Ignore this conflict…"), "", conflicts_view::Message::OpenIgnore),
+                    conflicts(t!("Edit ignore rules…"), "", conflicts_view::Message::OpenRules),
                     conflicts(t!("Show ignored conflicts"), "", conflicts_view::Message::View(conflicts_view::View::Ignored)),
                     Command { name: t!("Settings"), keys: "Ctrl ,", run: Box::new(Message::OpenSettings) },
                     Command { name: t!("Go to Mods"), keys: "Ctrl 1", run: Box::new(Message::Mode(Mode::Mods)) },

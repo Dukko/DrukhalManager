@@ -191,6 +191,7 @@ pub struct State {
     ai: Option<Ai>,
     merging_simple: bool,
     lookup: String,
+    ignore_rules: crate::ignore_rules_view::State,
     behind: crate::behind_view::State,
     order: crate::order_check_view::State,
     script: crate::script_check_view::State,
@@ -240,6 +241,11 @@ pub enum Message {
     /// Open a merge from the patch in the queue.
     OpenMerge(Option<(String, String)>, String),
     Lookup(String),
+    /// Open the ignore rules editor.
+    OpenRules,
+    /// Open the rule builder from a conflict's folder and winning mod.
+    OpenRuleBuilder { folder: Option<String>, position: Option<usize> },
+    IgnoreRules(crate::ignore_rules_view::Message),
     Behind(crate::behind_view::Message),
     Order(crate::order_check_view::Message),
     Script(crate::script_check_view::Message),
@@ -276,6 +282,7 @@ impl State {
             ai: None,
             merging_simple: false,
             lookup: String::new(),
+            ignore_rules: crate::ignore_rules_view::State::new(),
             behind: crate::behind_view::State::new(),
             order: crate::order_check_view::State::new(),
             script: crate::script_check_view::State::new(),
@@ -288,13 +295,13 @@ impl State {
     }
 
     pub fn has_sheet(&self) -> bool {
-        self.ignore.is_some()
+        self.ignore.is_some() || self.ignore_rules.has_sheet()
     }
 
     /// Whether the current view has a field the keyboard is typing in, so
     /// the app's shortcuts stay out of the way.
     pub fn takes_text_input(&self) -> bool {
-        matches!(self.view, View::Behind | View::Script)
+        matches!(self.view, View::Behind | View::Script) || self.ignore_rules.takes_text_input()
     }
 
     /// Starts reading what a tool needs, once per scan. Nothing happens
@@ -520,6 +527,33 @@ impl State {
                 self.open_ignore(library);
                 Task::none()
             }
+            Message::OpenRules => {
+                if let Some(a) = self.analysis.as_deref() {
+                    self.ignore_rules.open_editor(library, a);
+                }
+                Task::none()
+            }
+            Message::OpenRuleBuilder { folder, position } => {
+                if let Some(a) = self.analysis.as_deref() {
+                    self.ignore_rules.open_builder(a, folder.as_deref(), position);
+                }
+                Task::none()
+            }
+            Message::IgnoreRules(m) => {
+                let before = (library.settings.ignore_rules.clone(), library.settings.show_dependency_conflicts);
+                let (task, n) = self.ignore_rules.update(library, self.analysis.as_deref(), m);
+                notice = n;
+                if before != (library.settings.ignore_rules.clone(), library.settings.show_dependency_conflicts) {
+                    self.rebuild(library);
+                    if self.selected.is_some_and(|s| !self.queue.contains(&s)) {
+                        self.selected = None;
+                        if let Some(next) = self.first_open(library) {
+                            return (Task::batch([task.map(Message::IgnoreRules), self.select(library, next)]), notice);
+                        }
+                    }
+                }
+                task.map(Message::IgnoreRules)
+            }
             Message::PickScope(i) => {
                 if let Some(sheet) = &mut self.ignore {
                     sheet.picked = i;
@@ -590,6 +624,7 @@ impl State {
             }
             Message::CloseSheet => {
                 self.script.close_sheet();
+                self.ignore_rules.close_sheet();
                 Task::none()
             }
             Message::SimpleReady(resolved) => {
@@ -1019,6 +1054,24 @@ impl State {
         self.ignore = Some(IgnoreSheet { scopes, picked: 0 });
     }
 
+    /// The folder and the scanned position of the mod whose version the
+    /// selected conflict's game uses, for a `won by` rule.
+    fn folder_and_winner(&self) -> Option<(String, usize)> {
+        let a = self.analysis.as_deref()?;
+        let folder_and_position = match self.selected? {
+            Item::Object(i) => {
+                let c = &a.report.objects[i];
+                let winner = c.winner()?;
+                (c.category.clone(), c.definitions[winner.0].mod_position)
+            }
+            Item::File(i) => {
+                let f = &a.report.files[i];
+                (scan::file_folder(&f.path).to_owned(), *f.mods.last()?)
+            }
+        };
+        (a.names.get(folder_and_position.1).is_some() && !folder_and_position.0.is_empty()).then_some(folder_and_position)
+    }
+
     pub fn header_actions<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let when = match (&self.analysis, self.scanning) {
             (_, true) => t!("Scanning…"),
@@ -1032,6 +1085,7 @@ impl State {
                 .on_press_maybe((!self.scanning && !self.merging_simple && self.analysis.as_ref().is_some_and(|a| !a.simple.is_empty())).then_some(Message::MergeSimple))
                 .style(move |_, s| pill(p.secondary, p.on_window, s)),
             button(row![icon(icons::REFRESH, 16, p.on_window), text(t!("Rescan")).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press_maybe((!self.scanning).then_some(Message::Scan)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+            button(row![icon(icons::HIDE, 16, p.on_window), text(t!("Rules…")).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules)).style(move |_, s| pill(p.container_high, p.on_window, s)),
         ]
         .spacing(12)
         .align_y(iced::Center)
@@ -1066,7 +1120,12 @@ impl State {
     /// What the app draws over everything: the context menu, the ignore
     /// sheet, or a tool's own sheet.
     pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
-        self.ignore_sheet(p).or_else(|| self.menu(p)).or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
+        self.ignore_rules
+            .overlay(p)
+            .map(|element| element.map(Message::IgnoreRules))
+            .or_else(|| self.ignore_sheet(p))
+            .or_else(|| self.menu(p))
+            .or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
     }
 
     pub fn place_menu(&mut self, at: Point) {
@@ -1342,6 +1401,14 @@ impl State {
             panes = panes.push(placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", "))));
         }
         let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
+        let rule = self.folder_and_winner().map(|(folder, position)| Message::OpenRuleBuilder { folder: Some(folder), position: Some(position) });
+        let rule_button = |p: &'a Palette| -> Element<'a, Message> {
+            button(row![icon(icons::HIDE, 16, p.muted), text(t!("Ignore where wins…")).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center))
+                .padding([10, 14])
+                .on_press_maybe(rule.clone())
+                .style(move |_, s| ghost(p.on_window, s))
+                .into()
+        };
         let actions = if self.merged.is_some() {
             row![
                 button(row![icon(icons::OK, 18, p.on_accent), text(t!("Save merge")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::SaveMerge).style(move |_, s| pill(p.accent, p.on_accent, s)),
@@ -1349,6 +1416,7 @@ impl State {
                 space().width(Fill),
                 button(text(t!("Undo")).size(13)).padding([10, 16]).on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo)).style(move |_, s| pill(p.container, p.on_window, s)),
                 button(text(t!("Start over")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::Reset).style(move |_, s| ghost(p.on_window, s)),
+                rule_button(p),
             ]
         } else {
             let mut keep = row![].spacing(8);
@@ -1365,6 +1433,7 @@ impl State {
                 space().width(Fill),
                 keep,
                 button(row![icon(icons::HIDE, 16, p.muted), text(t!("Ignore…")).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center)).padding([10, 14]).on_press(Message::OpenIgnore).style(move |_, s| ghost(p.on_window, s)),
+                rule_button(p),
             ]
         };
         let actions = container(actions.spacing(10).align_y(iced::Center)).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
@@ -1701,18 +1770,57 @@ impl State {
             .style(move |_| surface(p.container, p.on_window, 16.0))
             .into()
         };
+        let rule_card = |label: String| -> Element<'a, Message> {
+            let message = Message::UnignoreRule(label.clone());
+            container(
+                row![
+                    icon(icons::HIDE, 18, p.muted),
+                    text(label).size(14).width(Fill),
+                    button(text(t!("Edit")).size(13)).padding([8, 14]).on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Show again")).size(13)).padding([8, 14]).on_press(message).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                ]
+                .spacing(14)
+                .align_y(iced::Center),
+            )
+            .padding([12, 16])
+            .style(move |_| surface(p.container, p.on_window, 16.0))
+            .into()
+        };
         let mut list = column![].spacing(8);
         for key in &library.settings.ignored {
             let (label, detail) = describe_key(key);
             list = list.push(card(label, detail, Message::UnignoreKey(key.clone())));
         }
-        for rule in library.settings.ignore_rules.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')) {
-            list = list.push(card(rule.to_owned(), t!("Ignore rule"), Message::UnignoreRule(rule.to_owned())));
+        let rules = Rules::parse(&library.settings.ignore_rules);
+        let lines: Vec<&str> = library.settings.ignore_rules.lines().collect();
+        for shown in rules.shown() {
+            let raw = lines.get(shown.line).copied().unwrap_or(shown.pattern.as_str()).trim().to_owned();
+            list = list.push(rule_card(raw));
         }
-        if library.settings.ignored.is_empty() && library.settings.ignore_rules.trim().is_empty() {
+        if let Some(a) = &self.analysis {
+            let mut hidden: Vec<(String, usize)> = a
+                .report
+                .objects
+                .iter()
+                .filter_map(|c| rules.hiding_object(c, &a.names).map(|line| (c.key.clone(), line)))
+                .chain(a.report.files.iter().filter_map(|c| rules.hiding_file(c, &a.names).map(|line| (c.path.clone(), line))))
+                .take(60)
+                .collect();
+            hidden.sort_by_key(|(_, line)| *line);
+            for (label, line) in hidden {
+                list = list.push(card(label, tf!("Ignored by rule {line}", line = line + 1), Message::OpenRules));
+            }
+        }
+        if library.settings.ignored.is_empty() && rules.is_empty() {
             list = list.push(text(t!("Nothing ignored yet. Ignore a conflict from its action bar.")).size(13).color(c(p.muted)));
         }
-        container(column![text(t!("Ignored")).size(20), text(t!("What keeps conflicts out of the queue: single conflicts, whole folders, and ignore rules.")).size(13).color(c(p.muted)), scrollable(list).height(Fill)].spacing(12).max_width(760))
+        container(column![
+            row![text(t!("Ignored")).size(20), space().width(Fill), button(text(t!("Edit rules…")).size(13)).padding([8, 14]).on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules)).style(move |_, s| pill(p.container_high, p.on_window, s))].align_y(iced::Center),
+            text(t!("What keeps conflicts out of the queue: single conflicts, whole folders, and ignore rules.")).size(13).color(c(p.muted)),
+            scrollable(list).height(Fill)
+        ]
+        .spacing(12)
+        .max_width(760))
             .padding(20)
             .width(Fill)
             .height(Fill)
