@@ -12,7 +12,9 @@
 #[macro_use]
 extern crate drukhal_core;
 
+mod collections_view;
 mod conflicts_view;
+mod housekeeping_view;
 mod library;
 mod mods_view;
 mod palette;
@@ -185,9 +187,11 @@ impl App {
             // after the menu opened at the old position: place it again.
             Message::RightPressed => self.conflicts.place_menu(self.cursor),
             Message::Mods(m) => {
-                if let Some(notice) = self.mods.update(&mut self.library, m) {
+                let (task, notice) = self.mods.update(&mut self.library, m);
+                if let Some(notice) = notice {
                     self.notice = Some(notice);
                 }
+                return task.map(Message::Mods);
             }
             Message::Cursor(at) => self.cursor = at,
             Message::Released => return self.update(Message::Mods(mods_view::Message::DragEnd)),
@@ -200,7 +204,7 @@ impl App {
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseMenu);
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseIgnore);
                 } else {
-                    return self.update(Message::Mods(mods_view::Message::DragCancel));
+                    return self.update(Message::Mods(mods_view::Message::Escape));
                 }
             }
             Message::Key(key, modifiers) => {
@@ -373,6 +377,11 @@ impl App {
                 .style(move |_| container::Style { border: iced::Border { radius: 14.0.into(), width: 1.5, color: c(p.accent) }, ..surface(p.secondary, p.on_window, 14.0) });
             layers = layers.push(iced::widget::pin(ghost).x(self.cursor.x + 12.0).y(self.cursor.y - 18.0).width(Fill).height(Fill));
         }
+        if self.mode == Mode::Mods
+            && let Some(overlay) = self.mods.overlay(&self.library, p)
+        {
+            layers = layers.push(overlay.map(Message::Mods));
+        }
         if let Some(draft) = &self.settings {
             layers = layers.push(draft.view(p).map(Message::Settings));
         }
@@ -418,6 +427,8 @@ impl App {
                     mods(t!("Undo"), "Ctrl Z", mods_view::Message::Undo),
                     mods(t!("Redo"), "Ctrl Shift Z", mods_view::Message::Redo),
                     mods(t!("New collection from this load order"), "", mods_view::Message::NewCollection),
+                    mods(t!("Go to Collections"), "", mods_view::Message::View(mods_view::View::Collections)),
+                    mods(t!("Go to Housekeeping"), "", mods_view::Message::View(mods_view::View::Housekeeping)),
                 ];
                 for coll in &self.library.collections.list {
                     if coll.name != self.library.collections.active {

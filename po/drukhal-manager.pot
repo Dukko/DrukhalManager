@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 21:26+0000\n"
+"POT-Creation-Date: 2026-11-28 23:16+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -24,7 +24,7 @@ msgstr ""
 msgid "Last save: {empire}, {date}"
 msgstr ""
 
-#: core/src/i18n.rs core/src/i18n.rs src/conflicts_view.rs src/mods_view.rs
+#: core/src/i18n.rs core/src/i18n.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs
 msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
@@ -178,7 +178,7 @@ msgstr ""
 msgid "{name} {missing}"
 msgstr ""
 
-#: core/src/merge/script_check.rs src/conflicts_view.rs
+#: core/src/merge/script_check.rs src/collections_view.rs src/conflicts_view.rs
 msgid "Could not read {file}: {error}"
 msgstr ""
 
@@ -654,6 +654,668 @@ msgstr ""
 msgid "No releases are published yet"
 msgstr ""
 
+#: src/collections_view.rs
+msgid "Game's load order"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Launcher playset"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/conflicts_view.rs
+msgid "File"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Workshop collection"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Clipboard"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "DrukhalManager file"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "With the merged patch"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Irony Mod Manager"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Paradox Launcher"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Removed it from this collection"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs src/library.rs
+msgid "New Collection"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{name} copy"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Duplicate Collection"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Rename Collection"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The collection's load order and its merged patch are deleted; the patch is kept in DrukhalManager's backups folder. Its playset stays in the Paradox Launcher, and your mods aren't touched."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The collection's load order is forgotten. Its playset stays in the Paradox Launcher, and your mods aren't touched."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Delete “{collection}”?"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Delete"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "“{name}” has no Workshop mods to freeze"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Copies its {mods} ({size}) into local mods, and switches “{name}” to the copies, so Steam updates can't change it in the middle of a campaign. Fixes their authors publish are missed too, until you unfreeze it. Unfreezing switches back to the Workshop mods and deletes the copies."
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs
+msgid "{count} Workshop mod"
+msgid_plural "{count} Workshop mods"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Freeze “{name}”?"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Freeze"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "“{name}” switches back to the {mods}, as Steam has them now, and the copies are deleted."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Unfreeze “{name}”?"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Unfreeze"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Enable some mods to merge first"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "A collection needs a name"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Created “{name}”"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Renamed “{from}” to “{to}”"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Renamed, but the Paradox Launcher's playset kept its old name: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Copying {mods}…"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not freeze the collection, so nothing changed: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Copying failed"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Some frozen copies couldn't be deleted: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Some frozen copies couldn't be deleted"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Imported “{name}”"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Pick a playset to import"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Reading the collection from Steam…"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The request failed"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "That isn't a Workshop collection link or ID"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Merging into “{name}”…"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not merge the collection: {error}"
+msgstr ""
+
+#: src/collections_view.rs src/conflicts_view.rs
+msgid "The merge failed"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "No mods are enabled"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Copied “{name}” with {count} mod"
+msgid_plural "Copied “{name}” with {count} mods"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Reading"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not save the report: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The report couldn't be built"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Comparing"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The comparison failed"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Saved {name}; send it to the other players"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Froze “{name}”: {mods} copied"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Unfroze “{name}”: back to {mods}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Merged {count} file into “{name}”"
+msgid_plural "Merged {count} files into “{name}”"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "“{name}” has no mods"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not import the collection: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The clipboard doesn't hold a load order"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The last collection stays"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not delete “{collection}”'s merged patch, so the collection was kept: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Deleted “{name}”"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The game's load order has no mods"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not read the game's load order: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Game Load Order"
+msgstr ""
+
+#: src/collections_view.rs src/housekeeping_view.rs
+msgid "{mods} and {count} more"
+msgid_plural "{mods} and {count} more"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Imported “{name}”. {count} mod isn't installed, so it's kept in the collection for when it is: {mods}"
+msgid_plural "Imported “{name}”. {count} mods aren't installed, so they're kept in the collection for when they are: {mods}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Give the file to import"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not import: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not read the file: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Not a collection or playset file: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Could not install the merged patch, so nothing was imported: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Give the file to write"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Exported “{name}” with {count} mod"
+msgid_plural "Exported “{name}” with {count} mods"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs src/collections_view.rs src/collections_view.rs
+msgid "Could not export: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{exported}; there's no merged patch yet"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{exported} and the merged patch ({files})"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs src/housekeeping_view.rs
+msgid "{count} file"
+msgid_plural "{count} files"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "{exported}. This format only tracks Workshop mods, so this local mod was left out: {mods}"
+msgid_plural "{exported}. This format only tracks Workshop mods, so these local mods were left out: {mods}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Could not unpack the files of “{name}”: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{count} bytes"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Name"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Collection name"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Copies the files of {count} mod in the load order into a new local mod, “{name}”, the way the game would load them, and switches to a collection holding just that mod. Your mods and “{active}” aren't changed. The merge takes as much disk space as the mods."
+msgid_plural "Copies the files of {count} mods in the load order into a new local mod, “{name}”, the way the game would load them, and switches to a collection holding just that mod. Your mods and “{active}” aren't changed. The merge takes as much disk space as the mods."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "\n"
+"\n"
+"It replaces the earlier merge in “{name}”."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "\n"
+"\n"
+"These mods' files weren't found, so they're left out: {mods}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Write one zip file"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Easier to move, back up and share than thousands of files. The game reads it like a folder."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Merge into One Mod?"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Import a load order as a new collection."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Takes the mods the game's dlc_load.json lists, in their order, as a collection. Useful after the Paradox Launcher or another tool changed it."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The Paradox Launcher has no playsets to import"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Path to a DrukhalManager, Irony or Launcher file, or a bundle zip"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Collection link or ID"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Reads a load order copied from a chat or forum post, or a collection file's text."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Import Collection"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Path to write"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Include your notes"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Whoever imports it sees them on mods they haven't noted themselves."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Share “{name}” as a file, or copy it as text."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Export Collection"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The comparison couldn't be made"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Playing together needs the same game version, mods, load order and mod files. Save your report and send it to the other players, or open one of theirs to see what differs."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Save my report"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Include all game files"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Also localisation, interface and graphics, to find modified or damaged files outside the multiplayer checksum. Slow the first time."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Compare with a report"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Path to another player's report"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Playing with Windows players: {note}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Multiplayer Check"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/settings_view.rs
+msgid "Cancel"
+msgstr ""
+
+#: src/collections_view.rs src/housekeeping_view.rs src/mods_view.rs src/settings_view.rs
+msgid "Save"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Merge"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Import"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Copy as text"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Export"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Compare another"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs
+msgid "Close"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Save report"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Compare"
+msgstr ""
+
+#: src/collections_view.rs src/mods_view.rs
+msgid "Collections"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "New"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Multiplayer"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{count} mod, {missing} not installed"
+msgid_plural "{count} mods, {missing} not installed"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "{count} frozen"
+msgid_plural "{count} frozen"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Rename"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Duplicate"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Merge into One Mod"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Playing"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "In this collection but not installed"
+msgstr ""
+
+#: src/collections_view.rs src/conflicts_view.rs src/housekeeping_view.rs
+msgid "Remove"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "No other collections yet. Make one with New, or Duplicate this one."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{count} mods, {missing} not installed"
+msgid_plural "{count} mods, {missing} not installed"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "frozen"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{what}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "A collection is a load order you can switch to. Switching saves the current one first, and sets the Paradox Launcher's playset too."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Compared With {name}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Same game version, mods, load order and mod files"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Everything matches"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Different game version"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs src/collections_view.rs
+msgid "Yours: {mine} · Theirs: {theirs}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Different game build"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "…and {count} more"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Game"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The base game's files differ."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Only You Have"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Enabled for you but not for them"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Only They Have"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Enabled for them but not for you"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Different Load Order"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The mods you both have load in a different order, which changes which files win"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{count} file differs"
+msgid_plural "{count} files differ"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Files the Linux Build May Skip"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The native Linux build reads file and folder names exactly, unlike Windows, so it may skip these files. Its checksum then doesn't match; whoever runs it can switch to the Windows build through Proton."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Different"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Only line endings differ"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Only in yours"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Only in theirs"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "checksum"
+msgstr ""
+
 #: src/conflicts_view.rs
 msgid "All"
 msgstr ""
@@ -698,10 +1360,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "The AI's merge didn't pass the checks: {reason}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The merge failed"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -1020,11 +1678,7 @@ msgstr ""
 msgid "Ignored conflicts leave the queue. You can bring them back from Ignored."
 msgstr ""
 
-#: src/conflicts_view.rs src/settings_view.rs
-msgid "Cancel"
-msgstr ""
-
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/housekeeping_view.rs
 msgid "Ignore"
 msgstr ""
 
@@ -1070,10 +1724,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Open"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Remove"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -1126,19 +1776,375 @@ msgstr ""
 msgid "Every file in this folder"
 msgstr ""
 
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "File"
-msgstr ""
-
 #: src/conflicts_view.rs
 msgid "Base game"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Looking for mods that change nothing…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "The scan failed"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Stellaris wasn't found, so its DLCs can't be listed"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "No DLCs are installed"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Could not read the DLC settings: {error}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Turned off a mod that changes nothing"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Turned off {count} mod"
+msgid_plural "Turned off {count} mods"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/housekeeping_view.rs
+msgid "Backed up by hand"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Backed up the merged patch"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "This collection has no merged patch yet"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Could not back up the merged patch: {error}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Restored the merged patch from {when}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Could not restore the backup: {error}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Every DLC is on"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "{count} DLC is off"
+msgid_plural "{count} DLCs are off"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/housekeeping_view.rs
+msgid "Could not save the DLC settings: {error}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Reloading mods…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "The requirements of every enabled Workshop mod are known"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Set a Steam Web API key to read the Workshop requirements"
+msgstr ""
+
+#: src/housekeeping_view.rs src/housekeeping_view.rs
+msgid "Reading requirements from Steam…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "The fetch failed"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Workshop requirements updated"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Enabled the mod it requires"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Opened {url} in your browser"
+msgstr ""
+
+#: src/housekeeping_view.rs src/mods_view.rs
+msgid "Could not open the Workshop page: {error}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "No longer treated as required"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "points at {old}, but it's at {new}"
+msgstr ""
+
+#: src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs
+msgid "Every descriptor points where its mod is."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Changed or removed descriptors are backed up first."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Fix paths"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Fix paths only"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Fix and remove"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Repair Mod Descriptors?"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Scanning the load order…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Every file it ships ({count}) is replaced by {mods}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Disable"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Every enabled mod changes something the game uses."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Disable all"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Mods That Change Nothing"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "No backups yet. The merged patch is backed up before each Merge All or Update All, and before merges are removed from it."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "{when} · {contents}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Restore…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Back up now"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Merged Patch Backups"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "DLCs that are off aren't loaded by the game. In multiplayer, every player needs the same DLCs on, except content packs such as portraits and music."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Turn all on"
+msgstr ""
+
+#: src/housekeeping_view.rs src/housekeeping_view.rs
+msgid "DLC"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "What an enabled Workshop mod's page says it needs, from Steam. Requirements installed but off can be switched on; others open in your browser."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "No enabled mod lists Workshop requirements, or they haven't been read yet."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "on"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "installed but off"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "not installed"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Turn on"
+msgstr ""
+
+#: src/housekeeping_view.rs src/mods_view.rs src/mods_view.rs
+msgid "Workshop"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Steam Web API key (only needed to read requirements)"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Update from Steam"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Workshop Requirements"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "{count} descriptor needs a look"
+msgid_plural "{count} descriptors need a look"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/housekeeping_view.rs
+msgid "Repair descriptors"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Repair…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Unused mods"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Lists mods whose every file a later mod replaces, so turning them off changes nothing."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Look for them…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Merged patch backups"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Each collection's patch keeps its last {count}. Restoring one is undoable."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Show backups…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Turn expansions, story packs and species packs on or off, like Irony Mod Manager's DLC manager."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Manage DLC…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Workshop requirements"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "What the enabled mods' Workshop pages say they need, checked like descriptor dependencies."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Show requirements…"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Reload mods"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Reads the mod folders and Steam's Workshop folders again, for mods subscribed to while the app was open."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Reload now"
+msgstr ""
+
+#: src/housekeeping_view.rs src/mods_view.rs
+msgid "Housekeeping"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "The jobs that keep the mod folder and the merged patch in order. Nothing here changes your mods' files."
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "fixed {count} path"
+msgid_plural "fixed {count} paths"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/housekeeping_view.rs
+msgid "removed {count} descriptor"
+msgid_plural "removed {count} descriptors"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/housekeeping_view.rs
+msgid "left {count} unreadable descriptor alone"
+msgid_plural "left {count} unreadable descriptors alone"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/housekeeping_view.rs
+msgid "Repaired descriptors: {done}. Backup in {backup}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "Could not repair descriptors: {error}"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "an unknown time"
+msgstr ""
+
+#: src/housekeeping_view.rs
+msgid "no merges"
+msgstr ""
+
+#: src/housekeeping_view.rs src/housekeeping_view.rs
+msgid "{count} merged object"
+msgid_plural "{count} merged objects"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/housekeeping_view.rs
+msgid "{count} merged file"
+msgid_plural "{count} merged files"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/housekeeping_view.rs
+msgid "{objects} and {files}"
 msgstr ""
 
 #: src/library.rs
 msgid "Could not save load order: {error}"
 msgstr ""
 
-#: src/library.rs
+#: src/library.rs src/library.rs
 msgid "Could not save collections: {error}"
 msgstr ""
 
@@ -1160,15 +2166,11 @@ msgstr[1] ""
 msgid "Load order saved, but the Paradox Launcher's playset wasn't updated: {error}"
 msgstr ""
 
-#: src/library.rs
+#: src/library.rs src/library.rs
 msgid "{count} mod in this collection isn't installed; it keeps its place for when it's back"
 msgid_plural "{count} mods in this collection aren't installed; they keep their place for when they're back"
 msgstr[0] ""
 msgstr[1] ""
-
-#: src/library.rs
-msgid "New Collection"
-msgstr ""
 
 #: src/library.rs
 msgid "Started the collection “{name}” from this load order"
@@ -1234,12 +2236,36 @@ msgstr ""
 msgid "Could not save settings: {error}"
 msgstr ""
 
-#: src/mods_view.rs src/mods_view.rs
-msgid "Load order"
+#: src/library.rs
+msgid "Could not reload mods: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "{first}, {second}, {third} and {count} more"
+msgstr ""
+
+#: src/library.rs
+msgid "{count} new mod: {names}"
+msgid_plural "{count} new mods: {names}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/library.rs
+msgid "{count} mod removed: {names}"
+msgid_plural "{count} mods removed: {names}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/library.rs
+msgid "back in the load order: {names}"
+msgstr ""
+
+#: src/library.rs
+msgid "Mods reloaded, none added or removed"
 msgstr ""
 
 #: src/mods_view.rs src/mods_view.rs
-msgid "Collections"
+msgid "Load order"
 msgstr ""
 
 #: src/mods_view.rs src/mods_view.rs
@@ -1255,19 +2281,11 @@ msgid "This mod's files weren't found"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Could not open the Workshop page: {error}"
-msgstr ""
-
-#: src/mods_view.rs
 msgid "Collection"
 msgstr ""
 
 #: src/mods_view.rs
 msgid "Search mods"
-msgstr ""
-
-#: src/mods_view.rs src/settings_view.rs
-msgid "Save"
 msgstr ""
 
 #: src/mods_view.rs
@@ -1330,10 +2348,6 @@ msgstr ""
 msgid "Workshop · {id}"
 msgstr ""
 
-#: src/mods_view.rs src/mods_view.rs
-msgid "Workshop"
-msgstr ""
-
 #: src/mods_view.rs
 msgid "Local mod"
 msgstr ""
@@ -1392,24 +2406,6 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "No mods yet"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "{count} mods, {missing} not installed"
-msgid_plural "{count} mods, {missing} not installed"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/mods_view.rs
-msgid "Playing"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "New from this load order"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "A collection is a load order you can switch to. Switching saves the current one first, and sets the Paradox Launcher's playset too."
 msgstr ""
 
 #: src/mods_view.rs
@@ -1514,6 +2510,14 @@ msgstr ""
 
 #: src/main.rs
 msgid "New collection from this load order"
+msgstr ""
+
+#: src/main.rs
+msgid "Go to Collections"
+msgstr ""
+
+#: src/main.rs
+msgid "Go to Housekeeping"
 msgstr ""
 
 #: src/main.rs
