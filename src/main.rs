@@ -414,7 +414,12 @@ impl App {
         self.logs.refresh(&self.library);
         self.saves.refresh(&self.library);
         self.updates.refresh(&self.library);
-        let report = self.library.error_report();
+        let minutes = watch.started.elapsed().unwrap_or_default().as_secs() / 60;
+        diagnostics::log!("game", "Stellaris {} after {minutes} min", if crashed { "crashed" } else { "exited" });
+        // Only a log written by this session describes it.
+        let log = drukhal_core::paradox::error_log::path(&self.library.user_dir);
+        let fresh = std::fs::metadata(&log).and_then(|m| m.modified()).is_ok_and(|t| t >= watch.started);
+        let report = if fresh { self.library.error_report() } else { Default::default() };
         let from_mods = report.mod_errors();
         if from_mods == 0 && !crashed {
             return Task::none();
