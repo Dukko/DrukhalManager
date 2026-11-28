@@ -26,16 +26,22 @@ pub enum View {
     LoadOrder,
     Collections,
     Launch,
+    Logs,
+    Saves,
+    Updates,
 }
 
 impl View {
-    const ALL: [View; 3] = [View::LoadOrder, View::Collections, View::Launch];
+    const ALL: [View; 6] = [View::LoadOrder, View::Collections, View::Launch, View::Logs, View::Saves, View::Updates];
 
     fn label(self) -> String {
         match self {
             View::LoadOrder => t!("Load order"),
             View::Collections => t!("Collections"),
             View::Launch => t!("Launch"),
+            View::Logs => t!("Logs"),
+            View::Saves => t!("Saves"),
+            View::Updates => t!("Updates"),
         }
     }
 
@@ -44,6 +50,9 @@ impl View {
             View::LoadOrder => icons::LIST,
             View::Collections => icons::COLLECTIONS,
             View::Launch => icons::GAMES,
+            View::Logs => icons::INFO,
+            View::Saves => icons::PATCH,
+            View::Updates => icons::REFRESH,
         }
     }
 }
@@ -507,14 +516,26 @@ impl State {
         tf!("{installed} mods installed · {on} in the load order · {game}", installed = library.state.mods.len(), on = library.state.enabled.len(), game = game)
     }
 
-    pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let main: Element<'a, Message> = match self.view {
+    /// Which page the rail has selected.
+    pub fn page(&self) -> View {
+        self.view
+    }
+
+    /// Selects a page, for the app to show another module's.
+    pub fn show(&mut self, view: View) {
+        self.view = view;
+    }
+
+    /// The page itself, for the views this module owns. The Logs, Saves and
+    /// Updates pages belong to other modules.
+    pub fn body<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        match self.view {
             View::LoadOrder if library.state.mods.is_empty() => empty(library, p),
             View::LoadOrder => row![self.load_order(library, p), self.inspector(library, p)].spacing(12).into(),
             View::Collections => collections(library, p),
             View::Launch => launch(library, p),
-        };
-        row![self.rail(library, p), main].spacing(12).height(Fill).into()
+            View::Logs | View::Saves | View::Updates => space().into(),
+        }
     }
 
     /// Whether the Smart Sort sheet is open.
@@ -549,7 +570,7 @@ impl State {
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 
-    fn rail<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+    pub fn rail<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let items = View::ALL.iter().map(|&v| {
             let selected = v == self.view;
             let fg = if selected { p.on_window } else { p.muted };

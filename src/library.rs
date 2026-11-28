@@ -5,12 +5,14 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use drukhal_core::load_order_state::State;
 use drukhal_core::merge::patch::{self, Patch, Print, Target};
 use drukhal_core::mods::collections::{self, Collections};
-use drukhal_core::mods::{self, Mod, checks};
-use drukhal_core::paradox::{game, launcher_db, steam};
+use drukhal_core::mods::last_session::{self, LastSession};
+use drukhal_core::mods::{self, Mod, archive, checks, saves};
+use drukhal_core::paradox::{error_log, game, launcher_db, session, steam};
 use drukhal_core::settings::{self, Settings};
 use drukhal_core::{diagnostics, platform};
 
@@ -32,6 +34,9 @@ pub struct Library {
     pub stale: Vec<patch::Stale>,
     /// The last conflict scan, for checking the patch against.
     pub analysis: Option<std::sync::Arc<drukhal_core::merge::scan::Analysis>>,
+    /// The enabled Workshop mods' versions when the game was last launched
+    /// from here, to tell which ones Steam changed since.
+    pub last_session: Option<LastSession>,
 }
 
 impl Library {
@@ -64,7 +69,20 @@ impl Library {
         diagnostics::log!("app", "{} mods found; game {}", found.len(), game.as_ref().and_then(|g| g.version.as_deref()).unwrap_or("not found"));
         let state = State::new(found);
         let collections = load_collections(&state);
-        let mut library = Self { user_dir, backup_dir: platform::data_dir().join("backups"), game, settings, collections, state, error, issues: HashMap::new(), patch: None, stale: Vec::new(), analysis: None };
+        let mut library = Self {
+            user_dir,
+            backup_dir: platform::data_dir().join("backups"),
+            game,
+            settings,
+            collections,
+            state,
+            error,
+            issues: HashMap::new(),
+            patch: None,
+            stale: Vec::new(),
+            analysis: None,
+            last_session: LastSession::load(&last_session::path()),
+        };
         library.recheck();
         library.open_patch();
         library
@@ -193,6 +211,104 @@ impl Library {
 
     pub fn mod_at(&self, i: usize) -> &Mod {
         &self.state.mods[i]
+    }
+
+    /// The name a mod goes by: the player's alias for it, else its own.
+    pub fn display_name(&self, i: usize) -> &str {
+        let m = self.mod_at(i);
+        self.settings.aliases.get(&m.id).map_or_else(|| mods::display_name(m), String::as_str)
+    }
+
+    /// The last session's `error.log`, with each error credited to the mod
+    /// whose copy of the file loads.
+    pub fn error_report(&self) -> error_log::Report {
+        let src = std::fs::read(error_log::path(&self.user_dir)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        let mods: Vec<error_log::LogMod> = self
+            .state
+            .enabled
+            .iter()
+            .map(|&i| {
+                let m = &self.state.mods[i];
+                error_log::LogMod {
+                    id: m.id.clone(),
+                    name: self.display_name(i).to_owned(),
+                    root: m.content.as_deref().and_then(archive::cached),
+                    steam_id: m.descriptor.remote_file_id,
+                    is_patch: patch::is_patch(&m.id),
+                }
+            })
+            .collect();
+        error_log::analyze(&src, &mods)
+    }
+
+    /// The save the game would continue, if it's still there.
+    pub fn last_save(&self) -> Option<session::LastSave> {
+        session::last_save(&self.user_dir)
+    }
+
+    /// The campaigns played from here, as last recorded.
+    pub fn recorded_saves(&self) -> saves::Saves {
+        saves::Saves::load(&saves::path())
+    }
+
+    /// The load order about to be played, to record when the session ends.
+    pub fn played(&self) -> saves::Played {
+        let mods = self.state.enabled_ids();
+        let names = self.state.enabled.iter().map(|&i| (self.state.mods[i].id.clone(), self.display_name(i).to_owned())).collect();
+        saves::Played { empire: String::new(), date: String::new(), collection: self.collections.active.clone(), mods, names, at: 0 }
+    }
+
+    /// The campaign the last save belongs to and the save itself, when it
+    /// was played from here before.
+    pub fn campaign_of_last_save(&self) -> Option<(saves::Played, session::LastSave)> {
+        let last = self.last_save()?;
+        let campaign = self.recorded_saves().campaigns.get(&last.folder).cloned()?;
+        Some((campaign, last))
+    }
+
+    /// Remembers the campaign a session saved, if it saved one. Returns the
+    /// empire's name, for the notice.
+    pub fn record_session(&self, started: SystemTime, mut played: saves::Played) -> Option<String> {
+        if !session::saved_since(&self.user_dir, started) {
+            return None;
+        }
+        let last = self.last_save()?;
+        played.empire = last.empire.clone();
+        played.date = last.date.clone();
+        played.at = saves::now();
+        let path = saves::path();
+        let mut all = saves::Saves::load(&path);
+        all.record(&last.folder, played);
+        if let Err(e) = all.save(&path) {
+            diagnostics::log!("saves", "Could not remember the save's mods: {e}");
+            return None;
+        }
+        Some(last.empire)
+    }
+
+    /// The Workshop ids in the load order.
+    pub fn enabled_workshop_ids(&self) -> Vec<u64> {
+        self.state.enabled.iter().filter_map(|&i| self.state.mods[i].descriptor.remote_file_id).collect()
+    }
+
+    /// When Steam last updated each installed Workshop item.
+    pub fn workshop_times(&self) -> HashMap<u64, u64> {
+        steam::updated_times(&steam::workshop_dirs(&platform::home_dir(), steam::STELLARIS_APP_ID))
+    }
+
+    /// Remembers the enabled mods' versions as the game starts, so the next
+    /// session can say which ones Steam changed in between.
+    pub fn remember_session(&mut self) {
+        let session = LastSession::starting(saves::now(), &self.enabled_workshop_ids(), &self.workshop_times());
+        if let Err(e) = session.save(&last_session::path()) {
+            diagnostics::log!("session", "Could not remember the mods' versions: {e}");
+        }
+        self.last_session = Some(session);
+    }
+
+    /// Saves the collections as they are now.
+    pub fn save_collections(&self) -> Result<(), String> {
+        self.collections.save(&collections::path()).map_err(|e| tf!("Could not save collections: {error}", error = e))
     }
 
     pub fn game_dir(&self) -> Option<PathBuf> {
