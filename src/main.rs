@@ -12,12 +12,16 @@
 #[macro_use]
 extern crate drukhal_core;
 
+mod behind_view;
 mod conflicts_view;
 mod library;
 mod mods_view;
+mod order_check_view;
 mod palette;
+mod script_check_view;
 mod settings_view;
 mod style;
+mod tool_ui;
 
 use std::path::PathBuf;
 
@@ -199,6 +203,7 @@ impl App {
                 } else if self.mode == Mode::Conflicts {
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseMenu);
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseIgnore);
+                    let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseSheet);
                 } else {
                     return self.update(Message::Mods(mods_view::Message::DragCancel));
                 }
@@ -207,7 +212,7 @@ impl App {
                 if self.command.is_none() && self.settings.is_none() && modifiers.command() && key.as_ref() == keyboard::Key::Character(",") {
                     return self.update(Message::OpenSettings);
                 }
-                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && !self.conflicts.has_sheet() {
+                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && !self.conflicts.has_sheet() && !self.conflicts.takes_text_input() {
                     use conflicts_view::{Message as M, Op};
                     let message = match key.as_ref() {
                         keyboard::Key::Character("z") if modifiers.command() => Some(M::Undo),
@@ -435,6 +440,9 @@ impl App {
                     conflicts(t!("Merge with AI"), "", conflicts_view::Message::MergeAi),
                     conflicts(t!("Merge every simple conflict"), "", conflicts_view::Message::MergeSimple),
                     conflicts(t!("Show the merged patch"), "", conflicts_view::Message::View(conflicts_view::View::Patches)),
+                    conflicts(t!("Objects the game update changed"), "", conflicts_view::Message::View(conflicts_view::View::Behind)),
+                    conflicts(t!("Check the load order"), "", conflicts_view::Message::View(conflicts_view::View::Order)),
+                    conflicts(t!("Check the scripts"), "", conflicts_view::Message::View(conflicts_view::View::Script)),
                     conflicts(t!("Look up an object…"), "Ctrl L", conflicts_view::Message::View(conflicts_view::View::Lookup)),
                     conflicts(t!("Save merge"), "Ctrl S", conflicts_view::Message::SaveMerge),
                     conflicts(t!("Next conflict"), "J", conflicts_view::Message::Step(1)),

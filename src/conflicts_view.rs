@@ -37,6 +37,9 @@ pub enum View {
     Lookup,
     Patches,
     Ignored,
+    Behind,
+    Order,
+    Script,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -188,6 +191,9 @@ pub struct State {
     ai: Option<Ai>,
     merging_simple: bool,
     lookup: String,
+    behind: crate::behind_view::State,
+    order: crate::order_check_view::State,
+    script: crate::script_check_view::State,
 }
 
 #[derive(Debug, Clone)]
@@ -234,6 +240,11 @@ pub enum Message {
     /// Open a merge from the patch in the queue.
     OpenMerge(Option<(String, String)>, String),
     Lookup(String),
+    Behind(crate::behind_view::Message),
+    Order(crate::order_check_view::Message),
+    Script(crate::script_check_view::Message),
+    /// Close whatever a tool has open over the page.
+    CloseSheet,
 }
 
 /// A resolution worked out off the UI thread: category, key, the script
@@ -265,6 +276,9 @@ impl State {
             ai: None,
             merging_simple: false,
             lookup: String::new(),
+            behind: crate::behind_view::State::new(),
+            order: crate::order_check_view::State::new(),
+            script: crate::script_check_view::State::new(),
         }
     }
 
@@ -277,12 +291,30 @@ impl State {
         self.ignore.is_some()
     }
 
+    /// Whether the current view has a field the keyboard is typing in, so
+    /// the app's shortcuts stay out of the way.
+    pub fn takes_text_input(&self) -> bool {
+        matches!(self.view, View::Behind | View::Script)
+    }
+
+    /// Starts reading what a tool needs, once per scan. Nothing happens
+    /// until the load order has been scanned.
+    fn load_tool(&mut self, library: &mut Library) -> Task<Message> {
+        let Some(analysis) = self.analysis.clone() else { return Task::none() };
+        match self.view {
+            View::Behind => self.behind.load(library, &analysis).map(Message::Behind),
+            View::Order => self.order.load(&analysis).map(Message::Order),
+            View::Script => self.script.load(library, &analysis).map(Message::Script),
+            _ => Task::none(),
+        }
+    }
+
     pub fn update(&mut self, library: &mut Library, message: Message) -> (Task<Message>, Notice) {
         let mut notice = None;
         let task = match message {
             Message::View(v) => {
                 self.view = v;
-                Task::none()
+                self.load_tool(library)
             }
             Message::Filter(f) => {
                 self.filter = f;
@@ -303,12 +335,16 @@ impl State {
                 library.check_stale();
                 self.analysis = Some(analysis);
                 self.rebuild(library);
+                self.behind.reset();
+                self.order.reset();
+                self.script.reset();
                 let keep = self.selected.filter(|s| self.queue.contains(s));
                 self.selected = None;
-                match keep.or_else(|| self.first_open(library)) {
+                let select = match keep.or_else(|| self.first_open(library)) {
                     Some(item) => self.select(library, item),
                     None => Task::none(),
-                }
+                };
+                Task::batch([select, self.load_tool(library)])
             }
             Message::Select(item) => {
                 self.view = View::Queue;
@@ -531,6 +567,29 @@ impl State {
             Message::MergeSimple => self.merge_simple(library),
             Message::Lookup(s) => {
                 self.lookup = s;
+                Task::none()
+            }
+            Message::Behind(m) => {
+                let (task, n) = self.behind.update(library, m);
+                notice = n;
+                task.map(Message::Behind)
+            }
+            Message::Order(m) => {
+                let before = library.state.revision;
+                let (task, n) = self.order.update(library, m);
+                notice = n;
+                // Moving a mod changes the load order, so the queue no
+                // longer describes it: scan again to keep both right.
+                let rescan = if library.state.revision != before { self.scan(library) } else { Task::none() };
+                Task::batch([task.map(Message::Order), rescan])
+            }
+            Message::Script(m) => {
+                let (task, n) = self.script.update(library, m);
+                notice = n;
+                task.map(Message::Script)
+            }
+            Message::CloseSheet => {
+                self.script.close_sheet();
                 Task::none()
             }
             Message::SimpleReady(resolved) => {
@@ -992,6 +1051,9 @@ impl State {
 
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let main: Element<'a, Message> = match (self.view, &self.analysis) {
+            (View::Behind, _) => self.behind.view(library, p).map(Message::Behind),
+            (View::Order, _) => self.order.view(library, p).map(Message::Order),
+            (View::Script, _) => self.script.view(library, p).map(Message::Script),
             (_, None) => placeholder(p, if self.scanning { t!("Scanning your mods…") } else { t!("Not scanned yet") }, if self.scanning { t!("Reading every enabled mod's files. A big load order takes a minute the first time; later scans only read what changed.") } else { t!("Scan the load order to find where mods overwrite each other.") }),
             (View::Ignored, Some(_)) => self.ignored(library, p),
             (View::Patches, Some(_)) => self.patches(library, p),
@@ -1001,9 +1063,10 @@ impl State {
         row![self.rail(p), main].spacing(12).height(Fill).into()
     }
 
-    /// What the app draws over everything: the context menu or the ignore sheet.
+    /// What the app draws over everything: the context menu, the ignore
+    /// sheet, or a tool's own sheet.
     pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
-        self.ignore_sheet(p).or_else(|| self.menu(p))
+        self.ignore_sheet(p).or_else(|| self.menu(p)).or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
     }
 
     pub fn place_menu(&mut self, at: Point) {
@@ -1023,12 +1086,22 @@ impl State {
             .spacing(4)
             .align_x(iced::Center)
         };
-        container(column![item(View::Queue, t!("Queue"), icons::WARNING), item(View::Lookup, t!("Look up"), icons::SEARCH), item(View::Patches, t!("Patch"), icons::PATCH), item(View::Ignored, t!("Ignored"), icons::HIDE)].spacing(14).align_x(iced::Center))
-            .width(76)
-            .height(Fill)
-            .padding([14, 8])
-            .style(move |_| surface(p.container_low, p.on_window, 24.0))
-            .into()
+        container(column![
+            item(View::Queue, t!("Queue"), icons::WARNING),
+            item(View::Lookup, t!("Look up"), icons::SEARCH),
+            item(View::Patches, t!("Patch"), icons::PATCH),
+            item(View::Ignored, t!("Ignored"), icons::HIDE),
+            item(View::Behind, t!("Game update"), icons::GAMES),
+            item(View::Order, t!("Load order"), icons::LIST),
+            item(View::Script, t!("Scripts"), icons::INFO),
+        ]
+        .spacing(10)
+        .align_x(iced::Center))
+        .width(76)
+        .height(Fill)
+        .padding([14, 8])
+        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .into()
     }
 
     fn queue_pane<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
