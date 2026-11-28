@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 21:26+0000\n"
+"POT-Creation-Date: 2026-11-28 22:49+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -24,7 +24,7 @@ msgstr ""
 msgid "Last save: {empire}, {date}"
 msgstr ""
 
-#: core/src/i18n.rs core/src/i18n.rs src/conflicts_view.rs src/mods_view.rs
+#: core/src/i18n.rs core/src/i18n.rs src/conflicts_view.rs src/mods_view.rs src/saves_view.rs
 msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
@@ -534,7 +534,7 @@ msgstr ""
 msgid "Players report that the native Linux build's checksum doesn't match the Windows build's, even with the same mods and files. Whoever runs the native Linux build can switch to the Windows build through Proton: in Steam, open Stellaris's Properties, and under Compatibility force a Proton version."
 msgstr ""
 
-#: core/src/paradox/error_log.rs
+#: core/src/paradox/error_log.rs src/logs_view.rs
 msgid "Problems"
 msgstr ""
 
@@ -964,7 +964,7 @@ msgstr ""
 msgid "[ ]  blocks   A above   B below   R replace"
 msgstr ""
 
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/logs_view.rs
 msgid "{count} line"
 msgid_plural "{count} lines"
 msgstr[0] ""
@@ -1020,7 +1020,7 @@ msgstr ""
 msgid "Ignored conflicts leave the queue. You can bring them back from Ignored."
 msgstr ""
 
-#: src/conflicts_view.rs src/settings_view.rs
+#: src/conflicts_view.rs src/crash_hunt_view.rs src/logs_view.rs src/saves_view.rs src/settings_view.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1068,7 +1068,7 @@ msgstr ""
 msgid "Keep as is"
 msgstr ""
 
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/logs_view.rs
 msgid "Open"
 msgstr ""
 
@@ -1134,11 +1134,146 @@ msgstr ""
 msgid "Base game"
 msgstr ""
 
+#: src/crash_hunt_view.rs
+msgid "Turned off {name}"
+msgstr ""
+
+#: src/crash_hunt_view.rs src/mods_view.rs
+msgid "Could not open the Workshop page: {error}"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Stellaris wasn't found, so it can't be launched for the tests"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "No mods are enabled"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Crash Hunt"
+msgstr ""
+
+#: src/crash_hunt_view.rs src/crash_hunt_view.rs
+msgid "There's no test to launch"
+msgstr ""
+
+#: src/crash_hunt_view.rs src/library.rs
+msgid "Starting Stellaris…"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Stopped; your load order is back"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "DrukhalManager turns off part of your {count} mods at a time. Each time, launch the game, do what made it crash, and say whether it crashed. That takes about {launches} launches.\n"
+"\n"
+"Start a new game for each test, or load a save you don't mind losing, and don't save: a save loaded with mods turned off can break. Mods that others need stay on with them. Your collection and load order come back at the end."
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Find the Crashing Mod"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Start"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Test 1: all {count} mods, to see the crash happen"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Test {number}: {on_count} of {total} mods on, {left} left to check"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "{count} suspect"
+msgid_plural "{count} suspects"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/crash_hunt_view.rs
+msgid "Launch, try to make it crash, then quit. About {launches} more launches."
+msgstr ""
+
+#: src/crash_hunt_view.rs src/crash_hunt_view.rs
+msgid "Stop looking"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Launch the test"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Stellaris left a crash report, so it looks like it did."
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Answer “Yes” if it crashed, froze, or showed the problem you're looking for."
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Did Stellaris Crash?"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "No"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Yes"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Found It: {name}"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Stellaris crashed with “{name}” on and didn't without it. It may only crash together with another of your mods, but turning it off avoids the crash.\n"
+"\n"
+"Your load order is back as it was."
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "No Single Mod"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "The crash takes several of these together, which can't be tested apart:\n"
+"{names}\n"
+"\n"
+"Your load order is back as it was."
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "It Didn't Crash"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Stellaris didn't crash with all the mods on, so there was nothing to narrow down. Try again when the crash comes back.\n"
+"\n"
+"Your load order is back as it was."
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Workshop Page"
+msgstr ""
+
+#: src/crash_hunt_view.rs
+msgid "Turn It Off"
+msgstr ""
+
+#: src/crash_hunt_view.rs src/logs_view.rs
+msgid "Close"
+msgstr ""
+
 #: src/library.rs
 msgid "Could not save load order: {error}"
 msgstr ""
 
-#: src/library.rs
+#: src/library.rs src/library.rs
 msgid "Could not save collections: {error}"
 msgstr ""
 
@@ -1190,10 +1325,6 @@ msgstr ""
 msgid "Check the game launch options in Preferences: {error}"
 msgstr ""
 
-#: src/library.rs
-msgid "Starting Stellaris…"
-msgstr ""
-
 #: src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
 msgid "The merged patch couldn't be opened"
 msgstr ""
@@ -1234,6 +1365,234 @@ msgstr ""
 msgid "Could not save settings: {error}"
 msgstr ""
 
+#: src/logs_view.rs
+msgid "Add an AI provider in Settings to have errors explained"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Add an AI provider in Settings to have errors fixed"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "This error doesn't point at an object that can be fixed"
+msgstr ""
+
+#: src/logs_view.rs src/logs_view.rs
+msgid "This error is gone; refresh the log"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "The request failed unexpectedly"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Could not open the log: {error}"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Could not open GitHub: {error}"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Couldn't get an explanation: {error}"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Couldn't get an explanation"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "{count} line in error.log"
+msgid_plural "{count} lines in error.log"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/logs_view.rs
+msgid "None of them look like real problems."
+msgstr ""
+
+#: src/logs_view.rs
+msgid "{count} is a real problem"
+msgid_plural "{count} are real problems"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/logs_view.rs
+msgid ", written {when}"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "{lines}{when}. {problems}"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Probably harmless"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "The game didn't log any errors last time."
+msgstr ""
+
+#: src/logs_view.rs
+msgid "No error.log yet; the game writes it when it runs."
+msgstr ""
+
+#: src/logs_view.rs
+msgid "No errors"
+msgstr ""
+
+#: src/logs_view.rs src/mods_view.rs
+msgid "Logs"
+msgstr ""
+
+#: src/logs_view.rs src/main.rs
+msgid "Find the crashing mod"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Open error.log"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Refresh"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "{count} error · from your merges and fixes"
+msgid_plural "{count} errors · from your merges and fixes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/logs_view.rs
+msgid "{count} error · {kinds} kind"
+msgid_plural "{count} errors · {kinds} kinds"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/logs_view.rs
+msgid "Asking…"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Explain"
+msgstr ""
+
+#: src/logs_view.rs src/logs_view.rs
+msgid "Fix This Error"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Suggest"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Suggest a Game Note"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "This error isn't tied to a mod"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "This mod wasn't found"
+msgstr ""
+
+#: src/logs_view.rs src/mods_view.rs
+msgid "This mod's files weren't found"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "This error doesn't name a file"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "This error names a file outside the mod"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "This file isn't there any more"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Could not open the file: {error}"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "{name} replaces {key}, which the game has changed. The fix starts from the game's current version and keeps the mod's changes."
+msgstr ""
+
+#: src/logs_view.rs
+msgid "{name} defines {key} itself, so the game has no version to compare it with. The fix changes only what the error is about."
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Rejected Draft"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Fixed Copy"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Asking the AI for a corrected copy…"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand or discard it."
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Discard"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Save to Merged Patch"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Send a Suggestion"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "This opens GitHub in your browser with the text below filled in. Nothing is sent until you submit it there, and that needs a GitHub account. Check it doesn't contain anything you'd rather keep private."
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Open GitHub"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "today"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "yesterday"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "{count} day ago"
+msgid_plural "{count} days ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/logs_view.rs
+msgid "{count} week ago"
+msgid_plural "{count} weeks ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/logs_view.rs
+msgid "{count} month ago"
+msgid_plural "{count} months ago"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/logs_view.rs
+msgid "{count} year ago"
+msgid_plural "{count} years ago"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/mods_view.rs src/mods_view.rs
 msgid "Load order"
 msgstr ""
@@ -1246,16 +1605,16 @@ msgstr ""
 msgid "Launch"
 msgstr ""
 
+#: src/mods_view.rs src/saves_view.rs src/main.rs
+msgid "Saves"
+msgstr ""
+
+#: src/mods_view.rs src/updates_view.rs
+msgid "Updates"
+msgstr ""
+
 #: src/mods_view.rs
 msgid "Could not open the folder: {error}"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "This mod's files weren't found"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Could not open the Workshop page: {error}"
 msgstr ""
 
 #: src/mods_view.rs
@@ -1274,7 +1633,7 @@ msgstr ""
 msgid "Saved"
 msgstr ""
 
-#: src/mods_view.rs src/mods_view.rs src/main.rs
+#: src/mods_view.rs src/mods_view.rs src/saves_view.rs src/main.rs
 msgid "Launch Stellaris"
 msgstr ""
 
@@ -1424,8 +1783,113 @@ msgstr ""
 msgid "The game starts directly with this load order and your launch options."
 msgstr ""
 
-#: src/mods_view.rs src/main.rs
+#: src/mods_view.rs src/saves_view.rs src/saves_view.rs src/main.rs
 msgid "Continue last save"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Could not open the saves folder: {error}"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Saves folder"
+msgstr ""
+
+#: src/saves_view.rs src/saves_view.rs
+msgid "{empire}, {date}"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "In {folder}"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Continue"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "No save to continue yet. Launch the game and save once, and it will be here."
+msgstr ""
+
+#: src/saves_view.rs
+msgid "{collection} · {mods}"
+msgstr ""
+
+#: src/saves_view.rs
+msgid " · Changed since"
+msgstr ""
+
+#: src/saves_view.rs
+msgid " · Not active"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "As it is now"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Differs"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "No saves yet: campaigns played from DrukhalManager are listed here."
+msgstr ""
+
+#: src/saves_view.rs
+msgid "The mods each campaign was last played with from DrukhalManager. Continuing one with a different load order asks first."
+msgstr ""
+
+#: src/saves_view.rs
+msgid "{empire} was last played with “{collection}”, which has changed since:"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "{empire} was last played with “{collection}”. “{active}” is active:"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "{count} more"
+msgid_plural "{count} more"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/saves_view.rs
+msgid "\n"
+"• {count} mod added: {names}"
+msgid_plural "\n"
+"• {count} mods added: {names}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/saves_view.rs
+msgid "\n"
+"• {count} mod missing: {names}"
+msgid_plural "\n"
+"• {count} mods missing: {names}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/saves_view.rs
+msgid "\n"
+"• The load order is different"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "\n"
+"\n"
+"Loading a save with other mods can break it."
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Switch to “{collection}”"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Launch anyway"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Different mods than last time"
 msgstr ""
 
 #: src/settings_view.rs
@@ -1496,6 +1960,208 @@ msgstr ""
 msgid "The game"
 msgstr ""
 
+#: src/updates_view.rs
+msgid "Test version {version} of DrukhalManager is available"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "DrukhalManager {version} is available"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not open the releases page: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "This version won't be announced again"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "No Workshop mods are in the load order"
+msgstr ""
+
+#: src/updates_view.rs src/updates_view.rs
+msgid "The check failed unexpectedly"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not check the Workshop: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not open the change notes: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not open Steam: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not remember the seen updates: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Marked as seen"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "DrukhalManager {version}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Checking…"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Check now"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "DrukhalManager {version} is available; you chose not to be told again."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "No release notes."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Test version {version}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Version {version} is available"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Test version"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "New"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Open release page"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Skip this version"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "DrukhalManager is up to date"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "The latest release is {version}."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not check for updates: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Check for a new release"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "DrukhalManager can ask GitHub for its latest release. Nothing is downloaded: the release page opens in your browser."
+msgstr ""
+
+#: src/updates_view.rs src/main.rs
+msgid "Mod updates"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Since the game was last launched from here, {when}."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Launch the game once from here to tell which mods Steam changes between sessions."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Check the Workshop"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Not downloaded yet"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "The Workshop has a newer version of {count} mod than Steam has downloaded. Steam usually fetches it while it's open and the game isn't running."
+msgid_plural "The Workshop has newer versions of {count} mods than Steam has downloaded. Steam usually fetches them while it's open and the game isn't running."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/updates_view.rs
+msgid "Updated on the Workshop {when}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Steam Downloads"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Steam hasn't changed any of the enabled mods since then."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Updated since you last played"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Steam updated {count} mod since you last launched the game. Read what changed before continuing a campaign: an update can break saves."
+msgid_plural "Steam updated {count} mods since you last launched the game. Read what changed before continuing a campaign: an update can break saves."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/updates_view.rs
+msgid "Updated {when}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Mark as seen"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "The Workshop couldn't be checked: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Offer test versions"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Betas and release candidates, as they're published."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Change notes"
+msgstr ""
+
+#: src/main.rs
+msgid "Stellaris crashed"
+msgstr ""
+
+#: src/main.rs
+msgid "Stellaris crashed and logged {count} error from your mods"
+msgid_plural "Stellaris crashed and logged {count} errors from your mods"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/main.rs
+msgid "Stellaris logged {count} error from your mods"
+msgid_plural "Stellaris logged {count} errors from your mods"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/main.rs
+msgid ", {count} from the merged patch"
+msgid_plural ", {count} from the merged patch"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/main.rs
 msgid "Dismiss"
 msgstr ""
@@ -1509,11 +2175,19 @@ msgid "Conflicts"
 msgstr ""
 
 #: src/main.rs
+msgid "Show game errors"
+msgstr ""
+
+#: src/main.rs
 msgid "Save load order"
 msgstr ""
 
 #: src/main.rs
 msgid "New collection from this load order"
+msgstr ""
+
+#: src/main.rs
+msgid "Check for a DrukhalManager update"
 msgstr ""
 
 #: src/main.rs

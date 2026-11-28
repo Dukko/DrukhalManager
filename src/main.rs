@@ -13,13 +13,19 @@
 extern crate drukhal_core;
 
 mod conflicts_view;
+mod crash_hunt_view;
 mod library;
+mod logs_view;
 mod mods_view;
 mod palette;
+mod saves_view;
+mod session;
 mod settings_view;
 mod style;
+mod updates_view;
 
 use std::path::PathBuf;
+use std::time::SystemTime;
 
 use drukhal_core::{diagnostics, platform, update};
 use iced::widget::{button, column, container, mouse_area, opaque, row, space, stack, text, text_input};
@@ -95,6 +101,12 @@ struct App {
     library: Library,
     mods: mods_view::State,
     conflicts: conflicts_view::State,
+    logs: logs_view::State,
+    saves: saves_view::State,
+    crash: crash_hunt_view::State,
+    updates: updates_view::State,
+    /// The game session started from here, until its files say it ended.
+    watch: Option<session::Watch>,
     /// The last thing that happened, and whether it went wrong.
     notice: Option<(String, bool)>,
     command: Option<String>,
@@ -110,6 +122,14 @@ enum Message {
     Mode(Mode),
     Mods(mods_view::Message),
     Conflicts(conflicts_view::Message),
+    Logs(logs_view::Message),
+    Saves(saves_view::Message),
+    Crash(crash_hunt_view::Message),
+    Updates(updates_view::Message),
+    /// The game started from here has ended, or left a crash report.
+    SessionEnded { crashed: bool },
+    /// The game never showed up: the launch was cancelled, or it failed.
+    SessionGaveUp,
     Cursor(iced::Point),
     /// The right button went down, after the cursor moved there.
     RightPressed,
@@ -150,9 +170,19 @@ impl App {
         };
         let library = Library::load();
         let mods = mods_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, conflicts: conflicts_view::State::new(), notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN };
+        let logs = logs_view::State::new(&library);
+        let saves = saves_view::State::new(&library);
+        let crash = crash_hunt_view::State::new();
+        let updates = updates_view::State::new(&library);
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, conflicts: conflicts_view::State::new(), logs, saves, crash, updates, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN };
         let scan = if app.mode == Mode::Conflicts { app.conflicts.scan(&app.library).map(Message::Conflicts) } else { Task::none() };
-        (app, Task::batch([shot, scan]))
+        // Updates at start-up, when the settings ask for it.
+        let check = if app.library.settings.updates.check_at_startup {
+            app.updates.update(&mut app.library, updates_view::Message::CheckNow).0.map(Message::Updates)
+        } else {
+            Task::none()
+        };
+        (app, Task::batch([shot, scan, check]))
     }
 
     fn title(&self) -> String {
@@ -185,9 +215,63 @@ impl App {
             // after the menu opened at the old position: place it again.
             Message::RightPressed => self.conflicts.place_menu(self.cursor),
             Message::Mods(m) => {
+                if let mods_view::Message::Launch { resume } = m {
+                    return self.launch(resume);
+                }
+                let before = self.mods.page();
                 if let Some(notice) = self.mods.update(&mut self.library, m) {
                     self.notice = Some(notice);
                 }
+                if self.mods.page() != before {
+                    self.refresh_page();
+                }
+            }
+            Message::Logs(m) => {
+                if matches!(m, logs_view::Message::FindCrash) {
+                    self.crash.open();
+                    return Task::none();
+                }
+                let (task, notice) = self.logs.update(&mut self.library, m);
+                if let Some(notice) = notice {
+                    self.notice = Some(notice);
+                }
+                return task.map(Message::Logs);
+            }
+            Message::Saves(m) => {
+                let (effect, notice) = self.saves.update(&mut self.library, m);
+                if let Some(notice) = notice {
+                    self.notice = Some(notice);
+                }
+                match effect {
+                    saves_view::Effect::Launch { resume, force: true } => return self.begin_launch(resume),
+                    saves_view::Effect::Launch { resume, force: false } => return self.launch(resume),
+                    saves_view::Effect::None => {}
+                }
+            }
+            Message::Crash(m) => {
+                if matches!(m, crash_hunt_view::Message::Open) {
+                    self.mode = Mode::Mods;
+                }
+                let (effect, notice) = self.crash.update(&mut self.library, m);
+                if let Some(notice) = notice {
+                    self.notice = Some(notice);
+                }
+                if let crash_hunt_view::Effect::LaunchTest { started } = effect {
+                    let played = self.library.played();
+                    self.watch = Some(session::Watch { started, played, hunt: true });
+                }
+            }
+            Message::Updates(m) => {
+                let (task, notice) = self.updates.update(&mut self.library, m);
+                if let Some(notice) = notice {
+                    self.notice = Some(notice);
+                }
+                return task.map(Message::Updates);
+            }
+            Message::SessionEnded { crashed } => return self.session_ended(crashed),
+            Message::SessionGaveUp => {
+                diagnostics::log!("game", "Stellaris didn't start within half an hour; stopped watching");
+                self.watch = None;
             }
             Message::Cursor(at) => self.cursor = at,
             Message::Released => return self.update(Message::Mods(mods_view::Message::DragEnd)),
@@ -196,6 +280,8 @@ impl App {
                     self.command = None;
                 } else if self.settings.is_some() {
                     self.settings = None;
+                } else if self.crash.escape() || self.logs.escape() || self.saves.escape() {
+                    // One of the Mods pages' sheets closed.
                 } else if self.mode == Mode::Conflicts {
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseMenu);
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseIgnore);
@@ -289,8 +375,79 @@ impl App {
         Task::none()
     }
 
-    /// The palette's changes, from a watcher thread, the shortcuts, and the
-    /// mouse for dragging.
+    /// Starts the game, asking first if continuing a save played with a
+    /// different load order.
+    fn launch(&mut self, resume: bool) -> Task<Message> {
+        if resume && self.saves.open_confirm(&self.library) {
+            return Task::none();
+        }
+        self.begin_launch(resume)
+    }
+
+    fn begin_launch(&mut self, resume: bool) -> Task<Message> {
+        let started = SystemTime::now();
+        let played = self.library.played();
+        let hunt = self.crash.active();
+        if !hunt {
+            self.library.remember_session();
+        }
+        match self.library.launch(resume) {
+            Ok(message) => {
+                self.notice = (!message.is_empty()).then_some((message, false));
+                self.watch = Some(session::Watch { started, played, hunt });
+            }
+            Err(e) => self.notice = Some((e, true)),
+        }
+        self.updates.refresh(&self.library);
+        Task::none()
+    }
+
+    /// After a session that started from here: records the save it made and
+    /// says what errors the game logged about the mods.
+    fn session_ended(&mut self, crashed: bool) -> Task<Message> {
+        let Some(watch) = self.watch.take() else { return Task::none() };
+        if watch.hunt {
+            self.crash.ended(crashed);
+            return Task::none();
+        }
+        self.library.record_session(watch.started, watch.played);
+        self.logs.refresh(&self.library);
+        self.saves.refresh(&self.library);
+        self.updates.refresh(&self.library);
+        let report = self.library.error_report();
+        let from_mods = report.mod_errors();
+        if from_mods == 0 && !crashed {
+            return Task::none();
+        }
+        let patch: usize = report.groups.iter().find(|g| g.is_patch).map_or(0, |g| g.total());
+        let mut title = match (crashed, from_mods) {
+            (true, 0) => t!("Stellaris crashed"),
+            (true, _) => tnf!("Stellaris crashed and logged {count} error from your mods", "Stellaris crashed and logged {count} errors from your mods", count = from_mods),
+            (false, _) => tnf!("Stellaris logged {count} error from your mods", "Stellaris logged {count} errors from your mods", count = from_mods),
+        };
+        if patch > 0 {
+            title.push_str(&tnf!(", {count} from the merged patch", ", {count} from the merged patch", count = patch));
+        }
+        self.notice = Some((title, crashed));
+        if crashed {
+            self.mods.show(mods_view::View::Logs);
+        }
+        Task::none()
+    }
+
+    /// Reads the page that was just opened again, since it may have changed
+    /// while another was showing.
+    fn refresh_page(&mut self) {
+        match self.mods.page() {
+            mods_view::View::Logs => self.logs.refresh(&self.library),
+            mods_view::View::Saves => self.saves.refresh(&self.library),
+            mods_view::View::Updates => self.updates.refresh(&self.library),
+            _ => {}
+        }
+    }
+
+    /// The palette's changes, from a watcher thread, the shortcuts, the
+    /// mouse for dragging, and the game session while one is watched.
     fn subscription(&self) -> Subscription<Message> {
         let palette = Subscription::run_with(self.fixed_palette.clone(), |fixed| {
             let fixed = fixed.clone();
@@ -323,7 +480,7 @@ impl App {
             iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Right)) => Some(Message::RightPressed),
             _ => None,
         });
-        Subscription::batch([palette, keys, mouse])
+        Subscription::batch([palette, keys, mouse, session::subscription(self.watch.clone(), &self.library.user_dir)])
     }
 
     fn theme(&self) -> Theme {
@@ -337,7 +494,15 @@ impl App {
     fn view(&self) -> Element<'_, Message> {
         let p = &self.palette;
         let body: Element<'_, Message> = match self.mode {
-            Mode::Mods => self.mods.view(&self.library, p).map(Message::Mods),
+            Mode::Mods => {
+                let page: Element<'_, Message> = match self.mods.page() {
+                    mods_view::View::Logs => self.logs.view(&self.library, p).map(Message::Logs),
+                    mods_view::View::Saves => self.saves.view(&self.library, p).map(Message::Saves),
+                    mods_view::View::Updates => self.updates.view(&self.library, p).map(Message::Updates),
+                    _ => self.mods.body(&self.library, p).map(Message::Mods),
+                };
+                row![self.mods.rail(&self.library, p).map(Message::Mods), page].spacing(12).height(Fill).into()
+            }
             Mode::Conflicts => self.conflicts.view(&self.library, p).map(Message::Conflicts),
         };
         let status: Element<'_, Message> = match &self.notice {
@@ -375,6 +540,9 @@ impl App {
         }
         if let Some(draft) = &self.settings {
             layers = layers.push(draft.view(p).map(Message::Settings));
+        }
+        if self.mode == Mode::Mods && self.crash.visible() {
+            layers = layers.push(self.crash.view(&self.library, p).map(Message::Crash));
         }
         if let Some(query) = &self.command {
             layers = layers.push(self.commands(query));
@@ -414,10 +582,15 @@ impl App {
                 let mut list = vec![
                     mods(t!("Launch Stellaris"), "Ctrl Enter", mods_view::Message::Launch { resume: false }),
                     mods(t!("Continue last save"), "", mods_view::Message::Launch { resume: true }),
+                    mods(t!("Show game errors"), "", mods_view::Message::View(mods_view::View::Logs)),
+                    mods(t!("Saves"), "", mods_view::Message::View(mods_view::View::Saves)),
+                    mods(t!("Mod updates"), "", mods_view::Message::View(mods_view::View::Updates)),
                     mods(t!("Save load order"), "Ctrl S", mods_view::Message::Save),
                     mods(t!("Undo"), "Ctrl Z", mods_view::Message::Undo),
                     mods(t!("Redo"), "Ctrl Shift Z", mods_view::Message::Redo),
                     mods(t!("New collection from this load order"), "", mods_view::Message::NewCollection),
+                    Command { name: t!("Find the crashing mod"), keys: "", run: Box::new(Message::Crash(crash_hunt_view::Message::Open)) },
+                    Command { name: t!("Check for a DrukhalManager update"), keys: "", run: Box::new(Message::Updates(updates_view::Message::CheckNow)) },
                 ];
                 for coll in &self.library.collections.list {
                     if coll.name != self.library.collections.active {
