@@ -22,12 +22,12 @@ repository = "https://github.com/Dukko/DrukhalManager"
 drukhal-core = { path = "core" }
 # The interface: iced, the toolkit COSMIC is built on. wgpu draws it, with
 # tiny-skia in software where there's no GPU.
-iced = { version = "0.14.0", features = ["svg", "tokio"] }
+iced = { version = "0.14.0", features = ["svg", "image-without-codecs", "tokio"] }
 tokio = { version = "1", features = ["time"] }
 # Following the desktop's colours: matugen's gtk.css, Omarchy's theme.
 notify = "9.0.0"
 # --screenshot, for the docs and checking layouts without a display.
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 
 # The icon and version details of the Windows .exe.
 [target.'cfg(windows)'.build-dependencies]

@@ -3,14 +3,23 @@
 //! that's the Conflicts mode's job, so players who never merge never
 //! meet them.
 
-use drukhal_core::mods::checks::{Issue, Severity};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::path::PathBuf;
+
+use drukhal_core::mods::checks::Severity;
+use drukhal_core::mods::filter::{self, Facts, Query};
+use drukhal_core::mods::smart_sort::{self, Category, Placement, Profile, Run};
 use drukhal_core::mods::{self, Source};
-use iced::widget::{button, column, container, mouse_area, row, rule, scrollable, space, text, text_input, toggler, tooltip};
-use iced::{Element, Fill, Length, mouse};
+use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
+use iced::{Color, Element, Fill, Length, Shadow, Vector, mouse};
 
 use crate::library::Library;
-use crate::palette::{Palette, Rgb};
-use crate::style::{DISPLAY, MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
+use crate::mod_details;
+use crate::palette::Palette;
+use crate::smart_sort_view;
+use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
+use crate::thumbnails;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -55,7 +64,31 @@ pub struct State {
     selected: Option<usize>,
     view: View,
     search: String,
+    /// The sidebar's filter, as in the GTK version.
+    filter: filter::View,
     drag: Option<Drag>,
+    /// What search and the filters know about each mod, by index.
+    facts: Vec<Facts>,
+    /// How many conflicts the last scan found for each mod, by index.
+    conflict_counts: Vec<usize>,
+    /// Each mod's Smart Sort section, by index, and the runs they make in
+    /// the load order.
+    categories: Vec<Option<Category>>,
+    runs: Vec<Run>,
+    /// Each enabled mod's folders, kept from the last plan.
+    profiles: HashMap<PathBuf, Profile>,
+    /// Which mods the files say load below another, from the last scan.
+    below: HashMap<usize, usize>,
+    /// The scan and load order the map was worked out from.
+    below_key: Option<(u64, usize)>,
+    /// The Smart Sort sheet, while open.
+    sort: Option<smart_sort_view::Draft>,
+    /// The name being typed for the selected mod, and its note.
+    alias: String,
+    note: text_editor::Content,
+    /// Whether each mod changes files the game checksums, by content path.
+    checksummed: HashMap<PathBuf, bool>,
+    thumbnails: RefCell<thumbnails::Cache>,
 }
 
 #[derive(Debug, Clone)]
@@ -66,6 +99,22 @@ pub enum Message {
     /// Move the mod at a load position by some places.
     MoveBy(usize, isize),
     Search(String),
+    /// Show one of the sidebar's filters.
+    Filter(filter::View),
+    /// Open the Smart Sort sheet.
+    OpenSort,
+    /// Sort by name, keeping dependencies in order.
+    SortAlphabetical,
+    /// Move each mod after the mods it depends on.
+    SortDependencies,
+    /// Close it without touching the load order.
+    SortClose,
+    /// Take the order the Smart Sort sheet previews.
+    SortApply,
+    /// A section choice in the Smart Sort sheet.
+    Sort(smart_sort_view::Message),
+    /// The details pane's name and note editors and its quick actions.
+    Details(mod_details::Message),
     /// Pressed on a row's handle, by load position.
     DragStart(usize),
     /// The cursor moved over a row while dragging, `y` from its top.
@@ -89,7 +138,143 @@ pub type Notice = Option<(String, bool)>;
 
 impl State {
     pub fn new(library: &Library) -> Self {
-        Self { selected: library.state.enabled.first().copied().or((!library.state.mods.is_empty()).then_some(0)), view: View::LoadOrder, search: String::new(), drag: None }
+        let mut state = Self {
+            selected: library.state.enabled.first().copied().or((!library.state.mods.is_empty()).then_some(0)),
+            view: View::LoadOrder,
+            search: String::new(),
+            filter: filter::View::All,
+            drag: None,
+            facts: Vec::new(),
+            conflict_counts: Vec::new(),
+            categories: Vec::new(),
+            runs: Vec::new(),
+            profiles: HashMap::new(),
+            below: HashMap::new(),
+            below_key: None,
+            sort: None,
+            alias: String::new(),
+            note: text_editor::Content::new(),
+            checksummed: HashMap::new(),
+            thumbnails: RefCell::default(),
+        };
+        state.sync_details(library);
+        state.refresh(library);
+        state
+    }
+
+    /// Applies the settings that the mod list shows, after the preferences
+    /// changed without reloading the mods.
+    pub fn settings_changed(&mut self, library: &Library) {
+        self.sync_details(library);
+        self.refresh(library);
+    }
+
+    /// Reads the selected mod's name and note into the editors.
+    fn sync_details(&mut self, library: &Library) {
+        let Some(i) = self.selected.filter(|&i| i < library.state.mods.len()) else {
+            self.alias.clear();
+            self.note = text_editor::Content::new();
+            return;
+        };
+        let m = library.mod_at(i);
+        self.alias = library.settings.aliases.get(&m.id).cloned().unwrap_or_default();
+        self.note = text_editor::Content::with_text(library.settings.notes.get(&m.id).map(String::as_str).unwrap_or(""));
+    }
+
+    /// Works out the facts search and filters use, and the Smart Sort plan
+    /// the category headers show. Reading mod folders is cached.
+    fn refresh(&mut self, library: &Library) {
+        let state = &library.state;
+        self.facts = vec![Facts { text: String::new(), enabled: false, achievements: true, source: Source::Local, version: String::new(), conflicts: false, outdated: false, attention: false, category: None }; state.mods.len()];
+        // What the last scan says about each mod, only while it still
+        // describes this load order.
+        let mut counts = vec![0usize; state.mods.len()];
+        if let Some(analysis) = library.analysis.as_ref().filter(|a| a.revision == state.revision) {
+            let per_mod = analysis.report.counts_by_mod_where(analysis.ids.len(), |_| true, |_| true);
+            let by_id: HashMap<&str, usize> = state.mods.iter().enumerate().map(|(i, m)| (m.id.as_str(), i)).collect();
+            for (position, &n) in per_mod.iter().enumerate() {
+                if let Some(&i) = analysis.ids.get(position).and_then(|id| by_id.get(id.as_str())) {
+                    counts[i] = n;
+                }
+            }
+        }
+        self.conflict_counts = counts.clone();
+        let game = library.game_version();
+        // Reading every mod's files to answer this is only worth it when
+        // something asks.
+        let care_achievements = self.filter == filter::View::NoAchievements || self.search.to_lowercase().contains("achievement");
+        for (i, m) in state.mods.iter().enumerate() {
+            let enabled = state.enabled.contains(&i);
+            let version = m.descriptor.game_version().to_owned();
+            let outdated = game.is_some_and(|game| !version.is_empty() && !drukhal_core::mods::checks::version_matches(&version, game));
+            let issues = library.issues.get(&i).map(Vec::as_slice).unwrap_or_default();
+            let attention = m.error.is_some() || issues.iter().any(|issue| issue.severity == Severity::Warning);
+            let mut text = vec![name(library, i).to_owned(), mods::display_name(m).to_owned(), source_label(m.source), m.descriptor.tags.join(" ")];
+            if let Some(id) = m.descriptor.remote_file_id {
+                text.push(id.to_string());
+            }
+            if let Some(note) = library.settings.notes.get(&m.id) {
+                text.push(note.clone());
+            }
+            self.facts[i] = Facts {
+                text: text.join(" ").to_lowercase(),
+                enabled,
+                achievements: !enabled || !care_achievements || !self.changes_checksum(m),
+                source: m.source,
+                version,
+                conflicts: counts[i] > 0,
+                outdated,
+                attention,
+                category: None,
+            };
+        }
+        self.plan(library);
+    }
+
+    /// Where Smart Sort would put each enabled mod, for the headers and the
+    /// sheet. Reads the folders of mods it hasn't seen yet.
+    fn plan(&mut self, library: &Library) {
+        let state = &library.state;
+        self.categories = vec![None; state.mods.len()];
+        self.runs.clear();
+        for &i in &state.enabled {
+            let Some(content) = &state.mods[i].content else { continue };
+            if !self.profiles.contains_key(content)
+                && let Some(files) = mods::archive::cached(content)
+            {
+                self.profiles.insert(content.clone(), Profile::read(&files));
+            }
+        }
+        let profiles: HashMap<usize, Profile> = state.enabled.iter().filter_map(|&i| Some((i, self.profiles.get(state.mods[i].content.as_ref()?).cloned()?))).collect();
+        let key = (state.revision, library.analysis.as_ref().map_or(0, |a| std::sync::Arc::as_ptr(a) as usize));
+        if self.below_key != Some(key) {
+            self.below = below_map(library, state);
+            self.below_key = Some(key);
+        }
+        let overrides = library.settings.sort_categories.iter().filter_map(|(id, key)| Some((id.clone(), Category::from_key(key)?))).collect();
+        let by_hand = smart_sort_view::by_hand_indexes(&state.mods, &library.settings.placed_below);
+        let placed: Vec<Placement> = smart_sort::plan(&state.mods, &state.enabled, &profiles, &overrides, &drukhal_core::merge::patch::is_patch, &self.below, &by_hand);
+        for placement in &placed {
+            self.categories[placement.index] = Some(placement.category);
+            if let Some(facts) = self.facts.get_mut(placement.index) {
+                facts.category = Some(placement.category);
+            }
+        }
+        self.runs = smart_sort::runs(&state.enabled, &placed);
+    }
+
+    /// Whether the mod changes files the game checksums, remembered until
+    /// the mods' files may have changed.
+    fn changes_checksum(&mut self, m: &mods::Mod) -> bool {
+        let Some(content) = &m.content else { return false };
+        if let Some(&known) = self.checksummed.get(content) {
+            return known;
+        }
+        // Not unpacked yet: answer no, and ask again next time.
+        let Some(root) = mods::archive::cached(content) else { return false };
+        let changes = drukhal_core::multiplayer::changes_checksum(&root);
+        self.checksummed.insert(content.clone(), changes);
+        changes
     }
 
     pub fn update(&mut self, library: &mut Library, message: Message) -> Notice {
@@ -105,11 +290,13 @@ impl State {
             }
             Message::Select(i) => {
                 self.selected = Some(i);
+                self.sync_details(library);
                 None
             }
             Message::Toggle(i, on) => {
                 library.state.set_enabled(i, on);
                 self.selected = Some(i);
+                self.sync_details(library);
                 None
             }
             Message::MoveBy(pos, by) => {
@@ -123,6 +310,66 @@ impl State {
                 self.search = s;
                 None
             }
+            Message::Filter(view) => {
+                self.filter = view;
+                None
+            }
+            Message::OpenSort => {
+                if library.state.enabled.is_empty() {
+                    return Some((t!("No mods are enabled"), true));
+                }
+                for &i in &library.state.enabled {
+                    let Some(content) = &library.state.mods[i].content else { continue };
+                    if !self.profiles.contains_key(content)
+                        && let Some(files) = mods::archive::cached(content)
+                    {
+                        self.profiles.insert(content.clone(), Profile::read(&files));
+                    }
+                }
+                let profiles: HashMap<usize, Profile> = library.state.enabled.iter().filter_map(|&i| Some((i, self.profiles.get(library.state.mods[i].content.as_ref()?).cloned()?))).collect();
+                self.below = below_map(library, &library.state);
+                self.sort = Some(smart_sort_view::Draft::new(&library.state, profiles, self.below.clone(), &library.settings));
+                self.view = View::LoadOrder;
+                None
+            }
+            Message::SortAlphabetical => {
+                if library.state.sort_alphabetically() {
+                    Some((t!("Sorted mods alphabetically, after their dependencies"), false))
+                } else {
+                    Some((t!("Already in alphabetical order"), false))
+                }
+            }
+            Message::SortDependencies => {
+                if library.state.sort_by_dependencies() {
+                    Some((t!("Sorted mods after their dependencies"), false))
+                } else {
+                    Some((t!("Already in dependency order"), false))
+                }
+            }
+            Message::SortClose => {
+                self.sort = None;
+                None
+            }
+            Message::SortApply => {
+                let draft = self.sort.take()?;
+                library.settings.sort_categories = draft.overrides().iter().map(|(id, category)| (id.clone(), category.key().to_owned())).collect();
+                library.settings.placed_below = draft.placed_by_hand().clone();
+                let saved = library.save_settings().map(|()| t!("Sorted the load order into sections"));
+                if saved.is_ok() && library.state.reorder(draft.order()) {
+                    library.recheck();
+                }
+                Some(match saved {
+                    Ok(message) => (message, false),
+                    Err(error) => (error, true),
+                })
+            }
+            Message::Sort(m) => {
+                if let Some(draft) = &mut self.sort {
+                    draft.apply(&library.state.mods, m);
+                }
+                None
+            }
+            Message::Details(m) => self.details(library, m),
             Message::DragStart(pos) => {
                 self.selected = library.state.enabled.get(pos).copied();
                 self.drag = Some(Drag { from: pos, over: None });
@@ -136,9 +383,20 @@ impl State {
             }
             Message::DragEnd => {
                 if let Some(Drag { from, over: Some((target, below)) }) = self.drag.take() {
+                    let id = library.state.enabled.get(from).map(|&i| library.state.mods[i].id.clone());
                     library.state.move_enabled(from, if below { target + 1 } else { target });
+                    // Smart Sort keeps it where the player put it.
+                    if let Some(id) = id.filter(|id| !drukhal_core::merge::patch::is_patch(id)) {
+                        let at = library.state.enabled.iter().position(|&i| library.state.mods[i].id == id);
+                        let above = at.and_then(|at| at.checked_sub(1)).map(|above| library.state.mods[library.state.enabled[above]].id.clone());
+                        smart_sort::place_by_hand(&mut library.settings.placed_below, &id, above.as_deref());
+                        library.save_settings().err().map(|e| (e, true))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
                 }
-                None
             }
             Message::DragCancel => {
                 self.drag = None;
@@ -166,7 +424,59 @@ impl State {
             Message::OpenWorkshop(id) => done(drukhal_core::platform::open(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}")).map(|_| String::new()).map_err(|e| tf!("Could not open the Workshop page: {error}", error = e))),
         };
         library.recheck();
+        self.refresh(library);
         notice
+    }
+
+    /// The details pane's name and note editors, and its quick actions.
+    fn details(&mut self, library: &mut Library, message: mod_details::Message) -> Notice {
+        match message {
+            mod_details::Message::Alias(name) => {
+                self.alias = name;
+                None
+            }
+            action @ (mod_details::Message::SaveAlias | mod_details::Message::ClearAlias) => {
+                let i = self.selected.filter(|&i| i < library.state.mods.len())?;
+                let m = library.mod_at(i);
+                let (id, real) = (m.id.clone(), mods::display_name(m).trim().to_owned());
+                let name = if matches!(action, mod_details::Message::ClearAlias) { String::new() } else { self.alias.trim().to_owned() };
+                if name.is_empty() || name == real {
+                    library.settings.aliases.remove(&id);
+                    self.alias.clear();
+                } else {
+                    library.settings.aliases.insert(id, name.clone());
+                    self.alias = name;
+                }
+                library.save_settings().err().map(|e| (e, true))
+            }
+            mod_details::Message::Note(action) => {
+                self.note.perform(action);
+                None
+            }
+            action @ (mod_details::Message::SaveNote | mod_details::Message::RemoveNote) => {
+                let i = self.selected.filter(|&i| i < library.state.mods.len())?;
+                let id = library.mod_at(i).id.clone();
+                let note = if matches!(action, mod_details::Message::RemoveNote) { String::new() } else { self.note.text().trim().to_owned() };
+                if note.is_empty() {
+                    library.settings.notes.remove(&id);
+                } else {
+                    library.settings.notes.insert(id, note.clone());
+                }
+                self.note = text_editor::Content::with_text(&note);
+                library.save_settings().err().map(|e| (e, true))
+            }
+            action @ (mod_details::Message::Up | mod_details::Message::Down) => {
+                let i = self.selected?;
+                let pos = library.state.enabled.iter().position(|&e| e == i)?;
+                let by = if matches!(action, mod_details::Message::Up) { -1 } else { 1 };
+                self.update(library, Message::MoveBy(pos, by))
+            }
+            mod_details::Message::Folder => self.selected.and_then(|i| self.update(library, Message::OpenFolder(i))),
+            mod_details::Message::Workshop => {
+                let id = self.selected.and_then(|i| library.mod_at(i).descriptor.remote_file_id);
+                id.and_then(|id| self.update(library, Message::OpenWorkshop(id)))
+            }
+        }
     }
 
     /// The name of the mod being dragged, for the app to draw by the cursor.
@@ -207,6 +517,38 @@ impl State {
         row![self.rail(library, p), main].spacing(12).height(Fill).into()
     }
 
+    /// Whether the Smart Sort sheet is open.
+    pub fn sorting(&self) -> bool {
+        self.sort.is_some()
+    }
+
+    /// The Smart Sort sheet over the load order, while it's open.
+    pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let draft = self.sort.as_ref()?;
+        let moved = draft.moved(&library.state);
+        let body = draft.view(&library.state.mods, &library.state, p).map(Message::Sort);
+        let card = container(
+            column![
+                row![
+                    text(t!("Sort Load Order")).size(22),
+                    space().width(Fill),
+                    button(text(t!("Cancel")).size(13)).padding([8, 14]).on_press(Message::SortClose).style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Apply")).size(13).color(c(p.on_accent))).padding([8, 16]).on_press_maybe((moved > 0).then_some(Message::SortApply)).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+                container(body).height(Fill),
+            ]
+            .spacing(12),
+        )
+        .padding(22)
+        .width(840)
+        .max_height(760)
+        .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 24.0) });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::SortClose);
+        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    }
+
     fn rail<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let items = View::ALL.iter().map(|&v| {
             let selected = v == self.view;
@@ -243,34 +585,120 @@ impl State {
     }
 
     fn load_order<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let query = self.search.trim().to_lowercase();
-        let matches = |i: usize| query.is_empty() || name(library, i).to_lowercase().contains(&query);
+        let query = Query::parse(&self.search);
+        let matches = |i: usize| self.facts.get(i).is_some_and(|facts| query.matches(facts) && self.filter.matches(facts));
+        let headers = !library.settings.hide_category_headers && self.filter == filter::View::All && query.is_empty();
         let mut list = column![].spacing(2);
-        list = list.push(section(p, tf!("In the load order ({count})", count = library.state.enabled.len())));
-        for (pos, &i) in library.state.enabled.iter().enumerate() {
-            if !matches(i) {
-                continue;
+        let mut shown_any = false;
+        if self.filter == filter::View::All {
+            let shown = library.state.enabled.iter().filter(|&&i| matches(i)).count();
+            list = list.push(section(p, tf!("In the load order ({count})", count = shown)));
+            for (pos, &i) in library.state.enabled.iter().enumerate() {
+                if !matches(i) {
+                    continue;
+                }
+                if headers
+                    && let Some(category) = self.categories.get(i).copied().flatten()
+                {
+                    let before = pos.checked_sub(1).and_then(|before| self.categories.get(library.state.enabled[before]).copied().flatten());
+                    if before != Some(category) {
+                        list = list.push(self.category_header(p, category, pos));
+                    }
+                }
+                shown_any = true;
+                let over = self.drag.and_then(|d| d.over).filter(|(t, _)| *t == pos);
+                list = list.push(drop_line(p, over.is_some_and(|(_, below)| !below)));
+                list = list.push(self.mod_row(library, p, i, Some(pos)));
+                list = list.push(drop_line(p, over.is_some_and(|(_, below)| below)));
             }
-            let over = self.drag.and_then(|d| d.over).filter(|(t, _)| *t == pos);
-            list = list.push(drop_line(p, over.is_some_and(|(_, below)| !below)));
-            list = list.push(self.mod_row(library, p, i, Some(pos)));
-            list = list.push(drop_line(p, over.is_some_and(|(_, below)| below)));
+            let disabled = library.state.disabled_in(library.settings.disabled_order, &library.settings.aliases);
+            let shown = disabled.iter().filter(|&&i| matches(i)).count();
+            list = list.push(section(p, tf!("Not in the load order ({count})", count = shown)));
+            for i in disabled.into_iter().filter(|&i| matches(i)) {
+                shown_any = true;
+                list = list.push(self.mod_row(library, p, i, None));
+            }
+        } else {
+            // One list of what the filter keeps, enabled mods still in load order.
+            let shown: Vec<(usize, Option<usize>)> = library
+                .state
+                .enabled
+                .iter()
+                .enumerate()
+                .filter(|&(_, &i)| matches(i))
+                .map(|(pos, &i)| (i, Some(pos)))
+                .chain(library.state.disabled_in(library.settings.disabled_order, &library.settings.aliases).into_iter().filter(|&i| matches(i)).map(|i| (i, None)))
+                .collect();
+            list = list.push(section(p, tf!("{filter} ({count})", filter = self.filter.title(), count = shown.len())));
+            for (i, pos) in shown {
+                shown_any = true;
+                list = list.push(self.mod_row(library, p, i, pos));
+            }
         }
-        let disabled = library.state.disabled_in(library.settings.disabled_order, &library.settings.aliases);
-        list = list.push(section(p, tf!("Not in the load order ({count})", count = disabled.len())));
-        for i in disabled.into_iter().filter(|&i| matches(i)) {
-            list = list.push(self.mod_row(library, p, i, None));
+        if !shown_any {
+            list = list.push(container(text(t!("Nothing matches.")).size(13).color(c(p.muted))).padding(20));
         }
-        let head = row![text(t!("Load order")).size(20), space().width(Fill), text(if library.state.dirty { t!("Unsaved changes · Ctrl+S") } else { String::new() }).size(12).color(c(p.warning))]
+        let filters = row(filter::View::ALL.into_iter().map(|view| {
+            let on = self.filter == view;
+            let fg = if on { p.on_window } else { p.muted };
+            button(row![icon(filter_icon(view), 14, fg), text(view.title()).size(12).color(c(fg))].spacing(6).align_y(iced::Center))
+                .padding([5, 11])
+                .on_press(Message::Filter(view))
+                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.muted, s) })
+                .into()
+        }))
+        .spacing(4)
+        .wrap();
+        let sort = |label: String, message: Message, primary: bool| {
+            button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| if primary { pill(p.container_high, p.on_window, s) } else { ghost(p.muted, s) })
+        };
+        let head = column![
+            row![
+                text(t!("Load order")).size(20),
+                space().width(Fill),
+                text(if library.state.dirty { t!("Unsaved changes · Ctrl+S") } else { String::new() }).size(12).color(c(p.warning)),
+                sort(t!("Sort into sections…"), Message::OpenSort, true),
+                sort(t!("A–Z"), Message::SortAlphabetical, false),
+                sort(t!("Dependencies"), Message::SortDependencies, false),
+            ]
             .spacing(8)
-            .align_y(iced::Center)
-            .padding([4, 8]);
+            .align_y(iced::Center),
+            filters,
+        ]
+        .spacing(6)
+        .padding([4, 8]);
         container(column![head, scrollable(list).height(Fill)].spacing(8))
             .width(Length::FillPortion(3))
             .height(Fill)
             .padding(12)
             .style(move |_| surface(p.container_low, p.on_window, 24.0))
             .into()
+    }
+
+    /// The header above a run of mods Smart Sort puts in one section.
+    fn category_header<'a>(&'a self, p: &'a Palette, category: Category, pos: usize) -> Element<'a, Message> {
+        let len = self.runs.iter().find(|run| run.start == pos).map_or(1, |run| run.len);
+        let manual = self.runs.iter().find(|run| run.start == pos).is_some_and(|run| run.manual);
+        let moved: Element<'a, Message> = if manual {
+            tooltip(chip(t!("moved by hand"), p.warning), container(text(t!("Smart Sort would put these mods elsewhere; the order is what you made.")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top).into()
+        } else {
+            space().width(0).into()
+        };
+        container(
+            row![
+                text(category.title().to_uppercase()).size(11).color(c(p.accent)),
+                text(tnf!("{count} mod", "{count} mods", count = len)).size(11).color(c(p.muted)),
+                moved,
+                space().width(Fill),
+                tooltip(icon(icons::INFO, 14, p.muted), container(text(category.description()).size(12)).padding([6, 10]).max_width(360).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .padding([10, 16])
+        .width(Fill)
+        .style(move |_| surface(p.container, p.on_window, 10.0))
+        .into()
     }
 
     /// A mod's row; `pos` is its load position when it's in the load order.
@@ -282,9 +710,9 @@ impl State {
         let issues = library.issues.get(&i).map(Vec::as_slice).unwrap_or_default();
         let mut flags = row![].spacing(6);
         if let Some(issue) = issues.iter().find(|i| i.requirement.is_some()) {
-            flags = flags.push(hint(chip(t!("needs a mod"), p.error), &issue.message, p));
+            flags = flags.push(hint(chip(t!("needs a mod"), p.error), issue.message.clone(), p));
         } else if let Some(issue) = issues.iter().find(|i| i.severity == Severity::Warning) {
-            flags = flags.push(hint(chip(t!("check"), p.warning), &issue.message, p));
+            flags = flags.push(hint(chip(t!("check"), p.warning), issue.message.clone(), p));
         }
         // Made for another game version: worth a glance, not an alarm.
         let supported = m.descriptor.game_version();
@@ -298,8 +726,10 @@ impl State {
             flags = flags.push(chip(t!("files missing"), p.error));
         }
         // The handle starts a drag; the button around the row only selects.
-        // Not while searching: hidden rows would make a drop land unseen.
-        let draggable = pos.is_some() && self.search.trim().is_empty();
+        // Not while searching or filtering: hidden rows would make a drop
+        // land unseen.
+        let draggable = pos.is_some() && self.search.trim().is_empty() && self.filter == filter::View::All;
+        let thumbnail: Element<'a, Message> = self.thumbnails.borrow_mut().widget(m, 28, p);
         let handle: Element<'a, Message> = match pos {
             Some(pos) if draggable => mouse_area(container(icon(icons::DRAG, 18, p.muted)).padding([8, 4])).on_press(Message::DragStart(pos)).interaction(mouse::Interaction::Grab).into(),
             _ => container(icon(icons::DRAG, 18, if enabled { p.outline } else { p.window })).padding([8, 4]).into(),
@@ -310,15 +740,25 @@ impl State {
             (Source::Workshop, None) => t!("Workshop"),
             (Source::Local, _) => t!("Local mod"),
         };
+        let mut marks = row![].spacing(6).align_y(iced::Center);
+        if let Some(note) = library.settings.notes.get(&m.id) {
+            marks = marks.push(hint(icon(icons::SWAP, 15, p.muted), note.clone(), p));
+        }
+        let conflicts = self.conflict_counts.get(i).copied().unwrap_or(0);
+        if conflicts > 0 {
+            marks = marks.push(hint(chip(tnf!("{count} conflict", "{count} conflicts", count = conflicts), p.warning), t!("These are counted from the last conflict scan."), p));
+        }
         let content = row![
+            thumbnail,
             handle,
             text(position).font(MONO).size(13).color(c(p.muted)),
             column![text(name(library, i)).size(15).color(c(fg)), text(subtitle).size(12).color(c(p.muted))].width(Fill),
+            marks,
             flags,
             text(m.descriptor.game_version().to_owned()).font(MONO).size(12).color(c(p.muted)),
             toggler(enabled).on_toggle(move |on| Message::Toggle(i, on)).size(20),
         ]
-        .spacing(14)
+        .spacing(12)
         .align_y(iced::Center);
         let dragged = self.drag.is_some_and(|d| Some(d.from) == pos);
         let row_button = button(content).width(Fill).padding([10, 16]).on_press(Message::Select(i)).style(move |_, s| {
@@ -339,59 +779,8 @@ impl State {
     }
 
     fn inspector<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let Some(i) = self.selected.filter(|&i| i < library.state.mods.len()) else {
-            return container(text(t!("Pick a mod to see it here.")).size(14).color(c(p.muted))).padding(20).width(Length::FillPortion(2)).height(Fill).style(move |_| surface(p.container, p.on_window, 24.0)).into();
-        };
-        let m = library.mod_at(i);
-        let pos = library.state.enabled.iter().position(|&e| e == i);
-        let fact = |value: String, label: String| column![text(value).size(20), text(label).size(12).color(c(p.muted))].spacing(2).width(Fill);
-        let issues = library.issues.get(&i).map(Vec::as_slice).unwrap_or_default();
-        let mut problems = column![].spacing(6);
-        for issue in issues {
-            problems = problems.push(issue_card(issue, p));
-        }
-        if issues.is_empty() {
-            problems = problems.push(text(t!("Nothing to look at.")).size(13).color(c(p.muted)));
-        }
-        let note: Element<'a, Message> = match library.settings.notes.get(&m.id) {
-            Some(note) if !note.is_empty() => container(text(note.as_str()).size(13)).padding([10, 14]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 14.0)).into(),
-            _ => space().into(),
-        };
-        let quiet = |label: String, glyph: &'static [u8], msg: Option<Message>| {
-            button(row![icon(glyph, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center)).padding([8, 14]).on_press_maybe(msg).style(move |_, s| pill(p.container_high, p.on_window, s))
-        };
-        let actions = row![
-            quiet(t!("Up"), icons::UP, pos.filter(|&p| p > 0).map(|pos| Message::MoveBy(pos, -1))),
-            quiet(t!("Down"), icons::DOWN_ARROW, pos.filter(|&p| p + 1 < library.state.enabled.len()).map(|pos| Message::MoveBy(pos, 1))),
-            space().width(Fill),
-            quiet(t!("Folder"), icons::FOLDER, m.content.is_some().then_some(Message::OpenFolder(i))),
-            quiet(t!("Workshop"), icons::LINK, m.descriptor.remote_file_id.map(Message::OpenWorkshop)),
-        ]
-        .spacing(8);
-        let tags = m.descriptor.tags.join(" · ");
-        container(
-            column![
-                text(if m.source == Source::Workshop { t!("WORKSHOP") } else { t!("LOCAL") }).size(11).color(c(p.accent)),
-                text(name(library, i)).font(DISPLAY).size(28),
-                text(if tags.is_empty() { m.id.clone() } else { tags }).size(13).color(c(p.muted)),
-                note,
-                rule::horizontal(1).style(move |_| rule::Style { color: c(p.outline.mix(p.window, 0.5)), radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true }),
-                row![
-                    fact(m.descriptor.game_version().to_owned(), t!("game version")),
-                    fact(if m.descriptor.version.is_empty() { "–".to_owned() } else { m.descriptor.version.clone() }, t!("mod version")),
-                    fact(pos.map_or_else(|| "–".to_owned(), |pos| format!("#{}", pos + 1)), t!("in load order")),
-                ],
-                text(t!("To look at")).size(16),
-                scrollable(problems).height(Fill),
-                actions,
-            ]
-            .spacing(12),
-        )
-        .width(Length::FillPortion(2))
-        .height(Fill)
-        .padding(20)
-        .style(move |_| surface(p.container, p.on_window, 24.0))
-        .into()
+        let mut thumbnails = self.thumbnails.borrow_mut();
+        mod_details::inspector(library, &mut thumbnails, p, self.selected, &self.alias, &self.note).map(Message::Details)
     }
 }
 
@@ -409,21 +798,45 @@ fn drop_line<'a>(p: &'a Palette, at: bool) -> Element<'a, Message> {
     if at { container(space()).width(Fill).height(3).style(move |_| surface(p.accent, p.accent, 2.0)).into() } else { space().height(0).into() }
 }
 
-fn hint<'a>(content: Element<'a, Message>, message: &'a str, p: &'a Palette) -> Element<'a, Message> {
+fn hint<'a>(content: Element<'a, Message>, message: String, p: &'a Palette) -> Element<'a, Message> {
     tooltip(content, container(text(message).size(12)).padding([6, 10]).max_width(360).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top).into()
 }
 
-fn issue_card<'a>(issue: &'a Issue, p: &'a Palette) -> Element<'a, Message> {
-    let (glyph, col): (&'static [u8], Rgb) = match (issue.requirement.is_some(), issue.severity) {
-        (true, _) => (icons::WARNING, p.error),
-        (false, Severity::Warning) => (icons::WARNING, p.warning),
-        (false, Severity::Info) => (icons::INFO, p.muted),
-    };
-    container(row![icon(glyph, 18, col), text(issue.message.as_str()).size(13)].spacing(12).align_y(iced::Center))
-        .padding([10, 14])
-        .width(Fill)
-        .style(move |_| surface(p.container_high, p.on_window, 14.0))
-        .into()
+/// The icon for one of the sidebar's filters.
+fn filter_icon(view: filter::View) -> &'static [u8] {
+    match view {
+        filter::View::All => icons::LIST,
+        filter::View::Attention => icons::WARNING,
+        filter::View::Outdated => icons::REFRESH,
+        filter::View::Conflicts => icons::PATCH,
+        filter::View::NoAchievements => icons::OK,
+        filter::View::Disabled => icons::HIDE,
+    }
+}
+
+/// The translated name of where a mod comes from.
+fn source_label(source: Source) -> String {
+    match source {
+        Source::Workshop => t!("Workshop"),
+        Source::Local => t!("Local"),
+    }
+}
+
+/// For each mod the files say belongs below another, the index of that mod,
+/// both indexes into the library's mods, from the last scan's relations.
+fn below_map(library: &Library, state: &drukhal_core::load_order_state::State) -> HashMap<usize, usize> {
+    let Some(analysis) = library.analysis.as_ref().filter(|a| a.revision == state.revision) else { return HashMap::new() };
+    let index = |position: usize| analysis.ids.get(position).and_then(|id| state.mods.iter().position(|m| &m.id == id));
+    // The best relation for each patch: most files replaced, then the target
+    // that loads first.
+    let mut best: HashMap<usize, (usize, usize)> = HashMap::new();
+    for relation in drukhal_core::merge::order_check::relations(&analysis.report, &analysis.roots, &analysis.depends_on) {
+        let better = best.get(&relation.patch).is_none_or(|&(replaced, target)| (relation.replaced, std::cmp::Reverse(relation.target)) > (replaced, std::cmp::Reverse(target)));
+        if better {
+            best.insert(relation.patch, (relation.replaced, relation.target));
+        }
+    }
+    best.into_iter().filter_map(|(patch, (_, target))| Some((index(patch)?, index(target)?))).collect()
 }
 
 fn empty<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
