@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 23:38+0000\n"
+"POT-Creation-Date: 2026-11-28 23:48+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1569,6 +1569,14 @@ msgid "Done"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "The merge tool's result is ready to review; save it to keep it"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{tool} was closed without saving, so nothing changed"
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "Merged {count} simple conflict into the patch"
 msgid_plural "Merged {count} simple conflicts into the patch"
 msgstr[0] ""
@@ -1580,6 +1588,26 @@ msgstr ""
 
 #: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
 msgid "Its mods don't conflict over it any more. Remove it from the patch, or enable them and rescan."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Choose a merge tool in Preferences → Merging first"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "There is no second version to merge here"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Your merge"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Nothing to merge is open"
+msgstr ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs
+msgid "This conflict is no longer in the scan"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -1759,6 +1787,14 @@ msgid "Ignore…"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "Waiting for merge tool…"
+msgstr ""
+
+#: src/conflicts_view.rs src/main.rs
+msgid "Merge Tool…"
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "Compare with"
 msgstr ""
 
@@ -1851,6 +1887,20 @@ msgid "Set up AI in the settings"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "Difference {number} of {total}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{count} difference"
+msgid_plural "{count} differences"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs src/main.rs
+msgid "Take change"
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "In game · your merge"
 msgstr ""
 
@@ -1859,7 +1909,7 @@ msgid "right-click a block"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "[ ]  blocks   A above   B below   R replace"
+msgid "[ ]  blocks   A above   B below   R replace   T take change"
 msgstr ""
 
 #: src/conflicts_view.rs src/logs_view.rs
@@ -1886,6 +1936,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "{what} from {from} into {into}'s version"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Copy this difference into the merge"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2141,6 +2195,10 @@ msgstr ""
 
 #: src/crash_hunt_view.rs
 msgid "Turn It Off"
+msgstr ""
+
+#: src/external_tool.rs
+msgid "The merge tool failed"
 msgstr ""
 
 #: src/housekeeping_view.rs
@@ -4122,6 +4180,14 @@ msgstr ""
 
 #: src/main.rs
 msgid "Look up an object…"
+msgstr ""
+
+#: src/main.rs
+msgid "Next change"
+msgstr ""
+
+#: src/main.rs
+msgid "Previous change"
 msgstr ""
 
 #: src/main.rs

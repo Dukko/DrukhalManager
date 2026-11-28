@@ -17,6 +17,7 @@ mod bulk_view;
 mod collections_view;
 mod conflicts_view;
 mod crash_hunt_view;
+mod external_tool;
 mod housekeeping_view;
 mod library;
 mod logs_view;
@@ -318,12 +319,15 @@ impl App {
                         keyboard::Key::Character("s") if modifiers.command() => Some(M::SaveMerge),
                         keyboard::Key::Character("r") if modifiers.command() => Some(M::Scan),
                         keyboard::Key::Character("l") if modifiers.command() => Some(M::View(conflicts_view::View::Lookup)),
+                        keyboard::Key::Named(keyboard::key::Named::ArrowUp) if modifiers.alt() => Some(M::StepChange(-1)),
+                        keyboard::Key::Named(keyboard::key::Named::ArrowDown) if modifiers.alt() => Some(M::StepChange(1)),
                         _ if modifiers.command() || modifiers.alt() => None,
                         keyboard::Key::Character("]") => Some(M::StepBlock(1)),
                         keyboard::Key::Character("[") => Some(M::StepBlock(-1)),
                         keyboard::Key::Character("a") => Some(M::ApplyFocused(Op::Above)),
                         keyboard::Key::Character("b") => Some(M::ApplyFocused(Op::Below)),
                         keyboard::Key::Character("r") => Some(M::ApplyFocused(Op::Replace)),
+                        keyboard::Key::Character("t") => Some(M::TakeChange),
                         keyboard::Key::Character("j") => Some(M::Step(1)),
                         keyboard::Key::Character("k") => Some(M::Step(-1)),
                         _ => None,
@@ -652,6 +656,10 @@ impl App {
                     conflicts(t!("Check the scripts"), "", conflicts_view::Message::View(conflicts_view::View::Script)),
                     conflicts(t!("Look up an object…"), "Ctrl L", conflicts_view::Message::View(conflicts_view::View::Lookup)),
                     conflicts(t!("Save merge"), "Ctrl S", conflicts_view::Message::SaveMerge),
+                    conflicts(t!("Merge Tool…"), "", conflicts_view::Message::MergeTool),
+                    conflicts(t!("Take change"), "T", conflicts_view::Message::TakeChange),
+                    conflicts(t!("Next change"), "Alt Down", conflicts_view::Message::StepChange(1)),
+                    conflicts(t!("Previous change"), "Alt Up", conflicts_view::Message::StepChange(-1)),
                     conflicts(t!("Next conflict"), "J", conflicts_view::Message::Step(1)),
                     conflicts(t!("Previous conflict"), "K", conflicts_view::Message::Step(-1)),
                     conflicts(t!("Ignore this conflict…"), "", conflicts_view::Message::OpenIgnore),

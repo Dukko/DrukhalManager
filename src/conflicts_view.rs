@@ -14,6 +14,7 @@ use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
 
+use drukhal_core::diff::{self, Diff};
 use drukhal_core::merge::conflicts::{self, FileConflict, ObjectConflict};
 use drukhal_core::merge::ignore_rules::Rules;
 use drukhal_core::merge::patch::{self, Print};
@@ -115,6 +116,14 @@ pub struct Block {
     pub hunk: usize,
 }
 
+/// A changed hunk found by the line diff, for **Take Change**. `hunk` indexes
+/// [`Diff::hunks`] of that version against the merge.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Change {
+    version: usize,
+    hunk: usize,
+}
+
 /// One object's versions, as read from disk.
 pub struct Versions {
     pub item: Item,
@@ -187,6 +196,10 @@ pub struct State {
     compare: Compare,
     menu: Option<(Block, Point)>,
     focus: Option<Block>,
+    /// The diff hunk Take Change works on, kept in step with `focus`.
+    change: Option<Change>,
+    /// While the external tool is running, its action is disabled.
+    tool_running: bool,
     ignore: Option<IgnoreSheet>,
     ai: Option<Ai>,
     merging_simple: bool,
@@ -214,6 +227,13 @@ pub enum Message {
     Apply(Op, Block),
     StepBlock(isize),
     ApplyFocused(Op),
+    /// Cycle through the line-diff hunks (Alt+Up / Alt+Down).
+    StepChange(isize),
+    /// Copy the selected hunk from its version into the merge.
+    TakeChange,
+    /// Merge two versions in the tool from Preferences → Merging.
+    MergeTool,
+    MergeToolDone(Item, String, Result<Option<String>, String>),
     Undo,
     Reset,
     SaveMerge,
@@ -272,6 +292,8 @@ impl State {
             compare: Compare::Merge,
             menu: None,
             focus: None,
+            change: None,
+            tool_running: false,
             ignore: None,
             ai: None,
             merging_simple: false,
@@ -384,6 +406,7 @@ impl State {
             Message::OpenMenu(block) => {
                 self.menu = Some((block, Point::ORIGIN));
                 self.focus = Some(block);
+                self.change = self.change_from_block(block);
                 Task::none()
             }
             Message::CloseMenu => {
@@ -407,11 +430,65 @@ impl State {
                         None => 0,
                     }])
                 };
+                self.change = self.focus.and_then(|f| self.change_from_block(f));
                 Task::none()
             }
             Message::ApplyFocused(op) => {
                 if let Some(block) = self.focus.filter(|b| self.blocks().contains(b)) {
                     self.apply(op, block);
+                }
+                Task::none()
+            }
+            Message::StepChange(by) => {
+                let changes = self.changes();
+                self.change = if changes.is_empty() {
+                    None
+                } else {
+                    let at = self.change.and_then(|c| changes.iter().position(|&x| x == c));
+                    Some(changes[match at {
+                        Some(at) => (at as isize + by).rem_euclid(changes.len() as isize) as usize,
+                        None if by < 0 => changes.len() - 1,
+                        None => 0,
+                    }])
+                };
+                // Keep Add Above/Below/Replace pointed at the same difference.
+                self.focus = self.change.and_then(|c| self.block_from_change(c));
+                Task::none()
+            }
+            Message::TakeChange => {
+                if let (Some(change), Some(v)) = (self.change, self.versions.as_ref()) {
+                    let merge = self.merge_lines().join("\n");
+                    if let Some(source) = v.sources.get(change.version)
+                        && let Some(taken) = take_change(&merge, &source.text, change.hunk)
+                    {
+                        self.undo.push(self.merged.clone());
+                        self.merged = Some(taken.lines().map(str::to_owned).collect());
+                        self.refocus();
+                    }
+                }
+                Task::none()
+            }
+            Message::MergeTool => {
+                let (task, n) = self.merge_tool(library);
+                notice = n;
+                task
+            }
+            Message::MergeToolDone(item, tool, result) => {
+                self.tool_running = false;
+                if Some(item) == self.selected {
+                    match result {
+                        Ok(Some(merged)) => match self.validate_tool_result(item, &merged) {
+                            Ok(text) => {
+                                self.undo.push(self.merged.clone());
+                                self.merged = Some(text.lines().map(str::to_owned).collect());
+                                self.refocus();
+                                notice = Some((t!("The merge tool's result is ready to review; save it to keep it"), false));
+                            }
+                            Err(e) => notice = Some((e, true)),
+                        },
+                        Ok(None) => notice = Some((tf!("{tool} was closed without saving, so nothing changed", tool = tool.as_str()), false)),
+                        Err(e) => notice = Some((e, true)),
+                    }
                 }
                 Task::none()
             }
@@ -787,6 +864,8 @@ impl State {
         self.undo.clear();
         self.menu = None;
         self.focus = None;
+        self.change = None;
+        self.tool_running = false;
         self.ai = None;
         let Some(a) = self.analysis.clone() else { return Task::none() };
         if let Item::File(i) = item
@@ -846,6 +925,78 @@ impl State {
     fn refocus(&mut self) {
         let blocks = self.blocks();
         self.focus = self.focus.and_then(|f| blocks.iter().copied().find(|b| *b == f).or_else(|| blocks.iter().copied().find(|b| b.version == f.version && b.hunk >= f.hunk)).or_else(|| blocks.last().copied()));
+        let changes = self.changes();
+        self.change = self
+            .focus
+            .and_then(|f| self.change_from_block(f))
+            .or_else(|| self.change.filter(|c| changes.contains(c)));
+    }
+
+    /// The line diff between the merge and one version, ignoring spacing.
+    fn version_diff(&self, version: usize) -> Diff {
+        let Some(source) = self.versions.as_ref().and_then(|v| v.sources.get(version)) else {
+            return Diff::default();
+        };
+        diff::lines(&self.merge_lines().join("\n"), &source.text, true)
+    }
+
+    /// Every changed hunk the other versions offer, in reading order.
+    fn changes(&self) -> Vec<Change> {
+        let Some(v) = &self.versions else { return Vec::new() };
+        let winner = self.winner();
+        (0..v.sources.len())
+            .filter(|&n| Some(n) != winner)
+            .flat_map(|n| {
+                let count = self.version_diff(n).hunks.len();
+                (0..count).map(move |hunk| Change { version: n, hunk })
+            })
+            .collect()
+    }
+
+    /// The diff hunk nearest the block the user pointed at.
+    fn change_from_block(&self, block: Block) -> Option<Change> {
+        let v = self.versions.as_ref()?;
+        let source = v.sources.get(block.version)?;
+        let merge = self.merge_lines();
+        let theirs: Vec<&str> = source.text.lines().collect();
+        let local = hunks(&theirs, &merge).get(block.hunk)?.clone();
+        let d = self.version_diff(block.version);
+        if d.hunks.is_empty() {
+            return None;
+        }
+        let (hunk, _) = d.hunks.iter().enumerate().min_by_key(|(_, h)| {
+            if h.right.start < local.dst.end && h.right.end > local.dst.start {
+                0
+            } else if h.right.end <= local.dst.start {
+                local.dst.start - h.right.end
+            } else {
+                h.right.start - local.dst.end
+            }
+        })?;
+        Some(Change { version: block.version, hunk })
+    }
+
+    /// The Add Above/Below/Replace block nearest the selected diff hunk.
+    fn block_from_change(&self, change: Change) -> Option<Block> {
+        let v = self.versions.as_ref()?;
+        let source = v.sources.get(change.version)?;
+        let merge = self.merge_lines();
+        let theirs: Vec<&str> = source.text.lines().collect();
+        let blocks = hunks(&theirs, &merge);
+        let h = self.version_diff(change.version).hunks.get(change.hunk)?.clone();
+        if blocks.is_empty() {
+            return None;
+        }
+        let (hunk, _) = blocks.iter().enumerate().min_by_key(|(_, b)| {
+            if b.dst.start < h.right.end && b.dst.end > h.right.start {
+                0
+            } else if b.dst.end <= h.right.start {
+                h.right.start - b.dst.end
+            } else {
+                b.dst.start - h.right.end
+            }
+        })?;
+        Some(Block { version: change.version, hunk })
     }
 
     fn apply(&mut self, op: Op, block: Block) {
@@ -863,6 +1014,65 @@ impl State {
         self.undo.push(self.merged.clone());
         self.merged = Some(next);
         self.refocus();
+    }
+
+    /// Sends the merge so far and another version to the configured tool.
+    /// The result comes back to [`Message::MergeToolDone`] for review.
+    fn merge_tool(&mut self, library: &Library) -> (Task<Message>, Notice) {
+        let (Some(versions), Some(item)) = (self.versions.clone(), self.selected) else {
+            return (Task::none(), None);
+        };
+        if self.tool_running {
+            return (Task::none(), None);
+        }
+        let command = library.settings.merge_tool.trim().to_owned();
+        if command.is_empty() {
+            return (Task::none(), Some((t!("Choose a merge tool in Preferences → Merging first"), true)));
+        }
+        let tool = crate::external_tool::name(&command);
+        let winner = versions.winner.map(|(w, _)| w);
+        let Some(right) = (0..versions.sources.len())
+            .find(|&n| Some(n) != winner)
+            .or(winner)
+            .and_then(|n| versions.sources.get(n))
+        else {
+            return (Task::none(), Some((t!("There is no second version to merge here"), true)));
+        };
+        let left_label = winner
+            .and_then(|w| versions.sources.get(w))
+            .map_or_else(|| t!("Your merge"), |s| s.label.clone());
+        let request = crate::external_tool::Request {
+            command,
+            left_label,
+            left_text: self.merge_lines().join("\n"),
+            right_label: right.label.clone(),
+            right_text: right.text.clone(),
+            base: versions.vanilla.as_ref().map(|v| v.text.clone()),
+        };
+        self.tool_running = true;
+        let task = crate::external_tool::run(request).map(move |result| Message::MergeToolDone(item, tool.clone(), result));
+        (task, None)
+    }
+
+    /// Checks what the tool saved before it goes into the editor.
+    fn validate_tool_result(&self, item: Item, text: &str) -> Result<String, String> {
+        let (Some(a), Some(v)) = (&self.analysis, &self.versions) else {
+            return Err(t!("Nothing to merge is open"));
+        };
+        match item {
+            Item::Object(i) => {
+                let c = a.report.objects.get(i).ok_or_else(|| t!("This conflict is no longer in the scan"))?;
+                drukhal_core::merge_dialog::validate(&c.category, &c.key, text)
+            }
+            Item::File(i) => {
+                let f = a.report.files.get(i).ok_or_else(|| t!("This conflict is no longer in the scan"))?;
+                let checked = drukhal_core::merge::validate::validate_file(&f.path, text, v.vanilla.as_ref(), &v.sources, None);
+                match checked.error_summary() {
+                    Some(problems) => Err(problems),
+                    None => Ok(checked.normalized),
+                }
+            }
+        }
     }
 
     /// Works out every simple conflict's resolution off the UI thread; the
@@ -1269,6 +1479,16 @@ impl State {
         .into()
     }
 
+    /// Opens the merge tool chosen in Preferences on two of these versions.
+    fn merge_tool_button<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
+        let label = if self.tool_running { t!("Waiting for merge tool…") } else { t!("Merge Tool…") };
+        button(row![icon(icons::TOOLS, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center))
+            .padding([10, 14])
+            .on_press_maybe((!self.tool_running && self.versions.is_some()).then_some(Message::MergeTool))
+            .style(move |_, s| pill(p.container, p.on_window, s))
+            .into()
+    }
+
     /// An object's, or a text file's, versions and the merge being built.
     fn object_detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, item: Item) -> Element<'a, Message> {
         let (place, title) = match item {
@@ -1347,6 +1567,7 @@ impl State {
                 button(row![icon(icons::OK, 18, p.on_accent), text(t!("Save merge")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::SaveMerge).style(move |_, s| pill(p.accent, p.on_accent, s)),
                 text(tf!("{count} lines · Ctrl+S", count = merge.len())).size(12).color(c(p.muted)),
                 space().width(Fill),
+                self.merge_tool_button(p),
                 button(text(t!("Undo")).size(13)).padding([10, 16]).on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo)).style(move |_, s| pill(p.container, p.on_window, s)),
                 button(text(t!("Start over")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::Reset).style(move |_, s| ghost(p.on_window, s)),
             ]
@@ -1364,11 +1585,63 @@ impl State {
                 text(if ai_ready { String::new() } else { t!("Set up AI in the settings") }).size(12).color(c(p.muted)),
                 space().width(Fill),
                 keep,
+                self.merge_tool_button(p),
                 button(row![icon(icons::HIDE, 16, p.muted), text(t!("Ignore…")).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center)).padding([10, 14]).on_press(Message::OpenIgnore).style(move |_, s| ghost(p.on_window, s)),
             ]
         };
         let actions = container(actions.spacing(10).align_y(iced::Center)).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
         column![head, banner(p, why), panes, actions].spacing(12).width(Fill).into()
+    }
+
+    /// A compact diff bar above a version's lines: where its changed hunks
+    /// are, and Take Change for the selected one.
+    fn change_bar<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String]) -> Option<Element<'a, Message>> {
+        if Some(n) == self.winner() {
+            return None;
+        }
+        let d = self.version_diff(n);
+        let total = d.hunks.len();
+        if total == 0 {
+            return None;
+        }
+        let at = self.change.filter(|c| c.version == n).map(|c| c.hunk);
+        let count = match at {
+            Some(i) if i < total => tf!("Difference {number} of {total}", number = i + 1, total = total),
+            _ => tnf!("{count} difference", "{count} differences", count = total),
+        };
+        let nav = |glyph: &'static [u8], by: isize| {
+            button(icon(glyph, 14, p.on_window)).padding([4, 8]).on_press(Message::StepChange(by)).style(move |_, s| ghost(p.on_window, s))
+        };
+        let bar = row![
+            nav(icons::UP, -1),
+            nav(icons::DOWN_ARROW, 1),
+            text(count).size(12).color(c(p.muted)),
+            button(text(t!("Take change")).size(12)).padding([5, 10]).on_press_maybe(at.is_some().then_some(Message::TakeChange)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center);
+        let mut body = column![bar];
+        // The changed lines themselves, in a small reviewable preview.
+        if let (Some(i), Some(source)) = (at, v.sources.get(n))
+            && let Some(h) = d.hunks.get(i)
+        {
+            let mut rows = column![].spacing(2);
+            let mut preview = false;
+            let from = merge.iter().skip(h.left.start).take(h.left.end.saturating_sub(h.left.start)).take(6);
+            for line in from {
+                rows = rows.push(text(format!("− {line}")).font(MONO).size(11).color(c(p.error)));
+                preview = true;
+            }
+            let to = source.text.lines().skip(h.right.start).take(h.right.end.saturating_sub(h.right.start)).take(6);
+            for line in to {
+                rows = rows.push(text(format!("+ {line}")).font(MONO).size(11).color(c(p.success)));
+                preview = true;
+            }
+            if preview {
+                body = body.push(container(rows).padding([6, 10]).width(Fill).style(move |_| surface(p.window, p.on_window, 10.0)));
+            }
+        }
+        Some(container(body.spacing(4)).padding([6, 8]).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0)).into())
     }
 
     /// One version. The game's version shows the merge so far; the others
@@ -1420,6 +1693,19 @@ impl State {
                 shared[l] = !content.is_empty() && changes.iter().all(|c| c.iter().any(|x| x == line.trim_end()));
             }
         }
+        // Highlight the selected diff hunk on both sides: its new lines here,
+        // or the lines it would replace in the merge pane.
+        let mut change_lines = vec![false; lines.len()];
+        if let Some(change) = self.change
+            && let Some(h) = self.version_diff(change.version).hunks.get(change.hunk)
+        {
+            let range = if wins { h.left.clone() } else { h.right.clone() };
+            for line in range {
+                if line < change_lines.len() {
+                    change_lines[line] = true;
+                }
+            }
+        }
         let mark = if wins { p.success } else { p.error };
         let focus = self.focus.filter(|f| f.version == n).map(|f| f.hunk);
         let open = self.menu.filter(|(b, _)| b.version == n).map(|(b, _)| b.hunk);
@@ -1430,13 +1716,15 @@ impl State {
         let rows = column(lines.iter().enumerate().map(|(k, line)| {
             let b = block[k];
             let active = b.is_some() && (b.map(|b| b.hunk) == focus || b.map(|b| b.hunk) == open);
-            let (tint, bar) = if base_mode {
+            let (tint, bar) = if change_lines[k] {
+                (Some(p.accent), Some(p.accent))
+            } else if base_mode {
                 let tint = if !from_base[k] { None } else if shared[k] { Some(p.success) } else { Some(p.accent) };
                 (tint, b.map(|_| if active { p.accent } else { p.outline }))
             } else {
                 (differs[k].then_some(mark), differs[k].then_some(if active { p.accent } else { mark }))
             };
-            let strength = if active { 0.34 } else { 0.16 };
+            let strength = if active || change_lines[k] { 0.34 } else { 0.16 };
             let row_el = container(
                 row![
                     container(space()).width(if active { 5 } else { 3 }).height(20).style(move |_| match bar {
@@ -1465,24 +1753,26 @@ impl State {
             (true, false) => filled_chip(t!("In game"), p.accent, p.on_accent),
             _ => text(t!("right-click a block")).size(11).color(c(p.muted)).into(),
         };
-        let keys: Element<'a, Message> = if wins { space().into() } else { text(t!("[ ]  blocks   A above   B below   R replace")).font(MONO).size(11).color(c(p.muted)).into() };
-        container(
-            column![
-                row![
-                    container(text(format!("#{}", v.positions[n] + 1)).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)),
-                    column![text(source.label.as_str()).size(15), text(source.file.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill),
-                    badge,
-                ]
-                .spacing(10)
-                .align_y(iced::Center),
-                container(scrollable(container(rows).padding([8, 0])).direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() }).width(Fill).height(Fill))
-                    .width(Fill)
-                    .height(Fill)
-                    .style(move |_| surface(p.window, p.on_window, 12.0)),
-                keys,
+        let keys: Element<'a, Message> = if wins { space().into() } else { text(t!("[ ]  blocks   A above   B below   R replace   T take change")).font(MONO).size(11).color(c(p.muted)).into() };
+        let mut body = column![
+            row![
+                container(text(format!("#{}", v.positions[n] + 1)).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)),
+                column![text(source.label.as_str()).size(15), text(source.file.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill),
+                badge,
             ]
-            .spacing(10),
-        )
+            .spacing(10)
+            .align_y(iced::Center),
+        ];
+        if let Some(bar) = self.change_bar(p, v, n, merge) {
+            body = body.push(bar);
+        }
+        body = body
+            .push(container(scrollable(container(rows).padding([8, 0])).direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() }).width(Fill).height(Fill))
+                .width(Fill)
+                .height(Fill)
+                .style(move |_| surface(p.window, p.on_window, 12.0)))
+            .push(keys);
+        container(body.spacing(10))
         .padding(16)
         .width(Length::FillPortion(2))
         .height(Fill)
@@ -1504,11 +1794,11 @@ impl State {
         } else {
             (tf!("Before line {n}", n = h.dst.start + 1), tf!("After line {n}", n = h.dst.end))
         };
-        let item = |glyph: &'static [u8], label: String, key: &'static str, hint: String, op: Op| {
+        let item = |glyph: &'static [u8], label: String, key: &'static str, hint: String, msg: Message| {
             button(row![icon(glyph, 18, p.on_window), text(label).size(14).width(Fill), text(hint).size(12).color(c(p.muted)), text(key).size(11).font(MONO).color(c(p.muted)).width(14)].spacing(12).align_y(iced::Center))
                 .width(Fill)
                 .padding([9, 12])
-                .on_press(Message::Apply(op, block))
+                .on_press(msg)
                 .style(move |_, s| {
                     let mut st = ghost(p.on_window, s);
                     st.border.radius = 10.0.into();
@@ -1517,12 +1807,13 @@ impl State {
         };
         let mut items = column![
             container(text(tf!("{what} from {from} into {into}'s version", what = what, from = short(&v.sources[block.version].label), into = into)).size(12).color(c(p.muted))).padding([6, 12]),
-            item(icons::UP, t!("Add above"), "A", above, Op::Above),
-            item(icons::DOWN_ARROW, t!("Add below"), "B", below, Op::Below),
+            item(icons::OK, t!("Take change"), "T", t!("Copy this difference into the merge"), Message::TakeChange),
+            item(icons::UP, t!("Add above"), "A", above, Message::Apply(Op::Above, block)),
+            item(icons::DOWN_ARROW, t!("Add below"), "B", below, Message::Apply(Op::Below, block)),
         ]
         .spacing(2);
         if !h.dst.is_empty() {
-            items = items.push(item(icons::SWAP, t!("Replace"), "R", tf!("{lines} of the merge", lines = lines(&h.dst)), Op::Replace));
+            items = items.push(item(icons::SWAP, t!("Replace"), "R", tf!("{lines} of the merge", lines = lines(&h.dst)), Message::Apply(Op::Replace, block)));
         }
         let card = container(items).padding(6).width(380).style(move |_| container::Style {
             shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
@@ -1814,6 +2105,13 @@ fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>) 
     .into()
 }
 
+/// Takes diff hunk `hunk` of `other` into `merge` (Take Change).
+fn take_change(merge: &str, other: &str, hunk: usize) -> Option<String> {
+    let d = diff::lines(merge, other, true);
+    let h = d.hunks.get(hunk)?;
+    Some(diff::take(merge, other, h))
+}
+
 /// The blocks where `src` and `dst` differ, in order, by the longest
 /// common run of lines. Trailing spaces don't count; indentation does, or
 /// a nested `}` would match the object's closing one.
@@ -1922,6 +2220,19 @@ mod tests {
         let dst = ["a", "b", "c", "w", "d"];
         assert_eq!(hunks(&src, &dst), vec![Hunk { src: 2..3, dst: 2..2 }, Hunk { src: 4..6, dst: 3..5 }]);
         assert_eq!(hunks(&["a"], &["a"]), vec![]);
+    }
+
+    #[test]
+    fn take_change_copies_one_hunk_from_the_other_version() {
+        let merge = "a\nb\nc\n";
+        let other = "a\nB\nc\n";
+        assert_eq!(take_change(merge, other, 0).as_deref(), Some("a\nB\nc\n"));
+        assert_eq!(take_change(merge, merge, 0), None, "no hunk when they agree");
+        // With two hunks, only the picked one is copied across.
+        let other = "A\nb\nC\n";
+        assert_eq!(take_change(merge, other, 0).as_deref(), Some("A\nb\nc\n"));
+        assert_eq!(take_change(merge, other, 1).as_deref(), Some("a\nb\nC\n"));
+        assert_eq!(take_change(merge, other, 2), None);
     }
 
     #[test]
