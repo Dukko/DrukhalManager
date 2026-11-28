@@ -20,6 +20,7 @@ use crate::housekeeping_view;
 use crate::library::Library;
 use crate::mod_details;
 use crate::palette::Palette;
+use crate::script_profile_view;
 use crate::smart_sort_view;
 use crate::style::{MONO, alpha, c, chip, field, ghost, icon, icons, pill, surface};
 use crate::thumbnails;
@@ -32,11 +33,12 @@ pub enum View {
     Launch,
     Logs,
     Saves,
+    ScriptProfile,
     Updates,
 }
 
 impl View {
-    const ALL: [View; 7] = [View::LoadOrder, View::Collections, View::Housekeeping, View::Launch, View::Logs, View::Saves, View::Updates];
+    const ALL: [View; 8] = [View::LoadOrder, View::Collections, View::Housekeeping, View::Launch, View::Logs, View::Saves, View::ScriptProfile, View::Updates];
 
     fn label(self) -> String {
         match self {
@@ -46,6 +48,7 @@ impl View {
             View::Launch => t!("Launch"),
             View::Logs => t!("Logs"),
             View::Saves => t!("Saves"),
+            View::ScriptProfile => t!("Script performance"),
             View::Updates => t!("Updates"),
         }
     }
@@ -58,6 +61,7 @@ impl View {
             View::Launch => icons::GAMES,
             View::Logs => icons::INFO,
             View::Saves => icons::PATCH,
+            View::ScriptProfile => icons::INFO,
             View::Updates => icons::REFRESH,
         }
     }
@@ -610,7 +614,7 @@ impl State {
             View::Collections => self.collections.view(library, p).map(Message::Collections),
             View::Housekeeping => self.housekeeping.view(library, p).map(Message::Housekeeping),
             View::Launch => launch(library, p),
-            View::Logs | View::Saves | View::Updates => space().into(),
+            View::Logs | View::Saves | View::ScriptProfile | View::Updates => space().into(),
         }
     }
 
@@ -647,10 +651,14 @@ impl State {
     }
 
     pub fn rail<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let items = View::ALL.iter().map(|&v| {
+        // The script profile's entry appears only when the game wrote one.
+        let profile = script_profile_view::profile_label(&library.user_dir);
+        let items = View::ALL.iter().filter(|&&v| v != View::ScriptProfile || profile.is_some()).map(|&v| {
             let selected = v == self.view;
             let fg = if selected { p.on_window } else { p.muted };
-            button(row![icon(v.icon(), 20, fg), text(v.label()).size(14).color(c(fg))].spacing(12).align_y(iced::Center))
+            let label = if v == View::ScriptProfile { profile.clone().unwrap_or_else(|| v.label()) } else { v.label() };
+            let size = if v == View::ScriptProfile { 12 } else { 14 };
+            button(row![icon(v.icon(), 20, fg), text(label).size(size).color(c(fg))].spacing(12).align_y(iced::Center))
                 .width(Fill)
                 .padding([10, 14])
                 .on_press(Message::View(v))

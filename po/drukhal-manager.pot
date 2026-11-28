@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 23:48+0000\n"
+"POT-Creation-Date: 2026-11-28 23:54+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2947,7 +2947,7 @@ msgstr ""
 msgid "Open error.log"
 msgstr ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/script_profile_view.rs
 msgid "Refresh"
 msgstr ""
 
@@ -3169,6 +3169,10 @@ msgstr ""
 
 #: src/mods_view.rs src/saves_view.rs src/main.rs
 msgid "Saves"
+msgstr ""
+
+#: src/mods_view.rs src/script_profile_view.rs src/main.rs
+msgid "Script performance"
 msgstr ""
 
 #: src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/updates_view.rs
@@ -4068,6 +4072,70 @@ msgstr ""
 msgid "Line {line}: fires the event {name}, which neither the game nor an enabled mod has, so nothing happens"
 msgstr ""
 
+#: src/script_profile_view.rs
+msgid "Script performance · {when}"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "Could not read the script profile: {error}"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "How long the game spent in each mod's scripts"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "Open Conflicts once to scan your mods first"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "No Script Profile Yet"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "Open the console in Stellaris and type script_profiler. Play for a while, then type it again. The game then writes a profile of how long each script took."
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "{seconds} s profiled, {share}% of it in your mods, recorded {when}"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "{seconds} s profiled, {share}% of it in your mods"
+msgstr ""
+
+#: src/script_profile_view.rs src/script_profile_view.rs
+msgid "{ms} ms · {share}%"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "A mod that replaces the game's own scripts is credited with their time too, so a high number isn't always the mod's fault."
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "The base game"
+msgstr ""
+
+#: src/script_profile_view.rs src/main.rs
+msgid "Mods"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "{ms} ms · {hits} · {category}"
+msgstr ""
+
+#: src/script_profile_view.rs
+msgid "{count} hit"
+msgid_plural "{count} hits"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/script_profile_view.rs
+msgid "…and {count} more item"
+msgid_plural "…and {count} more items"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/smart_sort_view.rs
 msgid "Automatic"
 msgstr ""
@@ -4290,10 +4358,6 @@ msgstr[1] ""
 
 #: src/main.rs
 msgid "Dismiss"
-msgstr ""
-
-#: src/main.rs
-msgid "Mods"
 msgstr ""
 
 #: src/main.rs
