@@ -26,6 +26,7 @@ mod palette;
 mod preferences_view;
 mod saves_view;
 mod script_check_view;
+mod script_profile_view;
 mod session;
 mod smart_sort_view;
 mod style;
@@ -112,6 +113,7 @@ struct App {
     conflicts: conflicts_view::State,
     logs: logs_view::State,
     saves: saves_view::State,
+    script: script_profile_view::State,
     crash: crash_hunt_view::State,
     updates: updates_view::State,
     /// The game session started from here, until its files say it ended.
@@ -133,6 +135,7 @@ enum Message {
     Conflicts(conflicts_view::Message),
     Logs(logs_view::Message),
     Saves(saves_view::Message),
+    Script(script_profile_view::Message),
     Crash(crash_hunt_view::Message),
     Updates(updates_view::Message),
     /// The game started from here has ended, or left a crash report.
@@ -181,9 +184,10 @@ impl App {
         let mods = mods_view::State::new(&library);
         let logs = logs_view::State::new(&library);
         let saves = saves_view::State::new(&library);
+        let script = script_profile_view::State::new(&library);
         let crash = crash_hunt_view::State::new();
         let updates = updates_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, conflicts: conflicts_view::State::new(), logs, saves, crash, updates, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN };
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN };
         let scan = if app.mode == Mode::Conflicts { app.conflicts.scan(&app.library).map(Message::Conflicts) } else { Task::none() };
         // Updates at start-up, when the settings ask for it.
         let check = if app.library.settings.updates.check_at_startup {
@@ -208,15 +212,23 @@ impl App {
                 if m == Mode::Conflicts && self.conflicts.stale(&self.library) {
                     return self.conflicts.scan(&self.library).map(Message::Conflicts);
                 }
+                if m == Mode::Mods {
+                    self.script.refresh(&self.library);
+                }
             }
             Message::Conflicts(m) => {
                 let opens_menu = matches!(m, conflicts_view::Message::OpenMenu(_));
+                let scanned = matches!(m, conflicts_view::Message::Scanned(_));
                 let (task, notice) = self.conflicts.update(&mut self.library, m);
                 if opens_menu {
                     self.conflicts.place_menu(self.cursor);
                 }
                 if let Some(notice) = notice {
                     self.notice = Some(notice);
+                }
+                // The profile is credited from this scan.
+                if scanned {
+                    self.script.refresh(&self.library);
                 }
                 return task.map(Message::Conflicts);
             }
@@ -257,6 +269,11 @@ impl App {
                     saves_view::Effect::Launch { resume, force: true } => return self.begin_launch(resume),
                     saves_view::Effect::Launch { resume, force: false } => return self.launch(resume),
                     saves_view::Effect::None => {}
+                }
+            }
+            Message::Script(m) => {
+                if let Some(notice) = self.script.update(&self.library, m) {
+                    self.notice = Some(notice);
                 }
             }
             Message::Crash(m) => {
@@ -359,6 +376,7 @@ impl App {
                             self.library = Library::load();
                             self.mods = mods_view::State::new(&self.library);
                             self.conflicts = conflicts_view::State::new();
+                            self.script = script_profile_view::State::new(&self.library);
                         } else {
                             self.library.settings = saved.settings;
                             self.mods.settings_changed(&self.library);
@@ -430,6 +448,7 @@ impl App {
         self.library.record_session(watch.started, watch.played);
         self.logs.refresh(&self.library);
         self.saves.refresh(&self.library);
+        self.script.refresh(&self.library);
         self.updates.refresh(&self.library);
         let minutes = watch.started.elapsed().unwrap_or_default().as_secs() / 60;
         diagnostics::log!("game", "Stellaris {} after {minutes} min", if crashed { "crashed" } else { "exited" });
@@ -463,6 +482,7 @@ impl App {
         match self.mods.page() {
             mods_view::View::Logs => self.logs.refresh(&self.library),
             mods_view::View::Saves => self.saves.refresh(&self.library),
+            mods_view::View::ScriptProfile => self.script.refresh(&self.library),
             mods_view::View::Updates => self.updates.refresh(&self.library),
             _ => {}
         }
@@ -520,6 +540,7 @@ impl App {
                 let page: Element<'_, Message> = match self.mods.page() {
                     mods_view::View::Logs => self.logs.view(&self.library, p).map(Message::Logs),
                     mods_view::View::Saves => self.saves.view(&self.library, p).map(Message::Saves),
+                    mods_view::View::ScriptProfile => self.script.view(&self.library, p).map(Message::Script),
                     mods_view::View::Updates => self.updates.view(&self.library, p).map(Message::Updates),
                     _ => self.mods.body(&self.library, p).map(Message::Mods),
                 };
@@ -611,6 +632,7 @@ impl App {
                     mods(t!("Continue last save"), "", mods_view::Message::Launch { resume: true }),
                     mods(t!("Show game errors"), "", mods_view::Message::View(mods_view::View::Logs)),
                     mods(t!("Saves"), "", mods_view::Message::View(mods_view::View::Saves)),
+                    mods(t!("Script performance"), "", mods_view::Message::View(mods_view::View::ScriptProfile)),
                     mods(t!("Mod updates"), "", mods_view::Message::View(mods_view::View::Updates)),
                     mods(t!("Save load order"), "Ctrl S", mods_view::Message::Save),
                     mods(t!("Undo"), "Ctrl Z", mods_view::Message::Undo),
