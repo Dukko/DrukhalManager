@@ -93,6 +93,7 @@ pub mod icons {
         DOWN_ARROW = "go-down",
         ADD = "list-add",
         HIDE = "view-conceal",
+        REVEAL = "view-reveal",
         SEARCH = "edit-find",
         SETTINGS = "open-menu",
         PATCH = "package-x-generic",
