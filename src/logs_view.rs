@@ -300,6 +300,10 @@ impl State {
     fn target(&self, library: &Library, group: usize, entry: usize) -> Option<Target> {
         let group = self.report.groups.get(group)?;
         let entry = group.entries.get(entry)?;
+        // The patch's own errors are best fixed by changing the merge.
+        if group.is_patch {
+            return None;
+        }
         let id = group.mod_id.clone()?;
         let file = entry.file.clone()?;
         if !error_log::is_inside(&file) || !file.to_ascii_lowercase().ends_with(".txt") {
@@ -515,7 +519,7 @@ impl State {
         if !ask {
             actions = actions.push(quiet(p, explain_label, icons::AI, Message::Explain(g, e)));
         }
-        if can_fix && group.mod_id.is_some() && entry.file.is_some() {
+        if can_fix && !group.is_patch && group.mod_id.is_some() && entry.file.is_some() {
             actions = actions.push(quiet(p, t!("Fix This Error"), icons::SWAP, Message::FixStart(g, e)));
         }
         if let Some(file) = &entry.file {

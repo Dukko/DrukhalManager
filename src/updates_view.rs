@@ -28,6 +28,7 @@ pub struct State {
     /// Enabled mods with a newer version on the Workshop than Steam has.
     waiting: Vec<(usize, u64)>,
     prereleases: bool,
+    startup_check: bool,
     skipped: Option<String>,
 }
 
@@ -38,6 +39,7 @@ pub enum Message {
     OpenRelease,
     Skip(String),
     TogglePrereleases(bool),
+    ToggleStartupCheck(bool),
     CheckWorkshop,
     WorkshopChecked(Result<HashMap<u64, u64>, String>),
     Notes(u64),
@@ -56,6 +58,7 @@ impl State {
             last_at: None,
             waiting: Vec::new(),
             prereleases: library.settings.updates.prereleases,
+            startup_check: library.settings.updates.check_at_startup,
             skipped: library.settings.updates.skipped_version.clone(),
         };
         state.refresh(library);
@@ -128,6 +131,14 @@ impl State {
             Message::TogglePrereleases(on) => {
                 self.prereleases = on;
                 library.settings.updates.prereleases = on;
+                if let Err(e) = library.save_settings() {
+                    notice = Some((e, true));
+                }
+                Task::none()
+            }
+            Message::ToggleStartupCheck(on) => {
+                self.startup_check = on;
+                library.settings.updates.check_at_startup = on;
                 if let Err(e) = library.save_settings() {
                     notice = Some((e, true));
                 }
@@ -260,13 +271,19 @@ impl State {
             workshop = workshop.push(text(tf!("The Workshop couldn't be checked: {error}", error = e)).size(12).color(c(p.error)));
         }
         let workshop: Element<'a, Message> = container(workshop).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into();
+        let startup = row![
+            toggler(self.startup_check).on_toggle(Message::ToggleStartupCheck).size(20),
+            column![text(t!("Check at start-up")).size(14), text(t!("Ask GitHub for a new release whenever DrukhalManager starts. Nothing is downloaded.")).size(12).color(c(p.muted))].width(Fill),
+        ]
+        .spacing(10)
+        .align_y(iced::Center);
         let prereleases = row![
             toggler(self.prereleases).on_toggle(Message::TogglePrereleases).size(20),
             column![text(t!("Offer test versions")).size(14), text(t!("Betas and release candidates, as they're published.")).size(12).color(c(p.muted))].width(Fill),
         ]
         .spacing(10)
         .align_y(iced::Center);
-        container(column![head, release, workshop, prereleases].spacing(12)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 24.0)).into()
+        container(column![head, release, workshop, startup, prereleases].spacing(12)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 24.0)).into()
     }
 }
 

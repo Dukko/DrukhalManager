@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 22:49+0000\n"
+"POT-Creation-Date: 2026-11-28 23:03+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2126,6 +2126,14 @@ msgstr ""
 
 #: src/updates_view.rs
 msgid "The Workshop couldn't be checked: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Check at start-up"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Ask GitHub for a new release whenever DrukhalManager starts. Nothing is downloaded."
 msgstr ""
 
 #: src/updates_view.rs
