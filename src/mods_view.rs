@@ -12,8 +12,9 @@ use drukhal_core::mods::filter::{self, Facts, Query};
 use drukhal_core::mods::smart_sort::{self, Category, Placement, Profile, Run};
 use drukhal_core::mods::{self, Source};
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
-use iced::{Color, Element, Fill, Length, Shadow, Task, Vector, mouse};
+use iced::{Color, Element, Fill, Length, Shadow, Task, Vector, keyboard, mouse};
 
+use crate::bulk_view;
 use crate::collections_view;
 use crate::housekeeping_view;
 use crate::library::Library;
@@ -76,6 +77,11 @@ const ROW_HEIGHT: f32 = 58.0;
 pub struct State {
     /// The selected mod, by index into the library's mods.
     selected: Option<usize>,
+    /// The mods marked by Ctrl/Shift clicks, and the bulk action bar.
+    bulk: bulk_view::State,
+    /// The rows the current view, filter and search show, for range
+    /// selection and Select All Shown.
+    shown: Vec<usize>,
     view: View,
     search: String,
     /// The sidebar's filter, as in the GTK version.
@@ -110,7 +116,8 @@ pub struct State {
 #[derive(Debug, Clone)]
 pub enum Message {
     View(View),
-    Select(usize),
+    /// A click on a load order row, or an action in the bulk bar.
+    Bulk(bulk_view::Message),
     Toggle(usize, bool),
     /// Move the mod at a load position by some places.
     MoveBy(usize, isize),
@@ -159,6 +166,8 @@ impl State {
     pub fn new(library: &Library) -> Self {
         let mut state = Self {
             selected: library.state.enabled.first().copied().or((!library.state.mods.is_empty()).then_some(0)),
+            bulk: bulk_view::State::new(),
+            shown: Vec::new(),
             view: View::LoadOrder,
             search: String::new(),
             filter: filter::View::All,
@@ -181,6 +190,12 @@ impl State {
         state.sync_details(library);
         state.refresh(library);
         state
+    }
+
+    /// The app saw a key go down or up: remember Ctrl and Shift for the
+    /// next row click.
+    pub fn modifiers(&mut self, modifiers: keyboard::Modifiers) {
+        self.bulk.set_modifiers(modifiers);
     }
 
     /// Applies the settings that the mod list shows, after the preferences
@@ -250,6 +265,16 @@ impl State {
             };
         }
         self.plan(library);
+        // The rows the lists actually show, after search and filters.
+        // Shift+click takes a range of these, and Select All Shown picks
+        // exactly them; a mod hidden by a filter is still marked if it was
+        // marked before.
+        let query = Query::parse(&self.search);
+        let matches = |i: usize| self.facts.get(i).is_some_and(|facts| query.matches(facts) && self.filter.matches(facts));
+        self.shown = library.state.enabled.iter().copied().filter(|&i| matches(i)).chain(
+            library.state.disabled_in(library.settings.disabled_order, &library.settings.aliases).into_iter().filter(|&i| matches(i)),
+        ).collect();
+        self.bulk.retain_valid(state.mods.len());
     }
 
     /// Where Smart Sort would put each enabled mod, for the headers and the
@@ -311,10 +336,13 @@ impl State {
                 self.view = v;
                 None
             }
-            Message::Select(i) => {
-                self.selected = Some(i);
-                self.sync_details(library);
-                None
+            Message::Bulk(m) => {
+                let effect = self.bulk.update(library, m, &self.shown);
+                if let Some(i) = effect.focus {
+                    self.selected = Some(i);
+                    self.sync_details(library);
+                }
+                effect.notice
             }
             Message::Toggle(i, on) => {
                 library.state.set_enabled(i, on);
@@ -454,9 +482,16 @@ impl State {
                 notice
             }
             Message::Escape => {
-                // A sheet takes Escape before a drag does.
+                // A sheet takes Escape first, then the bar's menu, then
+                // clearing a multi-selection, and only then a drag.
                 if !self.collections.escape() && !self.housekeeping.escape() {
-                    self.drag = None;
+                    if self.bulk.menu_open() {
+                        self.bulk.close_menu();
+                    } else if self.bulk.selected().len() > 1 {
+                        self.bulk.clear();
+                    } else {
+                        self.drag = None;
+                    }
                 }
                 None
             }
@@ -571,7 +606,7 @@ impl State {
     pub fn body<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         match self.view {
             View::LoadOrder if library.state.mods.is_empty() => empty(library, p),
-            View::LoadOrder => row![self.load_order(library, p), self.inspector(library, p)].spacing(12).into(),
+            View::LoadOrder => row![column![self.load_order(library, p), self.bulk.view(library, p).map(Message::Bulk)], self.inspector(library, p)].spacing(12).into(),
             View::Collections => self.collections.view(library, p).map(Message::Collections),
             View::Housekeeping => self.housekeeping.view(library, p).map(Message::Housekeeping),
             View::Launch => launch(library, p),
@@ -719,6 +754,7 @@ impl State {
                 text(t!("Load order")).size(20),
                 space().width(Fill),
                 text(if library.state.dirty { t!("Unsaved changes · Ctrl+S") } else { String::new() }).size(12).color(c(p.warning)),
+                (self.filter != filter::View::All || !self.search.trim().is_empty()).then(|| sort(t!("Select All Shown"), Message::Bulk(bulk_view::Message::SelectShown), false)),
                 sort(t!("Sort into sections…"), Message::OpenSort, true),
                 sort(t!("A–Z"), Message::SortAlphabetical, false),
                 sort(t!("Dependencies"), Message::SortDependencies, false),
@@ -766,7 +802,7 @@ impl State {
     /// A mod's row; `pos` is its load position when it's in the load order.
     fn mod_row<'a>(&'a self, library: &'a Library, p: &'a Palette, i: usize, pos: Option<usize>) -> Element<'a, Message> {
         let m = library.mod_at(i);
-        let selected = self.selected == Some(i);
+        let selected = self.selected == Some(i) || self.bulk.contains(i);
         let enabled = pos.is_some();
         let fg = if enabled { p.on_window } else { p.muted };
         let issues = library.issues.get(&i).map(Vec::as_slice).unwrap_or_default();
@@ -823,7 +859,7 @@ impl State {
         .spacing(12)
         .align_y(iced::Center);
         let dragged = self.drag.is_some_and(|d| Some(d.from) == pos);
-        let row_button = button(content).width(Fill).padding([10, 16]).on_press(Message::Select(i)).style(move |_, s| {
+        let row_button = button(content).width(Fill).padding([10, 16]).on_press(Message::Bulk(bulk_view::Message::Row(i))).style(move |_, s| {
             let mut st = if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
             st.border.radius = 16.0.into();
             if dragged {

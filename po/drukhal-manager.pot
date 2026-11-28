@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 23:19+0000\n"
+"POT-Creation-Date: 2026-11-28 23:38+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -24,7 +24,7 @@ msgstr ""
 msgid "Last save: {empire}, {date}"
 msgstr ""
 
-#: core/src/i18n.rs core/src/i18n.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/mods_view.rs src/saves_view.rs src/script_check_view.rs
+#: core/src/i18n.rs core/src/i18n.rs src/bulk_view.rs src/bulk_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/mods_view.rs src/saves_view.rs src/script_check_view.rs
 msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
@@ -792,6 +792,98 @@ msgstr ""
 
 #: src/behind_view.rs
 msgid "Updated copy"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Enabled {mods}"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Disabled {mods}"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "top"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "bottom"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Moved {mods} to the {to}"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Smart Sort will put {count} mod in {category}"
+msgid_plural "Smart Sort will put {count} mods in {category}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bulk_view.rs
+msgid "Smart Sort will choose where {count} mod goes"
+msgid_plural "Smart Sort will choose where {count} mods go"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bulk_view.rs
+msgid "The “{name}” collection wasn't found"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "“{name}” already has them"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Added {count} mod to “{name}”"
+msgid_plural "Added {count} mods to “{name}”"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bulk_view.rs
+msgid "{count} selected"
+msgid_plural "{count} selected"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/bulk_view.rs
+msgid "Category and Collections"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Clear the Selection"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Enable"
+msgstr ""
+
+#: src/bulk_view.rs src/housekeeping_view.rs
+msgid "Disable"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Move to Top"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Move to Bottom"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Category"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Let Smart Sort Decide"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "Add to Collection"
+msgstr ""
+
+#: src/bulk_view.rs
+msgid "No Other Collections"
 msgstr ""
 
 #: src/collections_view.rs
@@ -2192,10 +2284,6 @@ msgid "Every file it ships ({count}) is replaced by {mods}"
 msgstr ""
 
 #: src/housekeeping_view.rs
-msgid "Disable"
-msgstr ""
-
-#: src/housekeeping_view.rs
 msgid "Every enabled mod changes something the game uses."
 msgstr ""
 
@@ -2929,6 +3017,10 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Unsaved changes · Ctrl+S"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Select All Shown"
 msgstr ""
 
 #: src/mods_view.rs

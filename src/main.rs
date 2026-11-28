@@ -13,6 +13,7 @@
 extern crate drukhal_core;
 
 mod behind_view;
+mod bulk_view;
 mod collections_view;
 mod conflicts_view;
 mod crash_hunt_view;
@@ -130,6 +131,8 @@ enum Message {
     Palette(Palette),
     Mode(Mode),
     Mods(mods_view::Message),
+    /// Ctrl and Shift, for Ctrl/Shift+click in the load order lists.
+    Modifiers(keyboard::Modifiers),
     Conflicts(conflicts_view::Message),
     Logs(logs_view::Message),
     Saves(saves_view::Message),
@@ -209,6 +212,7 @@ impl App {
                     return self.conflicts.scan(&self.library).map(Message::Conflicts);
                 }
             }
+            Message::Modifiers(modifiers) => self.mods.modifiers(modifiers),
             Message::Conflicts(m) => {
                 let opens_menu = matches!(m, conflicts_view::Message::OpenMenu(_));
                 let (task, notice) = self.conflicts.update(&mut self.library, m);
@@ -496,13 +500,19 @@ impl App {
                 _ => Some(Message::Key(key.clone(), modifiers)),
             }
         });
+        // Button messages don't carry modifiers, so keep Ctrl and Shift
+        // from every key press and release for click selection.
+        let modifiers = keyboard::listen().filter_map(|event| match event {
+            keyboard::Event::KeyPressed { modifiers, .. } | keyboard::Event::KeyReleased { modifiers, .. } => Some(Message::Modifiers(modifiers)),
+            _ => None,
+        });
         let mouse = iced::event::listen_with(|event, _, _| match event {
             iced::Event::Mouse(iced::mouse::Event::CursorMoved { position }) => Some(Message::Cursor(position)),
             iced::Event::Mouse(iced::mouse::Event::ButtonReleased(iced::mouse::Button::Left)) => Some(Message::Released),
             iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Right)) => Some(Message::RightPressed),
             _ => None,
         });
-        Subscription::batch([palette, keys, mouse, session::subscription(self.watch.clone(), &self.library.user_dir)])
+        Subscription::batch([palette, keys, modifiers, mouse, session::subscription(self.watch.clone(), &self.library.user_dir)])
     }
 
     fn theme(&self) -> Theme {
