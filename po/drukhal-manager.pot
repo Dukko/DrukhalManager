@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 21:26+0000\n"
+"POT-Creation-Date: 2026-11-28 22:55+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -24,7 +24,7 @@ msgstr ""
 msgid "Last save: {empire}, {date}"
 msgstr ""
 
-#: core/src/i18n.rs core/src/i18n.rs src/conflicts_view.rs src/mods_view.rs
+#: core/src/i18n.rs core/src/i18n.rs src/conflicts_view.rs src/mods_view.rs src/script_check_view.rs
 msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
@@ -654,6 +654,146 @@ msgstr ""
 msgid "No releases are published yet"
 msgstr ""
 
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs
+msgid "This object was removed from Stellaris in this update."
+msgstr ""
+
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs
+msgid "The mod's copy couldn't be read, so it can't be updated here."
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "Set up an AI provider in the settings first"
+msgstr ""
+
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/mods_view.rs src/mods_view.rs
+msgid "Stellaris {version}"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "The update failed"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Comparing the game with your mods…"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Changed by the Game Update"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Scan the load order to find objects your mods replace that a game update changed."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Nothing to do: between Stellaris {old} and {new}, the update left every object your mods replace alone."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "The app saves a copy of the game's objects at each scan. Once Stellaris updates, the objects the update changed that your mods replace will be listed here."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "No objects left behind by the update"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Removed"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "In patch"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Open"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Removed from the game · {mod_name}"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Stellaris {old} → {new}"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "{count} object"
+msgid_plural "{count} objects"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs
+msgid "These mods still load their own copy of an object the base game changed."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Updated in the patch"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "{mod_name} still uses its own copy, from {file}."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Notes from the model: {notes}"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Not found in Stellaris {version} or the mod's copy: {keys}. Check these before saving."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "{count} object was skipped because a mod's file couldn't be read"
+msgid_plural "{count} objects were skipped because a mod's file couldn't be read"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs
+msgid "Removed from the game"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Updating…"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Update with AI"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Keep as is (the mod's version)"
+msgstr ""
+
+#: src/behind_view.rs src/script_check_view.rs
+msgid "Save to Merged Patch"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Use Mod's Version"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Use Game's Version"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Compare with the mod's copy"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Game Changes"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Updated in the merged patch"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Updated copy"
+msgstr ""
+
 #: src/conflicts_view.rs
 msgid "All"
 msgstr ""
@@ -690,10 +830,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Scan first, so the mods it comes from are known"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Set up an AI provider in the settings first"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -798,6 +934,18 @@ msgstr ""
 
 #: src/conflicts_view.rs src/conflicts_view.rs
 msgid "Ignored"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Game update"
+msgstr ""
+
+#: src/conflicts_view.rs src/mods_view.rs src/mods_view.rs
+msgid "Load order"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Scripts"
 msgstr ""
 
 #: src/conflicts_view.rs src/conflicts_view.rs
@@ -1069,10 +1217,6 @@ msgid "Keep as is"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "Open"
-msgstr ""
-
-#: src/conflicts_view.rs
 msgid "Remove"
 msgstr ""
 
@@ -1235,10 +1379,6 @@ msgid "Could not save settings: {error}"
 msgstr ""
 
 #: src/mods_view.rs src/mods_view.rs
-msgid "Load order"
-msgstr ""
-
-#: src/mods_view.rs src/mods_view.rs
 msgid "Collections"
 msgstr ""
 
@@ -1280,10 +1420,6 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Stellaris not found"
-msgstr ""
-
-#: src/mods_view.rs src/mods_view.rs
-msgid "Stellaris {version}"
 msgstr ""
 
 #: src/mods_view.rs
@@ -1428,6 +1564,282 @@ msgstr ""
 msgid "Continue last save"
 msgstr ""
 
+#: src/order_check_view.rs
+msgid "Checking the load order…"
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "Load Order Check"
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "Scan the load order to find mods whose files later mods replace."
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "Changes Thrown Away by Load Order"
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "{count} mod loads above what replaces it"
+msgid_plural "{count} mods load above what replaces them"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/order_check_view.rs
+msgid "No mod here loads above a mod that ships most of its files in other versions."
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "{target} replaces {count} of its {total} file"
+msgid_plural "{target} replaces {count} of its {total} files"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/order_check_view.rs
+msgid "Thrown away"
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "Fine"
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "Move Below"
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "{patch} loads above {target}"
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "When two mods ship the same file, the game uses the copy from the one that loads last. These mods load above a mod that ships most of their files in other versions, so their changes don't show in game. Mods that declare each other as dependencies are left out."
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "Moving a mod below another changes the load order but doesn't save it. Save the load order in the Mods mode, then rescan to update the conflicts."
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "That mod isn't in the load order any more. Rescan to see the relations that are left."
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "{patch} already loads below {target}"
+msgstr ""
+
+#: src/order_check_view.rs
+msgid "Moved {patch} below {target}. Save the load order in the Mods mode."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The script check failed"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Copied the bug report to the clipboard"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Change the right-hand copy, then save it to the merged patch. Rescan to see what's left."
+msgstr ""
+
+#: src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "The mod's copy couldn't be read, so it can't be fixed here."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The fix failed"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Saved a copy of {file} without the byte-order mark to the merged patch"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The report failed"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Checking your mods' scripts…"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Script Check"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Scan the load order to check the effects, triggers and events your mods use."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "These scripts use effects, triggers or scopes this version of Stellaris doesn't have, or fire events nothing defines. The game skips them without saying so, so the features they belong to quietly stop working."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The game's script documentation is from before its last update. Start Stellaris once to refresh it, then rescan."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Script Problems"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "{count} problem in {mods}"
+msgid_plural "{count} problems in {mods}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/script_check_view.rs
+msgid "Write Bug Report"
+msgstr ""
+
+#: src/script_check_view.rs src/script_check_view.rs
+msgid "{count} problem"
+msgid_plural "{count} problems"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/script_check_view.rs
+msgid "{category} · {problems}"
+msgstr ""
+
+#: src/script_check_view.rs src/script_check_view.rs
+msgid "Fixed"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Save Fixed Copy"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Not used · {count}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "{key} · {problems}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Probably from another mod · {count}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Less certain · {count}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Nothing found: the scripts use only names this game has."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Search mods, objects and files"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Pick an object on the left"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Each row lists the problems in one object or file. Fixing one saves your corrected copy to the merged patch."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Fixed in the merged patch"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Back"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Fixed copy"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The model's result still has a problem after a correction: {problem}. Fix it by hand, or try again."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Discard"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Fixing…"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Fix with AI"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Edit by Hand"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The AI is writing the report…"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Bug Report for {name}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The AI writes a report you can copy and send to the mod's author. Check it before posting."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Close"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Copy Report"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Stellaris wasn't found, so its script documentation can't be read. Set where it is in Preferences."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Stellaris writes its script documentation when it starts. Start it once, then rescan."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}: {name} isn't an effect this game has"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}: {name} isn't a trigger this game has"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}: {name} is a trigger, used where an effect belongs"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}: {name} is an effect, used where a trigger belongs"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}: {name} looks like it comes from another mod, and no installed mod defines it"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}: {name} isn't a setting this kind of block takes in the base game"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}: {name} has the wrong capitalisation"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Starts with a byte-order mark (BOM); the game can't read the first entry and misreads the rest"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}: fires the event {name}, which neither the game nor an enabled mod has, so nothing happens"
+msgstr ""
+
 #: src/settings_view.rs
 msgid "Settings saved"
 msgstr ""
@@ -1530,6 +1942,18 @@ msgstr ""
 
 #: src/main.rs
 msgid "Show the merged patch"
+msgstr ""
+
+#: src/main.rs
+msgid "Objects the game update changed"
+msgstr ""
+
+#: src/main.rs
+msgid "Check the load order"
+msgstr ""
+
+#: src/main.rs
+msgid "Check the scripts"
 msgstr ""
 
 #: src/main.rs
