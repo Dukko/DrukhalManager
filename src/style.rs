@@ -102,5 +102,8 @@ pub mod icons {
         NEXT = "go-next",
         PREVIOUS = "go-previous",
         SWAP = "document-edit",
+        TRASH = "user-trash",
+        SAVE = "document-save",
+        TOOLS = "applications-science",
     }
 }

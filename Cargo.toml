@@ -20,6 +20,7 @@ repository = "https://github.com/Dukko/DrukhalManager"
 
 [dependencies]
 drukhal-core = { path = "core" }
+serde_json = "1"
 # The interface: iced, the toolkit COSMIC is built on. wgpu draws it, with
 # tiny-skia in software where there's no GPU.
 iced = { version = "0.14.0", features = ["svg", "image-without-codecs", "tokio"] }

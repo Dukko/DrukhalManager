@@ -12,19 +12,22 @@ use drukhal_core::mods::filter::{self, Facts, Query};
 use drukhal_core::mods::smart_sort::{self, Category, Placement, Profile, Run};
 use drukhal_core::mods::{self, Source};
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
-use iced::{Color, Element, Fill, Length, Shadow, Vector, mouse};
+use iced::{Color, Element, Fill, Length, Shadow, Task, Vector, mouse};
 
+use crate::collections_view;
+use crate::housekeeping_view;
 use crate::library::Library;
 use crate::mod_details;
 use crate::palette::Palette;
 use crate::smart_sort_view;
-use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, c, chip, field, ghost, icon, icons, pill, surface};
 use crate::thumbnails;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
     LoadOrder,
     Collections,
+    Housekeeping,
     Launch,
     Logs,
     Saves,
@@ -32,12 +35,13 @@ pub enum View {
 }
 
 impl View {
-    const ALL: [View; 6] = [View::LoadOrder, View::Collections, View::Launch, View::Logs, View::Saves, View::Updates];
+    const ALL: [View; 7] = [View::LoadOrder, View::Collections, View::Housekeeping, View::Launch, View::Logs, View::Saves, View::Updates];
 
     fn label(self) -> String {
         match self {
             View::LoadOrder => t!("Load order"),
             View::Collections => t!("Collections"),
+            View::Housekeeping => t!("Housekeeping"),
             View::Launch => t!("Launch"),
             View::Logs => t!("Logs"),
             View::Saves => t!("Saves"),
@@ -49,6 +53,7 @@ impl View {
         match self {
             View::LoadOrder => icons::LIST,
             View::Collections => icons::COLLECTIONS,
+            View::Housekeeping => icons::TOOLS,
             View::Launch => icons::GAMES,
             View::Logs => icons::INFO,
             View::Saves => icons::PATCH,
@@ -98,6 +103,8 @@ pub struct State {
     /// Whether each mod changes files the game checksums, by content path.
     checksummed: HashMap<PathBuf, bool>,
     thumbnails: RefCell<thumbnails::Cache>,
+    collections: collections_view::State,
+    housekeeping: housekeeping_view::State,
 }
 
 #[derive(Debug, Clone)]
@@ -130,7 +137,6 @@ pub enum Message {
     DragOver(usize, f32),
     /// The mouse button came up anywhere; the app sends this.
     DragEnd,
-    DragCancel,
     Save,
     Undo,
     Redo,
@@ -139,6 +145,10 @@ pub enum Message {
     NewCollection,
     OpenFolder(usize),
     OpenWorkshop(u64),
+    Collections(collections_view::Message),
+    Housekeeping(housekeeping_view::Message),
+    /// Escape, to close an open sheet before it cancels a drag.
+    Escape,
 }
 
 /// What happened, for the app's status line: a message, and whether it's
@@ -165,6 +175,8 @@ impl State {
             note: text_editor::Content::new(),
             checksummed: HashMap::new(),
             thumbnails: RefCell::default(),
+            collections: collections_view::State::new(),
+            housekeeping: housekeeping_view::State::new(library),
         };
         state.sync_details(library);
         state.refresh(library);
@@ -286,12 +298,14 @@ impl State {
         changes
     }
 
-    pub fn update(&mut self, library: &mut Library, message: Message) -> Notice {
+
+    pub fn update(&mut self, library: &mut Library, message: Message) -> (Task<Message>, Notice) {
         let done = |r: Result<String, String>| match r {
             Ok(s) if s.is_empty() => None,
             Ok(s) => Some((s, false)),
             Err(e) => Some((e, true)),
         };
+        let mut task = Task::none();
         let notice = match message {
             Message::View(v) => {
                 self.view = v;
@@ -325,7 +339,7 @@ impl State {
             }
             Message::OpenSort => {
                 if library.state.enabled.is_empty() {
-                    return Some((t!("No mods are enabled"), true));
+                    return (Task::none(), Some((t!("No mods are enabled"), true)));
                 }
                 for &i in &library.state.enabled {
                     let Some(content) = &library.state.mods[i].content else { continue };
@@ -360,7 +374,9 @@ impl State {
                 None
             }
             Message::SortApply => {
-                let draft = self.sort.take()?;
+                let Some(draft) = self.sort.take() else {
+                    return (Task::none(), None);
+                };
                 library.settings.sort_categories = draft.overrides().iter().map(|(id, category)| (id.clone(), category.key().to_owned())).collect();
                 library.settings.placed_below = draft.placed_by_hand().clone();
                 let saved = library.save_settings().map(|()| t!("Sorted the load order into sections"));
@@ -407,10 +423,6 @@ impl State {
                     None
                 }
             }
-            Message::DragCancel => {
-                self.drag = None;
-                None
-            }
             Message::Save => done(library.save()),
             Message::Undo => {
                 library.state.undo();
@@ -431,10 +443,34 @@ impl State {
                 }
             }
             Message::OpenWorkshop(id) => done(drukhal_core::platform::open(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}")).map(|_| String::new()).map_err(|e| tf!("Could not open the Workshop page: {error}", error = e))),
+            Message::Collections(m) => {
+                let (more, notice) = self.collections.update(library, m);
+                task = more.map(Message::Collections);
+                notice
+            }
+            Message::Housekeeping(m) => {
+                let (more, notice) = self.housekeeping.update(library, m);
+                task = more.map(Message::Housekeeping);
+                notice
+            }
+            Message::Escape => {
+                // A sheet takes Escape before a drag does.
+                if !self.collections.escape() && !self.housekeeping.escape() {
+                    self.drag = None;
+                }
+                None
+            }
         };
         library.recheck();
         self.refresh(library);
-        notice
+        (task, notice)
+    }
+
+    /// The open sheet of the view that has one, drawn over the whole window.
+    pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
+        self.sort_overlay(library, p)
+            .or_else(|| self.collections.overlay(library, p).map(|sheet| sheet.map(Message::Collections)))
+            .or_else(|| self.housekeeping.overlay(library, p).map(|sheet| sheet.map(Message::Housekeeping)))
     }
 
     /// The details pane's name and note editors, and its quick actions.
@@ -478,12 +514,12 @@ impl State {
                 let i = self.selected?;
                 let pos = library.state.enabled.iter().position(|&e| e == i)?;
                 let by = if matches!(action, mod_details::Message::Up) { -1 } else { 1 };
-                self.update(library, Message::MoveBy(pos, by))
+                self.update(library, Message::MoveBy(pos, by)).1
             }
-            mod_details::Message::Folder => self.selected.and_then(|i| self.update(library, Message::OpenFolder(i))),
+            mod_details::Message::Folder => self.selected.and_then(|i| self.update(library, Message::OpenFolder(i)).1),
             mod_details::Message::Workshop => {
                 let id = self.selected.and_then(|i| library.mod_at(i).descriptor.remote_file_id);
-                id.and_then(|id| self.update(library, Message::OpenWorkshop(id)))
+                id.and_then(|id| self.update(library, Message::OpenWorkshop(id)).1)
             }
         }
     }
@@ -499,7 +535,11 @@ impl State {
             .padding([8, 16])
             .on_press(Message::View(View::Collections))
             .style(move |_, s| pill(p.container_high, p.on_window, s));
-        let search = text_input(&t!("Search mods"), &self.search).on_input(Message::Search).padding([10, 16]).width(260).style(move |_, _| field(p, 999.0, false));
+        let search: Element<'a, Message> = if self.view == View::LoadOrder {
+            text_input(&t!("Search mods"), &self.search).on_input(Message::Search).padding([10, 16]).width(260).style(move |_, _| field(p, 999.0, false)).into()
+        } else {
+            space().width(260).into()
+        };
         let save = button(text(if library.state.dirty { t!("Save") } else { t!("Saved") }).size(14))
             .padding([10, 18])
             .on_press_maybe(library.state.dirty.then_some(Message::Save))
@@ -532,7 +572,8 @@ impl State {
         match self.view {
             View::LoadOrder if library.state.mods.is_empty() => empty(library, p),
             View::LoadOrder => row![self.load_order(library, p), self.inspector(library, p)].spacing(12).into(),
-            View::Collections => collections(library, p),
+            View::Collections => self.collections.view(library, p).map(Message::Collections),
+            View::Housekeeping => self.housekeeping.view(library, p).map(Message::Housekeeping),
             View::Launch => launch(library, p),
             View::Logs | View::Saves | View::Updates => space().into(),
         }
@@ -544,7 +585,7 @@ impl State {
     }
 
     /// The Smart Sort sheet over the load order, while it's open.
-    pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
+    fn sort_overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
         let draft = self.sort.as_ref()?;
         let moved = draft.moved(&library.state);
         let body = draft.view(&library.state.mods, &library.state, p).map(Message::Sort);
@@ -866,45 +907,6 @@ fn empty<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         None => tf!("No mods were found in {folder}. Subscribe to some on the Workshop, or set where the game keeps its data in Preferences.", folder = library.user_dir.display()),
     };
     container(column![text(t!("No mods yet")).size(20), text(why).size(13).color(c(p.muted))].spacing(8).max_width(640)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 24.0)).into()
-}
-
-fn collections<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-    let installed: std::collections::HashSet<&str> = library.state.mods.iter().map(|m| m.id.as_str()).collect();
-    let cards = column(library.collections.list.iter().map(|coll| {
-        let active = coll.name == library.collections.active;
-        let missing = coll.mods.iter().filter(|id| !installed.contains(id.as_str())).count();
-        let detail = if missing == 0 {
-            tnf!("{count} mod", "{count} mods", count = coll.mods.len())
-        } else {
-            tnf!("{count} mods, {missing} not installed", "{count} mods, {missing} not installed", count = coll.mods.len(), missing = missing)
-        };
-        let badge: Element<'a, Message> = if active { filled_chip(t!("Playing"), p.accent, p.on_accent) } else { space().into() };
-        button(column![row![text(coll.name.as_str()).size(18), space().width(Fill), badge].align_y(iced::Center), text(detail).size(13).color(c(p.muted))].spacing(6))
-            .padding(18)
-            .width(Fill)
-            .on_press_maybe((!active).then(|| Message::SwitchCollection(coll.name.clone())))
-            .style(move |_, s| {
-                let mut st = pill(p.container, p.on_window, s);
-                st.border = iced::Border { radius: 20.0.into(), width: if active { 2.0 } else { 0.0 }, color: c(p.accent) };
-                st
-            })
-            .into()
-    }))
-    .spacing(10);
-    container(
-        column![
-            row![text(t!("Collections")).size(20), space().width(Fill), button(row![icon(icons::ADD, 16, p.on_window), text(t!("New from this load order")).size(13)].spacing(6).align_y(iced::Center)).padding([8, 14]).on_press(Message::NewCollection).style(move |_, s| pill(p.container_high, p.on_window, s))].align_y(iced::Center),
-            text(t!("A collection is a load order you can switch to. Switching saves the current one first, and sets the Paradox Launcher's playset too.")).size(13).color(c(p.muted)),
-            scrollable(cards).height(Fill),
-        ]
-        .spacing(12)
-        .max_width(760),
-    )
-    .padding(20)
-    .width(Fill)
-    .height(Fill)
-    .style(move |_| surface(p.container_low, p.on_window, 24.0))
-    .into()
 }
 
 fn launch<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {

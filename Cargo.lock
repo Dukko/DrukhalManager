@@ -965,6 +965,7 @@ dependencies = [
  "iced",
  "image",
  "notify",
+ "serde_json",
  "tokio",
  "winresource",
 ]

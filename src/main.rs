@@ -13,8 +13,10 @@
 extern crate drukhal_core;
 
 mod behind_view;
+mod collections_view;
 mod conflicts_view;
 mod crash_hunt_view;
+mod housekeeping_view;
 mod library;
 mod logs_view;
 mod mod_details;
@@ -226,12 +228,14 @@ impl App {
                     return self.launch(resume);
                 }
                 let before = self.mods.page();
-                if let Some(notice) = self.mods.update(&mut self.library, m) {
+                let (task, notice) = self.mods.update(&mut self.library, m);
+                if let Some(notice) = notice {
                     self.notice = Some(notice);
                 }
                 if self.mods.page() != before {
                     self.refresh_page();
                 }
+                return task.map(Message::Mods);
             }
             Message::Logs(m) => {
                 if matches!(m, logs_view::Message::FindCrash) {
@@ -296,7 +300,7 @@ impl App {
                 } else if self.mods.sorting() {
                     let _ = self.mods.update(&mut self.library, mods_view::Message::SortClose);
                 } else {
-                    return self.update(Message::Mods(mods_view::Message::DragCancel));
+                    return self.update(Message::Mods(mods_view::Message::Escape));
                 }
             }
             Message::Key(key, modifiers) => {
@@ -614,6 +618,8 @@ impl App {
                     mods(t!("New collection from this load order"), "", mods_view::Message::NewCollection),
                     Command { name: t!("Find the crashing mod"), keys: "", run: Box::new(Message::Crash(crash_hunt_view::Message::Open)) },
                     Command { name: t!("Check for a DrukhalManager update"), keys: "", run: Box::new(Message::Updates(updates_view::Message::CheckNow)) },
+                    mods(t!("Go to Collections"), "", mods_view::Message::View(mods_view::View::Collections)),
+                    mods(t!("Go to Housekeeping"), "", mods_view::Message::View(mods_view::View::Housekeeping)),
                 ];
                 for coll in &self.library.collections.list {
                     if coll.name != self.library.collections.active {

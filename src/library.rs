@@ -9,7 +9,7 @@ use std::time::SystemTime;
 
 use drukhal_core::load_order_state::State;
 use drukhal_core::merge::patch::{self, Patch, Print, Target};
-use drukhal_core::mods::collections::{self, Collections};
+use drukhal_core::mods::collections::{self, Collection, Collections};
 use drukhal_core::mods::last_session::{self, LastSession};
 use drukhal_core::mods::{self, Mod, archive, checks, saves};
 use drukhal_core::paradox::{error_log, game, launcher_db, session, steam};
@@ -67,7 +67,10 @@ impl Library {
             }
         };
         diagnostics::log!("app", "{} mods found; game {}", found.len(), game.as_ref().and_then(|g| g.version.as_deref()).unwrap_or("not found"));
-        let state = State::new(found);
+        let mut state = State::new(found);
+        // What the mods' Workshop pages say they need, from the last fetch.
+        let requirements = mods::requirements::Cache::load(&mods::requirements::Cache::path());
+        requirements.apply(&mut state.mods, &settings.ignored_requirements);
         let collections = load_collections(&state);
         let mut library = Self {
             user_dir,
@@ -513,6 +516,112 @@ impl Library {
     pub fn save_settings(&self) -> Result<(), String> {
         self.settings.save(&settings::path()).map_err(|e| tf!("Could not save settings: {error}", error = e))
     }
+
+    /// Reads the installed mods again, after new descriptors appeared
+    /// (frozen copies, a merge, an imported patch) or Steam changed
+    /// something, keeping the load order, the collections and unsaved
+    /// changes. Returns what to tell the player.
+    pub fn reload_mods(&mut self) -> Result<String, String> {
+        let home = platform::home_dir();
+        let workshop_dirs = steam::workshop_dirs(&home, steam::STELLARIS_APP_ID);
+        let extra = self.settings.game.extra_mod_dir.clone();
+        // Mods added to or removed from the extra folder, and Workshop items
+        // Steam downloaded since the last look.
+        for error in mods::extra::link(&self.user_dir, extra.as_deref()).errors {
+            diagnostics::log!("mods", "{error}");
+        }
+        let synced = mods::sync::sync(&self.user_dir, &workshop_dirs);
+        for error in &synced.errors {
+            diagnostics::log!("mods", "{error}");
+        }
+        let found = mods::discover(&self.user_dir, &workshop_dirs).map_err(|e| tf!("Could not reload mods: {error}", error = e))?;
+        let before: std::collections::HashSet<String> = self.state.mods.iter().map(|m| m.id.clone()).collect();
+        let (added, removed) = self.state.reload(found);
+        // Mods the active collection kept a place for go back in it.
+        let returned: std::collections::HashSet<String> = self.state.mods.iter().map(|m| m.id.clone()).filter(|id| !before.contains(id)).collect();
+        let active = self.collections.active().mods.clone();
+        let restored = self.state.restore_returned(&active, &returned);
+        let requirements = mods::requirements::Cache::load(&mods::requirements::Cache::path());
+        requirements.apply(&mut self.state.mods, &self.settings.ignored_requirements);
+        self.error = None;
+        self.recheck();
+        self.open_patch();
+        Ok(reload_summary(&added, &removed, &restored))
+    }
+
+    /// Adds `c` under a unique name and makes it the active collection, its
+    /// mods the load order. Returns the name it was added under.
+    pub fn adopt_collection(&mut self, c: Collection) -> Result<String, String> {
+        if self.state.dirty {
+            self.save()?;
+        }
+        let name = self.collections.add_collection(c);
+        self.collections.active = name.clone();
+        self.save_collections()?;
+        self.apply_collection(&name)?;
+        Ok(name)
+    }
+
+    /// Makes `name` active and its mods the load order, saving what was
+    /// there first. Unlike `switch_collection`, it doesn't return early
+    /// when `name` is already active: the collection itself just changed.
+    pub fn apply_collection(&mut self, name: &str) -> Result<String, String> {
+        if self.state.dirty {
+            self.save()?;
+        }
+        self.activate_collection(name)
+    }
+
+    /// Makes `name` active and its mods the load order without saving the
+    /// current one first. For when the collection itself just changed
+    /// (frozen copies, a merge): the load order before that change must not
+    /// be written back into it.
+    pub fn activate_collection(&mut self, name: &str) -> Result<String, String> {
+        self.collections.active = name.to_owned();
+        let mods = self.collections.active().mods.clone();
+        let missing = self.state.set_enabled_ids(&mods);
+        self.save_collections()?;
+        let saved = self.save()?;
+        self.recheck();
+        self.open_patch();
+        Ok(if missing.is_empty() {
+            saved
+        } else {
+            tnf!(
+                "{count} mod in this collection isn't installed; it keeps its place for when it's back",
+                "{count} mods in this collection aren't installed; they keep their place for when they're back",
+                count = missing.len()
+            )
+        })
+    }
+
+    /// Takes a mod that isn't installed out of the active collection.
+    pub fn forget_mod(&mut self, id: &str) {
+        let active = self.collections.active.clone();
+        if let Some(c) = self.collections.get_mut(&active) {
+            c.mods.retain(|m| m != id);
+            c.names.remove(id);
+        }
+    }
+}
+
+/// What a reload found, for the status line: "2 new mods: A, B · 1 removed: C".
+fn reload_summary(added: &[String], removed: &[String], restored: &[String]) -> String {
+    let names = |names: &[String]| match names {
+        [first, second, third, rest @ ..] if !rest.is_empty() => tf!("{first}, {second}, {third} and {count} more", first = first, second = second, third = third, count = rest.len()),
+        _ => names.join(", "),
+    };
+    let mut parts = Vec::new();
+    if !added.is_empty() {
+        parts.push(tnf!("{count} new mod: {names}", "{count} new mods: {names}", count = added.len(), names = names(added)));
+    }
+    if !removed.is_empty() {
+        parts.push(tnf!("{count} mod removed: {names}", "{count} mods removed: {names}", count = removed.len(), names = names(removed)));
+    }
+    if !restored.is_empty() {
+        parts.push(tf!("back in the load order: {names}", names = names(restored)));
+    }
+    if parts.is_empty() { t!("Mods reloaded, none added or removed") } else { parts.join(" · ") }
 }
 
 /// The collections file, or a first collection holding the current load
