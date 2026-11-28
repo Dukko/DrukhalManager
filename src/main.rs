@@ -15,12 +15,15 @@ extern crate drukhal_core;
 mod behind_view;
 mod conflicts_view;
 mod library;
+mod mod_details;
 mod mods_view;
 mod order_check_view;
 mod palette;
+mod preferences_view;
 mod script_check_view;
-mod settings_view;
+mod smart_sort_view;
 mod style;
+mod thumbnails;
 mod tool_ui;
 
 use std::path::PathBuf;
@@ -102,8 +105,8 @@ struct App {
     /// The last thing that happened, and whether it went wrong.
     notice: Option<(String, bool)>,
     command: Option<String>,
-    /// The settings sheet, while open.
-    settings: Option<settings_view::Draft>,
+    /// The preferences sheet, while open.
+    settings: Option<preferences_view::Draft>,
     /// Where the mouse is, for the dragged row.
     cursor: iced::Point,
 }
@@ -123,7 +126,7 @@ enum Message {
     /// A key nothing else took.
     Key(keyboard::Key, keyboard::Modifiers),
     OpenSettings,
-    Settings(settings_view::Message),
+    Settings(preferences_view::Message),
     OpenCommands,
     Command(String),
     RunCommand(Command),
@@ -204,6 +207,8 @@ impl App {
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseMenu);
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseIgnore);
                     let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseSheet);
+                } else if self.mods.sorting() {
+                    let _ = self.mods.update(&mut self.library, mods_view::Message::SortClose);
                 } else {
                     return self.update(Message::Mods(mods_view::Message::DragCancel));
                 }
@@ -248,11 +253,12 @@ impl App {
             }
             Message::OpenSettings => {
                 self.command = None;
-                self.settings = Some(settings_view::Draft::new(&self.library.settings));
+                self.settings = Some(preferences_view::Draft::new(&self.library));
             }
             Message::Settings(m) => {
                 let Some(draft) = &mut self.settings else { return Task::none() };
-                match draft.update(&self.library.settings, m) {
+                let (result, task) = draft.update(&self.library.settings, m);
+                match result {
                     None => {}
                     Some(Ok(None)) => self.settings = None,
                     Some(Ok(Some(saved))) => {
@@ -265,10 +271,12 @@ impl App {
                             self.conflicts = conflicts_view::State::new();
                         } else {
                             self.library.settings = saved.settings;
+                            self.mods.settings_changed(&self.library);
                         }
                     }
                     Some(Err(e)) => self.notice = Some((e, true)),
                 }
+                return task.map(Message::Settings);
             }
             Message::OpenCommands => {
                 self.command = Some(String::new());
@@ -377,6 +385,11 @@ impl App {
                 .padding([8, 14])
                 .style(move |_| container::Style { border: iced::Border { radius: 14.0.into(), width: 1.5, color: c(p.accent) }, ..surface(p.secondary, p.on_window, 14.0) });
             layers = layers.push(iced::widget::pin(ghost).x(self.cursor.x + 12.0).y(self.cursor.y - 18.0).width(Fill).height(Fill));
+        }
+        if self.mode == Mode::Mods
+            && let Some(overlay) = self.mods.overlay(&self.library, p)
+        {
+            layers = layers.push(overlay.map(Message::Mods));
         }
         if let Some(draft) = &self.settings {
             layers = layers.push(draft.view(p).map(Message::Settings));

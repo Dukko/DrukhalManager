@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 22:55+0000\n"
+"POT-Creation-Date: 2026-11-28 23:01+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -24,7 +24,7 @@ msgstr ""
 msgid "Last save: {empire}, {date}"
 msgstr ""
 
-#: core/src/i18n.rs core/src/i18n.rs src/conflicts_view.rs src/mods_view.rs src/script_check_view.rs
+#: core/src/i18n.rs core/src/i18n.rs src/conflicts_view.rs src/mods_view.rs src/mods_view.rs src/script_check_view.rs
 msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
@@ -958,7 +958,7 @@ msgstr[1] ""
 msgid "{files} files couldn't be read, {mods} mods were skipped"
 msgstr ""
 
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/mods_view.rs
 msgid "{count} conflict"
 msgid_plural "{count} conflicts"
 msgstr[0] ""
@@ -1168,7 +1168,7 @@ msgstr ""
 msgid "Ignored conflicts leave the queue. You can bring them back from Ignored."
 msgstr ""
 
-#: src/conflicts_view.rs src/settings_view.rs
+#: src/conflicts_view.rs src/mods_view.rs src/preferences_view.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1374,8 +1374,96 @@ msgstr ""
 msgid "Saved to {name}, which was added to the end of the load order"
 msgstr ""
 
-#: src/library.rs src/settings_view.rs
+#: src/library.rs src/preferences_view.rs
 msgid "Could not save settings: {error}"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Pick a mod to see it here."
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Nothing to look at."
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Name, as the mod doesn't give one"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Name shown instead of “{name}”"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Up"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Down"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Folder"
+msgstr ""
+
+#: src/mod_details.rs src/mods_view.rs src/mods_view.rs
+msgid "Workshop"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Save name"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Use the mod's name"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "WORKSHOP"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "LOCAL"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "game version"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "mod version"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "in load order"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Your name for it"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Clear"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Mod's name"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Notes on this mod"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Save note"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Remove note"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "To look at"
 msgstr ""
 
 #: src/mods_view.rs src/mods_view.rs
@@ -1384,6 +1472,30 @@ msgstr ""
 
 #: src/mods_view.rs src/mods_view.rs
 msgid "Launch"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "No mods are enabled"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Sorted mods alphabetically, after their dependencies"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Already in alphabetical order"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Sorted mods after their dependencies"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Already in dependency order"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Sorted the load order into sections"
 msgstr ""
 
 #: src/mods_view.rs
@@ -1406,7 +1518,7 @@ msgstr ""
 msgid "Search mods"
 msgstr ""
 
-#: src/mods_view.rs src/settings_view.rs
+#: src/mods_view.rs src/preferences_view.rs
 msgid "Save"
 msgstr ""
 
@@ -1426,11 +1538,19 @@ msgstr ""
 msgid "{installed} mods installed · {on} in the load order · {game}"
 msgstr ""
 
+#: src/mods_view.rs
+msgid "Sort Load Order"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Apply"
+msgstr ""
+
 #: src/mods_view.rs src/main.rs
 msgid "Redo"
 msgstr ""
 
-#: src/mods_view.rs
+#: src/mods_view.rs src/preferences_view.rs
 msgid "Colours"
 msgstr ""
 
@@ -1443,7 +1563,35 @@ msgid "Not in the load order ({count})"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "{filter} ({count})"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Nothing matches."
+msgstr ""
+
+#: src/mods_view.rs
 msgid "Unsaved changes · Ctrl+S"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Sort into sections…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "A–Z"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Dependencies"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "moved by hand"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Smart Sort would put these mods elsewhere; the order is what you made."
 msgstr ""
 
 #: src/mods_view.rs
@@ -1466,56 +1614,16 @@ msgstr ""
 msgid "Workshop · {id}"
 msgstr ""
 
-#: src/mods_view.rs src/mods_view.rs
-msgid "Workshop"
-msgstr ""
-
 #: src/mods_view.rs
 msgid "Local mod"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Pick a mod to see it here."
+msgid "These are counted from the last conflict scan."
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Nothing to look at."
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Up"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Down"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Folder"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "WORKSHOP"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "LOCAL"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "game version"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "mod version"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "in load order"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "To look at"
+msgid "Local"
 msgstr ""
 
 #: src/mods_view.rs
@@ -1630,6 +1738,366 @@ msgstr ""
 
 #: src/order_check_view.rs
 msgid "Moved {patch} below {target}. Save the load order in the Mods mode."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "The game"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Mod list"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Merging"
+msgstr ""
+
+#: src/preferences_view.rs src/preferences_view.rs
+msgid "AI merging"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Steam"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Appearance"
+msgstr ""
+
+#: src/preferences_view.rs src/preferences_view.rs
+msgid "Backups"
+msgstr ""
+
+#: src/preferences_view.rs src/preferences_view.rs
+msgid "Updates"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "This version won't be mentioned again"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "The check failed"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "The cache couldn't be cleared"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Cache cleared"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Could not clear the AI cache: {error}"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Could not open {target}: {error}"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Settings saved"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Settings saved. The keyring couldn't be reached ({error}), so the key is in the settings file, readable only by you."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Settings saved. The keyring couldn't be reached ({error}), so the Steam key is in the settings file, readable only by you."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Preferences"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Where the game is"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Game executable (empty: found in the Steam libraries)"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Path to stellaris"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Game data folder (empty: found on its own)"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Another folder to load mods from"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "None"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Write merged mods into that folder"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Launching"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Game launch options"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Refresh descriptors before playing"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Close after launching the game"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "In the Flatpak, Steam starts the game, so set launch options in Steam: right-click Stellaris, choose Properties, then Launch Options."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "The load order"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Hide category headers"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Show conflicts between a mod and the mods it depends on"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Smart Sort sections and where you placed mods are set in Sort Load Order."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "The disabled list"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "How the mods you turned off are ordered"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "By name"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Recently updated"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Suggested patches"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Suggested patches not updated in this many weeks are hidden"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "{name} · the game's language"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Conflict scan"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Localisation in languages you don't play in adds conflicts you don't need to solve. Changes apply on the next scan."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Read localisation at all"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Merge into one mod"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Merged mod name; {Name} stands for the collection's name"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Needs {Name}, or every collection's merge gets the same name"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "External merge tool"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Merge Tool…, on the Conflicts page and when merging a file, opens two versions in this program, and uses what you save. {left}, {right}, {base} and {output} stand for the files."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "A key is saved in the keyring; type a new one to replace it"
+msgstr ""
+
+#: src/preferences_view.rs src/preferences_view.rs
+msgid "API key"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Claude"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "OpenRouter"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Other"
+msgstr ""
+
+#: src/preferences_view.rs src/preferences_view.rs
+msgid "Model"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Leave the key empty to use the ANTHROPIC_API_KEY environment variable."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Model, as OpenRouter names it"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Server, the part before /chat/completions"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "OpenRouter, or a local server such as Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1). Use a model that's good at code; small local models often produce broken merges."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Merge All"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Merges at once: {count} (1 to {max})"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "How many objects Merge All sends to the provider at the same time. Lower it if the provider rate-limits you."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Model instructions"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Sent with every AI request. The default asks the model to work from the text it was given and keep its reasoning short."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Reset to default"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Clear AI cache"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Type a new key to replace the saved one; leave it empty to keep it."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "With your own Steam Web API key, the mod list also checks the Workshop's “Required items” of enabled mods, and suggested compatibility patches can be found on the Workshop. Get a key at steamcommunity.com/dev/apikey."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Steam Workshop"
+msgstr ""
+
+#: src/preferences_view.rs src/preferences_view.rs
+msgid "Steam Web API key"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Open the Steam Web API key page"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "The load order and the merged patch are backed up before DrukhalManager changes them. The copies are kept here:"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Open the backups folder"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Version {version}{flatpak}"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid " (Flatpak)"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "DrukhalManager"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Check for updates at startup"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Include test versions, which may have bugs"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Asking GitHub…"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Check for updates"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Check"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Test version {version} is available"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Version {version} is available"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Open release page"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Ignore this version"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Flatpak installs new versions of DrukhalManager with “flatpak update”."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "DrukhalManager is up to date"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Open the releases on GitHub"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "DrukhalManager follows the desktop's colours: {source}."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "A theme switch shows here at once; there's nothing to set."
 msgstr ""
 
 #: src/script_check_view.rs
@@ -1840,72 +2308,30 @@ msgstr ""
 msgid "Line {line}: fires the event {name}, which neither the game nor an enabled mod has, so nothing happens"
 msgstr ""
 
-#: src/settings_view.rs
-msgid "Settings saved"
+#: src/smart_sort_view.rs
+msgid "Automatic"
 msgstr ""
 
-#: src/settings_view.rs
-msgid "Settings saved. The keyring couldn't be reached ({error}), so the key is in the settings file, readable only by you."
+#: src/smart_sort_view.rs
+msgid "Your load order already follows this order."
 msgstr ""
 
-#: src/settings_view.rs
-msgid "A key is saved in the keyring; type a new one to replace it"
+#: src/smart_sort_view.rs
+msgid "Mods are grouped by what they change, the way the Stellaris community's load order guides suggest; {count} mod changes place. Sub-mods go directly below the mod they need, and every mod still loads after its dependencies. If a mod is in the wrong section, choose another for it; it's remembered."
+msgid_plural "Mods are grouped by what they change, the way the Stellaris community's load order guides suggest; {count} mods change place. Sub-mods go directly below the mod they need, and every mod still loads after its dependencies. If a mod is in the wrong section, choose another for it; it's remembered."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/smart_sort_view.rs
+msgid "{category} · {count}"
 msgstr ""
 
-#: src/settings_view.rs src/settings_view.rs
-msgid "API key"
+#: src/smart_sort_view.rs
+msgid " · was {position}"
 msgstr ""
 
-#: src/settings_view.rs
-msgid "Claude"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "OpenRouter"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "Other"
-msgstr ""
-
-#: src/settings_view.rs src/settings_view.rs
-msgid "Model"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "Model, as OpenRouter names it"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "Server, the part before /chat/completions"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "Game data folder (empty: found on its own)"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "Game executable (empty: found in the Steam libraries)"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "Path to stellaris"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "Launch options"
-msgstr ""
-
-#: src/settings_view.rs src/main.rs src/main.rs
-msgid "Settings"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "AI merging"
-msgstr ""
-
-#: src/settings_view.rs
-msgid "The game"
+#: src/smart_sort_view.rs
+msgid "Forget"
 msgstr ""
 
 #: src/main.rs
@@ -1930,6 +2356,10 @@ msgstr ""
 
 #: src/main.rs
 msgid "Switch to {name}"
+msgstr ""
+
+#: src/main.rs src/main.rs
+msgid "Settings"
 msgstr ""
 
 #: src/main.rs
