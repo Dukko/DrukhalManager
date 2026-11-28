@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 23:44+0000\n"
+"POT-Creation-Date: 2026-11-28 23:48+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1734,8 +1734,8 @@ msgstr ""
 msgid "Missing: {mods}"
 msgstr ""
 
-#: src/conflicts_view.rs
-msgid "Ignore where wins…"
+#: src/conflicts_view.rs src/ignore_rules_view.rs
+msgid "Add Rule…"
 msgstr ""
 
 #: src/conflicts_view.rs src/main.rs
@@ -2445,10 +2445,6 @@ msgstr ""
 
 #: src/ignore_rules_view.rs
 msgid "Hides {hidden} of {total}"
-msgstr ""
-
-#: src/ignore_rules_view.rs
-msgid "Add Rule…"
 msgstr ""
 
 #: src/ignore_rules_view.rs

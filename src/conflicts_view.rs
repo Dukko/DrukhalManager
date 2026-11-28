@@ -1403,7 +1403,7 @@ impl State {
         let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
         let rule = self.folder_and_winner().map(|(folder, position)| Message::OpenRuleBuilder { folder: Some(folder), position: Some(position) });
         let rule_button = |p: &'a Palette| -> Element<'a, Message> {
-            button(row![icon(icons::HIDE, 16, p.muted), text(t!("Ignore where wins…")).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center))
+            button(row![icon(icons::HIDE, 16, p.muted), text(t!("Add Rule…")).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center))
                 .padding([10, 14])
                 .on_press_maybe(rule.clone())
                 .style(move |_, s| ghost(p.on_window, s))
