@@ -214,7 +214,8 @@ fn confirm_overlay<'a>(confirm: &'a Confirm, library: &'a Library, p: &'a Palett
     } else {
         tf!("{empire} was last played with “{collection}”. “{active}” is active:", empire = &confirm.last.empire, collection = &confirm.played.collection, active = active.as_str())
     };
-    let name = |id: &String| confirm.played.names.get(id).cloned().unwrap_or_else(|| id.clone());
+    let current = library.played();
+    let name = |id: &String| confirm.played.names.get(id).or_else(|| current.names.get(id)).cloned().unwrap_or_else(|| id.clone());
     let list = |ids: &[String]| {
         let mut names: Vec<String> = ids.iter().take(5).map(name).collect();
         if ids.len() > 5 {

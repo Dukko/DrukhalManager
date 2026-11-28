@@ -277,12 +277,9 @@ impl State {
         }
     }
 
-    pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let mut layers = stack![space()];
-        if self.visible {
-            layers = layers.push(self.dialog(library, p));
-        }
-        layers.into()
+    /// The dialog over the whole window, while it's open.
+    pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        self.dialog(library, p)
     }
 
     fn dialog<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {

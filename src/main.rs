@@ -542,7 +542,7 @@ impl App {
             layers = layers.push(draft.view(p).map(Message::Settings));
         }
         if self.mode == Mode::Mods && self.crash.visible() {
-            layers = layers.push(self.crash.view(&self.library, p).map(Message::Crash));
+            layers = layers.push(self.crash.overlay(&self.library, p).map(Message::Crash));
         }
         if let Some(query) = &self.command {
             layers = layers.push(self.commands(query));
