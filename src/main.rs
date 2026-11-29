@@ -405,7 +405,10 @@ impl App {
         // half hour, so "not downloaded yet" is up to date without a click.
         let workshop = app.updates.update(&mut app.library, updates_view::Message::AutoCheck).0.map(Message::Updates);
         let errors = app.mods.refresh_game_errors(&app.library, true).map(Message::Mods);
-        (app, Task::batch([shot, scan, check, previews, workshop, errors]))
+        // Zipped mods unpack in the background; what they hold shows once
+        // the count comes back.
+        let zips = app.mods.unpack_zips(&app.library).map(Message::Mods);
+        (app, Task::batch([shot, scan, check, previews, workshop, errors, zips]))
     }
 
     fn title(&self) -> String {

@@ -245,6 +245,8 @@ pub enum Message {
     EditNote(usize),
     /// Workshop previews finished downloading; ids Steam actually saved.
     PreviewsReady(Vec<u64>),
+    /// Zipped mods were unpacked in the background; how many were.
+    ZipsUnpacked(usize),
 }
 
 /// What happened, for the app's status line: a message, and whether it's
@@ -441,6 +443,20 @@ impl State {
         let notice = match message {
             Message::PreviewsReady(ids) => {
                 self.thumbnails.borrow_mut().previews_ready(&ids);
+                None
+            }
+            Message::ZipsUnpacked(unpacked) => {
+                if unpacked == 0 {
+                    return (Task::none(), None);
+                }
+                drukhal_core::diagnostics::log!("mods", "Unpacked {unpacked} zipped mods");
+                // What was read from the zips' absence is wrong now:
+                // thumbnails, Smart Sort folders, checksummed files.
+                *self.thumbnails.borrow_mut() = Default::default();
+                self.profiles.clear();
+                self.checksummed.clear();
+                self.refresh(library);
+                library.check_stale();
                 None
             }
             Message::View(v) => {
@@ -1413,6 +1429,33 @@ impl State {
             .collect();
         Task::perform(async move { tokio::task::spawn_blocking(move || credit_errors(&log, &mods)).await.unwrap_or_default() }, move |by_mod| Message::GameErrorsRead(key, by_mod))
     }
+
+    /// Unpacks zipped mods with no current unpacked copy, off the UI thread,
+    /// then shows what they hold (thumbnails, categories, the patch check).
+    /// The UI thread only ever looks copies up (`archive::cached`).
+    pub fn unpack_zips(&self, library: &Library) -> Task<Message> {
+        let contents: Vec<PathBuf> = library.state.mods.iter().filter_map(|m| m.content.clone()).collect();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    let mut unpacked = 0;
+                    for content in contents {
+                        if mods::archive::cached(&content).is_some() {
+                            continue; // a folder, or already unpacked
+                        }
+                        match mods::archive::files(&content) {
+                            Ok(_) => unpacked += 1,
+                            Err(e) => drukhal_core::diagnostics::log!("mods", "Could not unpack {}: {e}", content.display()),
+                        }
+                    }
+                    unpacked
+                })
+                .await
+                .unwrap_or_default()
+            },
+            Message::ZipsUnpacked,
+        )
+    }
 }
 
 /// Like a select-all checkbox: enables everything unless everything is
@@ -1685,6 +1728,29 @@ mod tests {
         assert_eq!(state.dismissed, Some((7, "Library".to_owned())));
         assert!(library.state.mods[0].requires.is_empty());
         assert!(library.settings.ignored_requirements.contains(&7));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn unpacked_zips_forget_what_no_mod_holds_any_more() {
+        let (root, mut library) = library_with_requirement("zips", 7);
+        let mut state = State::new(&library);
+        let gone = root.join("gone");
+        state.checksummed.insert(gone.clone(), false);
+
+        let (_, notice) = state.update(&mut library, Message::ZipsUnpacked(1));
+
+        // Entries no current mod reads are gone; reading the rest again is
+        // the refresh the handler ends with.
+        assert_eq!(notice, None);
+        assert!(!state.checksummed.contains_key(&gone));
+
+        // Nothing unpacked: nothing is forgotten either.
+        state.checksummed.insert(gone.clone(), false);
+        let (_, notice) = state.update(&mut library, Message::ZipsUnpacked(0));
+
+        assert_eq!(notice, None);
+        assert!(state.checksummed.contains_key(&gone));
         std::fs::remove_dir_all(root).unwrap();
     }
 }
