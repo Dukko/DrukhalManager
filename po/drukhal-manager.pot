@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-28 23:19+0000\n"
+"POT-Creation-Date: 2026-11-28 23:49+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -344,7 +344,7 @@ msgstr ""
 msgid "Large Overhauls"
 msgstr ""
 
-#: core/src/mods/smart_sort.rs
+#: core/src/mods/smart_sort.rs src/compat_patch_view.rs
 msgid "Compatibility Patches"
 msgstr ""
 
@@ -1280,7 +1280,7 @@ msgstr ""
 msgid "Compare another"
 msgstr ""
 
-#: src/collections_view.rs src/collections_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/script_check_view.rs
+#: src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/script_check_view.rs
 msgid "Close"
 msgstr ""
 
@@ -1454,6 +1454,192 @@ msgstr ""
 
 #: src/collections_view.rs
 msgid "checksum"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "A Steam Web API Key Is Needed"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Steam tells only apps with a key which Workshop items need a mod. Add yours in Preferences › Steam."
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Couldn't Search the Workshop"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "{error}. What was found so far is kept."
+msgstr ""
+
+#: src/compat_patch_view.rs src/compat_patch_view.rs
+msgid "Dismissed “{title}”"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Opened the Workshop page in Steam"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Opened the Workshop page in your browser"
+msgstr ""
+
+#: src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/mods_view.rs
+msgid "Could not open the Workshop page: {error}"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "No Workshop Mods Enabled"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Patches are found through the Workshop mods you run"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "The search failed unexpectedly"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "For {count} enabled mod from the Workshop"
+msgid_plural "For {count} enabled mods from the Workshop"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/compat_patch_view.rs
+msgid "Search Again"
+msgstr ""
+
+#: src/compat_patch_view.rs src/compat_patch_view.rs
+msgid "Searching the Workshop"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Checked {done} of {total} mods"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Try Again"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Open Preferences"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Updated Within"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Patches for recent versions of the mods you run are usually updated with them, so older ones are hidden. Some mods that haven't been updated in years still work fine, but this list is meant for recent compatibility patches."
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Show Everything That Needs Only Enabled Mods"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Also items whose names don't say they're patches"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Nothing to Suggest"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "{count} Suggestion"
+msgid_plural "{count} Suggestions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/compat_patch_view.rs
+msgid "Every patch found for your enabled mods is installed or dismissed"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "{count} patch for your enabled mods has not been updated within {weeks}"
+msgid_plural "{count} patches for your enabled mods have not been updated within {weeks}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/compat_patch_view.rs src/conflicts_view.rs src/mods_view.rs src/main.rs
+msgid "Undo"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Show {count} Dismissed Item Again"
+msgid_plural "Show {count} Dismissed Items Again"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/compat_patch_view.rs
+msgid "Reload Mods"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "{count} {kind}"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "subscriber"
+msgid_plural "subscribers"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/compat_patch_view.rs
+msgid "updated {when}"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "not updated within this time"
+msgstr ""
+
+#: src/compat_patch_view.rs src/main.rs
+msgid "Dismiss"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Open Workshop Page"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Workshop item {id}"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "1 year"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "{count} year"
+msgid_plural "{count} years"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/compat_patch_view.rs
+msgid "{count} week"
+msgid_plural "{count} weeks"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/compat_patch_view.rs
+msgid "{list} and {last}"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "enabled"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "both enabled"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "all enabled"
+msgstr ""
+
+#: src/compat_patch_view.rs
+msgid "Needs {list}, {status}"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -1738,10 +1924,6 @@ msgstr ""
 msgid "{count} lines · Ctrl+S"
 msgstr ""
 
-#: src/conflicts_view.rs src/mods_view.rs src/main.rs
-msgid "Undo"
-msgstr ""
-
 #: src/conflicts_view.rs
 msgid "Start over"
 msgstr ""
@@ -1926,10 +2108,6 @@ msgstr ""
 
 #: src/crash_hunt_view.rs
 msgid "Turned off {name}"
-msgstr ""
-
-#: src/crash_hunt_view.rs src/housekeeping_view.rs src/mods_view.rs
-msgid "Could not open the Workshop page: {error}"
 msgstr ""
 
 #: src/crash_hunt_view.rs
@@ -2911,6 +3089,10 @@ msgstr ""
 msgid "Colours"
 msgstr ""
 
+#: src/mods_view.rs src/main.rs
+msgid "Find Compatibility Patches…"
+msgstr ""
+
 #: src/mods_view.rs
 msgid "In the load order ({count})"
 msgstr ""
@@ -2949,6 +3131,14 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Smart Sort would put these mods elsewhere; the order is what you made."
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Find More…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Search the Workshop for patches between your enabled mods"
 msgstr ""
 
 #: src/mods_view.rs
@@ -3959,10 +4149,6 @@ msgid ", {count} from the merged patch"
 msgid_plural ", {count} from the merged patch"
 msgstr[0] ""
 msgstr[1] ""
-
-#: src/main.rs
-msgid "Dismiss"
-msgstr ""
 
 #: src/main.rs
 msgid "Mods"

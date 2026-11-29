@@ -143,6 +143,8 @@ pub enum Message {
     Launch { resume: bool },
     SwitchCollection(String),
     NewCollection,
+    /// Open the Workshop search for compatibility patches.
+    FindPatches,
     OpenFolder(usize),
     OpenWorkshop(u64),
     Collections(collections_view::Message),
@@ -435,6 +437,7 @@ impl State {
             Message::Launch { resume } => done(library.launch(resume)),
             Message::SwitchCollection(name) => done(library.switch_collection(&name)),
             Message::NewCollection => done(library.new_collection()),
+            Message::FindPatches => None,
             Message::OpenFolder(i) => {
                 let folder = library.mod_at(i).content.clone();
                 match folder {
@@ -638,7 +641,18 @@ impl State {
         .padding(14)
         .width(Fill)
         .style(move |_| surface(p.container, p.on_window, 16.0));
-        container(column![column(items).spacing(4), space().height(Fill), history, colours].spacing(8))
+        // Shown while the load order has no compatibility patches; the
+        // Patches header in the list offers the same action.
+        let find: Element<'a, Message> = if self.categories.contains(&Some(Category::Patches)) {
+            space().height(0).into()
+        } else {
+            button(text(t!("Find Compatibility Patches…")).size(13).color(c(p.accent)))
+                .padding([8, 14])
+                .on_press(Message::FindPatches)
+                .style(move |_, s| ghost(p.accent, s))
+                .into()
+        };
+        container(column![column(items).spacing(4), find, space().height(Fill), history, colours].spacing(8))
             .width(220)
             .height(Fill)
             .padding(8)
@@ -746,12 +760,24 @@ impl State {
         } else {
             space().width(0).into()
         };
+        // The header is the other way in, next to the patches it describes.
+        let find: Element<'a, Message> = if category == Category::Patches {
+            tooltip(
+                button(text(t!("Find More…")).size(11).color(c(p.accent))).padding([2, 8]).on_press(Message::FindPatches).style(move |_, s| ghost(p.accent, s)),
+                container(text(t!("Search the Workshop for patches between your enabled mods")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Top,
+            )
+            .into()
+        } else {
+            space().width(0).into()
+        };
         container(
             row![
                 text(category.title().to_uppercase()).size(11).color(c(p.accent)),
                 text(tnf!("{count} mod", "{count} mods", count = len)).size(11).color(c(p.muted)),
                 moved,
                 space().width(Fill),
+                find,
                 tooltip(icon(icons::INFO, 14, p.muted), container(text(category.description()).size(12)).padding([6, 10]).max_width(360).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top),
             ]
             .spacing(8)

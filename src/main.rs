@@ -14,6 +14,7 @@ extern crate drukhal_core;
 
 mod behind_view;
 mod collections_view;
+mod compat_patch_view;
 mod conflicts_view;
 mod crash_hunt_view;
 mod housekeeping_view;
@@ -109,6 +110,8 @@ struct App {
     mode: Mode,
     library: Library,
     mods: mods_view::State,
+    /// The Find Compatibility Patches dialog, while open.
+    patches: compat_patch_view::State,
     conflicts: conflicts_view::State,
     logs: logs_view::State,
     saves: saves_view::State,
@@ -130,6 +133,7 @@ enum Message {
     Palette(Palette),
     Mode(Mode),
     Mods(mods_view::Message),
+    Patches(compat_patch_view::Message),
     Conflicts(conflicts_view::Message),
     Logs(logs_view::Message),
     Saves(saves_view::Message),
@@ -183,7 +187,7 @@ impl App {
         let saves = saves_view::State::new(&library);
         let crash = crash_hunt_view::State::new();
         let updates = updates_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, conflicts: conflicts_view::State::new(), logs, saves, crash, updates, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN };
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, crash, updates, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN };
         let scan = if app.mode == Mode::Conflicts { app.conflicts.scan(&app.library).map(Message::Conflicts) } else { Task::none() };
         // Updates at start-up, when the settings ask for it.
         let check = if app.library.settings.updates.check_at_startup {
@@ -227,6 +231,9 @@ impl App {
                 if let mods_view::Message::Launch { resume } = m {
                     return self.launch(resume);
                 }
+                if matches!(m, mods_view::Message::FindPatches) {
+                    return self.update(Message::Patches(compat_patch_view::Message::Open));
+                }
                 let before = self.mods.page();
                 let (task, notice) = self.mods.update(&mut self.library, m);
                 if let Some(notice) = notice {
@@ -236,6 +243,21 @@ impl App {
                     self.refresh_page();
                 }
                 return task.map(Message::Mods);
+            }
+            Message::Patches(m) => {
+                let reloaded = matches!(m, compat_patch_view::Message::ReloadMods);
+                let (task, notice, effect) = self.patches.update(&mut self.library, m);
+                if let Some(notice) = notice {
+                    self.notice = Some(notice);
+                }
+                if effect == compat_patch_view::Effect::OpenPreferences {
+                    self.settings = Some(preferences_view::Draft::new(&self.library));
+                }
+                if reloaded {
+                    // Reloading can change the mods' indexes under the views.
+                    self.mods.settings_changed(&self.library);
+                }
+                return task.map(Message::Patches);
             }
             Message::Logs(m) => {
                 if matches!(m, logs_view::Message::FindCrash) {
@@ -291,6 +313,9 @@ impl App {
                     self.command = None;
                 } else if self.settings.is_some() {
                     self.settings = None;
+                } else if self.patches.escape() {
+                    // The compatibility patch dialog closed.
+                    let _ = self.library.save_settings();
                 } else if self.crash.escape() || self.logs.escape() || self.saves.escape() {
                     // One of the Mods pages' sheets closed.
                 } else if self.mode == Mode::Conflicts {
@@ -304,6 +329,9 @@ impl App {
                 }
             }
             Message::Key(key, modifiers) => {
+                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Mods && matches!(key.as_ref(), keyboard::Key::Named(keyboard::key::Named::F5)) {
+                    return self.update(Message::Patches(compat_patch_view::Message::ReloadMods));
+                }
                 if self.command.is_none() && self.settings.is_none() && modifiers.command() && key.as_ref() == keyboard::Key::Character(",") {
                     return self.update(Message::OpenSettings);
                 }
@@ -565,6 +593,9 @@ impl App {
         {
             layers = layers.push(overlay.map(Message::Mods));
         }
+        if let Some(overlay) = self.patches.overlay(&self.library, p) {
+            layers = layers.push(overlay.map(Message::Patches));
+        }
         if let Some(draft) = &self.settings {
             layers = layers.push(draft.view(p).map(Message::Settings));
         }
@@ -616,6 +647,7 @@ impl App {
                     mods(t!("Undo"), "Ctrl Z", mods_view::Message::Undo),
                     mods(t!("Redo"), "Ctrl Shift Z", mods_view::Message::Redo),
                     mods(t!("New collection from this load order"), "", mods_view::Message::NewCollection),
+                    Command { name: t!("Find Compatibility Patches…"), keys: "", run: Box::new(Message::Patches(compat_patch_view::Message::Open)) },
                     Command { name: t!("Find the crashing mod"), keys: "", run: Box::new(Message::Crash(crash_hunt_view::Message::Open)) },
                     Command { name: t!("Check for a DrukhalManager update"), keys: "", run: Box::new(Message::Updates(updates_view::Message::CheckNow)) },
                     mods(t!("Go to Collections"), "", mods_view::Message::View(mods_view::View::Collections)),
