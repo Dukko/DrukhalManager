@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 11:51+0000\n"
+"POT-Creation-Date: 2026-11-29 12:15+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -252,6 +252,10 @@ msgstr ""
 
 #: core/src/merge/validate.rs
 msgid "Unknown or misplaced script names introduced: {names}"
+msgstr ""
+
+#: core/src/merge_dialog.rs
+msgid "Could not read {label}'s copy: {error}"
 msgstr ""
 
 #. Mods also list optional compatibility targets here, so a
@@ -691,6 +695,18 @@ msgid "Stopping the update…"
 msgstr ""
 
 #: src/behind_view.rs src/conflicts_view.rs
+msgid "No brace problems found"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "The braces couldn't be fixed automatically"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Check the nesting inside: {objects}"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
 msgid "Choose a merge tool in Preferences → Merging first"
 msgstr ""
 
@@ -832,7 +848,7 @@ msgstr ""
 msgid "Updated copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Stopping…"
 msgstr ""
 
@@ -844,7 +860,7 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
 msgid "Stop"
 msgstr ""
 
@@ -936,7 +952,7 @@ msgstr[1] ""
 msgid "Compare the inline script files that differ or were replaced between the mod and the base game"
 msgstr ""
 
-#: src/behind_view.rs
+#: src/behind_view.rs src/merge_all_view.rs
 msgid "{count} AI call"
 msgid_plural "{count} AI calls"
 msgstr[0] ""
@@ -954,7 +970,7 @@ msgstr ""
 msgid "Estimated cost: {low} to {high}, depending on how much the model thinks. Prices: {input} per million tokens in, {output} out."
 msgstr ""
 
-#: src/behind_view.rs
+#: src/behind_view.rs src/merge_all_view.rs
 msgid "The provider doesn't publish this model's price, so the cost can't be estimated."
 msgstr ""
 
@@ -978,7 +994,7 @@ msgstr ""
 msgid "Update All"
 msgstr ""
 
-#: src/behind_view.rs
+#: src/behind_view.rs src/merge_all_view.rs
 msgid "{done} of {total} done"
 msgstr ""
 
@@ -1000,7 +1016,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/mods_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -1020,15 +1036,35 @@ msgstr ""
 msgid "Done"
 msgstr ""
 
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Cut"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Copy"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Paste"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Select all"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Lint this"
+msgstr ""
+
 #: src/behind_view.rs
 msgid "The updated inline script `{name}` has an unsafe path"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
+#: src/behind_view.rs src/conflicts_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/merge_all_view.rs src/merge_all_view.rs
 msgid "The merged patch couldn't be opened"
 msgstr ""
 
-#: src/behind_view.rs src/library.rs src/library.rs src/library.rs
+#: src/behind_view.rs src/library.rs src/library.rs src/library.rs src/merge_all_view.rs src/merge_all_view.rs
 msgid "Could not change the merged patch: {error}"
 msgstr ""
 
@@ -1040,7 +1076,7 @@ msgstr ""
 msgid " · {count} skipped"
 msgstr ""
 
-#: src/behind_view.rs
+#: src/behind_view.rs src/merge_all_view.rs
 msgid " · {count} failed"
 msgid_plural " · {count} failed"
 msgstr[0] ""
@@ -1606,7 +1642,7 @@ msgstr ""
 msgid "Save"
 msgstr ""
 
-#: src/collections_view.rs
+#: src/collections_view.rs src/merge_all_view.rs
 msgid "Merge"
 msgstr ""
 
@@ -2089,18 +2125,6 @@ msgid "Select text, or put the cursor in a difference, in a version on the left 
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "No brace problems found"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The braces couldn't be fixed automatically"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Check the nesting inside: {objects}"
-msgstr ""
-
-#: src/conflicts_view.rs
 msgid "There is no second version to merge here"
 msgstr ""
 
@@ -2292,6 +2316,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Ignore Folder"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Merge All with AI…"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2564,26 +2592,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "{lines} of the merge"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Cut"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Copy"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Paste"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Select all"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Lint this"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -3976,6 +3984,256 @@ msgid "{count} year ago"
 msgid_plural "{count} years ago"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "Nothing could be read to merge"
+msgstr ""
+
+#: src/merge_all_view.rs src/merge_all_view.rs
+msgid "Merged {saved} of {total}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "The collection changed since Merge All started, so this result was not saved"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "The merge in the patch changed since Merge All started, so this result was not saved"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Used as it is: {reason}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Saved to the patch without AI"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Combined without AI"
+msgstr ""
+
+#: src/merge_all_view.rs src/merge_all_view.rs src/merge_all_view.rs
+msgid "Merged into the patch"
+msgstr ""
+
+#: src/merge_all_view.rs src/merge_all_view.rs src/merge_all_view.rs
+msgid "The merge failed unexpectedly"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "The model's result was rejected, even after a correction: {error}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid " · {count} replaced inline script merged"
+msgid_plural " · {count} replaced inline scripts merged"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "Corrected after a rejected first try. {notes}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Merged {count} conflicting object"
+msgid_plural "Merged {count} conflicting objects"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "Saved, but {objects} the last mod's version: {problems}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "{count} object keeps"
+msgid_plural "{count} objects keep"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "No AI provider set up"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "with {model}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Stop after the object being merged"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Set Up AI…"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Merge {count} File"
+msgid_plural "Merge {count} Files"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "Merge {count} Object"
+msgid_plural "Merge {count} Objects"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "Hide"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Merge {title}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Select None"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Select All"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Reading every version…"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Nothing selected to merge"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "No AI calls needed · {count} file can be combined as they are"
+msgid_plural "No AI calls needed · {count} files can be combined as they are"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "In each of these, every object is the same in every copy, only in some of them, or changed by only one mod."
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "No AI calls needed · {count} version can be used as it is"
+msgid_plural "No AI calls needed · {count} versions can be used as they are"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "Each of these was changed by only one mod, or is the same in every mod."
+msgstr ""
+
+#: src/merge_all_view.rs src/merge_all_view.rs
+msgid " · {count} without AI"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "{calls}{without_ai} · about {input} tokens in, {low}–{high} out"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Estimated cost: {low} to {high}, depending on how much the model thinks. Prices: ${input:.3} per million tokens in, ${output:.3} out."
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Looking up the model's price…"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Merging {done} of {total}: {key}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "{done} of {total} done · merging {count} at once"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid " · {count} with objects left unmerged"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid " · Stopped · {count} not merged"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "No AI calls were needed"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid " · cost {cost}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Used {input} tokens in and {output} out{cost}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "The provider didn't report token usage"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Already merged · {subtitle}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Nothing to merge"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Could not find it in: {mods}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "No AI needed: {reason} · {subtitle}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "This kind of file can't be merged object by object"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "{count} object kept as is"
+msgid_plural "{count} objects kept as is"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "{count} recovered from overridden copies"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "{count} taken from the only mod that changed them"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "no conflicts"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "{count} conflict to merge"
+msgid_plural "{count} conflicts to merge"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/merge_all_view.rs
+msgid "{key}: not reached before the run was stopped"
+msgstr ""
+
+#: src/merge_all_view.rs src/merge_all_view.rs
+msgid "{key}: {error}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "rejected, even after a correction: {error}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "Unsafe inline script path: {name}"
+msgstr ""
+
+#: src/merge_all_view.rs
+msgid "under $0.01"
+msgstr ""
 
 #: src/mod_details.rs
 msgid "Pick a mod to see it here."
@@ -5594,6 +5852,10 @@ msgstr ""
 msgid "Change notes"
 msgstr ""
 
+#: src/main.rs src/main.rs
+msgid "Wait for Merge All to finish or stop it first"
+msgstr ""
+
 #: src/main.rs
 msgid "No file the game will misread was found"
 msgstr ""
@@ -5646,6 +5908,10 @@ msgstr ""
 
 #: src/main.rs
 msgid "Save Changes?"
+msgstr ""
+
+#: src/main.rs
+msgid "Merging {done} of {total}…"
 msgstr ""
 
 #: src/main.rs

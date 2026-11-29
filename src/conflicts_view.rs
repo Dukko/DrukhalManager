@@ -776,7 +776,7 @@ fn difference_at(diff: &Diff, line: usize) -> Option<usize> {
 
 /// A new buffer holding `text`, with the cursor and the first visible line
 /// of `old` kept as far as the new text allows.
-fn rebuilt(old: &code_editor::Content, text: &str) -> code_editor::Content {
+pub(crate) fn rebuilt(old: &code_editor::Content, text: &str) -> code_editor::Content {
     let (cursor, top) = (old.cursor(), old.scroll_top());
     let mut fresh = code_editor::Content::with_text(text);
     let line = cursor.position.line.min(fresh.line_count().saturating_sub(1));
@@ -790,7 +790,7 @@ fn rebuilt(old: &code_editor::Content, text: &str) -> code_editor::Content {
 
 /// The line a pane's top maps to: the buffer can be scrolled past its end
 /// until the next layout clamps it.
-fn clamp_top(top: f32, lines: usize) -> usize {
+pub(crate) fn clamp_top(top: f32, lines: usize) -> usize {
     top.round().clamp(0.0, lines.saturating_sub(1) as f32) as usize
 }
 
@@ -801,7 +801,7 @@ const BASE_ROW_HEIGHT: f32 = 20.0;
 /// the left side's when `from_left`, else the right's. A line with no
 /// partner (inside an added or removed run) maps to the next line the other
 /// side has, so the other pane waits at the start of the block.
-fn counterpart(rows: &[diff::Row], from_left: bool, line: usize) -> Option<usize> {
+pub(crate) fn counterpart(rows: &[diff::Row], from_left: bool, line: usize) -> Option<usize> {
     let mine = |r: &diff::Row| if from_left { r.left } else { r.right };
     let theirs = |r: &diff::Row| if from_left { r.right } else { r.left };
     let at = rows.iter().position(|r| mine(r) == Some(line))?;
@@ -882,7 +882,7 @@ pub struct State {
     /// Each listed conflict's status, kept until the queue or the patch changes.
     standing_cache: RefCell<Option<(u64, Standing)>>,
     selected: Option<Item>,
-    view: View,
+    pub(crate) view: View,
     filter: Filter,
     search: String,
     /// Only the conflicts this mod (by id) is part of, when set.
@@ -924,9 +924,11 @@ pub struct State {
     /// Diff and highlight data, cached by what it was computed from.
     panes: RefCell<HashMap<PaneKey, Arc<PaneData>>>,
     merging_simple: bool,
+    /// A Merge All with AI is open or running; only one at a time.
+    merge_all_busy: bool,
     lookup: String,
     ignore_rules: crate::ignore_rules_view::State,
-    behind: crate::behind_view::State,
+    pub(crate) behind: crate::behind_view::State,
     order: crate::order_check_view::State,
     script: crate::script_check_view::State,
 }
@@ -958,6 +960,9 @@ pub enum Message {
     Step(isize),
     Loaded(Arc<Versions>),
     Compare(Compare),
+    /// Merge All with AI over a folder's conflicts that aren't ignored; the
+    /// app opens the sheet.
+    MergeAll { title: String, items: Vec<Item> },
     CloseMenu,
     /// A version pane scrolled: `(pane, vertical offset in pixels)`.
     Scrolled(usize, f32),
@@ -1101,6 +1106,7 @@ impl State {
             last_pane: None,
             panes: RefCell::new(HashMap::new()),
             merging_simple: false,
+            merge_all_busy: false,
             lookup: String::new(),
             ignore_rules: crate::ignore_rules_view::State::new(),
             behind: crate::behind_view::State::new(),
@@ -1282,6 +1288,7 @@ impl State {
                 notice = self.lint_merge();
                 Task::none()
             }
+            Message::MergeAll { .. } => Task::none(),
             Message::CloseMenu => {
                 self.menu = None;
                 Task::none()
@@ -2874,6 +2881,10 @@ impl State {
             .or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
     }
 
+    pub fn set_merge_all_busy(&mut self, busy: bool) {
+        self.merge_all_busy = busy;
+    }
+
     pub fn place_menu(&mut self, at: Point) {
         if let Some((_, place)) = &mut self.menu {
             *place = at;
@@ -3072,6 +3083,16 @@ impl State {
                 .style(move |_, s| pill(p.container_high, p.on_window, s)),
         ]
         .spacing(6);
+        let analysis = self.analysis.as_ref();
+        let mergeable = group.items.iter().any(|item| match item {
+            Item::Object(_) => true,
+            Item::File(i) => analysis.is_some_and(|a| drukhal_core::merge::file_merge::mergeable(&a.report.files[*i].path)),
+        });
+        if mergeable {
+            let items: Vec<Item> = group.items.iter().copied().filter(|item| !self.ignored.contains_key(item)).collect();
+            let open = (!items.is_empty() && !self.merge_all_busy).then(|| Message::MergeAll { title: group.title.clone(), items });
+            actions = actions.push(button(text(t!("Merge All with AI…")).size(12)).padding([6, 10]).on_press_maybe(open).style(move |_, s| pill(p.container_high, p.on_window, s)));
+        }
         if let Some(folder) = &group.folder {
             let position = self.mod_filter.as_deref().and_then(|id| self.analysis.as_ref()?.ids.iter().position(|m| m == id));
             let label = match position.and_then(|m| self.analysis.as_ref()?.names.get(m)) {

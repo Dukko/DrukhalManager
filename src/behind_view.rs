@@ -24,10 +24,11 @@ use drukhal_core::merge::update_all;
 use drukhal_core::merge::{validate, vocabulary};
 use drukhal_core::{diagnostics, merge_dialog};
 use iced::futures::SinkExt;
-use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, tooltip};
-use iced::{Background, Border, Color, Element, Fill, Length, Task};
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, tooltip};
+use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard};
 
 use crate::code_editor::{self, code_editor};
+use crate::conflicts_view::{clamp_top, counterpart, normalized, rebuilt};
 use crate::library::Library;
 use crate::palette::Palette;
 use crate::style::{MONO, alpha, c, chip, filled_chip, ghost, icon, icons, pill, surface};
@@ -307,12 +308,39 @@ pub struct State {
     preparing: bool,
     batch: Option<Batch>,
     batch_id: u64,
+    /// The text menu of a pane, with where it was opened.
+    menu: Option<(Pane, Point)>,
+}
+
+/// One of the text panes of the comparison.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Pane {
+    /// The mod's copy.
+    Mod,
+    /// The editable updated copy.
+    Editor,
+    /// The game's old version.
+    Was,
+    /// The game's new version.
+    Now,
 }
 
 #[derive(Debug, Clone)]
 pub enum Message {
     Loaded(Arc<Data>),
     Select(usize),
+    /// The next (or previous) object in the list.
+    Step(isize),
+    /// Opens a pane's Copy, Cut, Paste menu.
+    OpenMenu(Pane),
+    CloseMenu,
+    MenuCopy(Pane),
+    MenuCut,
+    MenuPaste,
+    MenuPasted(Option<String>),
+    MenuSelectAll(Pane),
+    /// Repairs misplaced braces in the editor.
+    MenuLint,
     UpdateAi,
     AiDone(usize, Result<AiDone, String>),
     StopAi,
@@ -355,6 +383,40 @@ pub enum Message {
 
 pub type Notice = Option<(String, bool)>;
 
+/// What a key press does on this page whatever has focus: the Alt chords of
+/// the GTK app's update view, which can't be typed into a text field by
+/// mistake, plus Ctrl+S and Ctrl+Shift+F. `Alt+C` copies the highlighted
+/// difference over, as it does there.
+pub fn chord(key: keyboard::Key<&str>, modifiers: keyboard::Modifiers) -> Option<Message> {
+    use keyboard::key::Named;
+    let letter = match &key {
+        keyboard::Key::Character(c) => Some(c.to_lowercase()),
+        _ => None,
+    };
+    let letter = letter.as_deref();
+    if modifiers.command() && !modifiers.alt() {
+        return match letter? {
+            "s" => Some(Message::Save),
+            "f" if modifiers.shift() => Some(Message::MenuLint),
+            _ => None,
+        };
+    }
+    if !modifiers.alt() || modifiers.command() || modifiers.shift() || modifiers.logo() {
+        return None;
+    }
+    match (key, letter) {
+        (keyboard::Key::Named(Named::PageDown), _) => Some(Message::Step(1)),
+        (keyboard::Key::Named(Named::PageUp), _) => Some(Message::Step(-1)),
+        (keyboard::Key::Named(Named::ArrowDown), _) | (_, Some("]")) => Some(Message::StepChange(1)),
+        (keyboard::Key::Named(Named::ArrowUp), _) | (_, Some("[")) => Some(Message::StepChange(-1)),
+        (_, Some("t" | "c")) => Some(Message::TakeChange),
+        (_, Some("m")) => Some(Message::UpdateAi),
+        (_, Some("e")) => Some(Message::MergeTool),
+        (_, Some("s")) => Some(Message::Save),
+        _ => None,
+    }
+}
+
 /// Messages sent by the batch's workers to the UI's stream.
 enum BatchEvent {
     One(usize, Result<AiDone, String>),
@@ -392,6 +454,7 @@ impl State {
             preparing: false,
             batch: None,
             batch_id: 0,
+            menu: None,
         }
     }
 
@@ -422,6 +485,7 @@ impl State {
         self.preparing = false;
         self.batch = None;
         self.batch_id += 1;
+        self.menu = None;
     }
 
     /// Whether a sheet of this tool is over the page.
@@ -429,13 +493,22 @@ impl State {
         self.batch.is_some() || self.inline_open.is_some()
     }
 
-    /// Closes a sheet left open over the page, stopping a run in progress.
+    /// Closes a sheet or menu left open over the page, stopping a run in
+    /// progress.
     pub fn close_sheet(&mut self) {
         if let Some(batch) = &self.batch {
             batch.cancel.cancel();
         }
         self.batch = None;
         self.inline_open = None;
+        self.menu = None;
+    }
+
+    /// Puts an opened menu where the pointer is.
+    pub fn place_menu(&mut self, at: Point) {
+        if let Some((_, place)) = &mut self.menu {
+            *place = at;
+        }
     }
 
     /// Compares the game's saved objects with the ones on disk, in the
@@ -456,6 +529,18 @@ impl State {
 
     pub fn update(&mut self, library: &mut Library, message: Message) -> (Task<Message>, Notice) {
         let mut notice = None;
+        if matches!(message, Message::Select(_) | Message::Step(_) | Message::StepChange(_) | Message::TakeChange | Message::UpdateAi | Message::MergeTool | Message::Save | Message::KeepAsIs | Message::MenuLint) {
+            self.menu = None;
+        }
+        // The result of a run is for the object it started on, so the list
+        // stays put while one is running.
+        if self.busy && matches!(message, Message::Select(_) | Message::Step(_)) {
+            return (Task::none(), None);
+        }
+        // The hidden editor isn't the comparison on show.
+        if self.show_game_changes && matches!(message, Message::MenuLint | Message::Save | Message::UpdateAi | Message::MergeTool) {
+            return (Task::none(), None);
+        }
         let task = match message {
             Message::Loaded(data) => {
                 self.loading = false;
@@ -467,6 +552,64 @@ impl State {
             Message::Select(i) => {
                 self.selected = i;
                 self.prepare(library);
+                Task::none()
+            }
+            Message::Step(by) => {
+                let count = self.data.as_ref().map_or(0, |d| d.behind.len());
+                let to = (self.selected as isize + by).clamp(0, count.saturating_sub(1) as isize) as usize;
+                if count == 0 || to == self.selected {
+                    return (Task::none(), None);
+                }
+                self.selected = to;
+                self.prepare(library);
+                let last = count.saturating_sub(1).max(1) as f32;
+                iced::widget::operation::snap_to(list_id(), iced::widget::operation::RelativeOffset { x: None, y: Some(to as f32 / last) })
+            }
+            Message::OpenMenu(pane) => {
+                self.menu = Some((pane, Point::ORIGIN));
+                Task::none()
+            }
+            Message::CloseMenu => {
+                self.menu = None;
+                Task::none()
+            }
+            Message::MenuCopy(pane) => {
+                self.menu = None;
+                match self.content(pane).and_then(code_editor::Content::selection) {
+                    Some(selection) => iced::clipboard::write(selection),
+                    None => Task::none(),
+                }
+            }
+            Message::MenuCut => {
+                self.menu = None;
+                match self.editor.as_ref().and_then(code_editor::Content::selection) {
+                    Some(selection) if !self.busy => {
+                        self.act_on(Pane::Editor, text_editor::Action::Edit(text_editor::Edit::Delete));
+                        iced::clipboard::write(selection)
+                    }
+                    _ => Task::none(),
+                }
+            }
+            Message::MenuPaste => {
+                self.menu = None;
+                iced::clipboard::read().map(Message::MenuPasted)
+            }
+            Message::MenuPasted(text) => {
+                if let Some(text) = text.filter(|_| !self.busy) {
+                    self.act_on(Pane::Editor, text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(text))));
+                }
+                Task::none()
+            }
+            Message::MenuSelectAll(pane) => {
+                self.menu = None;
+                if let Some(content) = self.content_mut(pane) {
+                    content.perform(text_editor::Action::SelectAll);
+                }
+                Task::none()
+            }
+            Message::MenuLint => {
+                self.menu = None;
+                notice = self.lint_editor();
                 Task::none()
             }
             Message::ToggleGameChanges => {
@@ -500,37 +643,43 @@ impl State {
                 if edits && self.busy {
                     return (Task::none(), None);
                 }
-                if let Some(editor) = &mut self.editor {
-                    editor.perform(action);
-                }
-                if edits {
-                    self.refresh_diff();
-                }
+                self.act_on(Pane::Editor, action);
                 Task::none()
             }
             Message::ModPaneAction(action) => {
-                if !action.is_edit() && let Some(pane) = &mut self.mod_pane {
-                    pane.perform(action);
+                if !action.is_edit() {
+                    self.act_on(Pane::Mod, action);
                 }
                 Task::none()
             }
             Message::GamePaneAction(side, action) => {
-                let pane = if side == 0 { &mut self.was_pane } else { &mut self.now_pane };
-                if !action.is_edit() && let Some(pane) = pane {
-                    pane.perform(action);
+                if !action.is_edit() {
+                    self.act_on(if side == 0 { Pane::Was } else { Pane::Now }, action);
                 }
                 Task::none()
             }
             Message::StepChange(by) => {
+                if self.show_game_changes {
+                    return (Task::none(), None);
+                }
                 self.change = step_change(self.change, self.diff.hunks.len(), by);
+                let line = self.change.and_then(|c| self.diff.hunks.get(c)).map(|hunk| hunk.left.start.saturating_sub(HUNK_CONTEXT));
+                if let (Some(line), Some(editor)) = (line, &mut self.editor) {
+                    editor.scroll_to_line(line);
+                    self.scroll_along(Pane::Editor);
+                }
                 Task::none()
             }
             Message::TakeChange => {
+                if self.busy || self.show_game_changes {
+                    return (Task::none(), None);
+                }
                 if let (Some(hunk), Some(editor), Some(mod_text)) = (self.change, &self.editor, &self.mod_text)
                     && let Some(taken) = take_change(&editor.text(), mod_text, hunk)
                 {
                     self.set_editor(&taken);
                     self.change = (!self.diff.hunks.is_empty()).then(|| hunk.min(self.diff.hunks.len() - 1));
+                    self.scroll_along(Pane::Editor);
                 }
                 Task::none()
             }
@@ -617,7 +766,9 @@ impl State {
                 Task::none()
             }
             Message::Save => {
-                notice = self.save(library, false);
+                if !self.busy {
+                    notice = self.save(library, false);
+                }
                 Task::none()
             }
             Message::KeepAsIs => {
@@ -815,6 +966,7 @@ impl State {
     /// Reads the selected mod's copy and starts the editor from the patch's
     /// merge, or from the game's current version.
     fn prepare(&mut self, library: &Library) {
+        self.menu = None;
         self.mod_text = None;
         self.clear_panes();
         self.notes.clear();
@@ -875,11 +1027,94 @@ impl State {
         self.initial.clear();
     }
 
-    /// Replaces the editor's text, clearing the selected difference.
+    /// Replaces the editor's text, clearing the selected difference. The
+    /// cursor and the first visible line stay where they were.
     fn set_editor(&mut self, text: &str) {
-        self.editor = Some(code_editor::Content::with_text(text));
+        self.editor = Some(match &self.editor {
+            Some(old) => rebuilt(old, text),
+            None => code_editor::Content::with_text(text),
+        });
         self.change = None;
         self.refresh_diff();
+    }
+
+    /// The text buffer behind one pane.
+    fn content(&self, pane: Pane) -> Option<&code_editor::Content> {
+        match pane {
+            Pane::Mod => self.mod_pane.as_ref(),
+            Pane::Editor => self.editor.as_ref(),
+            Pane::Was => self.was_pane.as_ref(),
+            Pane::Now => self.now_pane.as_ref(),
+        }
+    }
+
+    fn content_mut(&mut self, pane: Pane) -> Option<&mut code_editor::Content> {
+        match pane {
+            Pane::Mod => self.mod_pane.as_mut(),
+            Pane::Editor => self.editor.as_mut(),
+            Pane::Was => self.was_pane.as_mut(),
+            Pane::Now => self.now_pane.as_mut(),
+        }
+    }
+
+    /// Runs `action` on a pane and, when that moved its view (typing, arrows,
+    /// paging, dragging a selection past an edge as well as the wheel),
+    /// scrolls the pane beside it along. Edits to the editor recompute the
+    /// differences.
+    fn act_on(&mut self, pane: Pane, action: text_editor::Action) {
+        let edits = pane == Pane::Editor && action.is_edit();
+        let before = self.content(pane).and_then(code_editor::Content::scroll_top);
+        if let Some(content) = self.content_mut(pane) {
+            content.perform(action);
+        }
+        if edits {
+            self.refresh_diff();
+        }
+        let after = self.content(pane).and_then(code_editor::Content::scroll_top);
+        if matches!((before, after), (Some(a), Some(b)) if (a - b).abs() > f32::EPSILON) {
+            self.scroll_along(pane);
+        }
+    }
+
+    /// Scrolls the other pane of the comparison to the lines beside the one
+    /// at the top of pane `from`, following the diff between them so a block
+    /// only one has doesn't push the rest out of step. Scrolling a buffer
+    /// produces no action of its own, so there is no echo to guard against.
+    fn scroll_along(&mut self, from: Pane) {
+        let (rows, from_left, source, target) = match from {
+            Pane::Editor => (&self.diff.rows, true, &self.editor, &mut self.mod_pane),
+            Pane::Mod => (&self.diff.rows, false, &self.mod_pane, &mut self.editor),
+            Pane::Was => (&self.game_diff.rows, true, &self.was_pane, &mut self.now_pane),
+            Pane::Now => (&self.game_diff.rows, false, &self.now_pane, &mut self.was_pane),
+        };
+        if let (Some(source), Some(target)) = (source, target) {
+            follow(rows, from_left, source, target);
+        }
+    }
+
+    /// Repairs misplaced braces in the editor.
+    fn lint_editor(&mut self) -> Notice {
+        if self.busy {
+            return None;
+        }
+        let category = self.current()?.1.category.clone();
+        let text = self.editor.as_ref()?.text();
+        let Some(repair) = drukhal_core::merge::lint::repair_nesting(&category, &text) else {
+            return Some(if drukhal_core::paradox::script::parse(&text).is_ok() {
+                (t!("No brace problems found"), false)
+            } else {
+                (t!("The braces couldn't be fixed automatically"), true)
+            });
+        };
+        self.set_editor(&repair.text);
+        self.scroll_along(Pane::Editor);
+        let mut message = repair.fixes.join("; ");
+        if !repair.damaged.is_empty() {
+            let keys: Vec<&str> = repair.damaged.iter().map(|d| d.key.as_str()).collect();
+            message.push_str(". ");
+            message.push_str(&tf!("Check the nesting inside: {objects}", objects = keys.join(", ")));
+        }
+        Some((message, !repair.damaged.is_empty()))
     }
 
     fn refresh_diff(&mut self) {
@@ -910,7 +1145,7 @@ impl State {
     /// Sends the mod's copy and the editor's text to the configured tool;
     /// what it saves comes back to [`Message::MergeToolDone`].
     fn merge_tool(&mut self, library: &Library) -> (Task<Message>, Notice) {
-        if self.tool_running {
+        if self.tool_running || self.busy {
             return (Task::none(), None);
         }
         let command = library.settings.merge_tool.trim().to_owned();
@@ -1118,7 +1353,7 @@ impl State {
             )
             .width(Fill)
             .padding([8, 10])
-            .on_press(Message::Select(i))
+            .on_press_maybe((!self.busy).then_some(Message::Select(i)))
             .style(move |_, s| {
                 let mut st = if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
                 st.border.radius = 14.0.into();
@@ -1147,7 +1382,7 @@ impl State {
                 text(t!("These mods still load their own copy of an object the base game changed.")).size(12).color(c(p.muted)),
                 all,
                 note,
-                scrollable(rows).height(Fill),
+                scrollable(rows).id(list_id()).height(Fill),
             ]
             .spacing(10),
         )
@@ -1217,8 +1452,8 @@ impl State {
                     let was_tints = tints(&self.game_diff, was_pane.line_count(), false, None);
                     let now_tints = tints(&self.game_diff, now_pane.line_count(), true, None);
                     row![
-                        container(pane(p, was_title.clone(), b.was.file.clone(), was_pane, was_tints, |a| Message::GamePaneAction(0, a))).width(Length::FillPortion(1)),
-                        container(pane(p, now_title.clone(), now.file.clone(), now_pane, now_tints, |a| Message::GamePaneAction(1, a))).width(Length::FillPortion(1)),
+                        container(pane(p, was_title.clone(), b.was.file.clone(), was_pane, was_tints, Pane::Was, |a| Message::GamePaneAction(0, a))).width(Length::FillPortion(1)),
+                        container(pane(p, now_title.clone(), now.file.clone(), now_pane, now_tints, Pane::Now, |a| Message::GamePaneAction(1, a))).width(Length::FillPortion(1)),
                     ]
                     .spacing(12)
                     .height(Fill)
@@ -1232,8 +1467,8 @@ impl State {
                     let edit_tints = tints(&self.diff, editor.line_count(), false, self.change);
                     let title = if saved { t!("Updated in the merged patch") } else { t!("Updated copy") };
                     row![
-                        container(pane(p, mod_name.clone(), b.file.clone(), mod_pane, mod_tints, Message::ModPaneAction)).width(Length::FillPortion(1)),
-                        container(pane(p, title, now.file.clone(), editor, edit_tints, Message::EditorAction)).width(Length::FillPortion(1)),
+                        container(pane(p, mod_name.clone(), b.file.clone(), mod_pane, mod_tints, Pane::Mod, Message::ModPaneAction)).width(Length::FillPortion(1)),
+                        container(pane(p, title, now.file.clone(), editor, edit_tints, Pane::Editor, Message::EditorAction)).width(Length::FillPortion(1)),
                     ]
                     .spacing(12)
                     .height(Fill)
@@ -1328,6 +1563,9 @@ impl State {
 
     /// The estimate, the run, each result and the summary, over the page.
     pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        if self.menu.is_some() {
+            return self.menu_view(p);
+        }
         if self.inline_open.is_some() {
             return self.inline_overlay(p);
         }
@@ -1450,6 +1688,45 @@ impl State {
         Some(sheet(p, title, body, buttons, Message::BatchClose(id)))
     }
 
+    /// A pane's text actions, where it was right-clicked. Only the editor
+    /// can be cut into, pasted into or linted.
+    fn menu_view<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let (pane, at) = self.menu?;
+        let editable = pane == Pane::Editor && !self.busy;
+        let has_selection = self.content(pane).is_some_and(|content| content.selection().is_some());
+        let item = |label: String, message: Message| {
+            button(text(label).size(14).width(Fill))
+                .width(Fill)
+                .padding([9, 12])
+                .on_press(message)
+                .style(move |_, s| {
+                    let mut st = ghost(p.on_window, s);
+                    st.border.radius = 10.0.into();
+                    st
+                })
+        };
+        let mut items = column![].spacing(2);
+        if editable && has_selection {
+            items = items.push(item(t!("Cut"), Message::MenuCut));
+        }
+        if has_selection {
+            items = items.push(item(t!("Copy"), Message::MenuCopy(pane)));
+        }
+        if editable {
+            items = items.push(item(t!("Paste"), Message::MenuPaste));
+        }
+        items = items.push(item(t!("Select all"), Message::MenuSelectAll(pane)));
+        if editable {
+            items = items.push(item(t!("Lint this"), Message::MenuLint));
+        }
+        let card = container(items).padding(6).width(260).style(move |_| container::Style {
+            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
+            ..surface(p.container_high, p.on_window, 16.0)
+        });
+        let away = mouse_area(container(space()).width(Fill).height(Fill)).on_press(Message::CloseMenu).on_right_press(Message::CloseMenu);
+        Some(stack![away, pin(card).x(at.x).y(at.y).width(Fill).height(Fill)].into())
+    }
+
     /// The inline scripts the mod and the game differ on, side by side.
     fn inline_overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
         let at = self.inline_open?;
@@ -1500,10 +1777,13 @@ fn pane<'a>(
     subtitle: String,
     content: &'a code_editor::Content,
     lines: Vec<Tint>,
+    which: Pane,
     on_action: impl Fn(text_editor::Action) -> Message + 'a,
 ) -> Element<'a, Message> {
     let editor = code_editor(content)
         .on_action(on_action)
+        .on_right_click(move |_| Message::OpenMenu(which))
+        .key_binding(|press| if chord(normalized(&press.key, press.physical_key, press.modifiers).as_ref(), press.modifiers).is_some() { None } else { text_editor::Binding::from_key_press(press) })
         .font(MONO)
         .size(12.5)
         .wrapping(text::Wrapping::None)
@@ -1557,6 +1837,22 @@ fn tints(diff: &Diff, lines: usize, right: bool, change: Option<usize>) -> Vec<T
         }
     }
     out
+}
+
+/// Lines kept above a difference when stepping to it.
+const HUNK_CONTEXT: usize = 3;
+
+fn list_id() -> iced::widget::Id {
+    iced::widget::Id::new("behind-list")
+}
+
+/// Scrolls `target` to the line beside the one at the top of `source`:
+/// `source` is the diff's left side when `from_left`.
+fn follow(rows: &[diff::Row], from_left: bool, source: &code_editor::Content, target: &mut code_editor::Content) {
+    let Some(top) = source.scroll_top() else { return };
+    if let Some(line) = counterpart(rows, from_left, clamp_top(top, source.line_count())) {
+        target.scroll_to_line(line);
+    }
 }
 
 /// The difference `by` steps from `from`, wrapping around; the first one
@@ -2062,6 +2358,124 @@ mod tests {
         let d = diff::lines("a\nb\nc\nd\ne\n", "a\nB\nc\nd\nE\n", true);
         assert_eq!(tints(&d, 5, false, Some(1)), vec![Tint::Plain, Tint::Differs, Tint::Plain, Tint::Plain, Tint::Change]);
         assert_eq!(tints(&d, 5, true, None), vec![Tint::Plain, Tint::Differs, Tint::Plain, Tint::Plain, Tint::Differs]);
+    }
+
+    fn numbered(from: usize, to: usize) -> String {
+        (from..to).map(|n| format!("line {n}\n")).collect()
+    }
+
+    #[test]
+    fn scrolling_the_editor_scrolls_the_mods_copy_to_the_lines_beside_it() {
+        let copy = numbered(0, 300);
+        let mut state = State::new();
+        state.mod_text = Some(copy.clone());
+        state.mod_pane = Some(code_editor::Content::with_text(&copy));
+        state.set_editor(&format!("{}{copy}", numbered(1000, 1010)));
+
+        state.act_on(Pane::Editor, text_editor::Action::Scroll { lines: 60 });
+
+        let (editor, copy) = (state.editor.as_ref().unwrap().scroll_top().unwrap(), state.mod_pane.as_ref().unwrap().scroll_top().unwrap());
+        assert!(editor > 55.0, "the editor moved: {editor}");
+        assert!((editor - 10.0 - copy).abs() <= 1.0, "the copy sits ten lines above, where the editor's extra lines end: {copy}");
+    }
+
+    #[test]
+    fn scrolling_a_game_version_scrolls_the_other_one_along() {
+        let old = numbered(0, 300);
+        let mut state = State::new();
+        state.was_pane = Some(code_editor::Content::with_text(&old));
+        state.now_pane = Some(code_editor::Content::with_text(&old));
+        state.game_diff = diff::lines(&old, &old, true);
+
+        state.act_on(Pane::Now, text_editor::Action::Scroll { lines: 90 });
+
+        let (now, was) = (state.now_pane.as_ref().unwrap().scroll_top().unwrap(), state.was_pane.as_ref().unwrap().scroll_top().unwrap());
+        assert!(now > 80.0 && (now - was).abs() <= 1.0, "now {now}, was {was}");
+    }
+
+    #[test]
+    fn replacing_the_editor_text_keeps_the_view_where_it_was() {
+        let text = numbered(0, 300);
+        let mut state = State::new();
+        state.set_editor(&text);
+        state.editor.as_mut().unwrap().scroll_to_line(100);
+
+        state.set_editor(&numbered(0, 300).replace("line 5\n", "five\n"));
+
+        assert!((state.editor.as_ref().unwrap().scroll_top().unwrap() - 100.0).abs() <= 1.0);
+    }
+
+    fn library_without_disk() -> Library {
+        Library {
+            user_dir: PathBuf::from("user"),
+            backup_dir: PathBuf::from("backups"),
+            game: None,
+            settings: drukhal_core::settings::Settings::default(),
+            collections: drukhal_core::mods::collections::Collections::starting_with(Vec::new()),
+            state: drukhal_core::load_order_state::State::new(Vec::new()),
+            error: None,
+            issues: HashMap::new(),
+            patch: None,
+            stale: Vec::new(),
+            analysis: None,
+            last_session: None,
+            saves: 0,
+        }
+    }
+
+    fn two_objects() -> State {
+        let object = |key: &str| Behind { category: "common/x".into(), key: key.into(), mod_position: 0, file: "common/x/a.txt".into(), was: saved("a"), now: Some(saved("b")) };
+        let mut state = State::new();
+        state.data = Some(Arc::new(Data { behind: vec![object("one"), object("two")], ..data() }));
+        state
+    }
+
+    #[test]
+    fn the_list_stays_on_the_object_being_updated_while_the_ai_runs() {
+        let mut library = library_without_disk();
+        let mut state = two_objects();
+        state.busy = true;
+
+        let _ = state.update(&mut library, Message::Step(1));
+        let _ = state.update(&mut library, Message::Select(1));
+
+        assert_eq!(state.selected, 0);
+    }
+
+    #[test]
+    fn the_hidden_editor_is_not_linted_saved_or_updated_while_game_changes_show() {
+        let mut library = library_without_disk();
+        let mut state = two_objects();
+        state.set_editor("a = { b = { }");
+        state.show_game_changes = true;
+
+        let (_, lint) = state.update(&mut library, Message::MenuLint);
+        let (_, save) = state.update(&mut library, Message::Save);
+        let _ = state.update(&mut library, Message::UpdateAi);
+
+        assert!(lint.is_none() && save.is_none());
+        assert_eq!(state.editor.as_ref().unwrap().text(), "a = { b = { }");
+        assert!(!state.busy);
+    }
+
+    #[test]
+    fn alt_chords_follow_the_gtk_update_view() {
+        use keyboard::key::Named;
+        let alt = keyboard::Modifiers::ALT;
+        let ch = |s| keyboard::Key::Character(s);
+        assert!(matches!(chord(keyboard::Key::Named(Named::PageDown), alt), Some(Message::Step(1))));
+        assert!(matches!(chord(keyboard::Key::Named(Named::PageUp), alt), Some(Message::Step(-1))));
+        assert!(matches!(chord(ch("t"), alt), Some(Message::TakeChange)));
+        assert!(matches!(chord(ch("c"), alt), Some(Message::TakeChange)));
+        assert!(matches!(chord(ch("m"), alt), Some(Message::UpdateAi)));
+        assert!(matches!(chord(ch("e"), alt), Some(Message::MergeTool)));
+        assert!(matches!(chord(ch("s"), alt), Some(Message::Save)));
+        assert!(matches!(chord(ch("]"), alt), Some(Message::StepChange(1))));
+        assert!(matches!(chord(keyboard::Key::Named(Named::ArrowUp), alt), Some(Message::StepChange(-1))));
+        assert!(chord(ch("s"), keyboard::Modifiers::empty()).is_none(), "typing an s stays typing");
+        assert!(chord(ch("q"), alt).is_none());
+        assert!(matches!(chord(ch("s"), keyboard::Modifiers::CTRL), Some(Message::Save)));
+        assert!(matches!(chord(ch("f"), keyboard::Modifiers::CTRL | keyboard::Modifiers::SHIFT), Some(Message::MenuLint)));
     }
 
     #[test]

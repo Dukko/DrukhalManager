@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use crate::merge::file_merge::{self, Plan, Version};
 use crate::merge::patch::{Print, VANILLA};
 use crate::merge::source::{self, Source};
 use crate::merge::validate::validate_object_since;
@@ -44,6 +45,23 @@ pub fn load_with(category: &str, key: &str, vanilla: Option<Source>, origins: Ve
         }
     }
     Loaded { vanilla, sources, missing, prints }
+}
+
+/// Reads each mod's copy of the file at `path` from `origins` (mod id, name,
+/// folder; in load order) and the base game's, and plans merging them object
+/// by object. Also returns fingerprints of the copies read.
+pub fn load_objects(path: &str, origins: &[(String, String, PathBuf)], game_dir: Option<&std::path::Path>) -> Result<(Plan, Vec<Print>), String> {
+    let versions: Vec<Version> = origins
+        .iter()
+        .map(|(_, label, root)| {
+            let bytes = std::fs::read(root.join(path)).map_err(|e| tf!("Could not read {label}'s copy: {error}", label = label.as_str(), error = e.to_string()))?;
+            Ok(Version { label: label.clone(), text: String::from_utf8_lossy(&bytes).into_owned() })
+        })
+        .collect::<Result<_, String>>()?;
+    let vanilla = game_dir.and_then(|dir| std::fs::read(dir.join(path)).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let mut prints: Vec<Print> = vanilla.iter().map(|v| Print::new(VANILLA, "Vanilla", path, v)).collect();
+    prints.extend(origins.iter().zip(&versions).map(|((id, label, _), v)| Print::new(id, label, path, &v.text)));
+    file_merge::plan(path, vanilla.as_deref(), &versions).map(|plan| (plan, prints))
 }
 
 /// Checks the edited script before it goes into the patch: it must pass the

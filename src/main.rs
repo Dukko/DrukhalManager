@@ -25,6 +25,7 @@ mod housekeeping_view;
 mod ignore_rules_view;
 mod library;
 mod logs_view;
+mod merge_all_view;
 mod mod_details;
 mod mods_view;
 mod order_check_view;
@@ -127,6 +128,9 @@ struct App {
     /// The Problems list and its fix sheets, while open. Everything else is
     /// shut out while it is.
     fix: Option<fix_view::State>,
+    /// A Merge All with AI: its sheet while shown, and its run if the sheet
+    /// was closed while merging.
+    merge_all: Option<merge_all_view::State>,
     /// The game session started from here, until its files say it ended.
     watch: Option<session::Watch>,
     /// The last thing that happened, and whether it went wrong.
@@ -178,6 +182,18 @@ fn switch_target(message: &mods_view::Message) -> Option<&str> {
     }
 }
 
+/// Whether a message swaps the active collection or its patch, which a
+/// Merge All in progress must not have pulled from under it.
+fn swaps_patch(message: &mods_view::Message) -> bool {
+    matches!(
+        message,
+        mods_view::Message::SwitchCollection(_)
+            | mods_view::Message::NewCollection
+            | mods_view::Message::Collections(collections_view::Message::Switch(_))
+            | mods_view::Message::Housekeeping(housekeeping_view::Message::Restore(_))
+    )
+}
+
 #[derive(Debug, Clone)]
 enum Message {
     Palette(Palette),
@@ -193,6 +209,7 @@ enum Message {
     Crash(crash_hunt_view::Message),
     Updates(updates_view::Message),
     Fix(fix_view::Message),
+    MergeAll(merge_all_view::Message),
     OpenFix,
     CloseFix,
     /// The game started from here has ended, or left a crash report.
@@ -248,7 +265,7 @@ impl App {
         let script = script_profile_view::State::new(&library);
         let crash = crash_hunt_view::State::new();
         let updates = updates_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, fix: None, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, fix: None, merge_all: None, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
         app.restore = app.library.drifted_from_collection();
         let scan = if app.mode == Mode::Conflicts { app.conflicts.scan(&app.library).map(Message::Conflicts) } else { Task::none() };
         // Updates at start-up, when the settings ask for it.
@@ -283,7 +300,9 @@ impl App {
     fn step(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Palette(p) => self.palette = p,
-            Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_) if self.fix.is_some() => {}
+            Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_) if self.fix.is_some() || self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) => {}
+            Message::Mods(m) if self.merge_all.is_some() && swaps_patch(&m) => self.notice = Some((t!("Wait for Merge All to finish or stop it first"), true)),
+            Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) if self.merge_all.is_some() => self.notice = Some((t!("Wait for Merge All to finish or stop it first"), true)),
             Message::Mode(m) => {
                 self.mode = m;
                 self.command = None;
@@ -297,12 +316,34 @@ impl App {
             }
             Message::Modifiers(modifiers) => self.mods.modifiers(modifiers),
             Message::Conflicts(conflicts_view::Message::OpenProblems) => return self.update(Message::OpenFix),
+            Message::Conflicts(conflicts_view::Message::MergeAll { title, items }) => {
+                let Some(analysis) = self.library.analysis.clone() else { return Task::none() };
+                if self.merge_all.is_some() {
+                    return Task::none();
+                }
+                let picks: Vec<merge_all_view::Pick> = items
+                    .iter()
+                    .map(|item| match *item {
+                        conflicts_view::Item::Object(i) => merge_all_view::Pick::Object(i),
+                        conflicts_view::Item::File(i) => merge_all_view::Pick::File(i),
+                    })
+                    .collect();
+                self.library.open_patch();
+                let (state, task) = merge_all_view::State::open(&analysis, &self.library, title, &picks);
+                self.merge_all = Some(state);
+                self.conflicts.set_merge_all_busy(true);
+                return task.map(Message::MergeAll);
+            }
             Message::Conflicts(m) => {
                 let opens_menu = matches!(m, conflicts_view::Message::OpenMenuAt(..) | conflicts_view::Message::OpenEditMenu(..));
+                let opens_behind_menu = matches!(m, conflicts_view::Message::Behind(behind_view::Message::OpenMenu(_)));
                 let scanned = matches!(m, conflicts_view::Message::Scanned(_));
                 let (task, notice) = self.conflicts.update(&mut self.library, m);
                 if opens_menu {
                     self.conflicts.place_menu(self.cursor);
+                }
+                if opens_behind_menu {
+                    self.conflicts.behind.place_menu(self.cursor);
                 }
                 if let Some(notice) = notice {
                     self.notice = Some(notice);
@@ -317,6 +358,7 @@ impl App {
             // after the menu opened at the old position: place it again.
             Message::RightPressed => {
                 self.conflicts.place_menu(self.cursor);
+                self.conflicts.behind.place_menu(self.cursor);
                 self.mods.place_menu(self.cursor);
             }
             Message::Mods(m) => {
@@ -420,6 +462,27 @@ impl App {
                 }
                 return task.map(Message::Updates);
             }
+            Message::MergeAll(m) => {
+                let Some(state) = &mut self.merge_all else { return Task::none() };
+                let (task, events) = state.update(&mut self.library, m);
+                let mut settings = false;
+                for event in events {
+                    match event {
+                        merge_all_view::Event::Hidden => {}
+                        merge_all_view::Event::Closed => self.merge_all = None,
+                        merge_all_view::Event::SetUpAi => {
+                            self.merge_all = None;
+                            settings = true;
+                        }
+                        merge_all_view::Event::Notice(message, error) => self.notice = Some((message, error)),
+                    }
+                }
+                self.conflicts.set_merge_all_busy(self.merge_all.is_some());
+                if settings {
+                    return Task::batch([task.map(Message::MergeAll), self.update(Message::OpenSettings)]);
+                }
+                return task.map(Message::MergeAll);
+            }
             Message::Fix(m) => {
                 let Some(fix) = &mut self.fix else { return Task::none() };
                 let (task, notice) = fix.update(&mut self.library, m);
@@ -455,6 +518,8 @@ impl App {
                     self.command = None;
                 } else if self.settings.is_some() {
                     self.settings = None;
+                } else if self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) {
+                    return self.update(Message::MergeAll(merge_all_view::Message::Close));
                 } else if let Some(fix) = &mut self.fix {
                     if fix.fixing() {
                         let _ = fix.update(&mut self.library, fix_view::Message::Close);
@@ -492,6 +557,11 @@ impl App {
                 }
                 if self.command.is_none() && self.settings.is_none() && modifiers.command() && key.as_ref() == keyboard::Key::Character(",") {
                     return self.update(Message::OpenSettings);
+                }
+                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && self.pending.is_none() && !self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) && self.conflicts.view == conflicts_view::View::Behind && !self.conflicts.behind.has_sheet()
+                    && let Some(message) = behind_view::chord(key.as_ref(), modifiers)
+                {
+                    return self.update(Message::Conflicts(conflicts_view::Message::Behind(message)));
                 }
                 if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && !self.conflicts.has_sheet() {
                     // The chords work while typing in the merge; the single
@@ -836,6 +906,9 @@ impl App {
                 layers = layers.push(overlay.map(Message::Fix));
             }
         }
+        if let Some(merge_all) = self.merge_all.as_ref().filter(|m| m.is_visible()) {
+            layers = layers.push(opaque(merge_all.view(p).map(Message::MergeAll)));
+        }
         if let Some(query) = &self.command {
             layers = layers.push(self.commands(query));
         }
@@ -922,6 +995,14 @@ impl App {
             let label = tnf!("{count} problem", "{count} problems", count = problems);
             let button = button(row![icon(icons::WARNING, 16, p.warning), text(label).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::OpenFix).style(move |_, s| pill(p.container_high, p.on_window, s));
             actions = row![button, actions].spacing(12).align_y(iced::Center).into();
+        }
+        if let Some(merge_all) = self.merge_all.as_ref().filter(|m| m.is_running() && !m.is_visible())
+            && let Some((done, total)) = merge_all.progress()
+        {
+            let label = tf!("Merging {done} of {total}…", done = done, total = total);
+            let reopen = button(row![icon(icons::AI, 16, p.accent), text(label).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::MergeAll(merge_all_view::Message::Reopen)).style(move |_, s| pill(p.container_high, p.on_window, s));
+            let stop = button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::MergeAll(merge_all_view::Message::Stop)).style(move |_, s| ghost(p.on_window, s));
+            actions = row![row![reopen, stop].spacing(4).align_y(iced::Center), actions].spacing(12).align_y(iced::Center).into();
         }
         let kbd = button(text("Ctrl K").size(12).font(MONO).color(c(p.muted))).padding([4, 8]).on_press(Message::OpenCommands).style(move |_, s| ghost(p.muted, s));
         let gear = button(icon(icons::SETTINGS, 20, p.on_window)).padding(10).on_press(Message::OpenSettings).style(move |_, s| ghost(p.on_window, s));
