@@ -312,6 +312,10 @@ impl App {
             }
             Message::Mods(m) => {
                 let opens_menu = matches!(m, mods_view::Message::OpenMenu(_));
+                let show_conflicts = match &m {
+                    mods_view::Message::ShowConflicts(i) => self.library.state.mods.get(*i).map(|m| m.id.clone()),
+                    _ => None,
+                };
                 if let mods_view::Message::Launch { resume } = m {
                     return self.launch(resume);
                 }
@@ -334,6 +338,12 @@ impl App {
                 }
                 if self.mods.page() != before {
                     self.refresh_page();
+                }
+                if let Some(id) = show_conflicts {
+                    // Show that mod's conflicts: switch pages and filter.
+                    let filter = self.conflicts.filter_to_mod(&self.library, Some(id)).map(Message::Conflicts);
+                    let switch = self.update(Message::Mode(Mode::Conflicts));
+                    return Task::batch([task.map(Message::Mods), filter, switch]);
                 }
                 return task.map(Message::Mods);
             }
@@ -437,31 +447,12 @@ impl App {
                 if self.command.is_none() && self.settings.is_none() && modifiers.command() && key.as_ref() == keyboard::Key::Character(",") {
                     return self.update(Message::OpenSettings);
                 }
-                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && !self.conflicts.has_sheet() && (!self.conflicts.takes_text_input() || self.conflicts.editing_merge()) {
-                    use conflicts_view::{Message as M, Op};
-                    let message = match key.as_ref() {
-                        keyboard::Key::Character("z") if modifiers.command() => Some(M::Undo),
-                        keyboard::Key::Character("y") if modifiers.command() => Some(M::UseAiAnyway),
-                        keyboard::Key::Character("s") if modifiers.command() => Some(M::SaveMerge),
-                        keyboard::Key::Character("r") if modifiers.command() => Some(M::Scan),
-                        keyboard::Key::Character("l") if modifiers.command() => Some(M::View(conflicts_view::View::Lookup)),
-                        keyboard::Key::Named(keyboard::key::Named::ArrowUp) if modifiers.alt() => Some(M::StepChange(-1)),
-                        keyboard::Key::Named(keyboard::key::Named::ArrowDown) if modifiers.alt() => Some(M::StepChange(1)),
-                        _ if modifiers.command() || modifiers.alt() => None,
-                        // While typing in the merge editor, plain letters
-                        // must reach the editor, not the block shortcuts.
-                        _ if self.conflicts.takes_text_input() => None,
-                        keyboard::Key::Character("]") => Some(M::StepBlock(1)),
-                        keyboard::Key::Character("[") => Some(M::StepBlock(-1)),
-                        keyboard::Key::Character("a") => Some(M::ApplyFocused(Op::Above)),
-                        keyboard::Key::Character("b") => Some(M::ApplyFocused(Op::Below)),
-                        keyboard::Key::Character("r") => Some(M::ApplyFocused(Op::Replace)),
-                        keyboard::Key::Character("t") => Some(M::TakeChange),
-                        keyboard::Key::Character("j") => Some(M::Step(1)),
-                        keyboard::Key::Character("k") => Some(M::Step(-1)),
-                        _ => None,
-                    };
-                    if let Some(message) = message {
+                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && !self.conflicts.has_sheet() {
+                    // The chords work while typing in the merge; the single
+                    // keys only where no text field has the keyboard.
+                    let typing = self.conflicts.takes_text_input();
+                    let message = conflicts_view::chord(key.as_ref(), modifiers).or_else(|| if typing || modifiers.command() || modifiers.alt() { None } else { conflicts_view::plain_key(key.as_ref()) });
+                    if let Some(message) = message.filter(|m| self.conflicts.accepts(m, typing)) {
                         return self.update(Message::Conflicts(message));
                     }
                 }
@@ -681,7 +672,8 @@ impl App {
             })
         });
         let keys = keyboard::listen().filter_map(|event| {
-            let keyboard::Event::KeyPressed { key, modifiers, .. } = event else { return None };
+            let keyboard::Event::KeyPressed { key, modifiers, physical_key, .. } = event else { return None };
+            let key = conflicts_view::normalized(&key, physical_key, modifiers);
             match key.as_ref() {
                 keyboard::Key::Character("k") if modifiers.command() => Some(Message::OpenCommands),
                 keyboard::Key::Character("1") if modifiers.command() => Some(Message::Mode(Mode::Mods)),
@@ -902,7 +894,7 @@ impl App {
                 let conflicts = |name: String, keys: &'static str, m: conflicts_view::Message| Command { name, keys, run: Box::new(Message::Conflicts(m)) };
                 vec![
                     conflicts(t!("Rescan"), "Ctrl R", conflicts_view::Message::Scan),
-                    conflicts(t!("Merge with AI"), "", conflicts_view::Message::MergeAi),
+                    conflicts(t!("Merge with AI"), "Alt M", conflicts_view::Message::MergeAi),
                     conflicts(t!("Use It Anyway"), "Ctrl Y", conflicts_view::Message::UseAiAnyway),
                     conflicts(t!("Merge every simple conflict"), "", conflicts_view::Message::MergeSimple),
                     conflicts(t!("Show the merged patch"), "", conflicts_view::Message::View(conflicts_view::View::Patches)),
@@ -910,14 +902,23 @@ impl App {
                     conflicts(t!("Check the load order"), "", conflicts_view::Message::View(conflicts_view::View::Order)),
                     conflicts(t!("Check the scripts"), "", conflicts_view::Message::View(conflicts_view::View::Script)),
                     conflicts(t!("Look up an object…"), "Ctrl L", conflicts_view::Message::View(conflicts_view::View::Lookup)),
-                    conflicts(t!("Save merge"), "Ctrl S", conflicts_view::Message::SaveMerge),
-                    conflicts(t!("Merge Tool…"), "", conflicts_view::Message::MergeTool),
-                    conflicts(t!("Take change"), "T", conflicts_view::Message::TakeChange),
+                    conflicts(t!("Save merge"), "Alt S", conflicts_view::Message::SaveMerge),
+                    conflicts(t!("Undo Last Step"), "Alt Z", conflicts_view::Message::Undo),
+                    conflicts(t!("Merge Tool…"), "Alt E", conflicts_view::Message::MergeTool),
+                    conflicts(t!("Take change"), "Alt T", conflicts_view::Message::TakeChange),
+                    conflicts(t!("Copy This Over"), "Alt C", conflicts_view::Message::CopyOver),
                     conflicts(t!("Next change"), "Alt Down", conflicts_view::Message::StepChange(1)),
                     conflicts(t!("Previous change"), "Alt Up", conflicts_view::Message::StepChange(-1)),
-                    conflicts(t!("Next conflict"), "J", conflicts_view::Message::Step(1)),
-                    conflicts(t!("Previous conflict"), "K", conflicts_view::Message::Step(-1)),
-                    conflicts(t!("Ignore this conflict…"), "", conflicts_view::Message::OpenIgnore),
+                    conflicts(t!("Next block"), "Alt ]", conflicts_view::Message::StepBlock(1)),
+                    conflicts(t!("Previous block"), "Alt [", conflicts_view::Message::StepBlock(-1)),
+                    conflicts(t!("Add above"), "Alt A", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Above)),
+                    conflicts(t!("Add below"), "Alt B", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Below)),
+                    conflicts(t!("Replace"), "Alt R", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Replace)),
+                    conflicts(t!("Use the Left Version"), "Alt Left", conflicts_view::Message::UseVersion(conflicts_view::Side::Left)),
+                    conflicts(t!("Use the Right Version"), "Alt Right", conflicts_view::Message::UseVersion(conflicts_view::Side::Right)),
+                    conflicts(t!("Next conflict"), "Alt PgDn", conflicts_view::Message::Step(1)),
+                    conflicts(t!("Previous conflict"), "Alt PgUp", conflicts_view::Message::Step(-1)),
+                    conflicts(t!("Ignore this conflict…"), "Alt I", conflicts_view::Message::OpenIgnore),
                     conflicts(t!("Edit ignore rules…"), "", conflicts_view::Message::OpenRules),
                     conflicts(t!("Show ignored conflicts"), "", conflicts_view::Message::View(conflicts_view::View::Ignored)),
                     Command { name: t!("Settings"), keys: "Ctrl ,", run: Box::new(Message::OpenSettings) },
