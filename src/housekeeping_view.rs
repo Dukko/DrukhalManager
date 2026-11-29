@@ -16,7 +16,7 @@ use drukhal_core::paradox::dlc::{self, Dlc};
 use drukhal_core::paradox::workshop;
 use drukhal_core::secrets;
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_input, toggler};
-use iced::{Background, Color, Element, Fill, Length, Shadow, Task, Vector};
+use iced::{Background, Color, Element, Fill, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::Palette;
@@ -725,10 +725,17 @@ fn tool<'a>(p: &'a Palette, title: String, detail: String, glyph: &'static [u8],
 }
 
 fn sheet_frame<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, actions: Element<'a, Message>) -> Element<'a, Message> {
-    let card = container(column![text(title).size(21), scrollable(container(body).max_height(420.0)).height(Length::Shrink), actions].spacing(16))
-        .padding(24)
-        .width(680)
-        .max_height(680)
+    let card = container(
+        column![
+            text(title).size(21),
+            scrollable(container(body).padding(8.0)).height(430).width(Fill),
+            actions,
+        ]
+        .spacing(16),
+    )
+    .padding(24)
+    .width(680)
+    .max_height(720)
         .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 28.0) });
     let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Close);
     stack![scrim, container(opaque(card)).center(Fill)].into()
