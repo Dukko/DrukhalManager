@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.3\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 01:35+0000\n"
+"POT-Creation-Date: 2026-11-29 01:45+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -698,7 +698,7 @@ msgstr ""
 msgid "Could not prepare the updates"
 msgstr ""
 
-#: src/behind_view.rs src/logs_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs
 msgid "This result failed validation. Use It Anyway to save it, or fix it by hand."
 msgstr ""
 
@@ -786,7 +786,7 @@ msgstr[1] ""
 msgid "Not found in Stellaris {version} or the mod's copy: {keys}. Check these before saving."
 msgstr ""
 
-#: src/behind_view.rs src/logs_view.rs
+#: src/behind_view.rs src/conflicts_view.rs src/logs_view.rs
 msgid "You chose to use a result that failed validation: {problem}. Check it before saving."
 msgstr ""
 
@@ -824,7 +824,7 @@ msgstr ""
 msgid "Keep as is (the mod's version)"
 msgstr ""
 
-#: src/behind_view.rs src/logs_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs src/main.rs
 msgid "Use It Anyway"
 msgstr ""
 
@@ -1965,10 +1965,6 @@ msgid "Scan first, so the mods it comes from are known"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "The AI's merge didn't pass the checks: {reason}"
-msgstr ""
-
-#: src/conflicts_view.rs
 msgid "Only {key}"
 msgstr ""
 
@@ -2205,6 +2201,10 @@ msgid "In game now: {name}'s version, because {reason}."
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it."
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "No version could be read"
 msgstr ""
 
@@ -2238,6 +2238,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Set up AI in the settings"
+msgstr ""
+
+#: src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs
+msgid "Discard"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -3371,10 +3375,6 @@ msgstr ""
 
 #: src/logs_view.rs
 msgid "Asking the AI for a corrected copy…"
-msgstr ""
-
-#: src/logs_view.rs src/script_check_view.rs
-msgid "Discard"
 msgstr ""
 
 #: src/logs_view.rs
