@@ -23,7 +23,7 @@ drukhal-core = { path = "core" }
 serde_json = "1"
 # The interface: iced, the toolkit COSMIC is built on. wgpu draws it, with
 # tiny-skia in software where there's no GPU.
-iced = { version = "0.14.0", features = ["svg", "image-without-codecs", "tokio"] }
+iced = { version = "0.14.0", features = ["svg", "image-without-codecs", "tokio", "advanced"] }
 tokio = { version = "1", features = ["time"] }
 # Following the desktop's colours: matugen's gtk.css, Omarchy's theme.
 notify = "9.0.0"

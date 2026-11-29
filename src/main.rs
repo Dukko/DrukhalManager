@@ -233,7 +233,7 @@ impl App {
             }
             Message::Modifiers(modifiers) => self.mods.modifiers(modifiers),
             Message::Conflicts(m) => {
-                let opens_menu = matches!(m, conflicts_view::Message::OpenMenu(_));
+                let opens_menu = matches!(m, conflicts_view::Message::OpenMenuAt(_));
                 let scanned = matches!(m, conflicts_view::Message::Scanned(_));
                 let (task, notice) = self.conflicts.update(&mut self.library, m);
                 if opens_menu {

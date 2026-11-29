@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.6\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 03:01+0000\n"
+"POT-Creation-Date: 2026-11-29 03:31+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2305,26 +2305,12 @@ msgid "right-click a block"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "Type to edit the merge · Esc to finish"
+msgid "Type to edit the merge · select and copy from the left"
 msgstr ""
 
 #: src/conflicts_view.rs
 msgid "[ ]  blocks   A above   B below   R replace   T take change"
 msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Show all"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Showing {shown} of {total} lines"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Show {count} more"
-msgid_plural "Show {count} more"
-msgstr[0] ""
-msgstr[1] ""
 
 #: src/conflicts_view.rs src/logs_view.rs
 msgid "{count} line"
