@@ -317,7 +317,7 @@ impl State {
     }
 
     pub fn has_sheet(&self) -> bool {
-        self.ignore.is_some() || self.ignore_rules.has_sheet()
+        self.ignore.is_some() || self.ignore_rules.has_sheet() || self.behind.has_sheet()
     }
 
     /// Whether the current view has a field the keyboard is typing in, so
@@ -702,6 +702,7 @@ impl State {
             Message::CloseSheet => {
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();
+                self.behind.close_sheet();
                 Task::none()
             }
             Message::SimpleReady(resolved) => {
@@ -1335,6 +1336,7 @@ impl State {
             .map(|element| element.map(Message::IgnoreRules))
             .or_else(|| self.ignore_sheet(p))
             .or_else(|| self.menu(p))
+            .or_else(|| self.behind.overlay(p).map(|element| element.map(Message::Behind)))
             .or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
     }
 

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 00:07+0000\n"
+"POT-Creation-Date: 2026-11-29 00:11+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -654,24 +654,40 @@ msgstr ""
 msgid "No releases are published yet"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs
-msgid "This object was removed from Stellaris in this update."
-msgstr ""
-
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs
-msgid "The mod's copy couldn't be read, so it can't be updated here."
-msgstr ""
-
-#: src/behind_view.rs src/conflicts_view.rs src/script_check_view.rs src/script_check_view.rs
-msgid "Set up an AI provider in the settings first"
-msgstr ""
-
 #: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/mods_view.rs src/mods_view.rs
 msgid "Stellaris {version}"
 msgstr ""
 
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs
+msgid "Stopped"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "The replaced inline script `{name}` was rejected: {problem}"
+msgstr ""
+
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs
+msgid "This object was removed from Stellaris in this update."
+msgstr ""
+
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs
+msgid "The mod's copy couldn't be read, so it can't be updated here."
+msgstr ""
+
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "Set up an AI provider in the settings first"
+msgstr ""
+
 #: src/behind_view.rs
 msgid "The update failed"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Every changed object is already in the patch"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Could not prepare the updates"
 msgstr ""
 
 #: src/behind_view.rs
@@ -718,6 +734,14 @@ msgstr ""
 msgid "Stellaris {old} → {new}"
 msgstr ""
 
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs
+msgid "Update All with AI"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Reading the mods and counting the AI calls…"
+msgstr ""
+
 #: src/behind_view.rs
 msgid "{count} object"
 msgid_plural "{count} objects"
@@ -736,11 +760,17 @@ msgstr ""
 msgid "{mod_name} still uses its own copy, from {file}."
 msgstr ""
 
-#: src/behind_view.rs
+#: src/behind_view.rs src/behind_view.rs
 msgid "Notes from the model: {notes}"
 msgstr ""
 
-#: src/behind_view.rs
+#: src/behind_view.rs src/behind_view.rs
+msgid "{count} inline script updated with this object"
+msgid_plural "{count} inline scripts updated with this object"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs src/behind_view.rs
 msgid "Not found in Stellaris {version} or the mod's copy: {keys}. Check these before saving."
 msgstr ""
 
@@ -762,11 +792,11 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs
+#: src/behind_view.rs src/behind_view.rs
 msgid "Keep as is (the mod's version)"
 msgstr ""
 
-#: src/behind_view.rs src/logs_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/logs_view.rs src/script_check_view.rs
 msgid "Save to Merged Patch"
 msgstr ""
 
@@ -793,6 +823,128 @@ msgstr ""
 #: src/behind_view.rs
 msgid "Updated copy"
 msgstr ""
+
+#: src/behind_view.rs
+msgid "{count} AI call"
+msgid_plural "{count} AI calls"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs
+msgid "Each object is sent to {model} on its own, up to {parallel} at a time. Nothing is saved until you have looked at each result."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "{calls} · about {input} tokens in, {low}–{high} out"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Estimated cost: {low} to {high}, depending on how much the model thinks. Prices: {input} per million tokens in, {output} out."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "The provider doesn't publish this model's price, so the cost can't be estimated."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "{count} object can't be read and will be skipped"
+msgid_plural "{count} objects can't be read and will be skipped"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs
+msgid "Update {count} Object with AI?"
+msgid_plural "Update {count} Objects with AI?"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs
+msgid "Cancel"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Update All"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "{done} of {total} done"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "You can stop the run; the results already in will still be shown for review."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Stopping…"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Stop"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Mod"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "{n} of {total} objects to review"
+msgid_plural "{n} of {total} objects to review"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs
+msgid "Updated Copy"
+msgstr ""
+
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/script_check_view.rs
+msgid "Close"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "These objects could not be updated in the batch."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "{key}: {message}"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs
+msgid "Done"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "The updated inline script `{name}` has an unsafe path"
+msgstr ""
+
+#: src/behind_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
+msgid "The merged patch couldn't be opened"
+msgstr ""
+
+#: src/behind_view.rs src/library.rs src/library.rs src/library.rs
+msgid "Could not change the merged patch: {error}"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Updated {saved} of {total}"
+msgstr ""
+
+#: src/behind_view.rs
+msgid " · {count} object kept as is"
+msgid_plural " · {count} objects kept as is"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs
+msgid " · {count} failed"
+msgid_plural " · {count} failed"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/behind_view.rs
+msgid " · {count} not started"
+msgid_plural " · {count} not started"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/bulk_view.rs
 msgid "Enabled {mods}"
@@ -1344,10 +1496,6 @@ msgstr ""
 msgid "Multiplayer Check"
 msgstr ""
 
-#: src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs
-msgid "Cancel"
-msgstr ""
-
 #: src/collections_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/mods_view.rs src/preferences_view.rs
 msgid "Save"
 msgstr ""
@@ -1370,10 +1518,6 @@ msgstr ""
 
 #: src/collections_view.rs
 msgid "Compare another"
-msgstr ""
-
-#: src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/script_check_view.rs
-msgid "Close"
 msgstr ""
 
 #: src/collections_view.rs
@@ -1748,10 +1892,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Files"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Done"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2967,14 +3107,6 @@ msgstr ""
 
 #: src/library.rs
 msgid "Check the game launch options in Preferences: {error}"
-msgstr ""
-
-#: src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
-msgid "The merged patch couldn't be opened"
-msgstr ""
-
-#: src/library.rs src/library.rs src/library.rs
-msgid "Could not change the merged patch: {error}"
 msgstr ""
 
 #: src/library.rs
