@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-beta.5" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>Sort choices for the load order and disabled mods now open as modals</li>
+          <li>The Workshop Requirements sheet scrolls properly; its last row is no longer clipped</li>
+          <li>AI merges stream the model's reasoning, and the merge pane can be edited live</li>
+          <li>AI merge retries keep a mod's additions and prefer the current game's syntax over an older mod's</li>
+          <li>Conflicts in very large files are much cheaper to draw</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-beta.4" date="2026-11-29" type="development">
       <description>
         <ul>
