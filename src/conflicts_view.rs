@@ -24,9 +24,10 @@ use drukhal_core::merge::scan::{self, Analysis, Ignores};
 use drukhal_core::merge::source::Source;
 use drukhal_core::merge::ai;
 use drukhal_core::merge_dialog::load as merge_dialog_load;
+use iced::advanced::text::highlighter::{self, Highlighter};
 use iced::futures::SinkExt;
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input};
-use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector, mouse};
+use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::{Palette, Rgb};
@@ -214,10 +215,6 @@ impl AiProgress {
     }
 }
 
-/// How many lines a read-only pane draws at once. Bigger files grow the
-/// window on demand, so a redraw never builds a widget for every line.
-const LINE_WINDOW: usize = 400;
-
 /// One key into the pane's cached diff data. The merge text is part of the
 /// key: editing it invalidates every pane's highlighting and block menu.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -238,8 +235,133 @@ struct PaneData {
     from_base: Vec<bool>,
     shared: Vec<bool>,
     change_lines: Vec<bool>,
-    width: f32,
     diff: Diff,
+}
+
+/// Why one line of a version pane is tinted. iced's `Highlighter` can only
+/// change a line's colour (not its background), so the cached diff flags
+/// above are turned into a text colour for each line.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineTint {
+    Plain,
+    /// A line the other version doesn't have (or that another version
+    /// would add to the merge).
+    Differs,
+    /// A line all the mods changed the same way from the base game.
+    Shared,
+    /// A line this mod changed from the base game.
+    FromBase,
+    /// A line in the currently selected difference, on either side.
+    Change,
+}
+
+impl LineTint {
+    fn color(self, p: &Palette) -> Option<Color> {
+        match self {
+            Self::Plain => None,
+            Self::Differs => Some(c(p.error)),
+            Self::Shared => Some(c(p.success)),
+            Self::FromBase => Some(c(p.accent)),
+            Self::Change => Some(c(p.warning)),
+        }
+    }
+}
+
+/// Turns a pane's cached diff data into one tint per line. Kept separate so
+/// the colouring can be tested without a renderer.
+fn line_tints(data: &PaneData, base_mode: bool) -> Vec<LineTint> {
+    (0..data.lines.len())
+        .map(|k| {
+            if data.change_lines.get(k).copied().unwrap_or(false) {
+                LineTint::Change
+            } else if base_mode {
+                if data.shared.get(k).copied().unwrap_or(false) {
+                    LineTint::Shared
+                } else if data.from_base.get(k).copied().unwrap_or(false) {
+                    LineTint::FromBase
+                } else {
+                    LineTint::Plain
+                }
+            } else if data.differs.get(k).copied().unwrap_or(false) {
+                LineTint::Differs
+            } else {
+                LineTint::Plain
+            }
+        })
+        .collect()
+}
+
+/// The settings iced passes to [`PaneHighlighter`] whenever the diff (or
+/// the selection) changes. Colours are resolved from the palette at view
+/// time, so a theme change tints the same lines afresh.
+#[derive(Debug, Clone, PartialEq)]
+struct PaneHighlight {
+    colors: Vec<Option<Color>>,
+}
+
+/// A sequential highlighter that colours whole lines from [`PaneHighlight`].
+/// One span per line is enough: the diff flags in `PaneData` are per line.
+#[derive(Debug, Clone)]
+struct PaneHighlighter {
+    colors: Vec<Option<Color>>,
+    line: usize,
+}
+
+impl Highlighter for PaneHighlighter {
+    type Settings = PaneHighlight;
+    type Highlight = Color;
+    type Iterator<'a> = std::option::IntoIter<(Range<usize>, Color)>;
+
+    fn new(settings: &Self::Settings) -> Self {
+        Self { colors: settings.colors.clone(), line: 0 }
+    }
+
+    fn update(&mut self, new_settings: &Self::Settings) {
+        self.colors = new_settings.colors.clone();
+        // The merge (and so the diff) changed: colour every line again.
+        self.line = 0;
+    }
+
+    fn change_line(&mut self, line: usize) {
+        self.line = line;
+    }
+
+    fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
+        let color = self.colors.get(self.line).copied().flatten();
+        self.line += 1;
+        color.map(|color| (0..line.len(), color)).into_iter()
+    }
+
+    fn current_line(&self) -> usize {
+        self.line
+    }
+}
+
+/// Turns a highlight (a colour) into iced's line format. iced only changes
+/// the text colour here, not the line's background.
+fn pane_highlight_format(color: &Color, _theme: &iced::Theme) -> highlighter::Format<iced::Font> {
+    highlighter::Format { color: Some(*color), font: None }
+}
+
+/// The version whose pane is the live merge draft. It is always the right
+/// one, even when the game currently uses a version on the left.
+fn editable_version(v: &Versions) -> usize {
+    v.sources.len().saturating_sub(1)
+}
+
+/// The block under (or nearest to) a line of a read-only pane. A `Content`
+/// only reports its cursor, so a right-click can't carry the row it hit;
+/// the click or drag that placed the cursor gives us the closest block.
+fn block_at_line(data: &PaneData, line: usize) -> Option<Block> {
+    if let Some(block) = data.block.get(line).copied().flatten() {
+        return Some(block);
+    }
+    data.block
+        .iter()
+        .enumerate()
+        .filter_map(|(k, block)| block.map(|block| (k, block)))
+        .min_by_key(|(k, _)| k.abs_diff(line))
+        .map(|(_, block)| block)
 }
 
 /// The model's answer, with the problem that made validation reject it.
@@ -325,11 +447,13 @@ pub struct State {
     ai_progress: AiProgress,
     /// Whether the merge pane is being edited in place.
     editing: bool,
+    /// The right-hand pane's live merge draft.
     merge_editor: text_editor::Content,
+    /// The read-only versions' buffers: `TextEditor` needs a `Content` to
+    /// hold the selection, even when no edits are allowed.
+    source_editors: Vec<text_editor::Content>,
     /// Diff and highlight data, cached by what it was computed from.
     panes: RefCell<HashMap<PaneKey, Arc<PaneData>>>,
-    /// Lines drawn per read-only pane; grown when the player asks for more.
-    line_limit: usize,
     merging_simple: bool,
     lookup: String,
     ignore_rules: crate::ignore_rules_view::State,
@@ -343,6 +467,8 @@ pub enum Message {
     View(View),
     Filter(Filter),
     Search(String),
+    /// Right-clicked a read-only version pane, by source index.
+    OpenMenuAt(usize),
     /// Open or close the Done section at the bottom of the queue.
     ToggleDone,
     Scan,
@@ -351,7 +477,6 @@ pub enum Message {
     Step(isize),
     Loaded(Arc<Versions>),
     Compare(Compare),
-    OpenMenu(Block),
     CloseMenu,
     /// A version pane scrolled: `(pane, vertical offset in pixels)`.
     Scrolled(usize, f32),
@@ -384,12 +509,12 @@ pub enum Message {
     UseAiAnyway,
     /// Load a rejected draft into the editor so it can be fixed in place.
     EditByHand,
-    /// The merge editor changed: feed its text back into the merge review.
-    EditMerge(text_editor::Action),
-    /// Leave the merge editor, keeping its text.
-    /// Draw more lines in the read-only panes of a large file.
-    ShowMoreLines,
-    ShowAllLines,
+    /// The right-hand merge editor changed: feed its text back into the
+    /// merge review.
+    MergeAction(text_editor::Action),
+    /// A read-only pane's selection or scroll changed. Editing actions are
+    /// dropped, so its text can be selected and copied but never changed.
+    PaneAction(usize, text_editor::Action),
     /// Throw away a rejected draft and go back to the plain view.
     DiscardAiDraft,
     OpenIgnore,
@@ -454,8 +579,8 @@ impl State {
             ai_progress: AiProgress::default(),
             editing: false,
             merge_editor: text_editor::Content::new(),
+            source_editors: Vec::new(),
             panes: RefCell::new(HashMap::new()),
-            line_limit: LINE_WINDOW,
             merging_simple: false,
             lookup: String::new(),
             ignore_rules: crate::ignore_rules_view::State::new(),
@@ -562,9 +687,11 @@ impl State {
                         }
                         _ => {}
                     }
-                    self.versions = Some(versions);
                     // The right-hand pane is editable as soon as it opens:
-                    // start from the game's copy or the saved merge.
+                    // start from the game's copy or the saved merge. The
+                    // left one keeps the version the game actually uses.
+                    self.source_editors = versions.sources.iter().map(|s| text_editor::Content::with_text(&s.text)).collect();
+                    self.versions = Some(versions);
                     self.editing = true;
                     self.merge_editor = text_editor::Content::with_text(&self.merge_lines().join("\n"));
                     self.refocus();
@@ -575,14 +702,18 @@ impl State {
                 self.compare = c;
                 // Panes may come and go (the base game's), so their indices change.
                 self.scroll.reset();
-                self.line_limit = LINE_WINDOW;
                 Task::none()
             }
-            Message::OpenMenu(block) => {
-                self.menu = Some((block, Point::ORIGIN));
-                self.focus = Some(block);
-                self.change = self.change_from_block(block);
-                self.ensure_block_visible(block);
+            Message::OpenMenuAt(n) => {
+                // The TextEditor only tells us where its cursor is, so use
+                // the block at (or nearest to) that line.
+                let block = self.source_editors.get(n).and_then(|editor| {
+                    let line = editor.cursor().position.line;
+                    block_at_line(&self.pane_data_for(n), line)
+                });
+                if let Some(block) = block {
+                    return (self.open_block_menu(block), None);
+                }
                 Task::none()
             }
             Message::CloseMenu => {
@@ -590,6 +721,8 @@ impl State {
                 Task::none()
             }
             Message::Scrolled(pane, offset) => {
+                // Only the base game's reference pane is still a
+                // `scrollable`; the version panes scroll their own buffers.
                 let panes = self.versions.as_ref().map_or(0, |v| v.sources.len() + usize::from(self.compare == Compare::Base && v.vanilla.is_some()));
                 Task::batch(self.scroll.sync(pane, offset, panes).into_iter().map(|other| {
                     iced::widget::operation::scroll_to(pane_id(other), iced::widget::operation::AbsoluteOffset { x: None, y: Some(offset) })
@@ -613,9 +746,6 @@ impl State {
                     }])
                 };
                 self.change = self.focus.and_then(|f| self.change_from_block(f));
-                if let Some(block) = self.focus {
-                    self.ensure_block_visible(block);
-                }
                 Task::none()
             }
             Message::ApplyFocused(op) => {
@@ -638,10 +768,6 @@ impl State {
                 };
                 // Keep Add Above/Below/Replace pointed at the same difference.
                 self.focus = self.change.and_then(|c| self.block_from_change(c));
-                if let Some(change) = self.change {
-                    let end = self.pane_data_for(change.version).diff.hunks.get(change.hunk).map_or(0, |h| h.right.end);
-                    self.ensure_lines(end);
-                }
                 Task::none()
             }
             Message::TakeChange => {
@@ -845,21 +971,40 @@ impl State {
                 self.refocus();
                 Task::none()
             }
-            Message::EditMerge(action) => {
+            Message::MergeAction(action) => {
                 if self.editing {
+                    let lines = match action {
+                        text_editor::Action::Scroll { lines } => Some(lines),
+                        _ => None,
+                    };
                     self.merge_editor.perform(action);
                     let text = self.merge_editor.text();
                     self.merged = Some(edited_merge_lines(&text));
                     self.refocus();
+                    if let Some(lines) = lines {
+                        self.scroll_editors(self.editable_pane(), lines);
+                    }
                 }
                 Task::none()
             }
-            Message::ShowMoreLines => {
-                self.line_limit = self.line_limit.saturating_add(LINE_WINDOW);
-                Task::none()
-            }
-            Message::ShowAllLines => {
-                self.line_limit = usize::MAX;
+            Message::PaneAction(n, action) => {
+                // Copy, select and move are fine; edits are not. iced's
+                // `TextEditor` publishes edits as actions instead of changing
+                // the buffer itself, so dropping them here keeps this pane
+                // read-only while selection and Ctrl+C still work.
+                if action.is_edit() || n == self.editable_pane() {
+                    return (Task::none(), None);
+                }
+                let lines = match action {
+                    text_editor::Action::Scroll { lines } => Some(lines),
+                    _ => None,
+                };
+                if let Some(editor) = self.source_editors.get_mut(n) {
+                    editor.perform(action);
+                }
+                if let Some(lines) = lines {
+                    self.scroll_editors(n, lines);
+                }
                 Task::none()
             }
             Message::DiscardAiDraft => {
@@ -971,7 +1116,6 @@ impl State {
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();
                 self.behind.close_sheet();
-                self.editing = false;
                 Task::none()
             }
             Message::SimpleReady(resolved) => {
@@ -1178,7 +1322,7 @@ impl State {
         self.ai_progress = AiProgress { run, ..AiProgress::default() };
         self.editing = false;
         self.merge_editor = text_editor::Content::new();
-        self.line_limit = LINE_WINDOW;
+        self.source_editors.clear();
         let Some(a) = self.analysis.clone() else { return Task::none() };
         if let Item::File(i) = item
             && !drukhal_core::merge::file_merge::mergeable(&a.report.files[i].path)
@@ -1237,6 +1381,33 @@ impl State {
         self.versions.as_ref()?.winner.map(|(w, _)| w)
     }
 
+    /// The right-hand pane is the merge draft, whichever version wins in game.
+    fn editable_pane(&self) -> usize {
+        self.versions.as_ref().map_or(0, |v| editable_version(v))
+    }
+
+    /// The text buffer behind one version pane.
+    fn editor_mut(&mut self, n: usize) -> &mut text_editor::Content {
+        if n == self.editable_pane() { &mut self.merge_editor } else { &mut self.source_editors[n] }
+    }
+
+    /// Scroll the other text panes by the same number of lines. Applying the
+    /// action to their buffers doesn't produce another scroll action, so
+    /// there is no echo to guard against.
+    fn scroll_editors(&mut self, from: usize, lines: i32) {
+        let panes = self.versions.as_ref().map_or(0, |v| v.sources.len());
+        for n in (0..panes).filter(|&n| n != from) {
+            self.editor_mut(n).perform(text_editor::Action::Scroll { lines });
+        }
+    }
+
+    fn open_block_menu(&mut self, block: Block) -> Task<Message> {
+        self.menu = Some((block, Point::ORIGIN));
+        self.focus = Some(block);
+        self.change = self.change_from_block(block);
+        Task::none()
+    }
+
     /// Cached diff/highlight data for one pane. The key includes the merge
     /// text and the current change, so an edit or a selection can't show
     /// stale blocks, and a redraw of a large file doesn't recompute hunks.
@@ -1264,34 +1435,14 @@ impl State {
         data
     }
 
-    /// Grows the line window so `needed` lines can be drawn, and keeps the
-    /// window aligned with the other panes for scroll sync.
-    fn ensure_lines(&mut self, needed: usize) {
-        if needed >= self.line_limit {
-            self.line_limit = (needed / LINE_WINDOW + 1).saturating_mul(LINE_WINDOW);
-        }
-    }
-
-    fn ensure_block_visible(&mut self, block: Block) {
-        let data = self.pane_data_for(block.version);
-        let end = data
-            .block
-            .iter()
-            .enumerate()
-            .filter(|(_, b)| b.map(|b| b.hunk) == Some(block.hunk))
-            .map(|(line, _)| line + 1)
-            .max()
-            .unwrap_or(0);
-        self.ensure_lines(end);
-    }
-
     /// Every block of the other versions that the merge lacks, in reading
-    /// order (version by version).
+    /// order (version by version). The editable pane holds the merge, so it
+    /// has no blocks of its own to add.
     fn blocks(&self) -> Vec<Block> {
         let Some(v) = &self.versions else { return Vec::new() };
-        let winner = self.winner();
+        let editable = self.editable_pane();
         (0..v.sources.len())
-            .filter(|&n| Some(n) != winner)
+            .filter(|&n| n != editable)
             .flat_map(|n| {
                 let mut seen = Vec::new();
                 for block in self.pane_data_for(n).block.iter().flatten() {
@@ -1325,9 +1476,9 @@ impl State {
     /// Every changed hunk the other versions offer, in reading order.
     fn changes(&self) -> Vec<Change> {
         let Some(v) = &self.versions else { return Vec::new() };
-        let winner = self.winner();
+        let editable = self.editable_pane();
         (0..v.sources.len())
-            .filter(|&n| Some(n) != winner)
+            .filter(|&n| n != editable)
             .flat_map(|n| {
                 let count = self.pane_data_for(n).diff.hunks.len();
                 (0..count).map(move |hunk| Change { version: n, hunk })
@@ -2043,13 +2194,10 @@ impl State {
         }
         let merge = self.merge_lines();
         for n in 0..v.sources.len() {
-            // The merge pane is the text editor while editing; it needs no
-            // block/hunk computation. The other panes use the cached diff.
-            let data = if self.editing && Some(n) == self.winner() {
-                Arc::new(PaneData { lines: merge.clone(), ..PaneData::default() })
-            } else {
-                self.pane_data_for(n)
-            };
+            // Every pane is a TextEditor now: the right one holds the live
+            // merge draft, the others show their version read-only. All of
+            // them use the cached diff for the bar and line highlighting.
+            let data = self.pane_data_for(n);
             panes = panes.push(self.code_pane(p, v, n, &merge, n + usize::from(has_base), data));
         }
         if v.sources.is_empty() {
@@ -2121,7 +2269,7 @@ impl State {
     /// A compact diff bar above a version's lines: where its changed hunks
     /// are, and Take Change for the selected one.
     fn change_bar<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String], data: &PaneData) -> Option<Element<'a, Message>> {
-        if Some(n) == self.winner() {
+        if n == self.editable_pane() {
             return None;
         }
         let d = &data.diff;
@@ -2169,71 +2317,27 @@ impl State {
         Some(container(body.spacing(4)).padding([6, 8]).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0)).into())
     }
 
-    /// One version. The game's version shows the merge so far; the others
-    /// mark the blocks it lacks, which a right-click or the keyboard adds.
-    /// Compared with the base game, the colours show what each mod changed
-    /// from vanilla instead.
+    /// One version. Both panes are `TextEditor`s, so either can select and
+    /// copy text with the mouse and Ctrl+C. The right one is the live merge
+    /// draft; the others have their editing actions dropped. Cached diff
+    /// data drives the bar above the pane and colours the changed lines.
     fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String], pane: usize, data: Arc<PaneData>) -> Element<'a, Message> {
         let source = &v.sources[n];
         let wins = Some(n) == self.winner();
-        let editing_pane = wins && self.editing;
-        let lines = &data.lines;
+        let editable = n == self.editable_pane();
         let base_mode = self.compare == Compare::Base && v.vanilla.is_some();
-        let mark = if wins { p.success } else { p.error };
-        let focus = self.focus.filter(|f| f.version == n).map(|f| f.hunk);
-        let open = self.menu.filter(|(b, _)| b.version == n).map(|(b, _)| b.hunk);
-        // Lines don't wrap; the pane scrolls sideways instead. The rows get a
-        // fixed width so their highlight spans the longest line.
-        let width = data.width;
-        let shown = if editing_pane { lines.len() } else { lines.len().min(self.line_limit) };
-        // A closure: the editor branch must not build hundreds of row widgets.
-        let rows = || column(lines.iter().take(shown).enumerate().map(|(k, line)| {
-            let b = data.block.get(k).copied().flatten();
-            let active = b.is_some() && (b.map(|b| b.hunk) == focus || b.map(|b| b.hunk) == open);
-            let changed = data.change_lines.get(k).copied().unwrap_or(false);
-            let (tint, bar) = if changed {
-                (Some(p.accent), Some(p.accent))
-            } else if base_mode {
-                let from_base = data.from_base.get(k).copied().unwrap_or(false);
-                let shared = data.shared.get(k).copied().unwrap_or(false);
-                let tint = if !from_base { None } else if shared { Some(p.success) } else { Some(p.accent) };
-                (tint, b.map(|_| if active { p.accent } else { p.outline }))
-            } else {
-                let differs = data.differs.get(k).copied().unwrap_or(false);
-                (differs.then_some(mark), differs.then_some(if active { p.accent } else { mark }))
-            };
-            let strength = if active || changed { 0.34 } else { 0.16 };
-            let row_el = container(
-                row![
-                    container(space()).width(if active { 5 } else { 3 }).height(20).style(move |_| match bar {
-                        Some(col) => surface(col, col, 0.0),
-                        None => container::Style::default(),
-                    }),
-                    text(format!("{:>3}", k + 1)).font(MONO).size(12).color(alpha(p.muted, 0.6)),
-                    text(line.replace('\t', "    ")).font(MONO).size(12.5).wrapping(text::Wrapping::None),
-                ]
-                .spacing(12)
-                .align_y(iced::Center),
-            )
-            .width(width)
-            .style(move |_| match tint {
-                Some(col) => container::Style { background: Some(Background::Color(alpha(col, strength))), ..Default::default() },
-                None => container::Style::default(),
-            });
-            match b {
-                Some(b) => mouse_area(row_el).on_right_press(Message::OpenMenu(b)).interaction(mouse::Interaction::ContextMenu).into(),
-                None => row_el.into(),
-            }
-        }));
         let edited = self.merged.is_some();
-        let badge: Element<'a, Message> = match (wins, edited, editing_pane) {
-            (_, _, true) => filled_chip(t!("Editing"), p.accent, p.on_accent),
-            (true, true, false) => filled_chip(t!("In game · your merge"), p.accent, p.on_accent),
-            (true, false, false) => filled_chip(t!("In game"), p.accent, p.on_accent),
-            _ => text(t!("right-click a block")).size(11).color(c(p.muted)).into(),
+        let badge: Element<'a, Message> = if editable {
+            filled_chip(t!("Editing"), p.accent, p.on_accent)
+        } else if wins && edited {
+            filled_chip(t!("In game · your merge"), p.accent, p.on_accent)
+        } else if wins {
+            filled_chip(t!("In game"), p.accent, p.on_accent)
+        } else {
+            text(t!("right-click a block")).size(11).color(c(p.muted)).into()
         };
-        let keys: Element<'a, Message> = if editing_pane {
-            text(t!("Type to edit the merge · Esc to finish")).size(11).color(c(p.muted)).into()
+        let keys: Element<'a, Message> = if editable {
+            text(t!("Type to edit the merge · select and copy from the left")).size(11).color(c(p.muted)).into()
         } else if wins {
             space().into()
         } else {
@@ -2248,57 +2352,34 @@ impl State {
             .spacing(10)
             .align_y(iced::Center),
         ];
-        if !editing_pane && let Some(bar) = self.change_bar(p, v, n, merge, &data) {
+        if let Some(bar) = self.change_bar(p, v, n, merge, &data) {
             body = body.push(bar);
         }
-        let area: Element<'a, Message> = if editing_pane {
-            text_editor(&self.merge_editor)
-                .id(pane_id(pane))
-                .on_action(Message::EditMerge)
-                .font(MONO)
-                .size(12.5)
-                .wrapping(text::Wrapping::None)
-                .padding(10)
-                .height(Fill)
-                .style(move |_, _| text_editor::Style {
-                    background: iced::Background::Color(c(p.window)),
-                    border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
-                    placeholder: c(p.muted),
-                    value: c(p.on_window),
-                    selection: c(p.secondary),
-                })
-                .into()
+        let colors = line_tints(&data, base_mode).into_iter().map(|tint| tint.color(p)).collect();
+        let editor = text_editor(if editable { &self.merge_editor } else { &self.source_editors[n] })
+            .id(pane_id(pane))
+            .on_action(move |action| if editable { Message::MergeAction(action) } else { Message::PaneAction(n, action) })
+            .font(MONO)
+            .size(12.5)
+            .wrapping(text::Wrapping::None)
+            .padding(10)
+            .height(Fill)
+            .style(move |_, _| text_editor::Style {
+                background: Background::Color(c(p.window)),
+                border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                placeholder: c(p.muted),
+                value: c(p.on_window),
+                selection: c(p.secondary),
+            })
+            .highlight_with::<PaneHighlighter>(PaneHighlight { colors }, pane_highlight_format);
+        // The read-only pane still needs a right-click menu: a MouseArea
+        // forwards left clicks and drags to the TextEditor for selection.
+        let area: Element<'a, Message> = if editable {
+            editor.into()
         } else {
-            scrollable(container(rows()).padding([8, 0]))
-                .id(pane_id(pane))
-                .on_scroll(move |viewport| Message::Scrolled(pane, viewport.absolute_offset().y))
-                .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
-                .width(Fill)
-                .height(Fill)
-                .into()
+            mouse_area(editor).on_right_press(Message::OpenMenuAt(n)).into()
         };
         body = body.push(container(area).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
-        if !editing_pane && shown < lines.len() {
-            let remaining = lines.len() - shown;
-            let more: Element<'a, Message> = button(text(t!("Show all")).size(12)).padding([5, 10]).on_press(Message::ShowAllLines).style(move |_, s| ghost(p.on_window, s)).into();
-            body = body.push(
-                container(
-                    row![
-                        text(tf!("Showing {shown} of {total} lines", shown = shown, total = lines.len())).size(11).color(c(p.muted)),
-                        button(text(tnf!("Show {count} more", "Show {count} more", count = remaining.min(LINE_WINDOW))).size(12))
-                            .padding([5, 10])
-                            .on_press(Message::ShowMoreLines)
-                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
-                        more,
-                    ]
-                    .spacing(6)
-                    .align_y(iced::Center),
-                )
-                .padding([6, 8])
-                .width(Fill)
-                .style(move |_| surface(p.container, p.on_window, 12.0)),
-            );
-        }
         body = body.push(keys);
         container(body.spacing(10))
         .padding(16)
@@ -2666,12 +2747,15 @@ fn edited_merge_lines(text: &str) -> Vec<String> {
 fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, change: Option<Change>) -> PaneData {
     let source = &v.sources[n];
     let merge = edited_merge_lines(merge);
-    let wins = Some(n) == v.winner.map(|(w, _)| w);
-    let lines: Vec<String> = if wins { merge.clone() } else { source.text.lines().map(str::to_owned).collect() };
+    // The right-hand pane is the merge draft, not necessarily the version
+    // the game uses. When the winner is on the left, that pane stays a
+    // read-only copy of the game's version and the right one edits a copy.
+    let editable = n == editable_version(v);
+    let lines: Vec<String> = if editable { merge.clone() } else { source.text.lines().map(str::to_owned).collect() };
     let as_str: Vec<&str> = lines.iter().map(String::as_str).collect();
     let mut block = vec![None; lines.len()];
     let mut differs = vec![false; lines.len()];
-    if wins {
+    if editable {
         for other in v.sources.iter().enumerate().filter(|(m, _)| *m != n).map(|(_, o)| o) {
             let theirs: Vec<&str> = other.text.lines().collect();
             for h in hunks(&theirs, &merge) {
@@ -2714,14 +2798,13 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, chan
     let mut change_lines = vec![false; lines.len()];
     let diff = diff::lines(&merge.join("\n"), &source.text, true);
     if let Some(h) = change.and_then(|c| diff.hunks.get(c.hunk)) {
-        let range = if wins { h.left.clone() } else { h.right.clone() };
+        let range = if editable { h.left.clone() } else { h.right.clone() };
         for line in range {
             if line < change_lines.len() {
                 change_lines[line] = true;
             }
         }
     }
-    let longest = lines.iter().map(|l| l.replace('\t', "    ").chars().count()).max().unwrap_or(0);
     PaneData {
         lines,
         block,
@@ -2729,7 +2812,6 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, chan
         from_base,
         shared,
         change_lines,
-        width: (longest as f32 * 7.6 + 70.0).max(360.0),
         diff,
     }
 }
@@ -3001,15 +3083,54 @@ mod tests {
     }
 
     #[test]
-    fn large_panes_grow_their_line_window_only_when_needed() {
-        let mut state = State::new();
-        assert_eq!(state.line_limit, LINE_WINDOW);
-        state.ensure_lines(LINE_WINDOW - 1);
-        assert_eq!(state.line_limit, LINE_WINDOW);
-        state.ensure_lines(LINE_WINDOW);
-        assert_eq!(state.line_limit, 2 * LINE_WINDOW);
-        state.ensure_lines(2 * LINE_WINDOW + 1);
-        assert_eq!(state.line_limit, 3 * LINE_WINDOW);
+    fn line_tints_follow_the_cached_diff_flags() {
+        let data = PaneData {
+            lines: vec!["a".into(), "b".into(), "c".into(), "d".into()],
+            differs: vec![false, true, false, false],
+            from_base: vec![false, false, true, true],
+            shared: vec![false, false, false, true],
+            change_lines: vec![false, false, false, true],
+            ..PaneData::default()
+        };
+        assert_eq!(line_tints(&data, false), vec![LineTint::Plain, LineTint::Differs, LineTint::Plain, LineTint::Change]);
+        assert_eq!(line_tints(&data, true), vec![LineTint::Plain, LineTint::Plain, LineTint::FromBase, LineTint::Change]);
+        let mut base = data.clone();
+        base.change_lines = vec![false; 4];
+        assert_eq!(line_tints(&base, true), vec![LineTint::Plain, LineTint::Plain, LineTint::FromBase, LineTint::Shared]);
+        assert_eq!(line_tints(&base, false)[1], LineTint::Differs);
+    }
+
+    #[test]
+    fn pane_highlighter_colours_each_line_in_order() {
+        let red = Color::from_rgb(1.0, 0.0, 0.0);
+        let blue = Color::from_rgb(0.0, 0.0, 1.0);
+        let settings = PaneHighlight { colors: vec![None, Some(red), Some(blue)] };
+        let mut highlighter = PaneHighlighter::new(&settings);
+        assert_eq!(highlighter.highlight_line("a").next(), None);
+        assert_eq!(highlighter.highlight_line("bb").collect::<Vec<_>>(), vec![(0..2, red)]);
+        assert_eq!(highlighter.current_line(), 2);
+        assert_eq!(highlighter.highlight_line("ccc").collect::<Vec<_>>(), vec![(0..3, blue)]);
+        // A change further up re-feeds the lines from there.
+        highlighter.change_line(1);
+        assert_eq!(highlighter.current_line(), 1);
+        assert_eq!(highlighter.highlight_line("bb").collect::<Vec<_>>(), vec![(0..2, red)]);
+        // New diff settings make every line be coloured again.
+        highlighter.update(&PaneHighlight { colors: vec![Some(blue), None, None] });
+        assert_eq!(highlighter.current_line(), 0);
+        assert_eq!(highlighter.highlight_line("a").collect::<Vec<_>>(), vec![(0..1, blue)]);
+    }
+
+    #[test]
+    fn block_at_line_finds_the_clicked_or_nearest_block() {
+        let data = PaneData {
+            lines: vec!["a".into(), "b".into(), "c".into()],
+            block: vec![Some(Block { version: 1, hunk: 0 }), None, Some(Block { version: 1, hunk: 1 })],
+            ..PaneData::default()
+        };
+        assert_eq!(block_at_line(&data, 0), Some(Block { version: 1, hunk: 0 }));
+        assert_eq!(block_at_line(&data, 1), Some(Block { version: 1, hunk: 0 }), "the block above wins a tie");
+        assert_eq!(block_at_line(&data, 2), Some(Block { version: 1, hunk: 1 }));
+        assert_eq!(block_at_line(&PaneData::default(), 2), None);
     }
 
     fn sample_versions() -> Versions {
@@ -3026,20 +3147,34 @@ mod tests {
     }
 
     #[test]
+    fn a_winner_on_the_left_stays_read_only_while_the_right_edits_a_copy() {
+        let versions = sample_versions(); // A (the winner) is on the left
+        let merge = "a\nx";
+        assert_eq!(editable_version(&versions), 1, "the right pane is the draft");
+        let read_only = compute_pane_data(&versions, 0, merge, Compare::Merge, None);
+        assert_eq!(read_only.lines, vec!["a", "b"], "the left pane shows the game's version");
+        assert!(read_only.block.iter().flatten().any(|b| *b == Block { version: 0, hunk: 0 }));
+        assert!(read_only.differs[1], "the changed line is highlighted");
+        let draft = compute_pane_data(&versions, 1, merge, Compare::Merge, None);
+        assert_eq!(draft.lines, vec!["a", "x"], "the right pane edits the merge");
+        assert!(draft.block.iter().all(Option::is_none), "it has no blocks of its own");
+    }
+
+    #[test]
     fn pane_data_finds_blocks_and_is_cached_until_the_merge_changes() {
         let versions = sample_versions();
-        let merge = "a\nb";
-        let data = compute_pane_data(&versions, 1, merge, Compare::Merge, None);
-        assert!(data.block.iter().flatten().any(|b| *b == Block { version: 1, hunk: 0 }));
-        assert!(data.differs[1], "the added line is highlighted");
+        let merge = "a\nx";
+        let data = compute_pane_data(&versions, 0, merge, Compare::Merge, None);
+        assert!(data.block.iter().flatten().any(|b| *b == Block { version: 0, hunk: 0 }));
+        assert!(data.differs[1], "the changed line is highlighted");
         assert!(!data.differs[0], "a shared line is not");
 
         let mut state = State::new();
         state.selected = Some(Item::Object(0));
         state.versions = Some(Arc::new(versions));
-        let first = state.pane_data_for(1);
-        assert!(Arc::ptr_eq(&first, &state.pane_data_for(1)), "a redraw reuses the cached diff");
-        state.change = Some(Change { version: 1, hunk: 0 });
-        assert!(!Arc::ptr_eq(&first, &state.pane_data_for(1)), "a new selection needs new highlights");
+        let first = state.pane_data_for(0);
+        assert!(Arc::ptr_eq(&first, &state.pane_data_for(0)), "a redraw reuses the cached diff");
+        state.change = Some(Change { version: 0, hunk: 0 });
+        assert!(!Arc::ptr_eq(&first, &state.pane_data_for(0)), "a new selection needs new highlights");
     }
 }
