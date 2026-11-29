@@ -36,6 +36,22 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-beta.3" date="2026-11-29" type="development">
+      <description>
+        <p>A third 3.0 test version. It brings back the remaining 2.7 features in the iced interface (the health strip is intentionally not ported).</p>
+        <ul>
+          <li>Load order: Ctrl/Shift selection, Select All Shown and a bulk action bar; right-click menus on mod rows</li>
+          <li>Compatibility patches: search the Workshop for patches between your enabled mods, with update and scope filters</li>
+          <li>Ignore rules: edit the rules as text or build a "won by" rule from a folder and a mod, with a preview</li>
+          <li>Script performance: read the game's script_profiler output and credit each mod with its share of the time</li>
+          <li>Conflicts: open an external merge tool from the editor, and take individual changes from a diff</li>
+          <li>Game updates: Update All with AI with an estimate, review and stop, including replacement inline scripts</li>
+          <li>AI fixes: Stop buttons and Use It Anyway gates; Script Check findings can be ignored per tool</li>
+          <li>Workshop previews download automatically; the Workshop is checked for pending updates every half hour</li>
+          <li>Saves: list the game's actual save files as well as recorded campaigns, with Continue and Delete</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-beta.2" date="2026-11-28" type="development">
       <description>
         <p>A second 3.0 test version, with the beta.1 features.</p>
