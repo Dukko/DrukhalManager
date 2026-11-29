@@ -239,7 +239,7 @@ impl State {
             }
             Some(Ok(_)) => container(column![text(t!("DrukhalManager is up to date")).size(15), text(tf!("The latest release is {version}.", version = update::CURRENT)).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into(),
             Some(Err(e)) => container(text(tf!("Could not check for updates: {error}", error = e)).size(13).color(c(p.error))).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into(),
-            None => container(column![text(t!("Check for a new release")).size(15), text(t!("DrukhalManager can ask GitHub for its latest release. Nothing is downloaded: the release page opens in your browser.")).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into(),
+            None => container(column![text(t!("Check for a new release")).size(15), text(if drukhal_core::platform::is_flatpak() { t!("In the Flatpak, updates are installed by the Flatpak update portal from the repository it came from. Open the release page to read what changed.") } else { t!("DrukhalManager can ask GitHub for its latest release. Nothing is downloaded: the release page opens in your browser.") }).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into(),
         };
 
         let mut workshop = column![].spacing(10);

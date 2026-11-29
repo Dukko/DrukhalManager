@@ -865,7 +865,21 @@ pub fn update_checked(
     check: &dyn Fn(&str) -> Result<String, String>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
-    checked(
+    update_checked_cancellable(provider, category, key, versions, check, None, on)
+}
+
+/// Like [`update_checked`], stopping cooperatively when `cancel` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn update_checked_cancellable(
+    provider: &Provider,
+    category: &str,
+    key: &str,
+    versions: &Versions,
+    check: &dyn Fn(&str) -> Result<String, String>,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Checked, String> {
+    checked_cancellable(
         provider,
         &with_notes(UPDATE_SYSTEM),
         &update_prompt(
@@ -877,6 +891,7 @@ pub fn update_checked(
             &request_nonce(),
         ),
         check,
+        cancel,
         on,
     )
 }
@@ -914,11 +929,28 @@ pub fn repair_checked(
     check: &dyn Fn(&str) -> Result<String, String>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
-    checked(
+    repair_checked_cancellable(provider, category, key, game, mod_copy, error, check, None, on)
+}
+
+/// Like [`repair_checked`], stopping cooperatively when `cancel` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn repair_checked_cancellable(
+    provider: &Provider,
+    category: &str,
+    key: &str,
+    game: &Source,
+    mod_copy: &Source,
+    error: &str,
+    check: &dyn Fn(&str) -> Result<String, String>,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Checked, String> {
+    checked_cancellable(
         provider,
         &with_notes(REPAIR_SYSTEM),
         &repair_prompt(category, key, game, mod_copy, error, &request_nonce()),
         check,
+        cancel,
         on,
     )
 }
@@ -937,11 +969,28 @@ pub fn repair_own_checked(
     check: &dyn Fn(&str) -> Result<String, String>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
-    checked(
+    repair_own_checked_cancellable(provider, category, key, mod_copy, error, reference, check, None, on)
+}
+
+/// Like [`repair_own_checked`], stopping cooperatively when `cancel` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn repair_own_checked_cancellable(
+    provider: &Provider,
+    category: &str,
+    key: &str,
+    mod_copy: &Source,
+    error: &str,
+    reference: &str,
+    check: &dyn Fn(&str) -> Result<String, String>,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Checked, String> {
+    checked_cancellable(
         provider,
         &with_notes(REPAIR_OWN_SYSTEM),
         &repair_own_prompt(category, key, mod_copy, error, reference, &request_nonce()),
         check,
+        cancel,
         on,
     )
 }
@@ -961,11 +1010,29 @@ pub fn fix_script_checked(
     check: &dyn Fn(&str) -> Result<String, String>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
-    checked(
+    fix_script_checked_cancellable(provider, category, key, mod_copy, game, problems, reference, check, None, on)
+}
+
+/// Like [`fix_script_checked`], stopping cooperatively when `cancel` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn fix_script_checked_cancellable(
+    provider: &Provider,
+    category: &str,
+    key: &str,
+    mod_copy: &Source,
+    game: Option<&Source>,
+    problems: &[String],
+    reference: &str,
+    check: &dyn Fn(&str) -> Result<String, String>,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Checked, String> {
+    checked_cancellable(
         provider,
         &with_notes(FIX_SCRIPT_SYSTEM),
         &fix_script_prompt(category, key, mod_copy, game, problems, reference, &request_nonce()),
         check,
+        cancel,
         on,
     )
 }
@@ -1614,10 +1681,21 @@ pub fn explain(
     question: &ErrorQuestion,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Merged, String> {
-    let merged = complete(
+    explain_cancellable(provider, question, None, on)
+}
+
+/// Like [`explain`], stopping cooperatively when `cancel` is set.
+pub fn explain_cancellable(
+    provider: &Provider,
+    question: &ErrorQuestion,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Merged, String> {
+    let merged = complete_cancellable(
         provider,
         &with_notes(EXPLAIN_SYSTEM),
         &explain_prompt(question, &request_nonce()),
+        cancel,
         on,
     )?;
     if merged.notes.trim().is_empty() {
@@ -1713,10 +1791,21 @@ pub fn report(
     question: &ReportQuestion,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Merged, String> {
-    let merged = complete(
+    report_cancellable(provider, question, None, on)
+}
+
+/// Like [`report`], stopping cooperatively when `cancel` is set.
+pub fn report_cancellable(
+    provider: &Provider,
+    question: &ReportQuestion,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Merged, String> {
+    let merged = complete_cancellable(
         provider,
         &with_notes(REPORT_SYSTEM),
         &report_prompt(question, &request_nonce()),
+        cancel,
         on,
     )?;
     if merged.notes.trim().is_empty() {
@@ -1820,6 +1909,7 @@ fn is_unsupported_param_error(status: u16, reply: &Value) -> bool {
     (names_an_optional_field && rejects_it) || (names_a_field && rejects_it)
 }
 
+#[cfg(test)]
 fn complete(
     provider: &Provider,
     system: &str,

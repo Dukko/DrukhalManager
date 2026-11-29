@@ -11,8 +11,8 @@ use drukhal_core::mods::checks::Severity;
 use drukhal_core::mods::filter::{self, Facts, Query};
 use drukhal_core::mods::smart_sort::{self, Category, Placement, Profile, Run};
 use drukhal_core::mods::{self, Source};
-use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
-use iced::{Color, Element, Fill, Length, Shadow, Task, Vector, keyboard, mouse};
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
+use iced::{Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard, mouse};
 
 use crate::bulk_view;
 use crate::collections_view;
@@ -115,6 +115,8 @@ pub struct State {
     thumbnails: RefCell<thumbnails::Cache>,
     collections: collections_view::State,
     housekeeping: housekeeping_view::State,
+    /// A mod's row menu, and where the right click happened.
+    menu: Option<(usize, Point)>,
 }
 
 #[derive(Debug, Clone)]
@@ -162,6 +164,14 @@ pub enum Message {
     Housekeeping(housekeeping_view::Message),
     /// Escape, to close an open sheet before it cancels a drag.
     Escape,
+    /// Open a mod row's menu at the cursor.
+    OpenMenu(usize),
+    CloseMenu,
+    /// From the row menu: show one mod in the details pane.
+    ShowDetails(usize),
+    /// From the row menu: focus that mod's alias or note field.
+    EditAlias(usize),
+    EditNote(usize),
 }
 
 /// What happened, for the app's status line: a message, and whether it's
@@ -192,6 +202,7 @@ impl State {
             thumbnails: RefCell::default(),
             collections: collections_view::State::new(),
             housekeeping: housekeeping_view::State::new(library),
+            menu: None,
         };
         state.sync_details(library);
         state.refresh(library);
@@ -488,9 +499,40 @@ impl State {
                 task = more.map(Message::Housekeeping);
                 notice
             }
+            Message::OpenMenu(i) => {
+                self.menu = Some((i, Point::ORIGIN));
+                None
+            }
+            Message::CloseMenu => {
+                self.menu = None;
+                None
+            }
+            Message::ShowDetails(i) => {
+                self.menu = None;
+                self.selected = Some(i);
+                self.sync_details(library);
+                None
+            }
+            Message::EditAlias(i) => {
+                self.menu = None;
+                self.selected = Some(i);
+                self.sync_details(library);
+                task = iced::widget::operation::focus(mod_details::ALIAS_INPUT);
+                None
+            }
+            Message::EditNote(i) => {
+                self.menu = None;
+                self.selected = Some(i);
+                self.sync_details(library);
+                task = iced::widget::operation::focus(mod_details::NOTE_INPUT);
+                None
+            }
             Message::Escape => {
-                // A sheet takes Escape first, then the bar's menu, then
-                // clearing a multi-selection, and only then a drag.
+                // A sheet takes Escape first, then the row menu, then the
+                // bar's menu, then clearing a multi-selection and a drag.
+                if self.menu.take().is_some() {
+                    return (Task::none(), None);
+                }
                 if !self.collections.escape() && !self.housekeeping.escape() {
                     if self.bulk.menu_open() {
                         self.bulk.close_menu();
@@ -510,9 +552,72 @@ impl State {
 
     /// The open sheet of the view that has one, drawn over the whole window.
     pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
-        self.sort_overlay(library, p)
+        self.row_menu(library, p)
+            .or_else(|| self.sort_overlay(library, p))
             .or_else(|| self.collections.overlay(library, p).map(|sheet| sheet.map(Message::Collections)))
             .or_else(|| self.housekeeping.overlay(library, p).map(|sheet| sheet.map(Message::Housekeeping)))
+    }
+
+    /// The app reports the cursor on a right click; place the menu there.
+    pub fn place_menu(&mut self, at: Point) {
+        if let Some((_, place)) = &mut self.menu {
+            *place = at;
+        }
+    }
+
+    /// A row's menu, with the same actions as the details pane. Selection
+    /// and the bulk bar are left alone until an action is chosen.
+    fn row_menu<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let (i, at) = self.menu?;
+        let m = library.state.mods.get(i)?;
+        let pos = library.state.enabled.iter().position(|&e| e == i);
+        let patch = drukhal_core::merge::patch::is_patch(&m.id);
+        let item = |label: String, glyph: &'static [u8], message: Message| -> Element<'a, Message> {
+            button(row![icon(glyph, 16, p.on_window), text(label).size(13).width(Fill)].spacing(10).align_y(iced::Center))
+                .width(Fill)
+                .padding([9, 12])
+                .on_press(message)
+                .style(move |_, s| {
+                    let mut st = ghost(p.on_window, s);
+                    st.border.radius = 10.0.into();
+                    st
+                })
+                .into()
+        };
+        let mut items = column![
+            container(text(name(library, i)).size(13).color(c(p.muted))).padding([6, 12]),
+            item(t!("Open details"), icons::LIST, Message::ShowDetails(i)),
+            item(t!("Rename…"), icons::SWAP, Message::EditAlias(i)),
+            item(if library.settings.notes.contains_key(&m.id) { t!("Edit note…") } else { t!("Add note…") }, icons::SWAP, Message::EditNote(i)),
+        ]
+        .spacing(2);
+        if m.content.is_some() {
+            items = items.push(item(t!("Open Folder"), icons::FOLDER, Message::OpenFolder(i)));
+        }
+        if let Some(id) = m.descriptor.remote_file_id {
+            items = items.push(item(t!("Open Workshop Page"), icons::LINK, Message::OpenWorkshop(id)));
+        }
+        if let Some(pos) = pos {
+            items = items.push(item(t!("Disable"), icons::OK, Message::Toggle(i, false)));
+            if !patch {
+                items = items.push(item(t!("Move to top"), icons::UP, Message::MoveBy(pos, -(pos as isize))));
+                items = items.push(item(t!("Move to bottom"), icons::DOWN_ARROW, Message::MoveBy(pos, library.state.enabled.len() as isize - pos as isize - 1)));
+                if pos > 0 {
+                    items = items.push(item(t!("Move up"), icons::UP, Message::MoveBy(pos, -1)));
+                }
+                if pos + 1 < library.state.enabled.len() {
+                    items = items.push(item(t!("Move down"), icons::DOWN_ARROW, Message::MoveBy(pos, 1)));
+                }
+            }
+        } else {
+            items = items.push(item(t!("Enable"), icons::OK, Message::Toggle(i, true)));
+        }
+        let card = container(items).padding(6).width(300).style(move |_| container::Style {
+            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
+            ..surface(p.container_high, p.on_window, 16.0)
+        });
+        let away = mouse_area(container(space()).width(Fill).height(Fill)).on_press(Message::CloseMenu).on_right_press(Message::CloseMenu);
+        Some(stack![away, pin(card).x(at.x).y(at.y).width(Fill).height(Fill)].into())
     }
 
     /// The details pane's name and note editors, and its quick actions.
@@ -904,9 +1009,12 @@ impl State {
             }
             st
         });
+        let row_area = mouse_area(row_button)
+            .on_right_press(Message::OpenMenu(i))
+            .interaction(if self.drag.is_some() { mouse::Interaction::Grabbing } else { mouse::Interaction::ContextMenu });
         match pos {
-            Some(pos) if self.drag.is_some() => mouse_area(row_button).on_move(move |pt| Message::DragOver(pos, pt.y)).interaction(mouse::Interaction::Grabbing).into(),
-            _ => row_button.into(),
+            Some(pos) if self.drag.is_some() => row_area.on_move(move |pt| Message::DragOver(pos, pt.y)).into(),
+            _ => row_area.into(),
         }
     }
 

@@ -8,7 +8,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use drukhal_core::merge::ai::{self, Provider};
+use drukhal_core::merge::ai::{self, CancelToken, Provider};
 use drukhal_core::merge::file_merge;
 use drukhal_core::merge::patch::{self, Print};
 use drukhal_core::merge::source::{self, Files, Source};
@@ -62,6 +62,8 @@ struct Fix {
     working: bool,
     /// Why saving failed, if it did.
     error: Option<String>,
+    /// The player explicitly accepted a result that failed validation.
+    accepted: bool,
 }
 
 /// The text of a suggestion, shown before it goes to GitHub.
@@ -84,6 +86,8 @@ pub struct State {
     /// The error an answer is being fetched for.
     explaining: Option<String>,
     fix: Option<Fix>,
+    /// The in-flight Fix This Error request, stopped by the Stop button.
+    fix_cancel: Option<CancelToken>,
     suggestion: Option<Suggestion>,
 }
 
@@ -96,6 +100,8 @@ pub enum Message {
     Explained(String, Result<String, String>),
     FixStart(usize, usize),
     FixReady(Box<Result<Draft, String>>),
+    FixStop,
+    FixUseAnyway,
     FixEdit(text_editor::Action),
     FixSave,
     FixClose,
@@ -119,6 +125,7 @@ impl State {
             answers: HashMap::new(),
             explaining: None,
             fix: None,
+            fix_cancel: None,
             suggestion: None,
         };
         state.refresh(library);
@@ -189,8 +196,11 @@ impl State {
                     notice = Some((t!("This error is gone; refresh the log"), true));
                     return (Task::none(), notice);
                 };
-                self.fix = Some(Fix { target: target.clone(), editor: text_editor::Content::with_text(""), notes: String::new(), rejected: None, working: true, error: None });
-                Task::perform(async move { tokio::task::spawn_blocking(move || fix_with_ai(&provider, &target, &message)).await }, |result| {
+                let cancel = CancelToken::new();
+                let job_cancel = cancel.clone();
+                self.fix = Some(Fix { target: target.clone(), editor: text_editor::Content::with_text(""), notes: String::new(), rejected: None, working: true, error: None, accepted: false });
+                self.fix_cancel = Some(cancel);
+                Task::perform(async move { tokio::task::spawn_blocking(move || fix_with_ai(&provider, &target, &message, &job_cancel)).await }, |result| {
                     Message::FixReady(Box::new(match result {
                         Ok(result) => result,
                         Err(_) => Err(t!("The request failed unexpectedly").to_owned()),
@@ -198,9 +208,18 @@ impl State {
                 })
             }
             Message::FixReady(result) => {
+                let cancelled = self.fix_cancel.as_ref().is_some_and(CancelToken::is_cancelled);
+                self.fix_cancel = None;
+                if cancelled {
+                    if let Some(fix) = &mut self.fix {
+                        fix.working = false;
+                        fix.error = Some(t!("Fix stopped"));
+                    }
+                    return (Task::none(), notice);
+                }
                 match *result {
                     Ok(draft) => {
-                        let mut fix = Fix { target: draft.target, editor: text_editor::Content::with_text(&draft.script), notes: draft.notes, rejected: draft.rejected, working: false, error: None };
+                        let mut fix = Fix { target: draft.target, editor: text_editor::Content::with_text(&draft.script), notes: draft.notes, rejected: draft.rejected, working: false, error: None, accepted: false };
                         if fix.rejected.is_some() {
                             // A rejected answer is a draft to correct, not the fix.
                             fix.error = None;
@@ -216,6 +235,21 @@ impl State {
                 }
                 Task::none()
             }
+            Message::FixStop => {
+                if let Some(cancel) = &self.fix_cancel {
+                    cancel.cancel();
+                    notice = Some((t!("Stopping the fix…"), false));
+                }
+                Task::none()
+            }
+            Message::FixUseAnyway => {
+                if let Some(fix) = &mut self.fix
+                    && fix.rejected.is_some()
+                {
+                    fix.accepted = true;
+                }
+                Task::none()
+            }
             Message::FixEdit(action) => {
                 if let Some(fix) = &mut self.fix {
                     fix.editor.perform(action);
@@ -224,6 +258,10 @@ impl State {
             }
             Message::FixSave => {
                 if let Some(fix) = &mut self.fix {
+                    if fix.rejected.is_some() && !fix.accepted {
+                        fix.error = Some(t!("This result failed validation. Use It Anyway to save it, or fix it by hand."));
+                        return (Task::none(), notice);
+                    }
                     let text = fix.editor.text();
                     match merge_dialog::validate(&fix.target.category, &fix.target.key, &text) {
                         Ok(script) => {
@@ -549,12 +587,12 @@ fn quiet<'a>(p: &'a Palette, label: String, glyph: &'static [u8], message: Messa
 
 /// Asks the AI for a corrected copy of the object; the check is the same one
 /// merged objects go through.
-fn fix_with_ai(provider: &Provider, target: &Target, message: &str) -> Result<Draft, String> {
+fn fix_with_ai(provider: &Provider, target: &Target, message: &str, cancel: &CancelToken) -> Result<Draft, String> {
     let mod_copy = Source { label: target.mod_name.clone(), file: target.mod_file.clone(), text: target.mod_text.clone() };
     let check = |text: &str| merge_dialog::validate(&target.category, &target.key, text);
     let checked = match &target.game {
-        Some(game) => ai::repair_checked(provider, &target.category, &target.key, game, &mod_copy, message, &check, &mut |_| {})?,
-        None => ai::repair_own_checked(provider, &target.category, &target.key, &mod_copy, message, "", &check, &mut |_| {})?,
+        Some(game) => ai::repair_checked_cancellable(provider, &target.category, &target.key, game, &mod_copy, message, &check, Some(cancel), &mut |_| {})?,
+        None => ai::repair_own_checked_cancellable(provider, &target.category, &target.key, &mod_copy, message, "", &check, Some(cancel), &mut |_| {})?,
     };
     let rejected = match &checked.script {
         Ok(_) => None,
@@ -627,7 +665,12 @@ fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
             body = body.push(text(fix.notes.as_str()).size(12).color(c(p.muted)));
         }
         if let Some(rejected) = &fix.rejected {
-            body = body.push(text(tf!("The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand or discard it.", problem = rejected)).size(12).color(c(p.warning)));
+            let message = if fix.accepted {
+                tf!("You chose to use a result that failed validation: {problem}. Check it before saving.", problem = rejected)
+            } else {
+                tf!("The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it.", problem = rejected)
+            };
+            body = body.push(text(message).size(12).color(c(p.warning)));
         }
         if let Some(error) = &fix.error {
             body = body.push(text(error.as_str()).size(12).color(c(p.error)));
@@ -635,15 +678,23 @@ fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
         body = body.push(text_editor(&fix.editor).on_action(Message::FixEdit).padding(10).height(Fill).font(MONO));
     }
     let buttons: Element<'a, Message> = if fix.working {
-        row![space().width(Fill), button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::FixClose).style(move |_, s| ghost(p.on_window, s))].spacing(8).into()
-    } else {
         row![
             space().width(Fill),
-            button(text(t!("Discard")).size(14)).padding([10, 18]).on_press(Message::FixClose).style(move |_, s| ghost(p.on_window, s)),
-            button(text(t!("Save to Merged Patch")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::FixSave).style(move |_, s| pill(p.accent, p.on_accent, s)),
+            button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::FixStop).style(move |_, s| pill(p.container_high, p.on_window, s)),
+            button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::FixClose).style(move |_, s| ghost(p.on_window, s)),
         ]
         .spacing(8)
         .into()
+    } else {
+        let mut buttons = row![
+            space().width(Fill),
+            button(text(t!("Discard")).size(14)).padding([10, 18]).on_press(Message::FixClose).style(move |_, s| ghost(p.on_window, s)),
+        ];
+        if fix.rejected.is_some() && !fix.accepted {
+            buttons = buttons.push(button(text(t!("Use It Anyway")).size(14)).padding([10, 18]).on_press(Message::FixUseAnyway).style(move |_, s| pill(p.warning, p.on_window, s)));
+        }
+        buttons = buttons.push(button(text(t!("Save to Merged Patch")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::FixSave).style(move |_, s| pill(p.accent, p.on_accent, s)));
+        buttons.spacing(8).into()
     };
     body = body.push(buttons);
     let card = container(body.spacing(12)).padding(22).width(760).max_height(680).style(move |_| container::Style {

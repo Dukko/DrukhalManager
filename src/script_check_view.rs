@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use drukhal_core::merge::ai;
+use drukhal_core::merge::ai::{self, CancelToken};
 use drukhal_core::merge::base_game;
 use drukhal_core::merge::patch::{Print, VANILLA};
 use drukhal_core::merge::scan::Analysis;
@@ -83,6 +83,36 @@ impl ModGroup {
     }
 }
 
+/// Keys in the settings' ignore set that belong to this tool. Other tools'
+/// ignores must never hide script findings.
+const IGNORE_PREFIX: &str = "script-check:";
+
+fn ignore_key(parts: &[&str]) -> String {
+    let mut key = String::from(IGNORE_PREFIX);
+    for part in parts {
+        key.push(':');
+        key.push_str(part);
+    }
+    key
+}
+
+/// Ignores keys identify a mod by its descriptor id, not by load position.
+fn mod_ignore_key(id: &str) -> String {
+    ignore_key(&["mod", id])
+}
+
+fn object_ignore_key(id: &str, category: &str, key: &str) -> String {
+    ignore_key(&["object", id, category, key])
+}
+
+fn finding_ignore_key(id: &str, finding: &Finding) -> String {
+    ignore_key(&["finding", id, &finding.file, &finding.line.to_string(), &finding.name])
+}
+
+fn is_ignored(library: &Library, key: &str) -> bool {
+    library.settings.ignored.contains(key)
+}
+
 /// What the check produced, from one scan.
 pub struct Data {
     pub revision: u64,
@@ -116,12 +146,19 @@ pub struct State {
     /// The object whose fix is running, so a slow result doesn't land on
     /// another object opened meanwhile.
     fixing: Option<(usize, usize)>,
+    /// The token the running fix listens to, for the Stop button.
+    cancel: Option<CancelToken>,
+    stopping: bool,
     report: Option<ReportSheet>,
+    /// The token the bug report listens to.
+    report_cancel: Option<CancelToken>,
     error: Option<String>,
     busy: bool,
     show_dead: bool,
     show_elsewhere: bool,
     show_less: bool,
+    /// Show findings ignored from this tool, so they can be unignored.
+    show_ignored: bool,
 }
 
 /// An editable fixed copy, next to the mod's own.
@@ -129,6 +166,8 @@ struct Review {
     content: text_editor::Content,
     notes: String,
     problem: Option<String>,
+    /// The player has explicitly accepted a result validation rejected.
+    confirmed: bool,
 }
 
 /// A bug report the AI wrote, while it arrives and once it has.
@@ -136,7 +175,9 @@ struct ReportSheet {
     name: String,
     text: String,
     running: bool,
+    stopping: bool,
     error: Option<String>,
+    cancel: Option<CancelToken>,
 }
 
 #[derive(Debug, Clone)]
@@ -147,6 +188,9 @@ pub enum Message {
     Close,
     FixAi,
     FixDone(Result<FixResult, String>),
+    StopFix,
+    /// Save a result that validation rejected, after the player asks for it.
+    UseAnyway,
     Edit,
     Discard,
     EditorAction(text_editor::Action),
@@ -157,8 +201,15 @@ pub enum Message {
     ToggleLess,
     Report(usize),
     ReportDone(Result<String, String>),
+    StopReport,
     CopyReport,
     CloseReport,
+    /// Hide one finding or a whole mod for this scan, remembering the choice.
+    Ignore(String),
+    /// Show a finding or mod again.
+    Unignore(String),
+    /// Show or hide findings ignored by this tool.
+    ToggleIgnored,
 }
 
 #[derive(Debug, Clone)]
@@ -170,9 +221,28 @@ pub struct FixResult {
 
 pub type Notice = Option<(String, bool)>;
 
+
 impl State {
     pub fn new() -> Self {
-        Self { data: None, loading: false, search: String::new(), open: None, mod_text: None, review: None, fixing: None, report: None, error: None, busy: false, show_dead: false, show_elsewhere: false, show_less: false }
+        Self {
+            data: None,
+            loading: false,
+            search: String::new(),
+            open: None,
+            mod_text: None,
+            review: None,
+            fixing: None,
+            cancel: None,
+            stopping: false,
+            report: None,
+            report_cancel: None,
+            error: None,
+            busy: false,
+            show_dead: false,
+            show_elsewhere: false,
+            show_less: false,
+            show_ignored: false,
+        }
     }
 
     pub fn reset(&mut self) {
@@ -183,13 +253,26 @@ impl State {
         self.mod_text = None;
         self.review = None;
         self.fixing = None;
+        if let Some(cancel) = &self.cancel {
+            cancel.cancel();
+        }
+        self.cancel = None;
+        self.stopping = false;
         self.report = None;
+        if let Some(cancel) = &self.report_cancel {
+            cancel.cancel();
+        }
+        self.report_cancel = None;
         self.error = None;
         self.busy = false;
+        self.show_ignored = false;
     }
 
     /// Closes a bug report left open over the page.
     pub fn close_sheet(&mut self) {
+        if let Some(cancel) = self.report_cancel.take() {
+            cancel.cancel();
+        }
         self.report = None;
     }
 
@@ -256,16 +339,39 @@ impl State {
             Message::FixAi => self.fix_ai(library),
             Message::FixDone(result) => {
                 self.busy = false;
+                let cancelled = self.cancel.as_ref().is_some_and(CancelToken::is_cancelled);
+                self.cancel = None;
+                self.stopping = false;
                 let fixing = self.fixing.take();
                 if fixing != self.open {
+                    return (Task::none(), None);
+                }
+                if cancelled {
+                    self.error = Some(t!("Fix stopped"));
                     return (Task::none(), None);
                 }
                 match result {
                     Ok(fixed) => {
                         self.error = None;
-                        self.review = Some(Review { content: text_editor::Content::with_text(&fixed.script), notes: fixed.notes, problem: fixed.problem });
+                        self.review = Some(Review { content: text_editor::Content::with_text(&fixed.script), notes: fixed.notes, problem: fixed.problem, confirmed: false });
                     }
                     Err(e) => self.error = Some(e),
+                }
+                Task::none()
+            }
+            Message::StopFix => {
+                if let Some(cancel) = &self.cancel {
+                    cancel.cancel();
+                    self.stopping = true;
+                    notice = Some((t!("Stopping the fix…"), false));
+                }
+                Task::none()
+            }
+            Message::UseAnyway => {
+                if let Some(review) = &mut self.review
+                    && review.problem.is_some()
+                {
+                    review.confirmed = true;
                 }
                 Task::none()
             }
@@ -300,14 +406,43 @@ impl State {
                 self.show_less = !self.show_less;
                 Task::none()
             }
+            Message::ToggleIgnored => {
+                self.show_ignored = !self.show_ignored;
+                Task::none()
+            }
+            Message::Ignore(key) => {
+                notice = library.ignore(Some(key), None).err().map(|e| (e, true));
+                Task::none()
+            }
+            Message::Unignore(key) => {
+                notice = library.unignore(Some(&key), None).err().map(|e| (e, true));
+                Task::none()
+            }
             Message::Report(group) => self.report(library, group),
             Message::ReportDone(result) => {
+                let cancelled = self.report_cancel.as_ref().is_some_and(CancelToken::is_cancelled);
+                self.report_cancel = None;
                 if let Some(sheet) = &mut self.report {
                     sheet.running = false;
-                    match result {
-                        Ok(text) => sheet.text = text,
-                        Err(e) => sheet.error = Some(e),
+                    sheet.stopping = false;
+                    if cancelled {
+                        sheet.error = Some(t!("Report stopped"));
+                    } else {
+                        match result {
+                            Ok(text) => sheet.text = text,
+                            Err(e) => sheet.error = Some(e),
+                        }
                     }
+                }
+                Task::none()
+            }
+            Message::StopReport => {
+                if let Some(cancel) = &self.report_cancel {
+                    cancel.cancel();
+                    if let Some(sheet) = &mut self.report {
+                        sheet.stopping = true;
+                    }
+                    notice = Some((t!("Stopping the report…"), false));
                 }
                 Task::none()
             }
@@ -321,6 +456,9 @@ impl State {
                 Task::none()
             }
             Message::CloseReport => {
+                if let Some(cancel) = self.report_cancel.take() {
+                    cancel.cancel();
+                }
                 self.report = None;
                 Task::none()
             }
@@ -343,6 +481,7 @@ impl State {
             content: text_editor::Content::with_text(&mod_text),
             notes: t!("Change the right-hand copy, then save it to the merged patch. Rescan to see what's left."),
             problem: None,
+            confirmed: false,
         });
         None
     }
@@ -368,9 +507,13 @@ impl State {
         let context = data.context.clone();
         let game_dir = data.game_dir.clone();
         let mod_name = data.names.get(position).cloned().unwrap_or_default();
+        let cancel = CancelToken::new();
+        let job_cancel = cancel.clone();
         self.busy = true;
         self.error = None;
         self.fixing = self.open;
+        self.cancel = Some(cancel);
+        self.stopping = false;
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
@@ -409,7 +552,7 @@ impl State {
                         words.dedup();
                         Err(format!("it still uses names the current game doesn't have: {}", words.join(", ")))
                     };
-                    let checked = ai::fix_script_checked(&provider, &category, &key, &mod_copy, game.as_ref(), &problems, &reference, &check, &mut |_| {})?;
+                    let checked = ai::fix_script_checked_cancellable(&provider, &category, &key, &mod_copy, game.as_ref(), &problems, &reference, &check, Some(&job_cancel), &mut |_| {})?;
                     let problem = checked.script.as_ref().err().cloned();
                     let script = match &checked.script {
                         Ok(script) => script.clone(),
@@ -431,6 +574,9 @@ impl State {
         let file = object.file.clone();
         let position = object.position;
         let Some(review) = &self.review else { return None };
+        if review.problem.is_some() && !review.confirmed {
+            return Some((t!("This result failed validation. Use It Anyway to save it, or fix it by hand."), true));
+        }
         let text = review.content.text();
         let script = match merge_dialog::validate(&category, &key, &text) {
             Ok(script) => script,
@@ -473,7 +619,12 @@ impl State {
     fn report(&mut self, library: &Library, group: usize) -> Task<Message> {
         let Some(data) = &self.data else { return Task::none() };
         let Some(mod_group) = data.groups.get(group) else { return Task::none() };
-        let findings = mod_group.reportable();
+        let mod_id = data.ids.get(mod_group.position).map_or("", String::as_str);
+        let findings: Vec<Finding> = mod_group
+            .reportable()
+            .into_iter()
+            .filter(|f| !library.settings.ignored.contains(&finding_ignore_key(mod_id, f)))
+            .collect();
         if findings.is_empty() {
             return Task::none();
         }
@@ -482,7 +633,10 @@ impl State {
         let version = library.game_version().map(str::to_owned);
         let position = mod_group.position;
         let settings = library.settings.clone();
-        self.report = Some(ReportSheet { name: name.clone(), text: String::new(), running: true, error: None });
+        let cancel = CancelToken::new();
+        let job_cancel = cancel.clone();
+        self.report = Some(ReportSheet { name: name.clone(), text: String::new(), running: true, stopping: false, error: None, cancel: Some(cancel) });
+        self.report_cancel = self.report.as_ref().and_then(|sheet| sheet.cancel.clone());
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
@@ -500,7 +654,7 @@ impl State {
                         problems: &problems,
                         more,
                     };
-                    ai::report(&provider, &question, &mut |_| {}).map(|merged| merged.notes)
+                    ai::report_cancellable(&provider, &question, Some(&job_cancel), &mut |_| {}).map(|merged| merged.notes)
                 })
                 .await
                 .unwrap_or_else(|_| Err(t!("The report failed")))
@@ -523,11 +677,21 @@ impl State {
             }
             intro
         };
+        let ignored = library.settings.ignored.iter().filter(|key| key.starts_with(IGNORE_PREFIX)).count();
+        let ignored_toggle = button(
+            row![icon(icons::HIDE, 14, p.muted), text(if self.show_ignored { t!("Hide ignored") } else { t!("Show ignored") }).size(12)].spacing(6).align_y(iced::Center),
+        )
+        .padding([6, 10])
+        .on_press(Message::ToggleIgnored)
+        .style(move |_, s| pill(p.container_high, p.on_window, s));
         let head = row![
             text(t!("Script Problems")).size(20),
+            if ignored > 0 { chip(tnf!("{count} ignored", "{count} ignored", count = ignored), p.muted) } else { space().into() },
+            ignored_toggle,
             space().width(Fill),
             text(tnf!("{count} problem in {mods}", "{count} problems in {mods}", count = data.findings.len(), mods = tnf!("{count} mod", "{count} mods", count = data.groups.len()))).size(12).color(c(p.muted)),
         ]
+        .spacing(8)
         .align_y(iced::Center);
         let body = row![self.list(library, p, data), self.detail(library, p, data)].spacing(12).height(Fill);
         column![head, banner(p, intro, p.accent), body].spacing(12).into()
@@ -536,12 +700,28 @@ impl State {
     fn list<'a>(&'a self, library: &'a Library, p: &'a Palette, data: &'a Data) -> Element<'a, Message> {
         let query = self.search.trim().to_lowercase();
         let matches = |haystack: &str| query.is_empty() || haystack.to_lowercase().contains(&query);
+        // One button hides a finding or a whole mod; when ignored findings
+        // are shown the same button brings them back.
+        let ignore_button = |label: String, key: String, ignored: bool| -> Element<'a, Message> {
+            let glyph = if ignored { icons::OK } else { icons::HIDE };
+            button(row![icon(glyph, 12, p.muted), text(label).size(11)].spacing(4).align_y(iced::Center))
+                .padding([4, 8])
+                .on_press(if ignored { Message::Unignore(key) } else { Message::Ignore(key) })
+                .style(move |_, s| ghost(p.muted, s))
+                .into()
+        };
         let mut list = column![].spacing(12);
         for (gi, group) in data.groups.iter().enumerate() {
             if group.empty() {
                 continue;
             }
             let mod_name = data.names.get(group.position).cloned().unwrap_or_default();
+            let mod_id = data.ids.get(group.position).map_or("", String::as_str);
+            let this_mod = mod_ignore_key(mod_id);
+            let mod_ignored = is_ignored(library, &this_mod);
+            if mod_ignored && !self.show_ignored {
+                continue;
+            }
             if !matches(&mod_name) && !group.objects.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file)) && !group.boms.iter().any(|f| matches(&f.file)) {
                 continue;
             }
@@ -555,50 +735,77 @@ impl State {
                     .style(move |_, s| pill(p.container_high, p.on_window, s))
                     .into()
             };
-            let mut rows = column![row![text(mod_name.clone()).size(15).width(Fill), report].spacing(8).align_y(iced::Center)].spacing(2);
+            let header_ignore = ignore_button(
+                if mod_ignored { t!("Stop ignoring this mod") } else { t!("Ignore this mod") },
+                this_mod.clone(),
+                mod_ignored,
+            );
+            let header: Element<'a, Message> = row![text(mod_name.clone()).size(15).width(Fill), header_ignore, report].spacing(8).align_y(iced::Center).into();
+            let mut rows = column![header].spacing(2);
             for (oi, object) in group.objects.iter().enumerate() {
                 if !(matches(&object.key) || matches(&object.category) || matches(&object.file)) {
+                    continue;
+                }
+                let key = object_ignore_key(mod_id, &object.category, &object.key);
+                let ignored = is_ignored(library, &key);
+                if ignored && !self.show_ignored {
                     continue;
                 }
                 let open = self.open == Some((gi, oi));
                 let fixed = library.merged(&object.category, &object.key);
                 let problems = tnf!("{count} problem", "{count} problems", count = object.findings.len());
                 let subtitle = tf!("{category} · {problems}", category = object.category.as_str(), problems = problems);
-                let mark: Element<'a, Message> = if fixed { chip(t!("Fixed"), p.success) } else { space().into() };
-                rows = rows.push(
-                    button(
-                        row![
-                            column![text(object.key.as_str()).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))].spacing(3).width(Fill),
-                            mark,
-                            icon(icons::NEXT, 14, p.muted),
-                        ]
-                        .spacing(8)
-                        .align_y(iced::Center),
-                    )
-                    .width(Fill)
-                    .padding([8, 10])
-                    .on_press(Message::Open(gi, oi))
-                    .style(move |_, s| {
-                        let mut st = if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
-                        st.border.radius = 12.0.into();
-                        st
-                    }),
-                );
+                let mark: Element<'a, Message> = if ignored {
+                    chip(t!("Ignored"), p.muted)
+                } else if fixed {
+                    chip(t!("Fixed"), p.success)
+                } else {
+                    space().into()
+                };
+                let open_button = button(
+                    row![
+                        column![text(object.key.as_str()).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))].spacing(3).width(Fill),
+                        mark,
+                        icon(icons::NEXT, 14, p.muted),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                )
+                .width(Fill)
+                .padding([8, 10])
+                .on_press(Message::Open(gi, oi))
+                .style(move |_, s| {
+                    let mut st = if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
+                    st.border.radius = 12.0.into();
+                    st
+                });
+                let row: Element<'a, Message> = if ignored {
+                    row![open_button, ignore_button(t!("Show again"), key, true)].spacing(4).into()
+                } else {
+                    row![open_button, ignore_button(t!("Ignore"), key, false)].spacing(4).into()
+                };
+                rows = rows.push(row);
             }
             for f in &group.boms {
                 if !matches(&f.file) {
                     continue;
                 }
+                let key = finding_ignore_key(mod_id, f);
+                let ignored = is_ignored(library, &key);
+                if ignored && !self.show_ignored {
+                    continue;
+                }
                 let fixed = library.merged_file(&f.file);
-                let action: Element<'a, Message> = if fixed {
-                    chip(t!("Fixed"), p.success)
+                let save: Element<'a, Message> = if ignored || fixed {
+                    space().into()
                 } else {
                     button(text(t!("Save Fixed Copy")).size(12)).padding([6, 12]).on_press(Message::SaveBom(f.mod_position, f.file.clone())).style(move |_, s| pill(p.container_high, p.on_window, s)).into()
                 };
                 rows = rows.push(
                     row![
                         column![text(f.file.as_str()).font(MONO).size(12), text(describe(f)).size(11).color(c(p.muted))].spacing(3).width(Fill),
-                        action,
+                        save,
+                        ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
                     ]
                     .spacing(8)
                     .align_y(iced::Center),
@@ -608,34 +815,67 @@ impl State {
                 if !matches(&f.file) {
                     continue;
                 }
-                rows = rows.push(row![text(format!("{}:{}", f.file, f.line)).font(MONO).size(11).width(Fill), text(describe(f)).size(11).color(c(p.muted))].spacing(8));
+                let key = finding_ignore_key(mod_id, f);
+                let ignored = is_ignored(library, &key);
+                if ignored && !self.show_ignored {
+                    continue;
+                }
+                rows = rows.push(
+                    row![
+                        text(format!("{}:{}", f.file, f.line)).font(MONO).size(11).width(Fill),
+                        text(describe(f)).size(11).color(c(p.muted)),
+                        ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
+                    ]
+                    .spacing(8),
+                );
             }
             let toggle = |label: String, open: bool, message: Message| -> Element<'a, Message> {
                 let glyph = if open { icons::DOWN_ARROW } else { icons::NEXT };
                 button(row![icon(glyph, 12, p.muted), text(label).size(11).color(c(p.muted)), space().width(Fill)].spacing(6).align_y(iced::Center)).width(Fill).padding([4, 6]).on_press(message).style(move |_, s| ghost(p.on_window, s)).into()
             };
-            if !group.dead.is_empty() {
-                rows = rows.push(toggle(tf!("Not used · {count}", count = group.dead.len()), self.show_dead, Message::ToggleDead));
+            let visible_dead: Vec<_> = group.dead.iter().filter(|o| {
+                let key = object_ignore_key(mod_id, &o.category, &o.key);
+                !is_ignored(library, &key) || self.show_ignored
+            }).collect();
+            if !visible_dead.is_empty() {
+                rows = rows.push(toggle(tf!("Not used · {count}", count = visible_dead.len()), self.show_dead, Message::ToggleDead));
                 if self.show_dead {
-                    for object in &group.dead {
+                    for object in visible_dead {
+                        let key = object_ignore_key(mod_id, &object.category, &object.key);
+                        let ignored = is_ignored(library, &key);
                         let problems = tnf!("{count} problem", "{count} problems", count = object.findings.len());
-                        rows = rows.push(text(tf!("{key} · {problems}", key = object.key.as_str(), problems = problems)).font(MONO).size(11).color(c(p.muted)));
+                        rows = rows.push(row![
+                            text(tf!("{key} · {problems}", key = object.key.as_str(), problems = problems)).font(MONO).size(11).color(c(p.muted)).width(Fill),
+                            ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
+                        ]);
                     }
                 }
             }
-            if !group.elsewhere.is_empty() {
-                rows = rows.push(toggle(tf!("Probably from another mod · {count}", count = group.elsewhere.len()), self.show_elsewhere, Message::ToggleElsewhere));
+            let visible_elsewhere: Vec<_> = group.elsewhere.iter().filter(|f| !is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored).collect();
+            if !visible_elsewhere.is_empty() {
+                rows = rows.push(toggle(tf!("Probably from another mod · {count}", count = visible_elsewhere.len()), self.show_elsewhere, Message::ToggleElsewhere));
                 if self.show_elsewhere {
-                    for f in &group.elsewhere {
-                        rows = rows.push(text(format!("{}:{} · {}", f.file, f.line, f.name)).font(MONO).size(11).color(c(p.muted)));
+                    for f in visible_elsewhere {
+                        let key = finding_ignore_key(mod_id, f);
+                        let ignored = is_ignored(library, &key);
+                        rows = rows.push(row![
+                            text(format!("{}:{} · {}", f.file, f.line, f.name)).font(MONO).size(11).color(c(p.muted)).width(Fill),
+                            ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
+                        ]);
                     }
                 }
             }
-            if !group.less.is_empty() {
-                rows = rows.push(toggle(tf!("Less certain · {count}", count = group.less.len()), self.show_less, Message::ToggleLess));
+            let visible_less: Vec<_> = group.less.iter().filter(|f| !is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored).collect();
+            if !visible_less.is_empty() {
+                rows = rows.push(toggle(tf!("Less certain · {count}", count = visible_less.len()), self.show_less, Message::ToggleLess));
                 if self.show_less {
-                    for f in &group.less {
-                        rows = rows.push(text(format!("{}:{} · {}", f.file, f.line, f.name)).font(MONO).size(11).color(c(p.muted)));
+                    for f in visible_less {
+                        let key = finding_ignore_key(mod_id, f);
+                        let ignored = is_ignored(library, &key);
+                        rows = rows.push(row![
+                            text(format!("{}:{} · {}", f.file, f.line, f.name)).font(MONO).size(11).color(c(p.muted)).width(Fill),
+                            ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
+                        ]);
                     }
                 }
             }
@@ -703,27 +943,37 @@ impl State {
         {
             notes = notes.push(note(p, review.notes.trim().to_owned(), p.success));
         }
-        if let Some(problem) = self.review.as_ref().and_then(|review| review.problem.as_ref()) {
-            notes = notes.push(note(p, tf!("The model's result still has a problem after a correction: {problem}. Fix it by hand, or try again.", problem = problem.as_str()), p.error));
+        let rejected = self.review.as_ref().and_then(|review| review.problem.clone());
+        if let Some(problem) = &rejected {
+            let message = if self.review.as_ref().is_some_and(|r| r.confirmed) {
+                tf!("The model's result failed validation: {problem}. You chose to use it anyway: check it before saving.", problem = problem.as_str())
+            } else {
+                tf!("The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it and try again.", problem = problem.as_str())
+            };
+            notes = notes.push(note(p, message, p.error));
         }
         if let Some(error) = &self.error {
             notes = notes.push(note(p, error.clone(), p.error));
         }
         let actions: Element<'a, Message> = match &self.review {
-            Some(_) => row![
-                button(text(t!("Discard")).size(13)).padding([10, 16]).on_press(Message::Discard).style(move |_, s| ghost(p.on_window, s)),
-                space().width(Fill),
-                button(text(t!("Save to Merged Patch")).size(13)).padding([10, 18]).on_press(Message::Save).style(move |_, s| pill(p.accent, p.on_accent, s)),
-            ]
-            .spacing(8)
-            .align_y(iced::Center)
-            .into(),
+            Some(review) => {
+                let mut buttons = row![
+                    button(text(t!("Discard")).size(13)).padding([10, 16]).on_press(Message::Discard).style(move |_, s| ghost(p.on_window, s)),
+                    space().width(Fill),
+                ];
+                if rejected.is_some() && !review.confirmed {
+                    buttons = buttons.push(button(text(t!("Use It Anyway")).size(13)).padding([10, 16]).on_press(Message::UseAnyway).style(move |_, s| pill(p.warning, p.on_window, s)));
+                }
+                buttons = buttons.push(button(text(t!("Save to Merged Patch")).size(13)).padding([10, 18]).on_press(Message::Save).style(move |_, s| pill(p.accent, p.on_accent, s)));
+                buttons.spacing(8).align_y(iced::Center).into()
+            }
             None => row![
-                button(row![icon(icons::AI, 18, p.on_accent), text(if self.busy { t!("Fixing…") } else { t!("Fix with AI") }).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
+                button(row![icon(icons::AI, 18, p.on_accent), text(if self.busy { if self.stopping { t!("Stopping…") } else { t!("Fixing…") } } else { t!("Fix with AI") }).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
                     .padding([10, 18])
                     .on_press_maybe((!self.busy).then_some(Message::FixAi))
                     .style(move |_, s| pill(p.accent, p.on_accent, s)),
                 button(text(t!("Edit by Hand")).size(13)).padding([10, 16]).on_press_maybe((!self.busy).then_some(Message::Edit)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(text(t!("Stop")).size(13)).padding([10, 16]).on_press_maybe(self.busy.then_some(Message::StopFix)).style(move |_, s| pill(p.container_high, p.on_window, s)),
             ]
             .spacing(8)
             .align_y(iced::Center)
@@ -757,6 +1007,7 @@ impl State {
                 body,
                 row![
                     space().width(Fill),
+                    button(text(if sheet.stopping { t!("Stopping…") } else { t!("Stop") }).size(14)).padding([10, 18]).on_press_maybe((sheet.running && !sheet.stopping).then_some(Message::StopReport)).style(move |_, s| pill(p.container_high, p.on_window, s)),
                     button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::CloseReport).style(move |_, s| ghost(p.on_window, s)),
                     button(text(t!("Copy Report")).size(14)).padding([10, 18]).on_press_maybe((!sheet.running && !sheet.text.trim().is_empty()).then_some(Message::CopyReport)).style(move |_, s| pill(p.accent, p.on_accent, s)),
                 ]
@@ -1040,6 +1291,16 @@ mod tests {
         assert!(groups[0].objects.is_empty());
         assert_eq!(groups[0].less.len(), 1);
         assert!(groups[0].reportable().is_empty());
+    }
+
+    #[test]
+    fn ignore_keys_are_tool_specific_and_stable() {
+        let f = finding(0, "old_effect", Problem::Unknown, Some(("common/x", "a")));
+        let key = finding_ignore_key("mod/ugc_1.mod", &f);
+        assert!(key.starts_with(IGNORE_PREFIX));
+        assert_eq!(key, finding_ignore_key("mod/ugc_1.mod", &f));
+        assert_ne!(key, finding_ignore_key("mod/ugc_2.mod", &f));
+        assert_ne!(mod_ignore_key("mod/ugc_1.mod"), object_ignore_key("mod/ugc_1.mod", "common/x", "a"));
     }
 
     #[test]
