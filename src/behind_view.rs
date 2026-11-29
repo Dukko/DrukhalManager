@@ -14,7 +14,8 @@ use std::sync::{Arc, Mutex, mpsc};
 
 use drukhal_core::merge::ai::{self, CancelToken, Estimate, MergedScript, Price, Provider, Versions};
 use drukhal_core::merge::base_game::{self, Behind, Saved, Snapshot};
-use drukhal_core::merge::inline_scripts;
+use drukhal_core::diff::{self, Diff};
+use drukhal_core::merge::inline_scripts::{self, InlineScriptComparison};
 use drukhal_core::merge::patch::{Merge, Print, VANILLA};
 use drukhal_core::merge::scan::Analysis;
 use drukhal_core::merge::source::{self, Source};
@@ -23,9 +24,10 @@ use drukhal_core::merge::update_all;
 use drukhal_core::merge::{validate, vocabulary};
 use drukhal_core::{diagnostics, merge_dialog};
 use iced::futures::SinkExt;
-use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor};
+use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, tooltip};
 use iced::{Background, Border, Color, Element, Fill, Length, Task};
 
+use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use crate::palette::Palette;
 use crate::style::{MONO, alpha, c, chip, filled_chip, ghost, icon, icons, pill, surface};
@@ -254,7 +256,7 @@ struct Batch {
     done: usize,
     at: usize,
     saved: usize,
-    kept: usize,
+    skipped: usize,
     price: Option<Price>,
     stopping: bool,
     problem: Option<String>,
@@ -269,7 +271,23 @@ pub struct State {
     /// The mod's copy of the selected object, as it is on disk now.
     mod_text: Option<String>,
     /// The editable updated copy.
-    editor: Option<text_editor::Content>,
+    editor: Option<code_editor::Content>,
+    /// What the editor started from, for Revert.
+    initial: String,
+    /// Read-only panes: the mod's copy, then the game's old and new versions.
+    mod_pane: Option<code_editor::Content>,
+    was_pane: Option<code_editor::Content>,
+    now_pane: Option<code_editor::Content>,
+    /// The editor against the mod's copy, and the game's old against its new
+    /// version; recomputed when either side changes.
+    diff: Diff,
+    game_diff: Diff,
+    /// The selected difference of `diff`.
+    change: Option<usize>,
+    tool_running: bool,
+    /// Inline scripts that differ between the mod's copy and the game's.
+    inline: Vec<InlineScriptComparison>,
+    inline_open: Option<usize>,
     notes: String,
     warnings: Vec<String>,
     error: Option<String>,
@@ -303,6 +321,20 @@ pub enum Message {
     UseModVersion,
     UseGameVersion,
     EditorAction(text_editor::Action),
+    ModPaneAction(text_editor::Action),
+    /// An action on the game's old (0) or new (1) version.
+    GamePaneAction(usize, text_editor::Action),
+    /// Back to the text the editor started from.
+    Revert,
+    StepChange(isize),
+    /// Copies the selected difference from the mod's copy into the editor.
+    TakeChange,
+    MergeTool,
+    MergeToolDone(usize, String, Result<Option<String>, String>),
+    CopyReport,
+    OpenInline,
+    SelectInline(usize),
+    CloseInline,
     Save,
     /// Save the mod's copy unchanged as the resolution.
     KeepAsIs,
@@ -318,7 +350,7 @@ pub enum Message {
     BatchOne(u64, usize, Result<AiDone, String>),
     BatchFinished(u64, usize),
     BatchSave(u64),
-    BatchKeep(u64),
+    BatchSkip(u64),
 }
 
 pub type Notice = Option<(String, bool)>;
@@ -337,6 +369,16 @@ impl State {
             selected: 0,
             mod_text: None,
             editor: None,
+            initial: String::new(),
+            mod_pane: None,
+            was_pane: None,
+            now_pane: None,
+            diff: Diff::default(),
+            game_diff: Diff::default(),
+            change: None,
+            tool_running: false,
+            inline: Vec::new(),
+            inline_open: None,
             notes: String::new(),
             warnings: Vec::new(),
             error: None,
@@ -363,7 +405,8 @@ impl State {
         self.loading = false;
         self.selected = 0;
         self.mod_text = None;
-        self.editor = None;
+        self.clear_panes();
+        self.tool_running = false;
         self.notes.clear();
         self.warnings.clear();
         self.error = None;
@@ -383,7 +426,7 @@ impl State {
 
     /// Whether a sheet of this tool is over the page.
     pub fn has_sheet(&self) -> bool {
-        self.batch.is_some()
+        self.batch.is_some() || self.inline_open.is_some()
     }
 
     /// Closes a sheet left open over the page, stopping a run in progress.
@@ -392,6 +435,7 @@ impl State {
             batch.cancel.cancel();
         }
         self.batch = None;
+        self.inline_open = None;
     }
 
     /// Compares the game's saved objects with the ones on disk, in the
@@ -430,21 +474,106 @@ impl State {
                 Task::none()
             }
             Message::UseModVersion => {
-                if let Some(text) = &self.mod_text {
-                    self.editor = Some(text_editor::Content::with_text(text));
+                if let Some(text) = self.mod_text.clone() {
+                    self.set_editor(&text);
+                    self.clear_ai();
                 }
                 Task::none()
             }
             Message::UseGameVersion => {
-                if let Some(now) = self.current().and_then(|(_, b)| b.now.as_ref()) {
-                    self.editor = Some(text_editor::Content::with_text(&now.text));
+                if let Some(text) = self.current().and_then(|(_, b)| b.now.as_ref()).map(|now| now.text.clone()) {
+                    self.set_editor(&text);
+                    self.clear_ai();
+                }
+                Task::none()
+            }
+            Message::Revert => {
+                if self.editor.is_some() {
+                    let text = self.initial.clone();
+                    self.set_editor(&text);
+                    self.clear_ai();
                 }
                 Task::none()
             }
             Message::EditorAction(action) => {
+                let edits = action.is_edit();
+                if edits && self.busy {
+                    return (Task::none(), None);
+                }
                 if let Some(editor) = &mut self.editor {
                     editor.perform(action);
                 }
+                if edits {
+                    self.refresh_diff();
+                }
+                Task::none()
+            }
+            Message::ModPaneAction(action) => {
+                if !action.is_edit() && let Some(pane) = &mut self.mod_pane {
+                    pane.perform(action);
+                }
+                Task::none()
+            }
+            Message::GamePaneAction(side, action) => {
+                let pane = if side == 0 { &mut self.was_pane } else { &mut self.now_pane };
+                if !action.is_edit() && let Some(pane) = pane {
+                    pane.perform(action);
+                }
+                Task::none()
+            }
+            Message::StepChange(by) => {
+                self.change = step_change(self.change, self.diff.hunks.len(), by);
+                Task::none()
+            }
+            Message::TakeChange => {
+                if let (Some(hunk), Some(editor), Some(mod_text)) = (self.change, &self.editor, &self.mod_text)
+                    && let Some(taken) = take_change(&editor.text(), mod_text, hunk)
+                {
+                    self.set_editor(&taken);
+                    self.change = (!self.diff.hunks.is_empty()).then(|| hunk.min(self.diff.hunks.len() - 1));
+                }
+                Task::none()
+            }
+            Message::MergeTool => {
+                let (task, found) = self.merge_tool(library);
+                notice = found;
+                task
+            }
+            Message::MergeToolDone(index, tool, result) => {
+                self.tool_running = false;
+                if index == self.selected {
+                    match result {
+                        Ok(Some(merged)) => {
+                            self.set_editor(&merged);
+                            notice = Some((t!("The merge tool's result is in the editor; review and save when ready"), false));
+                        }
+                        Ok(None) => notice = Some((tf!("{tool} was closed without saving, so nothing changed", tool = tool.as_str()), false)),
+                        Err(e) => notice = Some((e, true)),
+                    }
+                }
+                Task::none()
+            }
+            Message::CopyReport => match self.report() {
+                Some(report) => {
+                    notice = Some((t!("Copied report for mod author to clipboard"), false));
+                    iced::clipboard::write(report)
+                }
+                None => Task::none(),
+            },
+            Message::OpenInline => {
+                if !self.inline.is_empty() {
+                    self.inline_open = Some(0);
+                }
+                Task::none()
+            }
+            Message::SelectInline(i) => {
+                if i < self.inline.len() && self.inline_open.is_some() {
+                    self.inline_open = Some(i);
+                }
+                Task::none()
+            }
+            Message::CloseInline => {
+                self.inline_open = None;
                 Task::none()
             }
             Message::UpdateAi => self.update_ai(library),
@@ -465,7 +594,7 @@ impl State {
                                 self.problem = done.problem;
                                 self.confirmed = false;
                                 self.error = None;
-                                self.editor = Some(text_editor::Content::with_text(&done.script));
+                                self.set_editor(&done.script);
                             }
                             Err(e) => self.error = Some(e),
                         }
@@ -518,7 +647,7 @@ impl State {
                     done: 0,
                     at: 0,
                     saved: 0,
-                    kept: 0,
+                    skipped: 0,
                     price: None,
                     stopping: false,
                     problem: None,
@@ -649,19 +778,20 @@ impl State {
                 }
                 Task::none()
             }
-            Message::BatchKeep(id) => {
-                let advance = self.batch.as_ref().filter(|b| b.id == id && b.phase == Phase::Review).is_some();
-                if advance {
-                    if let Some(batch) = self.batch.as_mut().filter(|b| b.id == id) {
-                        batch.kept += 1;
-                        batch.problem = None;
-                    }
-                    notice = self.advance_batch();
-                }
+            Message::BatchSkip(id) => {
+                notice = self.skip_batch(id);
                 Task::none()
             }
         };
         (task, notice)
+    }
+
+    /// Passes over the result on show without saving it.
+    fn skip_batch(&mut self, id: u64) -> Notice {
+        let batch = self.batch.as_mut().filter(|b| b.id == id && b.phase == Phase::Review)?;
+        batch.skipped += 1;
+        batch.problem = None;
+        self.advance_batch()
     }
 
     /// Moves to the next result, ending the batch with a summary notice.
@@ -686,7 +816,7 @@ impl State {
     /// merge, or from the game's current version.
     fn prepare(&mut self, library: &Library) {
         self.mod_text = None;
-        self.editor = None;
+        self.clear_panes();
         self.notes.clear();
         self.warnings.clear();
         self.error = None;
@@ -694,7 +824,7 @@ impl State {
         self.problem = None;
         self.confirmed = false;
         self.show_game_changes = false;
-        let (mod_text, initial) = {
+        let (mod_text, initial, inline, game) = {
             let Some((data, b)) = self.current() else { return };
             let initial = library
                 .patch
@@ -703,10 +833,105 @@ impl State {
                 .map(|m| m.script.clone())
                 .or_else(|| b.now.as_ref().map(|n| n.text.clone()))
                 .unwrap_or_else(|| b.was.text.clone());
-            (read_mod_copy(data, b), initial)
+            let mod_text = read_mod_copy(data, b);
+            let inline = match (&mod_text, &b.now) {
+                (Some(mod_text), Some(now)) => find_inline(data, b, mod_text, &now.text, library.game_dir().as_deref()),
+                _ => Vec::new(),
+            };
+            let game = (
+                code_editor::Content::with_text(&b.was.text),
+                b.now.as_ref().map(|now| code_editor::Content::with_text(&now.text)),
+                b.now.as_ref().map_or_else(Diff::default, |now| diff::lines(&b.was.text, &now.text, true)),
+            );
+            (mod_text, initial, inline, game)
         };
+        (self.was_pane, self.now_pane, self.game_diff) = (Some(game.0), game.1, game.2);
+        self.mod_pane = mod_text.as_deref().map(code_editor::Content::with_text);
         self.mod_text = mod_text;
-        self.editor = Some(text_editor::Content::with_text(&initial));
+        self.inline = inline;
+        self.initial = initial.clone();
+        self.set_editor(&initial);
+    }
+
+    /// Forgets what described the AI's text, once the editor holds other text.
+    fn clear_ai(&mut self) {
+        self.notes.clear();
+        self.warnings.clear();
+        self.scripts.clear();
+        self.problem = None;
+        self.confirmed = false;
+    }
+
+    fn clear_panes(&mut self) {
+        self.editor = None;
+        self.mod_pane = None;
+        self.was_pane = None;
+        self.now_pane = None;
+        self.diff = Diff::default();
+        self.game_diff = Diff::default();
+        self.change = None;
+        self.inline.clear();
+        self.inline_open = None;
+        self.initial.clear();
+    }
+
+    /// Replaces the editor's text, clearing the selected difference.
+    fn set_editor(&mut self, text: &str) {
+        self.editor = Some(code_editor::Content::with_text(text));
+        self.change = None;
+        self.refresh_diff();
+    }
+
+    fn refresh_diff(&mut self) {
+        self.diff = match (&self.editor, &self.mod_text) {
+            (Some(editor), Some(mod_text)) => diff::lines(&editor.text(), mod_text, true),
+            _ => Diff::default(),
+        };
+        self.change = self.change.filter(|&c| c < self.diff.hunks.len());
+    }
+
+    /// The formatted report for the mod's author, ready for the clipboard.
+    fn report(&self) -> Option<String> {
+        let (data, b) = self.current()?;
+        let (old, new) = data.versions.as_ref()?;
+        Some(author_report(&AuthorReport {
+            mod_name: data.names.get(b.mod_position)?,
+            category: &b.category,
+            key: &b.key,
+            mod_file: &b.file,
+            base_file: &b.now.as_ref()?.file,
+            old_version: old,
+            new_version: new,
+            mod_text: self.mod_text.as_deref()?,
+            base_text: &b.now.as_ref()?.text,
+        }))
+    }
+
+    /// Sends the mod's copy and the editor's text to the configured tool;
+    /// what it saves comes back to [`Message::MergeToolDone`].
+    fn merge_tool(&mut self, library: &Library) -> (Task<Message>, Notice) {
+        if self.tool_running {
+            return (Task::none(), None);
+        }
+        let command = library.settings.merge_tool.trim().to_owned();
+        if command.is_empty() {
+            return (Task::none(), Some((t!("Choose a merge tool in Preferences → Merging first"), true)));
+        }
+        let (Some((data, b)), Some(mod_text), Some(editor)) = (self.current(), &self.mod_text, &self.editor) else {
+            return (Task::none(), None);
+        };
+        let Some((_, new)) = &data.versions else { return (Task::none(), None) };
+        let request = crate::external_tool::Request {
+            command: command.clone(),
+            left_label: data.names.get(b.mod_position).cloned().unwrap_or_default(),
+            left_text: mod_text.clone(),
+            right_label: tf!("Stellaris {version}", version = new.as_str()),
+            right_text: editor.text(),
+            base: Some(b.was.text.clone()),
+        };
+        let (index, tool) = (self.selected, crate::external_tool::name(&command));
+        self.tool_running = true;
+        (crate::external_tool::run(request).map(move |result| Message::MergeToolDone(index, tool.clone(), result)), None)
     }
 
     fn update_ai(&mut self, library: &Library) -> Task<Message> {
@@ -821,11 +1046,7 @@ impl State {
     /// Saves the editor's text, or with `keep` the mod's untouched copy, to
     /// the merged patch.
     fn save(&mut self, library: &mut Library, keep: bool) -> Notice {
-        let (data, b) = self.current()?;
-        let category = b.category.clone();
-        let key = b.key.clone();
-        let file = b.file.clone();
-        let position = b.mod_position;
+        let (_, b) = self.current()?;
         let Some(now) = b.now.clone() else {
             return Some((t!("This object was removed from Stellaris in this update."), true));
         };
@@ -841,15 +1062,17 @@ impl State {
             let editor = self.editor.as_ref()?;
             editor.text()
         };
-        let name = data.names.get(position).cloned().unwrap_or_default();
-        let id = data.ids.get(position).cloned().unwrap_or_default();
         let scripts = if keep { &[][..] } else { &self.scripts[..] };
         let data = self.data.clone()?;
         let b = data.behind.get(self.selected)?;
         match save_update(library, &data, b, &now, &mod_text, &text, scripts) {
             Ok(message) => {
                 self.error = None;
-                let _ = (category, key, file, name, id);
+                self.initial = text.clone();
+                if keep {
+                    self.set_editor(&text);
+                    self.clear_ai();
+                }
                 Some((message, false))
             }
             Err(e) => Some((e, true)),
@@ -982,17 +1205,43 @@ impl State {
         if data.unreadable > 0 {
             notes = notes.push(note(p, tnf!("{count} object was skipped because a mod's file couldn't be read", "{count} objects were skipped because a mod's file couldn't be read", count = data.unreadable), p.warning));
         }
-        let body = match (&b.now, &self.mod_text) {
-            (None, _) => row![code_pane(p, tf!("Stellaris {version}", version = old_version.as_str()), b.was.file.clone(), &b.was.text, Fill), code_pane(p, tf!("Stellaris {version}", version = new_version.as_str()), t!("Removed from the game"), "", Fill)].spacing(12).height(Fill),
-            (Some(now), Some(_)) if self.show_game_changes => {
-                row![code_pane(p, tf!("Stellaris {version}", version = old_version.as_str()), b.was.file.clone(), &b.was.text, Fill), code_pane(p, tf!("Stellaris {version}", version = new_version.as_str()), now.file.clone(), &now.text, Fill)].spacing(12).height(Fill)
-            }
-            (Some(now), Some(mod_text)) => {
-                let left = code_pane(p, mod_name.clone(), b.file.clone(), mod_text, Fill);
-                let right = self.editor_pane(p, now, saved);
-                row![container(left).width(Length::FillPortion(1)), container(right).width(Length::FillPortion(1))].spacing(12).height(Fill)
-            }
-            (Some(now), None) => row![code_pane(p, tf!("Stellaris {version}", version = old_version.as_str()), b.was.file.clone(), &b.was.text, Fill), code_pane(p, tf!("Stellaris {version}", version = new_version.as_str()), now.file.clone(), &now.text, Fill)].spacing(12).height(Fill),
+        let was_title = tf!("Stellaris {version}", version = old_version.as_str());
+        let now_title = tf!("Stellaris {version}", version = new_version.as_str());
+        let static_pair = |now: &'a Saved| -> Element<'a, Message> {
+            row![code_pane(p, was_title.clone(), b.was.file.clone(), &b.was.text, Fill), code_pane(p, now_title.clone(), now.file.clone(), &now.text, Fill)].spacing(12).height(Fill).into()
+        };
+        let body: Element<'a, Message> = match (&b.now, &self.mod_text) {
+            (None, _) => row![code_pane(p, was_title.clone(), b.was.file.clone(), &b.was.text, Fill), code_pane(p, now_title.clone(), t!("Removed from the game"), "", Fill)].spacing(12).height(Fill).into(),
+            (Some(now), Some(_)) if self.show_game_changes => match (&self.was_pane, &self.now_pane) {
+                (Some(was_pane), Some(now_pane)) => {
+                    let was_tints = tints(&self.game_diff, was_pane.line_count(), false, None);
+                    let now_tints = tints(&self.game_diff, now_pane.line_count(), true, None);
+                    row![
+                        container(pane(p, was_title.clone(), b.was.file.clone(), was_pane, was_tints, |a| Message::GamePaneAction(0, a))).width(Length::FillPortion(1)),
+                        container(pane(p, now_title.clone(), now.file.clone(), now_pane, now_tints, |a| Message::GamePaneAction(1, a))).width(Length::FillPortion(1)),
+                    ]
+                    .spacing(12)
+                    .height(Fill)
+                    .into()
+                }
+                _ => static_pair(now),
+            },
+            (Some(now), Some(_)) => match (&self.mod_pane, &self.editor) {
+                (Some(mod_pane), Some(editor)) => {
+                    let mod_tints = tints(&self.diff, mod_pane.line_count(), true, self.change);
+                    let edit_tints = tints(&self.diff, editor.line_count(), false, self.change);
+                    let title = if saved { t!("Updated in the merged patch") } else { t!("Updated copy") };
+                    row![
+                        container(pane(p, mod_name.clone(), b.file.clone(), mod_pane, mod_tints, Message::ModPaneAction)).width(Length::FillPortion(1)),
+                        container(pane(p, title, now.file.clone(), editor, edit_tints, Message::EditorAction)).width(Length::FillPortion(1)),
+                    ]
+                    .spacing(12)
+                    .height(Fill)
+                    .into()
+                }
+                _ => static_pair(now),
+            },
+            (Some(now), None) => static_pair(now),
         };
         let has_mod = self.mod_text.is_some() && b.now.is_some();
         let can_save = has_mod && self.editor.is_some() && (self.problem.is_none() || self.confirmed);
@@ -1019,49 +1268,69 @@ impl State {
                 .on_press_maybe(can_save.then_some(Message::Save))
                 .style(move |_, s| pill(p.container_high, p.on_window, s)))
             .push(space().width(Fill))
-            .push(button(text(t!("Use Mod's Version")).size(12))
+            .push(tip(p, button(icon(icons::LINK, 16, p.on_window)).padding([8, 10]).on_press_maybe(has_mod.then_some(Message::CopyReport)).style(move |_, s| ghost(p.on_window, s)), t!("Copy a formatted report for the mod author to clipboard")))
+            .push(tip(p, button(text(if self.tool_running { t!("Waiting for merge tool…") } else { t!("Merge Tool…") }).size(12))
+                .padding([8, 12])
+                .on_press_maybe((has_mod && !self.tool_running && !self.busy).then_some(Message::MergeTool))
+                .style(move |_, s| ghost(p.on_window, s)), t!("Open in your external merge tool to resolve differences manually")))
+            .push(tip(p, button(icon(icons::REFRESH, 16, p.on_window))
+                .padding([8, 10])
+                .on_press_maybe((has_mod && !self.busy).then_some(Message::Revert))
+                .style(move |_, s| ghost(p.on_window, s)), t!("Revert edits to initial version")))
+            .push(tip(p, button(text(t!("Use Mod's Version")).size(12))
                 .padding([8, 12])
                 .on_press_maybe(has_mod.then_some(Message::UseModVersion))
-                .style(move |_, s| ghost(p.on_window, s)))
-            .push(button(text(t!("Use Game's Version")).size(12))
+                .style(move |_, s| ghost(p.on_window, s)), t!("Reset editor to the mod's version")))
+            .push(tip(p, button(text(t!("Use Game's Version")).size(12))
                 .padding([8, 12])
                 .on_press_maybe(has_mod.then_some(Message::UseGameVersion))
-                .style(move |_, s| ghost(p.on_window, s)))
+                .style(move |_, s| ghost(p.on_window, s)), t!("Reset editor to the new base game version")))
             .push(button(text(if self.show_game_changes { t!("Compare with the mod's copy") } else { t!("Game Changes") }).size(12))
                 .padding([8, 12])
                 .on_press(Message::ToggleGameChanges)
                 .style(move |_, s| ghost(p.on_window, s)));
         let actions = actions.spacing(8).align_y(iced::Center);
         let actions = container(actions).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
-        column![head, notes, body, actions].spacing(12).width(Fill).into()
+        let mut page = column![head, notes].spacing(12).width(Fill);
+        if has_mod && !self.show_game_changes {
+            page = page.push(self.change_bar(p));
+        }
+        page.push(body).push(actions).into()
     }
 
-    fn editor_pane<'a>(&'a self, p: &'a Palette, now: &'a Saved, saved: bool) -> Element<'a, Message> {
-        let title = if saved { t!("Updated in the merged patch") } else { t!("Updated copy") };
-        let Some(editor) = &self.editor else { return placeholder(p, String::new(), String::new()) };
-        let area = text_editor(editor)
-            .on_action(Message::EditorAction)
-            .font(MONO)
-            .size(12.5)
-            .padding(10)
-            .height(Fill)
-            .style(move |_, _| text_editor::Style {
-                background: iced::Background::Color(c(p.window)),
-                border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
-                placeholder: c(p.muted),
-                value: c(p.on_window),
-                selection: c(p.secondary),
-            });
-        column![
-            column![text(title).size(14), text(now.file.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2),
-            container(area).width(Fill).height(Fill),
-        ]
-        .spacing(10)
-        .into()
+    /// Steps through the differences and takes the selected one.
+    fn change_bar<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
+        let total = self.diff.hunks.len();
+        let count = match (total, self.change) {
+            (0, _) => t!("No differences"),
+            (total, Some(at)) => tf!("Difference {number} of {total}", number = at + 1, total = total),
+            (total, None) => tnf!("{count} difference", "{count} differences", count = total),
+        };
+        let nav = |glyph: &'static [u8], by: isize| {
+            button(icon(glyph, 14, p.on_window)).padding([4, 8]).on_press_maybe((total > 0).then_some(Message::StepChange(by))).style(move |_, s| ghost(p.on_window, s))
+        };
+        let take = button(text(t!("Take Change")).size(12))
+            .padding([5, 10])
+            .on_press_maybe((self.change.is_some() && !self.busy).then_some(Message::TakeChange))
+            .style(move |_, s| pill(p.container_high, p.on_window, s));
+        let mut bar = row![nav(icons::UP, -1), nav(icons::DOWN_ARROW, 1), text(count).size(12).color(c(p.muted)), tip(p, take, t!("Copy the highlighted difference from the mod's version into the editable result"))]
+            .spacing(6)
+            .align_y(iced::Center);
+        if !self.inline.is_empty() {
+            let open = button(text(tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = self.inline.len())).size(12))
+                .padding([5, 10])
+                .on_press(Message::OpenInline)
+                .style(move |_, s| pill(p.container_high, p.on_window, s));
+            bar = bar.push(space().width(Fill)).push(tip(p, open, t!("Compare the inline script files that differ or were replaced between the mod and the base game")));
+        }
+        bar.padding([0, 8]).into()
     }
 
     /// The estimate, the run, each result and the summary, over the page.
     pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        if self.inline_open.is_some() {
+            return self.inline_overlay(p);
+        }
         let batch = self.batch.as_ref()?;
         let id = batch.id;
         let (title, body, buttons): (String, Element<'a, Message>, Element<'a, Message>) = match batch.phase {
@@ -1121,12 +1390,11 @@ impl State {
                 )
             }
             Phase::Review => {
-                let (position, done) = batch.ready.get(batch.at)?;
+                let (position, done, mod_text) = review_item(batch)?;
                 let index = batch.plan.indices.get(*position).copied().unwrap_or_default();
                 let data = self.data.as_deref();
                 let b = data.and_then(|d| d.behind.get(index));
                 let mod_name = b.and_then(|b| data?.names.get(b.mod_position).cloned()).unwrap_or_default();
-                let mod_text = batch.plan.mod_texts.get(batch.at).map(String::as_str).unwrap_or_default();
                 let (left_title, left_file) = b.map(|b| (mod_name, b.file.clone())).unwrap_or_else(|| (t!("Mod"), String::new()));
                 let right_file = b.and_then(|b| b.now.as_ref()).map(|now| now.file.clone()).unwrap_or_default();
                 let mut notes = column![note(p, tf!("Notes from the model: {notes}", notes = done.notes.trim()), p.success)].spacing(6);
@@ -1155,7 +1423,7 @@ impl State {
                     body.into(),
                     row![
                         button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::BatchClose(id)).style(move |_, s| ghost(p.on_window, s)),
-                        button(text(t!("Keep as is (the mod's version)")).size(14)).padding([10, 18]).on_press(Message::BatchKeep(id)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        button(text(t!("Skip")).size(14)).padding([10, 18]).on_press(Message::BatchSkip(id)).style(move |_, s| ghost(p.on_window, s)),
                         button(text(t!("Save to Merged Patch")).size(14)).padding([10, 18]).on_press(Message::BatchSave(id)).style(move |_, s| pill(p.accent, p.on_accent, s)),
                     ]
                     .spacing(8)
@@ -1179,21 +1447,195 @@ impl State {
                 )
             }
         };
-        let card = container(
-            column![
-                text(title).size(22),
-                container(body).height(Fill),
-                row![space().width(Fill), buttons].spacing(8),
-            ]
-            .spacing(14),
-        )
+        Some(sheet(p, title, body, buttons, Message::BatchClose(id)))
+    }
+
+    /// The inline scripts the mod and the game differ on, side by side.
+    fn inline_overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let at = self.inline_open?;
+        let comparison = self.inline.get(at)?;
+        let picks = row(self.inline.iter().enumerate().map(|(i, c)| {
+            button(text(c.left.name.as_str()).font(MONO).size(12))
+                .padding([6, 12])
+                .on_press(Message::SelectInline(i))
+                .style(move |_, s| if i == at { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                .into()
+        }))
+        .spacing(6);
+        let panes = row![
+            container(code_pane(p, comparison.left.source_label.clone(), comparison.left.path.clone(), &comparison.left.text, Fill)).width(Length::FillPortion(1)),
+            container(code_pane(p, comparison.right.source_label.clone(), comparison.right.path.clone(), &comparison.right.text, Fill)).width(Length::FillPortion(1)),
+        ]
+        .spacing(12)
+        .height(Fill);
+        let body = column![scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())), panes].spacing(10);
+        let close = button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::CloseInline).style(move |_, s| pill(p.accent, p.on_accent, s));
+        let title = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = self.inline.len());
+        Some(sheet(p, title, body.into(), row![close].into(), Message::CloseInline))
+    }
+}
+
+/// A sheet over the page: a card with a title, a body and its buttons, on a
+/// scrim that closes it when pressed.
+fn sheet<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, buttons: Element<'a, Message>, close: Message) -> Element<'a, Message> {
+    let card = container(column![text(title).size(22), container(body).height(Fill), row![space().width(Fill), buttons].spacing(8)].spacing(14))
         .padding(22)
         .width(800)
         .height(620)
         .style(move |_| surface(p.container_high, p.on_window, 24.0));
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::BatchClose(id));
-        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(close);
+    stack![scrim, container(opaque(card)).center(Fill)].into()
+}
+
+/// A button's explanation, shown above it on hover.
+fn tip<'a>(p: &'a Palette, content: impl Into<Element<'a, Message>>, label: String) -> Element<'a, Message> {
+    tooltip(content, container(text(label).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top).into()
+}
+
+/// One version of the text in a read-only or editable code editor, with a
+/// background behind the lines that differ.
+fn pane<'a>(
+    p: &'a Palette,
+    title: String,
+    subtitle: String,
+    content: &'a code_editor::Content,
+    lines: Vec<Tint>,
+    on_action: impl Fn(text_editor::Action) -> Message + 'a,
+) -> Element<'a, Message> {
+    let editor = code_editor(content)
+        .on_action(on_action)
+        .font(MONO)
+        .size(12.5)
+        .wrapping(text::Wrapping::None)
+        .padding(10)
+        .height(Fill)
+        .style(move |_, _| text_editor::Style {
+            background: Background::Color(c(p.window)),
+            border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+            placeholder: c(p.muted),
+            value: c(p.on_window),
+            selection: c(p.secondary),
+        })
+        .line_backgrounds(lines.into_iter().map(|tint| tint.color(p)).collect());
+    column![
+        column![text(title).size(14), text(subtitle).font(MONO).size(11).color(c(p.muted))].spacing(2),
+        container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+    ]
+    .spacing(10)
+    .into()
+}
+
+/// Why one line of a pane has a background.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Tint {
+    Plain,
+    /// The other version doesn't have this line.
+    Differs,
+    /// In the selected difference.
+    Change,
+}
+
+impl Tint {
+    fn color(self, p: &Palette) -> Option<Color> {
+        match self {
+            Self::Plain => None,
+            Self::Differs => Some(alpha(p.error, 0.22)),
+            Self::Change => Some(alpha(p.warning, 0.34)),
+        }
     }
+}
+
+/// One tint per line of a pane: `right` is the diff's second text. The
+/// selected difference stands out from the rest.
+fn tints(diff: &Diff, lines: usize, right: bool, change: Option<usize>) -> Vec<Tint> {
+    let mut out = vec![Tint::Plain; lines];
+    for (n, hunk) in diff.hunks.iter().enumerate() {
+        let range = if right { &hunk.right } else { &hunk.left };
+        let tint = if Some(n) == change { Tint::Change } else { Tint::Differs };
+        for line in range.clone().filter(|&line| line < lines) {
+            out[line] = tint;
+        }
+    }
+    out
+}
+
+/// The difference `by` steps from `from`, wrapping around; the first one
+/// going forward and the last going back when none is selected.
+fn step_change(from: Option<usize>, total: usize, by: isize) -> Option<usize> {
+    if total == 0 {
+        return None;
+    }
+    Some(match from {
+        Some(at) => (at as isize + by).rem_euclid(total as isize) as usize,
+        None if by < 0 => total - 1,
+        None => 0,
+    })
+}
+
+/// `merge` with the lines of its difference number `hunk` against `other`
+/// replaced by `other`'s.
+fn take_change(merge: &str, other: &str, hunk: usize) -> Option<String> {
+    let d = diff::lines(merge, other, true);
+    Some(diff::take(merge, other, d.hunks.get(hunk)?))
+}
+
+/// The inline scripts the mod's copy and the game's new version call that
+/// differ between the two sides.
+fn find_inline(data: &Data, b: &Behind, mod_text: &str, game_text: &str, game_dir: Option<&Path>) -> Vec<InlineScriptComparison> {
+    let name = data.names.get(b.mod_position).map(String::as_str).unwrap_or_default();
+    let mut left: Vec<(&str, &Path)> = Vec::new();
+    let mut right: Vec<(&str, &Path)> = Vec::new();
+    if let Some(Some(root)) = data.roots.get(b.mod_position) {
+        left.push((name, root.as_path()));
+    }
+    if let Some(dir) = game_dir {
+        left.push(("Vanilla", dir));
+        right.push(("Vanilla", dir));
+    }
+    inline_scripts::find_comparisons(mod_text, &left, game_text, &right)
+}
+
+/// What the report for a mod's author is made of.
+struct AuthorReport<'a> {
+    mod_name: &'a str,
+    category: &'a str,
+    key: &'a str,
+    mod_file: &'a str,
+    base_file: &'a str,
+    old_version: &'a str,
+    new_version: &'a str,
+    mod_text: &'a str,
+    base_text: &'a str,
+}
+
+/// A message to paste into the mod's discussion page: what is out of date,
+/// with the mod's copy and the game's new version.
+fn author_report(r: &AuthorReport) -> String {
+    let AuthorReport { mod_name, category, key, mod_file, base_file, old_version, new_version, mod_text, base_text } = r;
+    format!(
+        "Hi! It looks like {mod_name} has an out-of-date override for Stellaris {new_version}:\n\n\
+         • Object: `{key}`\n\
+         • Category: `{category}`\n\
+         • Mod file: `{mod_file}`\n\
+         • Base game file: `{base_file}`\n\n\
+         The mod's copy appears to be based on Stellaris {old_version} and is missing changes introduced in Stellaris {new_version}.\n\n\
+         ```stellaris\n\
+         # Current copy in {mod_name}\n\
+         {mod_text}\n\
+         ```\n\n\
+         ```stellaris\n\
+         # Base game version in Stellaris {new_version}\n\
+         {base_text}\n\
+         ```\n"
+    )
+}
+
+/// The result on show in the review, with its job position and the mod's
+/// copy that job started from.
+fn review_item(batch: &Batch) -> Option<(&usize, &AiDone, &str)> {
+    let (position, done) = batch.ready.get(batch.at)?;
+    let mod_text = batch.plan.mod_texts.get(*position).map_or("", String::as_str);
+    Some((position, done, mod_text))
 }
 
 /// Starts the batch's workers. Each result is streamed to the view as it
@@ -1319,8 +1761,8 @@ fn save_update(
 fn batch_summary(batch: &Batch) -> String {
     let total = batch.plan.jobs.len() + batch.plan.unreadable.len();
     let mut line = tf!("Updated {saved} of {total}", saved = batch.saved, total = total);
-    if batch.kept > 0 {
-        line.push_str(&tnf!(" · {count} object kept as is", " · {count} objects kept as is", count = batch.kept));
+    if batch.skipped > 0 {
+        line.push_str(&tf!(" · {count} skipped", count = batch.skipped));
     }
     if !batch.failed.is_empty() {
         line.push_str(&tnf!(" · {count} failed", " · {count} failed", count = batch.failed.len()));
@@ -1443,7 +1885,7 @@ mod tests {
     }
 
     #[test]
-    fn summary_counts_updated_kept_and_failed() {
+    fn summary_counts_updated_failed_and_not_started() {
         let plan = BatchPlan {
             jobs: Vec::new(),
             indices: Vec::new(),
@@ -1466,7 +1908,7 @@ mod tests {
             done: 2,
             at: 0,
             saved: 1,
-            kept: 1,
+            skipped: 0,
             price: None,
             stopping: false,
             problem: None,
@@ -1474,7 +1916,6 @@ mod tests {
         };
         let line = batch_summary(&batch);
         assert!(line.contains("Updated 1 of 0"), "{line}");
-        assert!(line.contains("1 object kept as is"), "{line}");
         assert!(line.contains("2 failed"), "{line}");
         assert!(line.contains("1 not started"), "{line}");
     }
@@ -1493,5 +1934,148 @@ mod tests {
         let state = State::new();
         assert!(state.overlay(&p).is_none());
         assert!(!state.has_sheet());
+    }
+
+    fn review_batch(results: usize) -> Batch {
+        let plan = BatchPlan {
+            jobs: Vec::new(),
+            indices: Vec::new(),
+            mod_texts: Vec::new(),
+            estimate: Estimate::default(),
+            model: String::new(),
+            parallel: 1,
+            unreadable: Vec::new(),
+            provider: Provider::claude("k"),
+        };
+        let done = AiDone { script: "a = {}".into(), notes: String::new(), warnings: Vec::new(), scripts: Vec::new(), problem: None };
+        Batch {
+            id: 7,
+            plan: Arc::new(plan),
+            phase: Phase::Review,
+            cancel: CancelToken::new(),
+            results: Vec::new(),
+            ready: (0..results).map(|i| (i, done.clone())).collect(),
+            failed: Vec::new(),
+            not_started: Vec::new(),
+            done: results,
+            at: 0,
+            saved: 0,
+            skipped: 0,
+            price: None,
+            stopping: false,
+            problem: None,
+            backed_up: false,
+        }
+    }
+
+    #[test]
+    fn skipping_moves_on_without_saving_and_the_summary_counts_it() {
+        let mut state = State::new();
+        state.batch = Some(review_batch(2));
+
+        assert_eq!(state.skip_batch(7), None, "another result is still to review");
+        assert_eq!(state.batch.as_ref().unwrap().at, 1);
+
+        let summary = state.skip_batch(7).expect("the last skip ends the review").0;
+        assert!(summary.contains("Updated 0 of 0"), "{summary}");
+        assert!(summary.contains("2 skipped"), "{summary}");
+        assert_eq!(state.batch.as_ref().unwrap().phase, Phase::Summary);
+    }
+
+    #[test]
+    fn the_review_shows_the_mod_copy_of_the_job_not_of_the_nth_result() {
+        let mut batch = review_batch(0);
+        let done = AiDone { script: "x".into(), notes: String::new(), warnings: Vec::new(), scripts: Vec::new(), problem: None };
+        batch.ready = vec![(2, done)];
+        let mut plan = Arc::try_unwrap(batch.plan).ok().unwrap();
+        plan.mod_texts = vec!["job0".into(), "job1".into(), "job2".into()];
+        batch.plan = Arc::new(plan);
+
+        let (position, _, mod_text) = review_item(&batch).unwrap();
+
+        assert_eq!((*position, mod_text), (2, "job2"));
+    }
+
+    #[test]
+    fn skipping_a_batch_that_is_not_in_review_does_nothing() {
+        let mut state = State::new();
+        let mut batch = review_batch(1);
+        batch.phase = Phase::Running;
+        state.batch = Some(batch);
+
+        assert_eq!(state.skip_batch(7), None);
+        assert_eq!(state.skip_batch(8), None);
+        assert_eq!(state.batch.as_ref().unwrap().skipped, 0);
+    }
+
+    #[test]
+    fn report_for_the_author_names_the_object_files_and_both_copies() {
+        let report = author_report(&AuthorReport {
+            mod_name: "Better Factions",
+            category: "common/pop_faction_types",
+            key: "imperialist",
+            mod_file: "common/pop_faction_types/bf.txt",
+            base_file: "common/pop_faction_types/00_pop_faction_types.txt",
+            old_version: "4.1.5",
+            new_version: "4.2.0",
+            mod_text: "imperialist = { old = yes }",
+            base_text: "imperialist = { new = yes }",
+        });
+        let expected = "Hi! It looks like Better Factions has an out-of-date override for Stellaris 4.2.0:\n\n\
+             • Object: `imperialist`\n\
+             • Category: `common/pop_faction_types`\n\
+             • Mod file: `common/pop_faction_types/bf.txt`\n\
+             • Base game file: `common/pop_faction_types/00_pop_faction_types.txt`\n\n\
+             The mod's copy appears to be based on Stellaris 4.1.5 and is missing changes introduced in Stellaris 4.2.0.\n\n\
+             ```stellaris\n\
+             # Current copy in Better Factions\n\
+             imperialist = { old = yes }\n\
+             ```\n\n\
+             ```stellaris\n\
+             # Base game version in Stellaris 4.2.0\n\
+             imperialist = { new = yes }\n\
+             ```\n";
+        assert_eq!(report, expected);
+    }
+
+    #[test]
+    fn taking_a_change_copies_that_difference_from_the_mods_version() {
+        let editor = "a\nb\nc\nd\ne\n";
+        let mod_copy = "a\nB\nc\nd\nE\n";
+        assert_eq!(take_change(editor, mod_copy, 0).as_deref(), Some("a\nB\nc\nd\ne\n"));
+        assert_eq!(take_change(editor, mod_copy, 1).as_deref(), Some("a\nb\nc\nd\nE\n"));
+        assert_eq!(take_change(editor, mod_copy, 2), None);
+        assert_eq!(take_change(editor, editor, 0), None, "nothing to take when they agree");
+    }
+
+    #[test]
+    fn stepping_through_differences_wraps_around() {
+        assert_eq!(step_change(None, 3, 1), Some(0));
+        assert_eq!(step_change(None, 3, -1), Some(2));
+        assert_eq!(step_change(Some(2), 3, 1), Some(0));
+        assert_eq!(step_change(Some(0), 3, -1), Some(2));
+        assert_eq!(step_change(None, 0, 1), None);
+    }
+
+    #[test]
+    fn differing_lines_are_tinted_and_the_selected_difference_stands_out() {
+        let d = diff::lines("a\nb\nc\nd\ne\n", "a\nB\nc\nd\nE\n", true);
+        assert_eq!(tints(&d, 5, false, Some(1)), vec![Tint::Plain, Tint::Differs, Tint::Plain, Tint::Plain, Tint::Change]);
+        assert_eq!(tints(&d, 5, true, None), vec![Tint::Plain, Tint::Differs, Tint::Plain, Tint::Plain, Tint::Differs]);
+    }
+
+    #[test]
+    fn replacing_the_editor_text_recomputes_the_differences_and_drops_the_selection() {
+        let mut state = State::new();
+        state.mod_text = Some("a\nB\nc\n".into());
+        state.set_editor("a\nb\nc\n");
+        assert_eq!(state.diff.hunks.len(), 1);
+        state.change = step_change(state.change, state.diff.hunks.len(), 1);
+        assert_eq!(state.change, Some(0));
+
+        state.set_editor("a\nB\nc\n");
+
+        assert!(state.diff.hunks.is_empty());
+        assert_eq!(state.change, None);
     }
 }
