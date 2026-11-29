@@ -436,6 +436,7 @@ Several mods each ship their own version of the same game object. The game keeps
 
 How to merge:
 - When a vanilla version is provided, use it as the common base: work out what each mod changed relative to it, then apply all of those changes together.
+- A mod may have been written for an older game version. When the base game's current version uses changed syntax, operators or keywords (for example `owner?` in place of `owner`, or a different `exists` trigger), keep the base game's current code and apply the mod's intent to it. Never downgrade current game syntax to the older mod's equivalent; current game code takes priority.
 - Without a vanilla version, treat the definitions as alternatives and combine their distinct additions.
 - If a <result-...> block is provided, it is the merge so far (not a low-priority mod): keep its already-merged changes and fold in the remaining <mod-...> versions.
 - Combine additive changes (new conditions, modifiers, list entries, effects) rather than choosing between them. Keep trigger logic correct when combining conditions: think about whether they belong under AND, OR or NOT.
@@ -462,6 +463,7 @@ Several mods each ship their own copy of the same file. The game keeps only one,
 
 How to merge:
 - When a vanilla version is provided, use it as the common base: work out what each mod changed relative to it, then apply all of those changes together.
+- A mod may have been written for an older game version. When the base game's current version uses changed syntax, operators or keywords (for example `owner?` in place of `owner`, or a different `exists` trigger), keep the base game's current code and apply the mod's intent to it. Never downgrade current game syntax to the older mod's equivalent; current game code takes priority.
 - Without a vanilla version, treat the mod copies as alternatives and combine their distinct additions and changes.
 - For inline scripts (such as in common/inline_scripts/) and script fragments:
   - Evaluation order often matters (for example, first-match trigger blocks like triggered_name). Preserve the overall logical structure and order.
@@ -1233,13 +1235,19 @@ fn correction_with_context(
         "Your previous answer for {target} was rejected:\n<problems-{nonce}>\n{list}</problems-{nonce}>\n\n<{tag}>\n{body}\n</{tag}>\n\n"
     );
 
+    let unlabeled = problems
+        .iter()
+        .any(|p| p.kind == super::validate::ProblemKind::DroppedAddition && p.source_label.is_none());
     let dropped: Vec<&str> = problems
         .iter()
         .filter(|p| p.kind == super::validate::ProblemKind::DroppedAddition)
         .filter_map(|p| p.source_label.as_deref())
         .collect();
-    if !dropped.is_empty() {
-        out.push_str("The merge brief and the sources below show the content that is missing.\n\n");
+    if unlabeled || !dropped.is_empty() {
+        out.push_str(
+            "Include every missing addition listed below in the corrected `script`. Do not drop, shorten or rewrite them away; keep the current game's syntax (such as `owner?`) while adding them. The merge brief and the sources below show the full content they came from.\n\n",
+        );
+        out.push_str(&format!("<missing-additions-{nonce}>\n{list}</missing-additions-{nonce}>\n\n"));
         if !retry.brief.trim().is_empty() {
             out.push_str(retry.brief);
             if !retry.brief.ends_with('\n') {
@@ -1256,7 +1264,7 @@ fn correction_with_context(
             ));
         }
         for s in retry.sources {
-            if dropped.contains(&s.label.as_str()) {
+            if unlabeled || dropped.contains(&s.label.as_str()) {
                 out.push_str(&tagged_block(
                     "source",
                     nonce,
@@ -3193,7 +3201,38 @@ mod tests {
         assert!(prompt.contains("<source-deadbeef name=\"Mod B\""));
         assert!(prompt.contains("lab_extra = { b = 2 }"));
         assert!(prompt.contains("Merge brief:"));
+        assert!(prompt.contains("<missing-additions-deadbeef>"));
+        assert!(prompt.contains("Missing additions from Mod B: lab_extra={}"));
+        assert!(prompt.contains("Include every missing addition"));
+        assert!(prompt.contains("such as `owner?`"));
         assert!(!prompt.contains("name=\"Mod A\""));
+    }
+
+    #[test]
+    fn a_coverage_correction_without_a_label_carries_every_source() {
+        let a = src("Mod A", "f.txt", "lab_extra = { a = 1 }");
+        let b = src("Mod B", "f.txt", "lab_extra = { b = 2 }");
+        let problems = vec![crate::merge::validate::Problem {
+            severity: crate::merge::validate::Severity::Error,
+            kind: crate::merge::validate::ProblemKind::DroppedAddition,
+            message: "Missing additions: lab_extra".into(),
+            source_label: None,
+        }];
+        let retry = RetryContext { brief: "", vanilla: None, sources: &[a, b] };
+        let prompt = correction_with_context("`lab`", "lab = {}", &problems, &retry, "nonce");
+        assert!(prompt.contains("name=\"Mod A\""));
+        assert!(prompt.contains("name=\"Mod B\""));
+        assert!(prompt.contains("Missing additions: lab_extra"));
+    }
+
+    #[test]
+    fn merge_prompts_keep_the_current_game_syntax() {
+        for system in [SYSTEM, FILE_SYSTEM] {
+            assert!(system.contains("owner?"), "{}", &system[..60]);
+            assert!(system.contains("Never downgrade current game syntax"));
+            assert!(system.contains("current game code takes priority"));
+            assert!(system.contains("don't drop vanilla content that no mod removed"));
+        }
     }
 
     #[test]

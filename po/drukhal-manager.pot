@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.4\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 02:14+0000\n"
+"POT-Creation-Date: 2026-11-29 02:33+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -816,7 +816,7 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/logs_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Stop"
 msgstr ""
 
@@ -1926,6 +1926,14 @@ msgstr ""
 msgid "{tool} was closed without saving, so nothing changed"
 msgstr ""
 
+#: src/conflicts_view.rs src/conflicts_view.rs
+msgid "AI merge stopped"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The rejected draft is in the editor. Fix it, then save it."
+msgstr ""
+
 #: src/conflicts_view.rs
 msgid "Merged {count} simple conflict into the patch"
 msgid_plural "Merged {count} simple conflicts into the patch"
@@ -2104,7 +2112,7 @@ msgstr ""
 msgid "Done · {count}"
 msgstr ""
 
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs
 msgid "Editing"
 msgstr ""
 
@@ -2142,6 +2150,32 @@ msgstr ""
 
 #: src/conflicts_view.rs src/main.rs
 msgid "Merge Tool…"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Waiting for the model…"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Thinking: {thought}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Reasoning ({count} word)"
+msgid_plural "Reasoning ({count} words)"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs
+msgid "AI merge finished"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The model's answer"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "What the model is thinking will appear here."
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2229,6 +2263,14 @@ msgid "Start over"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "Done editing"
+msgstr ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs
+msgid "Edit by hand"
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "Keep {name}"
 msgstr ""
 
@@ -2267,8 +2309,26 @@ msgid "right-click a block"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "Type to edit the merge · Esc to finish"
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "[ ]  blocks   A above   B below   R replace   T take change"
 msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Show all"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Showing {shown} of {total} lines"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Show {count} more"
+msgid_plural "Show {count} more"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/conflicts_view.rs src/logs_view.rs
 msgid "{count} line"
