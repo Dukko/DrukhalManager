@@ -10,16 +10,21 @@ use iced::widget::{button, column, container, mouse_area, opaque, row, scrollabl
 use iced::{Background, Color, Element, Fill, Shadow, Vector};
 
 use crate::library::Library;
+use crate::logs_view::age;
 use crate::palette::Palette;
 use crate::style::{MONO, c, filled_chip, ghost, icon, icons, pill, surface};
 
 pub struct State {
     saves: saves::Saves,
     last: Option<session::LastSave>,
+    /// The `.sav` files the game has, most recently written first.
+    files: Vec<session::SaveFile>,
     /// Campaigns whose mods are unfolded, by save folder.
     open: HashSet<String>,
     /// The continue warning, while it's open.
     confirm: Option<Confirm>,
+    /// The save being deleted, while that warning is open.
+    deleting: Option<session::SaveFile>,
 }
 
 struct Confirm {
@@ -44,11 +49,17 @@ pub enum Message {
     ConfirmSwitch,
     ConfirmCancel,
     OpenFolder,
+    /// Points the game's continue file at this save, then continues it.
+    ContinueFile(session::SaveFile),
+    /// Removes a save, after the warning is answered.
+    DeleteFile(session::SaveFile),
+    ConfirmDelete,
+    CancelDelete,
 }
 
 impl State {
     pub fn new(library: &Library) -> Self {
-        let mut state = Self { saves: saves::Saves::default(), last: None, open: HashSet::new(), confirm: None };
+        let mut state = Self { saves: saves::Saves::default(), last: None, files: Vec::new(), open: HashSet::new(), confirm: None, deleting: None };
         state.refresh(library);
         state
     }
@@ -56,10 +67,14 @@ impl State {
     pub fn refresh(&mut self, library: &Library) {
         self.saves = library.recorded_saves();
         self.last = library.last_save();
+        self.files = session::save_files(&library.user_dir);
     }
 
     /// Closes the warning if Escape should. Returns whether it did.
     pub fn escape(&mut self) -> bool {
+        if self.deleting.take().is_some() {
+            return true;
+        }
         self.confirm.take().is_some()
     }
 
@@ -110,6 +125,26 @@ impl State {
                     Err(e) => Some((tf!("Could not open the saves folder: {error}", error = e), true)),
                 };
             }
+            Message::ContinueFile(file) => match session::select_save(&library.user_dir, &file) {
+                Ok(()) => {
+                    self.refresh(library);
+                    effect = Effect::Launch { resume: true, force: false };
+                }
+                Err(e) => notice = Some((tf!("Could not open that save: {error}", error = e), true)),
+            },
+            Message::DeleteFile(file) => self.deleting = Some(file),
+            Message::ConfirmDelete => {
+                if let Some(file) = self.deleting.take() {
+                    notice = match std::fs::remove_file(&file.path) {
+                        Ok(()) => {
+                            self.refresh(library);
+                            Some((tf!("Deleted {name}", name = &file.name), false))
+                        }
+                        Err(e) => Some((tf!("Could not delete {name}: {error}", name = &file.name, error = e), true)),
+                    };
+                }
+            }
+            Message::CancelDelete => self.deleting = None,
         }
         (effect, notice)
     }
@@ -118,6 +153,9 @@ impl State {
         let mut layers = stack![self.page(library, p)];
         if let Some(confirm) = &self.confirm {
             layers = layers.push(confirm_overlay(confirm, library, p));
+        }
+        if let Some(file) = &self.deleting {
+            layers = layers.push(delete_overlay(file, p));
         }
         layers.into()
     }
@@ -155,6 +193,34 @@ impl State {
             }
             None => container(column![text(t!("Continue last save")).size(12).color(c(p.accent)), text(t!("No save to continue yet. Launch the game and save once, and it will be here.")).size(13).color(c(p.muted))].spacing(6)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)),
         };
+        let file_rows: Vec<Element<'a, Message>> = self
+            .files
+            .iter()
+            .map(|file| {
+                let continuing = self.last.as_ref().is_some_and(|last| last.folder == file.folder && (last.date.is_empty() || file.name.ends_with(&last.date)));
+                container(
+                    row![
+                        column![text(file.name.clone()).size(14), text(tf!("In {folder} · {when}", folder = &file.folder, when = age(file.modified))).size(11).color(c(p.muted))].width(Fill),
+                        if continuing { filled_chip(t!("Last save"), p.success, p.window) } else { space().width(0).into() },
+                        button(text(t!("Continue")).size(12).color(c(p.on_accent))).padding([6, 12]).on_press(Message::ContinueFile(file.clone())).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                        button(text(t!("Launch")).size(12)).padding([6, 12]).on_press(Message::Launch { resume: false }).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        button(text(t!("Delete")).size(12)).padding([6, 12]).on_press(Message::DeleteFile(file.clone())).style(move |_, s| ghost(p.error, s)),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                )
+                .padding([8, 12])
+                .width(Fill)
+                .style(move |_| surface(p.container_high, p.on_window, 12.0))
+                .into()
+            })
+            .collect();
+        let files = if file_rows.is_empty() {
+            column![text(t!("No save files yet: the game's save folder is empty.")).size(13).color(c(p.muted))]
+        } else {
+            column(file_rows)
+        }
+        .spacing(6);
         let campaigns: Vec<Element<'a, Message>> = self
             .saves
             .recent()
@@ -198,7 +264,17 @@ impl State {
         for campaign in campaigns {
             list = list.push(campaign);
         }
-        container(column![head, last, text(t!("The mods each campaign was last played with from DrukhalManager. Continuing one with a different load order asks first.")).size(12).color(c(p.muted)), scrollable(list).height(Fill)].spacing(12))
+        container(
+            column![
+                head,
+                last,
+                text(t!("Save files")).size(15),
+                files,
+                text(t!("The mods each campaign was last played with from DrukhalManager. Continuing one with a different load order asks first.")).size(12).color(c(p.muted)),
+                scrollable(list).height(Fill),
+            ]
+            .spacing(12),
+        )
             .padding(20)
             .width(Fill)
             .height(Fill)
@@ -255,5 +331,31 @@ fn confirm_overlay<'a>(confirm: &'a Confirm, library: &'a Library, p: &'a Palett
         ..surface(p.container_high, p.on_window, 26.0)
     });
     let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::ConfirmCancel);
+    stack![scrim, container(opaque(card)).center(Fill)].into()
+}
+
+/// The warning before a save is deleted. There's no undo for a file.
+fn delete_overlay<'a>(file: &'a session::SaveFile, p: &'a Palette) -> Element<'a, Message> {
+    let body = tf!("Delete “{name}” from {folder}? The save file will be gone.", name = &file.name, folder = &file.folder);
+    let card = container(
+        column![
+            text(t!("Delete this save?")).size(20),
+            text(body).size(13),
+            row![
+                space().width(Fill),
+                button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::CancelDelete).style(move |_, s| ghost(p.on_window, s)),
+                button(text(t!("Delete")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::ConfirmDelete).style(move |_, s| pill(p.error, p.on_accent, s)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(14),
+    )
+    .padding(22)
+    .width(560)
+    .style(move |_| container::Style {
+        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+        ..surface(p.container_high, p.on_window, 26.0)
+    });
+    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::CancelDelete);
     stack![scrim, container(opaque(card)).center(Fill)].into()
 }

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 00:27+0000\n"
+"POT-Creation-Date: 2026-11-29 00:56+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -890,7 +890,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1130,7 +1130,7 @@ msgstr ""
 msgid "Delete “{collection}”?"
 msgstr ""
 
-#: src/collections_view.rs src/collections_view.rs
+#: src/collections_view.rs src/collections_view.rs src/saves_view.rs src/saves_view.rs
 msgid "Delete"
 msgstr ""
 
@@ -3501,7 +3501,7 @@ msgstr ""
 msgid "To look at"
 msgstr ""
 
-#: src/mods_view.rs src/mods_view.rs
+#: src/mods_view.rs src/mods_view.rs src/saves_view.rs
 msgid "Launch"
 msgstr ""
 
@@ -3827,6 +3827,10 @@ msgstr ""
 
 #: src/preferences_view.rs src/preferences_view.rs
 msgid "Backups"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "The keyring call failed"
 msgstr ""
 
 #: src/preferences_view.rs
@@ -4158,6 +4162,18 @@ msgid "Could not open the saves folder: {error}"
 msgstr ""
 
 #: src/saves_view.rs
+msgid "Could not open that save: {error}"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Deleted {name}"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Could not delete {name}: {error}"
+msgstr ""
+
+#: src/saves_view.rs
 msgid "Saves folder"
 msgstr ""
 
@@ -4169,12 +4185,24 @@ msgstr ""
 msgid "In {folder}"
 msgstr ""
 
-#: src/saves_view.rs
+#: src/saves_view.rs src/saves_view.rs
 msgid "Continue"
 msgstr ""
 
 #: src/saves_view.rs
 msgid "No save to continue yet. Launch the game and save once, and it will be here."
+msgstr ""
+
+#: src/saves_view.rs
+msgid "In {folder} · {when}"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Last save"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "No save files yet: the game's save folder is empty."
 msgstr ""
 
 #: src/saves_view.rs
@@ -4199,6 +4227,10 @@ msgstr ""
 
 #: src/saves_view.rs
 msgid "No saves yet: campaigns played from DrukhalManager are listed here."
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Save files"
 msgstr ""
 
 #: src/saves_view.rs
@@ -4256,6 +4288,14 @@ msgstr ""
 
 #: src/saves_view.rs
 msgid "Different mods than last time"
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Delete “{name}” from {folder}? The save file will be gone."
+msgstr ""
+
+#: src/saves_view.rs
+msgid "Delete this save?"
 msgstr ""
 
 #: src/script_check_view.rs
@@ -4583,6 +4623,18 @@ msgid "Forget"
 msgstr ""
 
 #: src/updates_view.rs
+msgid "No Workshop mods are in the load order"
+msgstr ""
+
+#: src/updates_view.rs src/updates_view.rs
+msgid "The check failed unexpectedly"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not check the Workshop: {error}"
+msgstr ""
+
+#: src/updates_view.rs
 msgid "Test version {version} of DrukhalManager is available"
 msgstr ""
 
@@ -4596,18 +4648,6 @@ msgstr ""
 
 #: src/updates_view.rs
 msgid "This version won't be announced again"
-msgstr ""
-
-#: src/updates_view.rs
-msgid "No Workshop mods are in the load order"
-msgstr ""
-
-#: src/updates_view.rs src/updates_view.rs
-msgid "The check failed unexpectedly"
-msgstr ""
-
-#: src/updates_view.rs
-msgid "Could not check the Workshop: {error}"
 msgstr ""
 
 #: src/updates_view.rs
@@ -4688,6 +4728,14 @@ msgstr ""
 
 #: src/updates_view.rs
 msgid "Launch the game once from here to tell which mods Steam changes between sessions."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Checking the Workshop…"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Workshop checked {when}"
 msgstr ""
 
 #: src/updates_view.rs

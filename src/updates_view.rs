@@ -4,8 +4,9 @@
 //! downloaded yet.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
-use drukhal_core::mods::last_session;
+use drukhal_core::mods::{last_session, saves};
 use drukhal_core::paradox::workshop;
 use drukhal_core::update::{self, Release};
 use iced::widget::{button, column, container, row, scrollable, space, text, toggler};
@@ -15,6 +16,9 @@ use crate::library::Library;
 use crate::logs_view::age;
 use crate::palette::Palette;
 use crate::style::{MONO, c, filled_chip, ghost, icon, icons, pill, surface};
+
+/// How often the Workshop is asked about waiting updates, as in GTK.
+const CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 
 pub struct State {
     release: Option<Result<Release, String>>,
@@ -30,6 +34,10 @@ pub struct State {
     prereleases: bool,
     startup_check: bool,
     skipped: Option<String>,
+    /// When the Workshop was last asked, for the half-hourly check, and when
+    /// that was, in Unix seconds, for the page's "checked …" line.
+    last_check: Option<Instant>,
+    last_check_at: Option<u64>,
 }
 
 #[derive(Debug, Clone)]
@@ -41,7 +49,10 @@ pub enum Message {
     TogglePrereleases(bool),
     ToggleStartupCheck(bool),
     CheckWorkshop,
+    /// The timer's half-hourly check; its failures are logged, not announced.
+    AutoCheck,
     WorkshopChecked(Result<HashMap<u64, u64>, String>),
+    AutoChecked(Result<HashMap<u64, u64>, String>),
     Notes(u64),
     SteamDownloads,
     MarkSeen,
@@ -60,6 +71,8 @@ impl State {
             prereleases: library.settings.updates.prereleases,
             startup_check: library.settings.updates.check_at_startup,
             skipped: library.settings.updates.skipped_version.clone(),
+            last_check: None,
+            last_check_at: None,
         };
         state.refresh(library);
         state
@@ -81,6 +94,61 @@ impl State {
         let ids = library.enabled_workshop_ids();
         let published: HashMap<u64, u64> = published.iter().filter(|(id, _)| ids.contains(id)).map(|(id, t)| (*id, *t)).collect();
         self.waiting = last_session::waiting(times, &published).into_iter().filter_map(|(id, at)| Some((library.state.mods.iter().position(|m| m.descriptor.remote_file_id == Some(id))?, at))).collect();
+    }
+
+    /// Starts a Workshop check. The timer's check is rate-limited like GTK's
+    /// and keeps quiet about failures; a click always asks and reports.
+    fn begin_check(&mut self, library: &Library, quiet: bool) -> (Task<Message>, Option<(String, bool)>) {
+        if self.checking_workshop {
+            return (Task::none(), None);
+        }
+        if quiet && self.last_check.is_some_and(|at| at.elapsed() < CHECK_EVERY) {
+            return (Task::none(), None);
+        }
+        let ids = library.enabled_workshop_ids();
+        if ids.is_empty() {
+            return (Task::none(), (!quiet).then(|| (t!("No Workshop mods are in the load order"), true)));
+        }
+        self.checking_workshop = true;
+        let task = Task::perform(
+            async move {
+                match tokio::task::spawn_blocking(move || workshop::published_times(&ids)).await {
+                    Ok(result) => result,
+                    Err(_) => Err(t!("The check failed unexpectedly").to_owned()),
+                }
+            },
+            move |result| if quiet { Message::AutoChecked(result) } else { Message::WorkshopChecked(result) },
+        );
+        (task, None)
+    }
+
+    /// A Workshop answer: keep what it knows, even when it's an old answer,
+    /// and work out the waiting list again.
+    fn apply_workshop(&mut self, library: &Library, result: Result<HashMap<u64, u64>, String>, quiet: bool) -> Option<(String, bool)> {
+        self.checking_workshop = false;
+        self.last_check = Some(Instant::now());
+        self.last_check_at = Some(saves::now());
+        match result {
+            Ok(times) => {
+                let mut published = match self.published.take() {
+                    Some(Ok(known)) => known,
+                    _ => HashMap::new(),
+                };
+                published.extend(times);
+                self.published = Some(Ok(published));
+                self.refresh(library);
+                None
+            }
+            Err(e) => {
+                if quiet {
+                    drukhal_core::diagnostics::log!("updates", "Could not check the Workshop for updates: {e}");
+                    None
+                } else {
+                    self.published = Some(Err(e.clone()));
+                    Some((tf!("Could not check the Workshop: {error}", error = e), true))
+                }
+            }
+        }
     }
 
     pub fn update(&mut self, library: &mut Library, message: Message) -> (Task<Message>, Option<(String, bool)>) {
@@ -144,29 +212,17 @@ impl State {
                 }
                 Task::none()
             }
-            Message::CheckWorkshop => {
-                if self.checking_workshop {
-                    return (Task::none(), None);
-                }
-                let ids = library.enabled_workshop_ids();
-                if ids.is_empty() {
-                    return (Task::none(), Some((t!("No Workshop mods are in the load order"), true)));
-                }
-                self.checking_workshop = true;
-                Task::perform(async move { match tokio::task::spawn_blocking(move || workshop::published_times(&ids)).await { Ok(result) => result, Err(_) => Err(t!("The check failed unexpectedly").to_owned()) } }, Message::WorkshopChecked)
+            Message::CheckWorkshop | Message::AutoCheck => {
+                let (task, found) = self.begin_check(library, matches!(&message, Message::AutoCheck));
+                notice = found;
+                task
             }
             Message::WorkshopChecked(result) => {
-                self.checking_workshop = false;
-                match result {
-                    Ok(_) => {
-                        self.published = Some(result);
-                        self.refresh(library);
-                    }
-                    Err(e) => {
-                        notice = Some((tf!("Could not check the Workshop: {error}", error = &e), true));
-                        self.published = Some(Err(e));
-                    }
-                }
+                notice = self.apply_workshop(library, result, false);
+                Task::none()
+            }
+            Message::AutoChecked(result) => {
+                notice = self.apply_workshop(library, result, true);
                 Task::none()
             }
             Message::Notes(id) => {
@@ -245,7 +301,13 @@ impl State {
         let mut workshop = column![].spacing(10);
         workshop = workshop.push(
             row![
-                column![text(t!("Mod updates")).size(16), text(if let Some(at) = self.last_at { tf!("Since the game was last launched from here, {when}.", when = age(at)) } else { t!("Launch the game once from here to tell which mods Steam changes between sessions.").to_owned() })].spacing(2).width(Fill),
+                column![
+                    text(t!("Mod updates")).size(16),
+                    text(if let Some(at) = self.last_at { tf!("Since the game was last launched from here, {when}.", when = age(at)) } else { t!("Launch the game once from here to tell which mods Steam changes between sessions.").to_owned() }).size(12).color(c(p.muted)),
+                    text(if self.checking_workshop { t!("Checking the Workshop…") } else if let Some(at) = self.last_check_at { tf!("Workshop checked {when}", when = age(at)) } else { String::new() }).size(11).color(c(p.muted)),
+                ]
+                .spacing(2)
+                .width(Fill),
                 button(text(t!("Check the Workshop")).size(13)).padding([8, 14]).on_press(Message::CheckWorkshop).style(move |_, s| pill(p.container_high, p.on_window, s)),
             ]
             .spacing(8)
