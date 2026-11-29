@@ -192,7 +192,7 @@ impl Job {
             return Err(t!("Stopped"));
         }
         let check = |text: &str| merge_dialog::validate(&self.category, &self.key, text);
-        let checked = ai::update_checked(provider, &self.category, &self.key, &self.versions(), &check, on)?;
+        let checked = ai::update_checked_cancellable(provider, &self.category, &self.key, &self.versions(), &check, cancel, on)?;
         if cancel.is_some_and(CancelToken::is_cancelled) {
             return Err(t!("Stopped"));
         }
@@ -273,6 +273,13 @@ pub struct State {
     busy: bool,
     /// Inline scripts brought forward with the selected object's update.
     scripts: Vec<MergedScript>,
+    /// The single-object AI update, stopped by its Stop button.
+    cancel: Option<CancelToken>,
+    stopping: bool,
+    /// Why the model's answer failed validation, if it did.
+    problem: Option<String>,
+    /// The player explicitly accepted that answer.
+    confirmed: bool,
     /// Compare the base game's own versions instead of the mod's copy with
     /// the updated one.
     show_game_changes: bool,
@@ -287,6 +294,9 @@ pub enum Message {
     Select(usize),
     UpdateAi,
     AiDone(usize, Result<AiDone, String>),
+    StopAi,
+    /// Save a result validation rejected, after the player asks for it.
+    UseAnyway,
     UseModVersion,
     UseGameVersion,
     EditorAction(text_editor::Action),
@@ -329,6 +339,10 @@ impl State {
             error: None,
             busy: false,
             scripts: Vec::new(),
+            cancel: None,
+            stopping: false,
+            problem: None,
+            confirmed: false,
             show_game_changes: false,
             preparing: false,
             batch: None,
@@ -352,6 +366,12 @@ impl State {
         self.error = None;
         self.busy = false;
         self.scripts.clear();
+        if let Some(cancel) = self.cancel.take() {
+            cancel.cancel();
+        }
+        self.stopping = false;
+        self.problem = None;
+        self.confirmed = false;
         self.show_game_changes = false;
         self.preparing = false;
         self.batch = None;
@@ -427,17 +447,40 @@ impl State {
             Message::UpdateAi => self.update_ai(library),
             Message::AiDone(index, result) => {
                 self.busy = false;
+                let cancelled = self.cancel.as_ref().is_some_and(CancelToken::is_cancelled);
+                self.cancel = None;
+                self.stopping = false;
                 if index == self.selected {
-                    match result {
-                        Ok(done) => {
-                            self.notes = done.notes;
-                            self.warnings = done.warnings;
-                            self.scripts = done.scripts;
-                            self.error = done.problem;
-                            self.editor = Some(text_editor::Content::with_text(&done.script));
+                    if cancelled {
+                        self.error = Some(t!("Update stopped"));
+                    } else {
+                        match result {
+                            Ok(done) => {
+                                self.notes = done.notes;
+                                self.warnings = done.warnings;
+                                self.scripts = done.scripts;
+                                self.problem = done.problem;
+                                self.confirmed = false;
+                                self.error = None;
+                                self.editor = Some(text_editor::Content::with_text(&done.script));
+                            }
+                            Err(e) => self.error = Some(e),
                         }
-                        Err(e) => self.error = Some(e),
                     }
+                }
+                Task::none()
+            }
+            Message::StopAi => {
+                if let Some(cancel) = &self.cancel {
+                    cancel.cancel();
+                    self.stopping = true;
+                    notice = Some((t!("Stopping the update…"), false));
+                }
+                Task::none()
+            }
+            Message::UseAnyway => {
+                if self.problem.is_some() {
+                    self.confirmed = true;
                 }
                 Task::none()
             }
@@ -633,6 +676,8 @@ impl State {
         self.warnings.clear();
         self.error = None;
         self.scripts.clear();
+        self.problem = None;
+        self.confirmed = false;
         self.show_game_changes = false;
         let (mod_text, initial) = {
             let Some((data, b)) = self.current() else { return };
@@ -666,15 +711,19 @@ impl State {
         let job = Job::new(data, b, &now, &mod_text, existing.as_deref(), library.game_dir());
         let index = self.selected;
         let settings = library.settings.clone();
+        let cancel = CancelToken::new();
+        let job_cancel = cancel.clone();
         self.busy = true;
         self.error = None;
+        self.cancel = Some(cancel);
+        self.stopping = false;
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
                     let settings = settings.with_keyring().settings;
                     let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
                     ai::set_instructions(&settings.ai_instructions);
-                    job.run(&provider, None, &mut |_| {})
+                    job.run(&provider, Some(&job_cancel), &mut |_| {})
                 })
                 .await
                 .unwrap_or_else(|_| Err(t!("The update failed")))
@@ -771,6 +820,9 @@ impl State {
         let text = if keep {
             mod_text.clone()
         } else {
+            if self.problem.is_some() && !self.confirmed {
+                return Some((t!("This result failed validation. Use It Anyway to save it, or fix it by hand."), true));
+            }
             let editor = self.editor.as_ref()?;
             editor.text()
         };
@@ -901,6 +953,14 @@ impl State {
         if !self.warnings.is_empty() {
             notes = notes.push(note(p, tf!("Not found in Stellaris {version} or the mod's copy: {keys}. Check these before saving.", version = new_version.as_str(), keys = self.warnings.join(", ")), p.warning));
         }
+        if let Some(problem) = &self.problem {
+            let message = if self.confirmed {
+                tf!("You chose to use a result that failed validation: {problem}. Check it before saving.", problem = problem.as_str())
+            } else {
+                tf!("The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it.", problem = problem.as_str())
+            };
+            notes = notes.push(note(p, message, p.error));
+        }
         if let Some(error) = &self.error {
             notes = notes.push(note(p, error.clone(), p.error));
         }
@@ -920,35 +980,43 @@ impl State {
             (Some(now), None) => row![code_pane(p, tf!("Stellaris {version}", version = old_version.as_str()), b.was.file.clone(), &b.was.text, Fill), code_pane(p, tf!("Stellaris {version}", version = new_version.as_str()), now.file.clone(), &now.text, Fill)].spacing(12).height(Fill),
         };
         let has_mod = self.mod_text.is_some() && b.now.is_some();
-        let actions = row![
-            button(row![icon(icons::AI, 18, p.on_accent), text(if self.busy { t!("Updating…") } else { t!("Update with AI") }).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
+        let can_save = has_mod && self.editor.is_some() && (self.problem.is_none() || self.confirmed);
+        let mut actions = row![
+            button(row![icon(icons::AI, 18, p.on_accent), text(if self.busy { if self.stopping { t!("Stopping…") } else { t!("Updating…") } } else { t!("Update with AI") }).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
                 .padding([10, 18])
                 .on_press_maybe((has_mod && !self.busy).then_some(Message::UpdateAi))
                 .style(move |_, s| pill(p.accent, p.on_accent, s)),
+            button(text(t!("Stop")).size(13))
+                .padding([10, 16])
+                .on_press_maybe(self.busy.then_some(Message::StopAi))
+                .style(move |_, s| pill(p.container_high, p.on_window, s)),
             button(text(t!("Keep as is (the mod's version)")).size(13))
                 .padding([10, 16])
                 .on_press_maybe(has_mod.then_some(Message::KeepAsIs))
                 .style(move |_, s| pill(p.container_high, p.on_window, s)),
-            button(text(t!("Save to Merged Patch")).size(13))
+        ];
+        if self.problem.is_some() && !self.confirmed {
+            actions = actions.push(button(text(t!("Use It Anyway")).size(13)).padding([10, 16]).on_press(Message::UseAnyway).style(move |_, s| pill(p.warning, p.on_window, s)));
+        }
+        actions = actions
+            .push(button(text(t!("Save to Merged Patch")).size(13))
                 .padding([10, 16])
-                .on_press_maybe((has_mod && self.editor.is_some()).then_some(Message::Save))
-                .style(move |_, s| pill(p.container_high, p.on_window, s)),
-            space().width(Fill),
-            button(text(t!("Use Mod's Version")).size(12))
+                .on_press_maybe(can_save.then_some(Message::Save))
+                .style(move |_, s| pill(p.container_high, p.on_window, s)))
+            .push(space().width(Fill))
+            .push(button(text(t!("Use Mod's Version")).size(12))
                 .padding([8, 12])
                 .on_press_maybe(has_mod.then_some(Message::UseModVersion))
-                .style(move |_, s| ghost(p.on_window, s)),
-            button(text(t!("Use Game's Version")).size(12))
+                .style(move |_, s| ghost(p.on_window, s)))
+            .push(button(text(t!("Use Game's Version")).size(12))
                 .padding([8, 12])
                 .on_press_maybe(has_mod.then_some(Message::UseGameVersion))
-                .style(move |_, s| ghost(p.on_window, s)),
-            button(text(if self.show_game_changes { t!("Compare with the mod's copy") } else { t!("Game Changes") }).size(12))
+                .style(move |_, s| ghost(p.on_window, s)))
+            .push(button(text(if self.show_game_changes { t!("Compare with the mod's copy") } else { t!("Game Changes") }).size(12))
                 .padding([8, 12])
                 .on_press(Message::ToggleGameChanges)
-                .style(move |_, s| ghost(p.on_window, s)),
-        ]
-        .spacing(8)
-        .align_y(iced::Center);
+                .style(move |_, s| ghost(p.on_window, s)));
+        let actions = actions.spacing(8).align_y(iced::Center);
         let actions = container(actions).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
         column![head, notes, body, actions].spacing(12).width(Fill).into()
     }

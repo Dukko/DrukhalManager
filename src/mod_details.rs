@@ -11,6 +11,10 @@ use crate::palette::{Palette, Rgb};
 use crate::style::{DISPLAY, c, field, ghost, icon, icons, pill, surface};
 use crate::thumbnails;
 
+/// Widget ids so a row menu can focus the name or note field.
+pub const ALIAS_INPUT: &str = "mod-alias";
+pub const NOTE_INPUT: &str = "mod-note";
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Alias(String),
@@ -94,13 +98,13 @@ pub fn inspector<'a>(
             .spacing(12),
             text(t!("Your name for it")).size(13).color(c(p.muted)),
             row![
-                text_input(&alias_hint, alias).on_input(Message::Alias).on_submit(Message::SaveAlias).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)),
+                text_input(&alias_hint, alias).id(ALIAS_INPUT).on_input(Message::Alias).on_submit(Message::SaveAlias).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)),
                 button(text(if alias_saved { t!("Clear") } else { t!("Mod's name") }).size(12)).padding([8, 12]).on_press(Message::ClearAlias).style(move |_, s| ghost(p.muted, s)),
             ]
             .spacing(6)
             .align_y(iced::Center),
             text(t!("Notes on this mod")).size(13).color(c(p.muted)),
-            container(text_editor(note).on_action(Message::Note).padding(8).height(90).style(move |_, _| text_editor_style(p))).width(Fill).style(move |_| surface(p.container, p.on_window, 10.0)),
+            container(text_editor(note).id(NOTE_INPUT).on_action(Message::Note).padding(8).height(90).style(move |_, _| text_editor_style(p))).width(Fill).style(move |_| surface(p.container, p.on_window, 10.0)),
             row![
                 button(text(t!("Save note")).size(12)).padding([6, 12]).on_press(Message::SaveNote).style(move |_, s| pill(p.container_high, p.on_window, s)),
                 button(text(t!("Remove note")).size(12)).padding([6, 12]).on_press(Message::RemoveNote).style(move |_, s| ghost(p.muted, s)),

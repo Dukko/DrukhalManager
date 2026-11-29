@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 00:11+0000\n"
+"POT-Creation-Date: 2026-11-29 00:27+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -666,6 +666,14 @@ msgstr ""
 msgid "The replaced inline script `{name}` was rejected: {problem}"
 msgstr ""
 
+#: src/behind_view.rs
+msgid "Update stopped"
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Stopping the update…"
+msgstr ""
+
 #: src/behind_view.rs src/behind_view.rs src/behind_view.rs
 msgid "This object was removed from Stellaris in this update."
 msgstr ""
@@ -688,6 +696,10 @@ msgstr ""
 
 #: src/behind_view.rs
 msgid "Could not prepare the updates"
+msgstr ""
+
+#: src/behind_view.rs src/logs_view.rs src/script_check_view.rs
+msgid "This result failed validation. Use It Anyway to save it, or fix it by hand."
 msgstr ""
 
 #: src/behind_view.rs
@@ -774,6 +786,14 @@ msgstr[1] ""
 msgid "Not found in Stellaris {version} or the mod's copy: {keys}. Check these before saving."
 msgstr ""
 
+#: src/behind_view.rs src/logs_view.rs
+msgid "You chose to use a result that failed validation: {problem}. Check it before saving."
+msgstr ""
+
+#: src/behind_view.rs src/logs_view.rs
+msgid "The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it."
+msgstr ""
+
 #: src/behind_view.rs
 msgid "{count} object was skipped because a mod's file couldn't be read"
 msgid_plural "{count} objects were skipped because a mod's file couldn't be read"
@@ -784,6 +804,10 @@ msgstr[1] ""
 msgid "Removed from the game"
 msgstr ""
 
+#: src/behind_view.rs src/behind_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "Stopping…"
+msgstr ""
+
 #: src/behind_view.rs
 msgid "Updating…"
 msgstr ""
@@ -792,8 +816,16 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
+#: src/behind_view.rs src/behind_view.rs src/logs_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "Stop"
+msgstr ""
+
 #: src/behind_view.rs src/behind_view.rs
 msgid "Keep as is (the mod's version)"
+msgstr ""
+
+#: src/behind_view.rs src/logs_view.rs src/script_check_view.rs
+msgid "Use It Anyway"
 msgstr ""
 
 #: src/behind_view.rs src/behind_view.rs src/logs_view.rs src/script_check_view.rs
@@ -872,14 +904,6 @@ msgstr ""
 
 #: src/behind_view.rs
 msgid "You can stop the run; the results already in will still be shown for review."
-msgstr ""
-
-#: src/behind_view.rs
-msgid "Stopping…"
-msgstr ""
-
-#: src/behind_view.rs
-msgid "Stop"
 msgstr ""
 
 #: src/behind_view.rs
@@ -1006,11 +1030,11 @@ msgstr ""
 msgid "Clear the Selection"
 msgstr ""
 
-#: src/bulk_view.rs
+#: src/bulk_view.rs src/mods_view.rs
 msgid "Enable"
 msgstr ""
 
-#: src/bulk_view.rs src/housekeeping_view.rs
+#: src/bulk_view.rs src/housekeeping_view.rs src/mods_view.rs
 msgid "Disable"
 msgstr ""
 
@@ -1834,7 +1858,7 @@ msgstr ""
 msgid "Dismiss"
 msgstr ""
 
-#: src/compat_patch_view.rs
+#: src/compat_patch_view.rs src/mods_view.rs
 msgid "Open Workshop Page"
 msgstr ""
 
@@ -2040,7 +2064,7 @@ msgstr ""
 msgid "Patch"
 msgstr ""
 
-#: src/conflicts_view.rs src/conflicts_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs src/script_check_view.rs
 msgid "Ignored"
 msgstr ""
 
@@ -2302,7 +2326,7 @@ msgstr ""
 msgid "Ignored conflicts leave the queue. You can bring them back from Ignored."
 msgstr ""
 
-#: src/conflicts_view.rs src/housekeeping_view.rs
+#: src/conflicts_view.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Ignore"
 msgstr ""
 
@@ -2368,7 +2392,7 @@ msgstr[1] ""
 msgid "The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again."
 msgstr ""
 
-#: src/conflicts_view.rs src/conflicts_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Show again"
 msgstr ""
 
@@ -3189,6 +3213,14 @@ msgstr ""
 msgid "The request failed unexpectedly"
 msgstr ""
 
+#: src/logs_view.rs src/script_check_view.rs
+msgid "Fix stopped"
+msgstr ""
+
+#: src/logs_view.rs src/script_check_view.rs
+msgid "Stopping the fix…"
+msgstr ""
+
 #: src/logs_view.rs
 msgid "Could not open the log: {error}"
 msgstr ""
@@ -3339,10 +3371,6 @@ msgstr ""
 
 #: src/logs_view.rs
 msgid "Asking the AI for a corrected copy…"
-msgstr ""
-
-#: src/logs_view.rs
-msgid "The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand or discard it."
 msgstr ""
 
 #: src/logs_view.rs src/script_check_view.rs
@@ -3511,6 +3539,42 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Could not open the folder: {error}"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Open details"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Rename…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Edit note…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Add note…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Open Folder"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Move to top"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Move to bottom"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Move up"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Move down"
 msgstr ""
 
 #: src/mods_view.rs
@@ -4199,6 +4263,14 @@ msgid "The script check failed"
 msgstr ""
 
 #: src/script_check_view.rs
+msgid "Report stopped"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Stopping the report…"
+msgstr ""
+
+#: src/script_check_view.rs
 msgid "Copied the bug report to the clipboard"
 msgstr ""
 
@@ -4243,8 +4315,22 @@ msgid "The game's script documentation is from before its last update. Start Ste
 msgstr ""
 
 #: src/script_check_view.rs
+msgid "Hide ignored"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Show ignored"
+msgstr ""
+
+#: src/script_check_view.rs
 msgid "Script Problems"
 msgstr ""
+
+#: src/script_check_view.rs
+msgid "{count} ignored"
+msgid_plural "{count} ignored"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/script_check_view.rs
 msgid "{count} problem in {mods}"
@@ -4254,6 +4340,14 @@ msgstr[1] ""
 
 #: src/script_check_view.rs
 msgid "Write Bug Report"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Stop ignoring this mod"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Ignore this mod"
 msgstr ""
 
 #: src/script_check_view.rs src/script_check_view.rs
@@ -4266,7 +4360,7 @@ msgstr[1] ""
 msgid "{category} · {problems}"
 msgstr ""
 
-#: src/script_check_view.rs src/script_check_view.rs
+#: src/script_check_view.rs
 msgid "Fixed"
 msgstr ""
 
@@ -4319,7 +4413,11 @@ msgid "Fixed copy"
 msgstr ""
 
 #: src/script_check_view.rs
-msgid "The model's result still has a problem after a correction: {problem}. Fix it by hand, or try again."
+msgid "The model's result failed validation: {problem}. You chose to use it anyway: check it before saving."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it and try again."
 msgstr ""
 
 #: src/script_check_view.rs
@@ -4570,6 +4668,10 @@ msgstr ""
 
 #: src/updates_view.rs
 msgid "Check for a new release"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "In the Flatpak, updates are installed by the Flatpak update portal from the repository it came from. Open the release page to read what changed."
 msgstr ""
 
 #: src/updates_view.rs

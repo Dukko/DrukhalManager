@@ -244,8 +244,12 @@ impl App {
             }
             // A click can arrive in the same batch as the move before it,
             // after the menu opened at the old position: place it again.
-            Message::RightPressed => self.conflicts.place_menu(self.cursor),
+            Message::RightPressed => {
+                self.conflicts.place_menu(self.cursor);
+                self.mods.place_menu(self.cursor);
+            }
             Message::Mods(m) => {
+                let opens_menu = matches!(m, mods_view::Message::OpenMenu(_));
                 if let mods_view::Message::Launch { resume } = m {
                     return self.launch(resume);
                 }
@@ -254,6 +258,9 @@ impl App {
                 }
                 let before = self.mods.page();
                 let (task, notice) = self.mods.update(&mut self.library, m);
+                if opens_menu {
+                    self.mods.place_menu(self.cursor);
+                }
                 if let Some(notice) = notice {
                     self.notice = Some(notice);
                 }
