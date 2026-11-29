@@ -957,9 +957,14 @@ impl State {
                 for m in &mut library.state.mods {
                     m.requires.retain(|r| r.steam_id != steam_id);
                 }
-                let saved = library.save_settings();
-                self.dismissed = Some((steam_id, name.unwrap_or_else(|| tf!("Workshop item {id}", id = steam_id))));
-                saved.err().map(|e| (e, true))
+                let name = name.unwrap_or_else(|| tf!("Workshop item {id}", id = steam_id));
+                self.dismissed = Some((steam_id, name.clone()));
+                match library.save_settings() {
+                    // The details pane keeps an Undo card, like the
+                    // toast the notice below stands in for.
+                    Ok(()) => Some((tf!("“{name}” is no longer treated as required", name = name), false)),
+                    Err(e) => Some((e, true)),
+                }
             }
             mod_details::Message::UndoNotNeeded(steam_id) => {
                 self.dismissed = None;
@@ -1642,5 +1647,44 @@ mod tests {
         let got = requirements_to_get(&all, &[0, 2], 0);
 
         assert_eq!(got, (vec![1], vec![4]));
+    }
+
+    fn library_with_requirement(name: &str, steam_id: u64) -> (std::path::PathBuf, Library) {
+        let root = std::env::temp_dir().join(format!("drukhal-not-needed-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("user")).unwrap();
+        let mut needs = workshop_mod("mod/a.mod", 1, &[steam_id]);
+        needs.requires[0].name = "Library".to_owned();
+        let library = Library {
+            user_dir: root.join("user"),
+            backup_dir: root.join("backups"),
+            game: None,
+            settings: drukhal_core::settings::Settings::default(),
+            collections: drukhal_core::mods::collections::Collections::starting_with(Vec::new()),
+            state: drukhal_core::load_order_state::State::new(vec![needs]),
+            error: None,
+            issues: HashMap::new(),
+            patch: None,
+            stale: Vec::new(),
+            analysis: None,
+            last_session: None,
+            saves: 0,
+            moving_patch: false,
+        };
+        (root, library)
+    }
+
+    #[test]
+    fn not_needed_says_so_and_keeps_an_undo_card() {
+        let (root, mut library) = library_with_requirement("said", 7);
+        let mut state = State::new(&library);
+
+        let (_, notice) = state.update(&mut library, Message::Details(mod_details::Message::NotNeeded(7)));
+
+        assert_eq!(notice, Some(("“Library” is no longer treated as required".to_owned(), false)));
+        assert_eq!(state.dismissed, Some((7, "Library".to_owned())));
+        assert!(library.state.mods[0].requires.is_empty());
+        assert!(library.settings.ignored_requirements.contains(&7));
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

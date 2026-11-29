@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 17:59+0000\n"
+"POT-Creation-Date: 2026-11-29 18:05+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4721,7 +4721,9 @@ msgid_plural "{count} merges or fixes are out of date because mods changed; see 
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/mod_details.rs
+#. The details pane keeps an Undo card, like the
+#. toast the notice below stands in for.
+#: src/mod_details.rs src/mods_view.rs
 msgid "“{name}” is no longer treated as required"
 msgstr ""
 
