@@ -5,8 +5,8 @@
 //! quits, but not as it starts, and leaves a folder in `crashes` when it
 //! crashes.
 
-use std::path::Path;
-use std::time::SystemTime;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Ended {
@@ -70,6 +70,109 @@ pub fn saved_since(user_dir: &Path, since: SystemTime) -> bool {
     modified(&user_dir.join("continue_game.json")).is_some_and(|t| t >= since)
 }
 
+/// A `.sav` file in the game's save folder, as the Saves page lists it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveFile {
+    /// Its folder under the user directory, e.g. `save games/omnian_1`.
+    pub folder: String,
+    /// The file name without `.sav`.
+    pub name: String,
+    pub path: PathBuf,
+    /// When the file was written, in Unix seconds.
+    pub modified: u64,
+}
+
+/// The empire a campaign's folder name suggests, e.g. `omnian_1` -> `Omnian`.
+fn empire_from(folder: &str) -> String {
+    let mut parts: Vec<&str> = folder.rsplit('/').next().unwrap_or(folder).split('_').collect();
+    if parts.len() > 1 && parts.last().is_some_and(|p| !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit())) {
+        parts.pop();
+    }
+    let name = parts.join(" ");
+    let mut out = String::new();
+    let mut upper = true;
+    for c in name.chars() {
+        if c.is_alphabetic() && upper {
+            out.extend(c.to_uppercase());
+            upper = false;
+        } else {
+            out.push(c);
+            upper = c.is_whitespace();
+        }
+    }
+    out.trim().to_owned()
+}
+
+/// The `yyyy.mm.dd` in a save's file name, if it has one.
+fn date_from(name: &str) -> String {
+    let chars: Vec<char> = name.chars().collect();
+    for start in 0..chars.len().saturating_sub(9) {
+        let slice = &chars[start..start + 10];
+        if !slice.iter().all(char::is_ascii) {
+            continue;
+        }
+        let part: String = slice.iter().collect();
+        let bytes = part.as_bytes();
+        if bytes[4] == b'.'
+            && bytes[7] == b'.'
+            && [0, 1, 2, 3, 5, 6, 8, 9].iter().all(|&i| bytes[i].is_ascii_digit())
+        {
+            return part;
+        }
+    }
+    String::new()
+}
+
+/// Every `.sav` under `user_dir/save games`, most recently written first.
+/// Save folders hold one campaign each; a missing or unreadable folder is
+/// simply empty.
+pub fn save_files(user_dir: &Path) -> Vec<SaveFile> {
+    let root = user_dir.join("save games");
+    let Ok(campaigns) = std::fs::read_dir(&root) else { return Vec::new() };
+    let mut files = Vec::new();
+    for campaign in campaigns.flatten() {
+        let Ok(kind) = campaign.file_type() else { continue };
+        if !kind.is_dir() {
+            continue;
+        }
+        let Ok(entries) = std::fs::read_dir(campaign.path()) else { continue };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("sav")) || !path.is_file() {
+                continue;
+            }
+            let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else { continue };
+            let modified = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
+            files.push(SaveFile { folder: format!("save games/{}", campaign.file_name().to_string_lossy()), name, path, modified });
+        }
+    }
+    files.sort_by_key(|f| std::cmp::Reverse(f.modified));
+    files
+}
+
+/// Points `continue_game.json` at `file`, so launching with the game's
+/// continue option continues that save rather than whatever was last saved. Keeps the other
+/// fields the game wrote, if the file is valid JSON.
+pub fn select_save(user_dir: &Path, file: &SaveFile) -> Result<(), String> {
+    let path = user_dir.join("continue_game.json");
+    let mut json: serde_json::Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+    let title = format!("{}/{}", file.folder, file.name);
+    let date = date_from(&file.name);
+    let empire = empire_from(&file.folder);
+    let object = json.as_object_mut().ok_or_else(|| "continue_game.json isn't an object".to_owned())?;
+    object.insert("title".to_owned(), serde_json::Value::String(title.clone()));
+    object.insert("filename".to_owned(), serde_json::Value::String(title));
+    object.insert("desc".to_owned(), serde_json::Value::String(empire));
+    object.insert("date".to_owned(), serde_json::Value::String(date));
+    let bytes = serde_json::to_vec_pretty(&json).map_err(|e| e.to_string())?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, bytes).map_err(|e| e.to_string())?;
+    crate::platform::rename(tmp, path).map_err(|e| e.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -115,5 +218,34 @@ mod tests {
         std::fs::write(dir.join("save games/omnian_1/autosave_2370.07.01.sav"), "").unwrap();
         assert_eq!(super::last_save(&dir), Some(super::LastSave { folder: "save games/omnian_1".into(), empire: "Omnian Animus".into(), date: "2370.07.01".into() }));
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn lists_and_selects_save_files() {
+        let dir = std::env::temp_dir().join(format!("drukhal-files-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("save games/omnian_1")).unwrap();
+        std::fs::create_dir_all(dir.join("save games/other_2")).unwrap();
+        std::fs::write(dir.join("save games/omnian_1/autosave_2370.07.01.sav"), "").unwrap();
+        std::fs::write(dir.join("save games/other_2/war_2400.01.02.sav"), "").unwrap();
+        std::fs::write(dir.join("save games/other_2/readme.txt"), "").unwrap();
+        let files = super::save_files(&dir);
+        assert_eq!(files.len(), 2, "only .sav files");
+        assert!(files.iter().all(|f| f.folder.starts_with("save games/")));
+        let file = files.iter().find(|f| f.name.starts_with("autosave")).unwrap();
+        super::select_save(&dir, file).unwrap();
+        let last = super::last_save(&dir).unwrap();
+        assert_eq!(last.folder, "save games/omnian_1");
+        assert_eq!(last.date, "2370.07.01");
+        assert_eq!(last.empire, "Omnian");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn reads_dates_and_folder_names() {
+        assert_eq!(super::date_from("autosave_2370.07.01"), "2370.07.01");
+        assert_eq!(super::date_from("ironman"), "");
+        assert_eq!(super::date_from("ééééé.12.34"), "");
+        assert_eq!(super::empire_from("save games/omnian_1"), "Omnian");
+        assert_eq!(super::empire_from("save games/the_great_7"), "The Great");
     }
 }

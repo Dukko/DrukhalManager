@@ -91,6 +91,9 @@ pub struct Draft {
     merge_tool: String,
     steam_key: String,
     steam_saved: bool,
+    /// Whether the user typed into the Steam key field, so a keyring read
+    /// that finishes later doesn't replace what they typed.
+    steam_touched: bool,
     disabled_order: DisabledOrder,
     hide_category_headers: bool,
     patch_weeks: String,
@@ -128,6 +131,8 @@ pub enum Message {
     MergeTool(String),
     MergeToolPreset(usize),
     SteamKey(String),
+    /// The keyring answered with the key saved for Steam, if any.
+    SteamKeyLoaded(Option<String>),
     DisabledOrder(DisabledOrder),
     HideCategoryHeaders(bool),
     ShowDependencyConflicts(bool),
@@ -193,6 +198,7 @@ impl Draft {
             merge_tool: if s.merge_tool.is_empty() { external::detect().unwrap_or_default().to_owned() } else { s.merge_tool.clone() },
             steam_key: s.steam_key.clone(),
             steam_saved: !s.steam_key.is_empty(),
+            steam_touched: false,
             disabled_order: s.disabled_order,
             hide_category_headers: s.hide_category_headers,
             patch_weeks: s.patch_weeks.to_string(),
@@ -205,6 +211,17 @@ impl Draft {
             checked: None,
             notice: None,
         }
+    }
+
+    /// Reads the Steam key from the system keyring when the sheet opens, so
+    /// a key saved there isn't shown as an empty field. Blocks on a possible
+    /// unlock prompt, so it runs off the UI thread; a keyring that isn't
+    /// available simply leaves the field as it was.
+    pub fn load_steam_key(&self) -> Task<Message> {
+        Task::perform(
+            async { tokio::task::spawn_blocking(|| drukhal_core::secrets::get(drukhal_core::secrets::STEAM)).await.unwrap_or_else(|_| Err(t!("The keyring call failed"))) },
+            |found| Message::SteamKeyLoaded(found.ok().flatten().filter(|key| !key.is_empty())),
+        )
     }
 
     /// Applies a message; `Some` when the sheet should close, with what was
@@ -265,6 +282,13 @@ impl Draft {
             Message::SteamKey(key) => {
                 self.steam_key = key;
                 self.steam_saved = true;
+                self.steam_touched = true;
+            }
+            Message::SteamKeyLoaded(key) => {
+                if !self.steam_touched && let Some(key) = key {
+                    self.steam_key = key;
+                    self.steam_saved = true;
+                }
             }
             Message::DisabledOrder(order) => self.disabled_order = order,
             Message::HideCategoryHeaders(on) => self.hide_category_headers = on,

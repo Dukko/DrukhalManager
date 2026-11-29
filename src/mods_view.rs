@@ -149,6 +149,8 @@ pub enum Message {
     Housekeeping(housekeeping_view::Message),
     /// Escape, to close an open sheet before it cancels a drag.
     Escape,
+    /// Workshop previews finished downloading; ids Steam actually saved.
+    PreviewsReady(Vec<u64>),
 }
 
 /// What happened, for the app's status line: a message, and whether it's
@@ -181,6 +183,17 @@ impl State {
         state.sync_details(library);
         state.refresh(library);
         state
+    }
+
+    /// Asks Steam for the previews of Workshop mods that have no picture of
+    /// their own. The task is quiet: a preview Steam doesn't have is just a
+    /// placeholder.
+    pub fn prefetch_previews(&self, library: &Library) -> Task<Message> {
+        let ids = self.thumbnails.borrow_mut().missing_previews(&library.state.mods);
+        if ids.is_empty() {
+            return Task::none();
+        }
+        Task::perform(thumbnails::download(ids), Message::PreviewsReady)
     }
 
     /// Applies the settings that the mod list shows, after the preferences
@@ -307,6 +320,10 @@ impl State {
         };
         let mut task = Task::none();
         let notice = match message {
+            Message::PreviewsReady(ids) => {
+                self.thumbnails.borrow_mut().previews_ready(&ids);
+                None
+            }
             Message::View(v) => {
                 self.view = v;
                 None

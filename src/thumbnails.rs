@@ -1,12 +1,13 @@
 //! Mod thumbnails: the descriptor's `picture` (usually `thumbnail.png`),
 //! shown beside each mod in the load order and in the details pane.
-//! Workshop previews the GTK version downloaded are reused from the cache;
-//! missing ones stay a placeholder.
+//! Workshop mods without one use their Steam preview, downloaded once into
+//! the cache; a preview Steam doesn't have stays a placeholder.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use drukhal_core::mods::{Mod, archive};
+use drukhal_core::paradox::workshop;
 use iced::widget::{container, image as image_widget, space};
 use iced::{ContentFit, Element};
 
@@ -25,6 +26,9 @@ pub struct Cache {
     /// Each mod's thumbnail file, by mod id, so rebuilding the list doesn't
     /// look for it again. `None`: it has none of its own.
     paths: HashMap<String, Option<PathBuf>>,
+    /// Workshop items whose preview we've already asked Steam for, so a
+    /// preview it doesn't have isn't downloaded again on every refresh.
+    asked: HashSet<u64>,
 }
 
 impl Cache {
@@ -64,11 +68,58 @@ impl Cache {
         }
         found
     }
+
+    /// The Workshop items that need a preview: no picture of their own, no
+    /// file in the cache yet, and not asked for before. Called at start-up,
+    /// like GTK's refresh; a failed download isn't retried this session.
+    pub fn missing_previews(&mut self, mods: &[Mod]) -> Vec<u64> {
+        let mut ids = Vec::new();
+        for m in mods {
+            let Some(id) = m.descriptor.remote_file_id else { continue };
+            if self.path(m).is_some() || preview(&Some(id)).is_some() || !self.asked.insert(id) {
+                continue;
+            }
+            ids.push(id);
+        }
+        ids
+    }
+
+    /// The download finished: forget the failed reads, so a preview Steam
+    /// had can be decoded on the next frame.
+    pub fn previews_ready(&mut self, ids: &[u64]) {
+        for &id in ids {
+            self.loaded.remove(&previews_dir().join(id.to_string()));
+        }
+    }
 }
 
 /// Where the GTK version kept downloaded Workshop previews.
 fn previews_dir() -> PathBuf {
     drukhal_core::platform::cache_dir().join("previews")
+}
+
+/// Fetches Workshop previews into the cache, off the UI thread. The helper
+/// skips items Steam has no preview for and download failures alike; a
+/// missing thumbnail is only a placeholder, never an error to show.
+pub async fn download(ids: Vec<u64>) -> Vec<u64> {
+    let dir = previews_dir();
+    tokio::task::spawn_blocking(move || workshop::download_previews(&ids, &dir)).await.unwrap_or_default()
+}
+
+/// Removes half-written previews left by an interrupted download. The cache
+/// is keyed by Workshop id, so a `.tmp` is never a usable preview.
+pub fn clean_tmp() {
+    clear_tmp(&previews_dir());
+}
+
+fn clear_tmp(dir: &Path) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_file() && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("tmp")) {
+            let _ = std::fs::remove_file(path);
+        }
+    }
 }
 
 fn preview(id: &Option<u64>) -> Option<PathBuf> {
@@ -126,6 +177,39 @@ mod tests {
         assert!(found("thumbnail.png", "Thumbnail.PNG"), "ignores case");
         assert!(found("gfx/cover.png", "gfx/Cover.png"));
         assert_eq!(find(&dir, "missing.png"), None);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn asks_for_a_workshop_preview_only_once() {
+        let id = u64::MAX;
+        let m = drukhal_core::mods::Mod {
+            id: format!("mod/ugc_{id}.mod"),
+            descriptor: drukhal_core::mods::Descriptor { remote_file_id: Some(id), ..Default::default() },
+            content: None,
+            source: drukhal_core::mods::Source::Workshop,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        };
+        let mut cache = Cache::default();
+        assert_eq!(cache.missing_previews(std::slice::from_ref(&m)), vec![id]);
+        assert!(cache.missing_previews(std::slice::from_ref(&m)).is_empty());
+        cache.previews_ready(&[id]);
+    }
+
+    #[test]
+    fn removes_interrupted_downloads() {
+        let dir = std::env::temp_dir().join(format!("drukhal-clean-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = dir.join("123.tmp");
+        let good = dir.join("456");
+        std::fs::write(&tmp, b"").unwrap();
+        std::fs::write(&good, b"image").unwrap();
+        clear_tmp(&dir);
+        assert!(!tmp.exists());
+        assert!(good.exists());
         std::fs::remove_dir_all(dir).unwrap();
     }
 

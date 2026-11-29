@@ -191,7 +191,13 @@ impl App {
         } else {
             Task::none()
         };
-        (app, Task::batch([shot, scan, check]))
+        // Workshop mods without a picture get their Steam preview, once.
+        thumbnails::clean_tmp();
+        let previews = app.mods.prefetch_previews(&app.library).map(Message::Mods);
+        // GTK checked the Workshop in the background at start-up and every
+        // half hour, so "not downloaded yet" is up to date without a click.
+        let workshop = app.updates.update(&mut app.library, updates_view::Message::AutoCheck).0.map(Message::Updates);
+        (app, Task::batch([shot, scan, check, previews, workshop]))
     }
 
     fn title(&self) -> String {
@@ -343,7 +349,10 @@ impl App {
             }
             Message::OpenSettings => {
                 self.command = None;
-                self.settings = Some(preferences_view::Draft::new(&self.library));
+                let draft = preferences_view::Draft::new(&self.library);
+                let key = draft.load_steam_key();
+                self.settings = Some(draft);
+                return key.map(Message::Settings);
             }
             Message::Settings(m) => {
                 let Some(draft) = &mut self.settings else { return Task::none() };
@@ -502,7 +511,10 @@ impl App {
             iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Right)) => Some(Message::RightPressed),
             _ => None,
         });
-        Subscription::batch([palette, keys, mouse, session::subscription(self.watch.clone(), &self.library.user_dir)])
+        // The Workshop is checked every half hour, as GTK did: Steam can
+        // download an update at any time, without the app being opened.
+        let workshop_timer = iced::time::every(std::time::Duration::from_secs(30 * 60)).map(|_| Message::Updates(updates_view::Message::AutoCheck));
+        Subscription::batch([palette, keys, mouse, workshop_timer, session::subscription(self.watch.clone(), &self.library.user_dir)])
     }
 
     fn theme(&self) -> Theme {
