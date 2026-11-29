@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 11:29+0000\n"
+"POT-Creation-Date: 2026-11-29 11:51+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1024,7 +1024,7 @@ msgstr ""
 msgid "The updated inline script `{name}` has an unsafe path"
 msgstr ""
 
-#: src/behind_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
+#: src/behind_view.rs src/conflicts_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
 msgid "The merged patch couldn't be opened"
 msgstr ""
 
@@ -2058,6 +2058,10 @@ msgstr ""
 msgid "The rejected draft is in the editor. Fix it, then save it."
 msgstr ""
 
+#: src/conflicts_view.rs src/conflicts_view.rs
+msgid "Its whole folder is ignored. Use Stop Ignoring Folder on the folder's heading."
+msgstr ""
+
 #: src/conflicts_view.rs
 msgid "Merged {count} simple conflict into the patch"
 msgid_plural "Merged {count} simple conflicts into the patch"
@@ -2070,6 +2074,14 @@ msgstr ""
 
 #: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
 msgid "Its mods don't conflict over it any more. Remove it from the patch, or enable them and rescan."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Overridden Files"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Overridden Files · {folder}"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2106,6 +2118,24 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Scan first, so the mods it comes from are known"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Nothing to keep: the merges changed since the last check"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Its mods don't conflict over these any more. Remove them from the patch, or enable the mods and rescan."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Kept {count} merge as it is"
+msgid_plural "Kept {count} merges as they are"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs
+msgid "{kept}; {left} left because their mods aren't in the scan"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2168,7 +2198,7 @@ msgstr ""
 msgid "Rescan"
 msgstr ""
 
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs
 msgid "Rules…"
 msgstr ""
 
@@ -2204,7 +2234,7 @@ msgstr ""
 msgid "Patch"
 msgstr ""
 
-#: src/conflicts_view.rs src/conflicts_view.rs src/script_check_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/script_check_view.rs
 msgid "Ignored"
 msgstr ""
 
@@ -2253,11 +2283,51 @@ msgid "Done · {count}"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "{mods} · merge out of date"
+msgid "ignored"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Stop Ignoring Folder"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Ignore Folder"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Ignore Where {mod_name} Wins…"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Ignore Where a Mod Wins…"
 msgstr ""
 
 #: src/conflicts_view.rs src/conflicts_view.rs
+msgid "{count} outdated merge"
+msgid_plural "{count} outdated merges"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs
+msgid "Review"
+msgstr ""
+
+#: src/conflicts_view.rs src/script_check_view.rs
+msgid "Hide ignored"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Show {count} ignored"
+msgid_plural "Show {count} ignored"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs
 msgid "Editing"
+msgstr ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs
+msgid "Stop ignoring"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2282,10 +2352,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch."
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Ignore…"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2600,6 +2666,32 @@ msgstr[1] ""
 msgid "The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again."
 msgstr ""
 
+#: src/conflicts_view.rs
+msgid "Use {count} new version"
+msgid_plural "Use {count} new versions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs
+msgid "Keep all as they are"
+msgstr ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs
+msgid "Remove {count} from the patch"
+msgid_plural "Remove all {count} from the patch"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs
+msgid "{count} merge saved by an older version"
+msgid_plural "{count} merges saved by an older version"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs
+msgid "Ignore…"
+msgstr ""
+
 #: src/conflicts_view.rs src/conflicts_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Show again"
 msgstr ""
@@ -2642,6 +2734,46 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Out of date"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{names} and {count} more"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{name}: {file}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · ignored by rule {line}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · a patch of its dependency"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · ignored with its folder"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · ignored"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · merge out of date"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · saved to patch"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · simple, no AI needed"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · {name} wins"
 msgstr ""
 
 #: src/crash_hunt_view.rs
@@ -3530,15 +3662,47 @@ msgid "Could not back up the merged patch first, so nothing was changed: {error}
 msgstr ""
 
 #: src/library.rs
+msgid "Nothing to remove: the merges changed since the last check"
+msgstr ""
+
+#: src/library.rs
+msgid "Removed {done} of {total}, then failed: {error}"
+msgstr ""
+
+#: src/library.rs
 msgid "Removed {what} from the merged patch"
 msgstr ""
+
+#: src/library.rs
+msgid "Removed {count} merge from the patch"
+msgid_plural "Removed {count} merges from the patch"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/library.rs
 msgid "There's no newer version to take"
 msgstr ""
 
 #: src/library.rs
+msgid "Nothing to update: the mods changed again since the last check"
+msgstr ""
+
+#: src/library.rs
+msgid "Updated {done} of {total}, then failed: {error}"
+msgstr ""
+
+#: src/library.rs
 msgid "Took the new version"
+msgstr ""
+
+#: src/library.rs
+msgid "Took the new version of {count} pick"
+msgid_plural "Took the new versions of {count} picks"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/library.rs
+msgid "Kept {kept} of {total}, then failed: {error}"
 msgstr ""
 
 #: src/library.rs
@@ -4992,10 +5156,6 @@ msgstr ""
 
 #: src/script_check_view.rs
 msgid "The game's script documentation is from before its last update. Start Stellaris once to refresh it, then rescan."
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Hide ignored"
 msgstr ""
 
 #: src/script_check_view.rs

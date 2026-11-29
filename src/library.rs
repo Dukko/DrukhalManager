@@ -413,35 +413,124 @@ impl Library {
 
     /// Takes a merge (object or file) out of the patch.
     pub fn remove_merge(&mut self, object: Option<&(String, String)>, path: &str) -> Result<String, String> {
+        self.remove_entries(&[(object.cloned(), path.to_owned())])
+    }
+
+    /// Takes several merges out of the patch with one backup. A failure says
+    /// how many were removed before it.
+    pub fn remove_merges(&mut self, merges: &[patch::Stale]) -> Result<String, String> {
+        let entries: Vec<(Option<(String, String)>, String)> = merges.iter().map(|s| (s.object.clone(), s.path.clone())).collect();
+        self.remove_entries(&entries)
+    }
+
+    fn remove_entries(&mut self, entries: &[(Option<(String, String)>, String)]) -> Result<String, String> {
         if self.patch.is_none() {
             return Err(t!("The merged patch couldn't be opened"));
         }
+        if entries.is_empty() {
+            return Err(t!("Nothing to remove: the merges changed since the last check"));
+        }
         self.backup_patch(snapshot::BEFORE_REMOVING)?;
         let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
-        match object {
-            Some((category, key)) => patch.remove(category, key),
-            None => patch.remove_file(path),
+        let mut done = 0;
+        let mut failure = None;
+        for (object, path) in entries {
+            let result = match object {
+                Some((category, key)) => patch.remove(category, key),
+                None => patch.remove_file(path),
+            };
+            match result {
+                Ok(()) => done += 1,
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            }
         }
-        .map_err(|e| tf!("Could not change the merged patch: {error}", error = e))?;
         self.check_stale();
-        Ok(tf!("Removed {what} from the merged patch", what = object.map_or(path, |(_, k)| k.as_str())))
+        match (failure, entries) {
+            (Some(e), [_]) => Err(tf!("Could not change the merged patch: {error}", error = e)),
+            (Some(e), _) => Err(tf!("Removed {done} of {total}, then failed: {error}", done = done, total = entries.len(), error = e)),
+            (None, [(object, path)]) => Ok(tf!("Removed {what} from the merged patch", what = object.as_ref().map_or(path.as_str(), |(_, k)| k.as_str()))),
+            (None, _) => Ok(tnf!("Removed {count} merge from the patch", "Removed {count} merges from the patch", count = entries.len())),
+        }
+    }
+
+    /// Checks the patch again and returns the merges of `untracked`'s kind
+    /// that were listed as out of date before and still are, as they are now.
+    pub fn still_outdated(&mut self, untracked: bool) -> Vec<patch::Stale> {
+        let before: Vec<patch::Stale> = self.stale.iter().filter(|s| s.untracked == untracked).cloned().collect();
+        self.check_stale();
+        self.stale.iter().filter(|s| s.untracked == untracked && before.iter().any(|b| b.object == s.object && b.path == s.path)).cloned().collect()
     }
 
     /// Replaces a picked version that its mod changed with the new one.
     pub fn update_pick(&mut self, stale: &patch::Stale) -> Result<String, String> {
+        self.update_picks(Some(stale))
+    }
+
+    /// Replaces every picked version whose mod changed with the new one, or
+    /// only `only`'s, with one backup. The mods are read again, so only what
+    /// can still be updated is. A failure says how many were updated first.
+    pub fn update_picks(&mut self, only: Option<&patch::Stale>) -> Result<String, String> {
         let roots = self.stale_roots();
         let version = self.game_version().map(str::to_owned);
         let user_dir = self.user_dir.clone();
         let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
-        let picks: Vec<patch::Pick> = patch.picks_to_update(&roots).into_iter().filter(|p| p.matches(stale)).collect();
+        let picks: Vec<patch::Pick> = patch.picks_to_update(&roots).into_iter().filter(|p| only.is_none_or(|stale| p.matches(stale))).collect();
         if picks.is_empty() {
-            return Err(t!("There's no newer version to take"));
+            self.check_stale();
+            return Err(if only.is_some() { t!("There's no newer version to take") } else { t!("Nothing to update: the mods changed again since the last check") });
         }
+        let total = picks.len();
         self.backup_patch(snapshot::BEFORE_UPDATING_PICKS)?;
         let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
-        patch.update_picks(&user_dir, version.as_deref(), picks).map_err(|e| tf!("Could not change the merged patch: {error}", error = e))?;
+        let mut done = 0;
+        let mut failure = None;
+        for pick in picks {
+            match patch.update_picks(&user_dir, version.as_deref(), vec![pick]) {
+                Ok(()) => done += 1,
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            }
+        }
         self.check_stale();
-        Ok(t!("Took the new version"))
+        match (failure, only) {
+            (Some(e), Some(_)) => Err(tf!("Could not change the merged patch: {error}", error = e)),
+            (Some(e), None) => Err(tf!("Updated {done} of {total}, then failed: {error}", done = done, total = total, error = e)),
+            (None, Some(_)) => Ok(t!("Took the new version")),
+            (None, None) => Ok(tnf!("Took the new version of {count} pick", "Took the new versions of {count} picks", count = total)),
+        }
+    }
+
+    /// Keeps each merge as it is, tracking the given prints (what its
+    /// sources hold now). Returns how many were kept; a failure says how
+    /// many were before it.
+    pub fn keep_merges(&mut self, merges: &[(patch::Stale, Vec<Print>)]) -> Result<usize, String> {
+        let version = self.game_version().map(str::to_owned);
+        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
+        let mut kept = 0;
+        let mut failure = None;
+        for (stale, prints) in merges {
+            let result = match (&stale.object, stale.content && !stale.untracked) {
+                (Some((category, key)), true) => patch.accept(category, key),
+                _ => patch.track(stale.object.as_ref(), &stale.path, prints.clone(), version.as_deref()),
+            };
+            match result {
+                Ok(()) => kept += 1,
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            }
+        }
+        self.check_stale();
+        match failure {
+            Some(e) => Err(tf!("Kept {kept} of {total}, then failed: {error}", kept = kept, total = merges.len(), error = e)),
+            None => Ok(kept),
+        }
     }
 
     /// Keeps a stale merge as it is: changes from now on are noticed
@@ -736,6 +825,67 @@ mod tests {
         assert_eq!(backups.len(), 1);
         assert_eq!((backups[0].reason.as_str(), backups[0].merges), (snapshot::BEFORE_REMOVING, 1));
         assert!(!library.merged("common/buildings", "lab"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn lab_stale() -> patch::Stale {
+        patch::Stale { object: Some(("common/buildings".to_owned(), "lab".to_owned())), path: String::new(), reasons: Vec::new(), untracked: false, base_game: false, content: false, unmerged: false, pick: None }
+    }
+
+    #[test]
+    fn removing_several_merges_takes_one_backup_and_reports_the_count() {
+        let (root, mut library) = with_patch("remove-several");
+        let target = library.patch.as_ref().unwrap().target().clone();
+        let user_dir = library.user_dir.clone();
+        library.patch.as_mut().unwrap().save(&user_dir, None, "common/buildings", "farm", "farm = { cost = 2 }", vec![]).unwrap();
+        let farm = patch::Stale { object: Some(("common/buildings".to_owned(), "farm".to_owned())), ..lab_stale() };
+
+        let message = library.remove_merges(&[lab_stale(), farm]).unwrap();
+
+        assert_eq!(message, "Removed 2 merges from the patch");
+        assert_eq!(snapshot::list(&library.backup_dir, &target).len(), 1);
+        assert!(!library.merged("common/buildings", "lab") && !library.merged("common/buildings", "farm"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_nothing_says_the_merges_changed() {
+        let (root, mut library) = with_patch("remove-nothing");
+
+        let error = library.remove_merges(&[]).unwrap_err();
+
+        assert_eq!(error, "Nothing to remove: the merges changed since the last check");
+        assert!(library.merged("common/buildings", "lab"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_merge_no_longer_outdated_is_left_out_of_a_bulk_action() {
+        let (root, mut library) = with_patch("still-outdated");
+        library.stale = vec![lab_stale()];
+
+        let still = library.still_outdated(false);
+
+        assert!(still.is_empty(), "the check found nothing outdated now");
+        assert!(library.stale.iter().all(|s| s.untracked), "the check replaced the list");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn bulk_actions_without_a_patch_fail_instead_of_reporting_success() {
+        let mut library = library_in(&std::env::temp_dir());
+
+        assert_eq!(library.keep_merges(&[(lab_stale(), Vec::new())]), Err("The merged patch couldn't be opened".to_owned()));
+        assert_eq!(library.remove_merges(&[lab_stale()]), Err("The merged patch couldn't be opened".to_owned()));
+        assert_eq!(library.update_picks(None), Err("The merged patch couldn't be opened".to_owned()));
+    }
+
+    #[test]
+    fn keeping_merges_counts_those_kept_and_updating_with_no_picks_says_so() {
+        let (root, mut library) = with_patch("keep");
+
+        assert_eq!(library.keep_merges(&[(lab_stale(), Vec::new())]), Ok(1));
+        assert_eq!(library.update_picks(None), Err("Nothing to update: the mods changed again since the last check".to_owned()));
         std::fs::remove_dir_all(root).unwrap();
     }
 

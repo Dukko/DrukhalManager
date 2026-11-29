@@ -10,9 +10,10 @@
 //! game shows what each mod changed from vanilla instead.
 
 use std::cell::RefCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -27,7 +28,7 @@ use drukhal_core::merge::ai;
 use drukhal_core::merge_dialog::load as merge_dialog_load;
 use iced::futures::SinkExt;
 use iced::keyboard;
-use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input};
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, tooltip};
 use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector};
 
 use crate::code_editor::{self, code_editor};
@@ -89,6 +90,66 @@ enum Status {
     /// Merged, but a mod it came from, or the game, changed since.
     Stale,
     Done,
+    /// Hidden from the queue unless Show Ignored is on.
+    Ignored,
+}
+
+impl Status {
+    /// Whether the conflict still waits for the player.
+    fn is_open(self) -> bool {
+        !matches!(self, Status::Done | Status::Ignored)
+    }
+}
+
+/// What hides an ignored conflict, which decides how it can be shown again.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Why {
+    /// Its own key is in the settings.
+    Item,
+    /// Its whole folder's key is.
+    Folder,
+    /// An ignore rule, by line.
+    Rule(usize),
+    /// Its later mods depend on the earlier ones, as patches do.
+    Dependencies,
+}
+
+type Standing = Rc<HashMap<Item, Status>>;
+
+/// What Stop Ignoring can do about a conflict, by what hides it. Only its own
+/// key is ever removed: the folder's belongs to the folder's heading.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum StopIgnoring {
+    RemoveKey,
+    UseFolderHeading,
+    EditRules,
+}
+
+fn stop_ignoring(why: Why) -> StopIgnoring {
+    match why {
+        Why::Item => StopIgnoring::RemoveKey,
+        Why::Folder => StopIgnoring::UseFolderHeading,
+        Why::Rule(_) | Why::Dependencies => StopIgnoring::EditRules,
+    }
+}
+
+/// The conflicts of one folder under a heading in the queue.
+struct Group {
+    title: String,
+    /// The settings key that ignores the whole folder.
+    key: String,
+    /// The folder an ignore rule can be made for; none for the root.
+    folder: Option<String>,
+    items: Vec<Item>,
+}
+
+/// What a queue row says about its conflict, which only a scan changes.
+struct RowLabel {
+    mods: String,
+    /// The mod whose version the game uses.
+    winner: Option<String>,
+    /// Every mod's file, for the row's tooltip.
+    hover: String,
 }
 
 /// Which of the two outer versions a chord picks.
@@ -595,6 +656,10 @@ fn surviving_filter(filter: Option<String>, ids: &[String]) -> Option<String> {
     filter.filter(|id| ids.contains(id))
 }
 
+fn file_name(path: &str) -> &str {
+    path.rsplit_once('/').map_or(path, |(_, name)| name)
+}
+
 /// A mod to filter the queue by, or no mod at all.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ModChoice {
@@ -799,8 +864,23 @@ fn pane_id(index: usize) -> iced::widget::Id {
 pub struct State {
     analysis: Option<Arc<Analysis>>,
     scanning: bool,
-    /// The conflicts not ignored, in the scan's order.
+    /// The conflicts not ignored (and the ignored ones too, while Show
+    /// Ignored is on), in the scan's order.
     queue: Vec<Item>,
+    /// Every ignored conflict of the scan and what hides it.
+    ignored: HashMap<Item, Why>,
+    show_ignored: bool,
+    /// The queue under its folder headings for the current search and mod
+    /// filter; rebuilt when one of those changes, not per frame.
+    groups: Vec<Group>,
+    /// Every conflict of the mod filter in the groups' order, found by the
+    /// search or not.
+    listing: Vec<Item>,
+    /// The folder (by its settings key) whose heading menu is open.
+    folder_menu: Option<String>,
+    labels: HashMap<Item, RowLabel>,
+    /// Each listed conflict's status, kept until the queue or the patch changes.
+    standing_cache: RefCell<Option<(u64, Standing)>>,
     selected: Option<Item>,
     view: View,
     filter: Filter,
@@ -927,6 +1007,25 @@ pub enum Message {
     DiscardAiDraft,
     ToggleRejectionDetails,
     OpenIgnore,
+    /// Show the ignored conflicts in the queue, or hide them again.
+    ToggleShowIgnored,
+    /// Show an ignored conflict again, or open the rules when one hides it.
+    StopIgnoring(Item),
+    /// Show the files the game will misread and the mods that couldn't be
+    /// scanned; the app routes it to where they are listed.
+    OpenProblems,
+    /// Open or close a folder heading's actions, by the folder's settings key.
+    FolderMenu(String),
+    /// Ignore a whole folder by its settings key, or stop ignoring it.
+    ToggleFolderIgnored(String),
+    /// Take the new version of every picked version whose mod changed.
+    UpdateAllPicks,
+    /// Keep every outdated merge, or every one saved by an older version
+    /// (`true`), as it is.
+    KeepAll(bool),
+    /// Remove every outdated merge, or every one saved by an older version
+    /// (`true`), from the patch.
+    RemoveAll(bool),
     PickScope(usize),
     ConfirmIgnore,
     CloseIgnore,
@@ -968,6 +1067,13 @@ impl State {
             analysis: None,
             scanning: false,
             queue: Vec::new(),
+            ignored: HashMap::new(),
+            show_ignored: false,
+            groups: Vec::new(),
+            listing: Vec::new(),
+            folder_menu: None,
+            labels: HashMap::new(),
+            standing_cache: RefCell::new(None),
             selected: None,
             view: View::Queue,
             filter: Filter::All,
@@ -1055,6 +1161,8 @@ impl State {
             }
             Message::Search(s) => {
                 self.search = s;
+                self.folder_menu = None;
+                self.regroup();
                 Task::none()
             }
             Message::PickMod(choice) => self.filter_to_mod(library, choice.id),
@@ -1068,6 +1176,8 @@ impl State {
                 library.analysis = Some(analysis.clone());
                 library.check_stale();
                 self.mod_filter = surviving_filter(self.mod_filter.take(), &analysis.ids);
+                self.labels = describe(&analysis);
+                self.folder_menu = None;
                 self.analysis = Some(analysis);
                 self.rebuild(library);
                 self.behind.reset();
@@ -1478,9 +1588,65 @@ impl State {
                 Task::none()
             }
             Message::OpenIgnore => {
+                if let Some(item) = self.selected.filter(|item| self.ignored.contains_key(item)) {
+                    return self.update(library, Message::StopIgnoring(item));
+                }
                 self.open_ignore(library);
                 Task::none()
             }
+            Message::ToggleShowIgnored => {
+                self.show_ignored = !self.show_ignored;
+                self.rebuild_advancing(library)
+            }
+            Message::StopIgnoring(item) => match self.ignored.get(&item).copied().map(stop_ignoring) {
+                Some(StopIgnoring::EditRules) => return self.update(library, Message::OpenRules),
+                Some(StopIgnoring::UseFolderHeading) => {
+                    notice = Some((t!("Its whole folder is ignored. Use Stop Ignoring Folder on the folder's heading."), true));
+                    Task::none()
+                }
+                Some(StopIgnoring::RemoveKey) => {
+                    if let Some(key) = self.ignore_key(item) {
+                        if let Err(e) = library.unignore(Some(&key), None) {
+                            notice = Some((e, true));
+                        }
+                        self.rebuild(library);
+                    }
+                    Task::none()
+                }
+                None => Task::none(),
+            },
+            Message::FolderMenu(key) => {
+                self.folder_menu = if self.folder_menu.as_ref() == Some(&key) { None } else { Some(key) };
+                Task::none()
+            }
+            Message::ToggleFolderIgnored(key) => {
+                self.folder_menu = None;
+                let result = if library.settings.ignored.contains(&key) { library.unignore(Some(&key), None) } else { library.ignore(Some(key), None) };
+                if let Err(e) = result {
+                    notice = Some((e, true));
+                }
+                self.rebuild_advancing(library)
+            }
+            Message::UpdateAllPicks => {
+                notice = Some(match library.update_picks(None) {
+                    Ok(done) => (done, false),
+                    Err(e) => (e, true),
+                });
+                Task::none()
+            }
+            Message::KeepAll(untracked) => {
+                notice = Some(self.keep_all(library, untracked));
+                Task::none()
+            }
+            Message::RemoveAll(untracked) => {
+                let merges = library.still_outdated(untracked);
+                notice = Some(match library.remove_merges(&merges) {
+                    Ok(done) => (done, false),
+                    Err(e) => (e, true),
+                });
+                Task::none()
+            }
+            Message::OpenProblems => Task::none(),
             Message::OpenRules => {
                 if let Some(a) = self.analysis.as_deref() {
                     self.ignore_rules.open_editor(library, a);
@@ -1488,6 +1654,7 @@ impl State {
                 Task::none()
             }
             Message::OpenRuleBuilder { folder, position } => {
+                self.folder_menu = None;
                 if let Some(a) = self.analysis.as_deref() {
                     self.ignore_rules.open_builder(a, folder.as_deref(), position);
                 }
@@ -1499,12 +1666,7 @@ impl State {
                 notice = n;
                 if before != (library.settings.ignore_rules.clone(), library.settings.show_dependency_conflicts) {
                     self.rebuild(library);
-                    if self.selected.is_some_and(|s| !self.queue.contains(&s)) {
-                        self.selected = None;
-                        if let Some(next) = self.first_open(library) {
-                            return (Task::batch([task.map(Message::IgnoreRules), self.select(library, next)]), notice);
-                        }
-                    }
+                    return (Task::batch([task.map(Message::IgnoreRules), self.reselect(library)]), notice);
                 }
                 task.map(Message::IgnoreRules)
             }
@@ -1524,13 +1686,7 @@ impl State {
                     if let Err(e) = result {
                         notice = Some((e, true));
                     }
-                    self.rebuild(library);
-                    if self.selected.is_some_and(|s| !self.queue.contains(&s)) {
-                        self.selected = None;
-                        if let Some(next) = self.first_open(library) {
-                            return (self.select(library, next), notice);
-                        }
-                    }
+                    return (self.rebuild_advancing(library), notice);
                 }
                 Task::none()
             }
@@ -1637,6 +1793,7 @@ impl State {
                         self.filter = Filter::All;
                         self.mod_filter = None;
                         self.search.clear();
+                        self.regroup();
                         if !self.queue.contains(&item) {
                             notice = Some((t!("This conflict is ignored; it's shown anyway"), false));
                         }
@@ -1679,8 +1836,85 @@ impl State {
         let Some(a) = &self.analysis else { return };
         let rules = Rules::parse(&library.settings.ignore_rules);
         let ignores = Ignores { keys: &library.settings.ignored, rules: &rules, names: &a.names, dependencies: (!library.settings.show_dependency_conflicts).then_some(&a.depends_on[..]) };
-        self.queue = (0..a.report.objects.len()).filter(|&i| !ignores.object(&a.report.objects[i])).map(Item::Object).chain((0..a.report.files.len()).filter(|&i| !ignores.file(&a.report.files[i])).map(Item::File)).collect();
+        self.ignored = ignored_items(a, &ignores);
+        *self.standing_cache.borrow_mut() = None;
+        let listed = |item: &Item| self.show_ignored || !self.ignored.contains_key(item);
+        self.queue = (0..a.report.objects.len()).map(Item::Object).chain((0..a.report.files.len()).map(Item::File)).filter(listed).collect();
         self.refresh_picker();
+        self.regroup();
+    }
+
+    /// Groups the queue by folder for the current search and mod filter.
+    fn regroup(&mut self) {
+        let Some(a) = self.analysis.clone() else {
+            self.groups.clear();
+            self.listing.clear();
+            return;
+        };
+        let query = self.search.trim().to_lowercase();
+        // Each conflict with whether the search finds it.
+        let mut objects: BTreeMap<&str, Vec<(Item, bool)>> = BTreeMap::new();
+        let mut files: BTreeMap<&str, Vec<(Item, bool)>> = BTreeMap::new();
+        for &item in &self.queue {
+            if !self.in_scope(item) {
+                continue;
+            }
+            let found = matches_search(&a, item, &query);
+            match item {
+                Item::Object(i) => objects.entry(a.report.objects[i].category.as_str()).or_default().push((item, found)),
+                Item::File(i) => files.entry(scan::file_folder(&a.report.files[i].path)).or_default().push((item, found)),
+            }
+        }
+        self.listing = objects.values().chain(files.values()).flatten().map(|&(item, _)| item).collect();
+        let found = |items: Vec<(Item, bool)>| items.into_iter().filter_map(|(item, found)| found.then_some(item)).collect::<Vec<_>>();
+        let objects = objects.into_iter().map(|(category, items)| Group { title: category.to_owned(), key: scan::objects_folder_key(category), folder: Some(category.to_owned()), items: found(items) });
+        let files = files.into_iter().map(|(folder, items)| Group {
+            title: if folder.is_empty() { t!("Overridden Files") } else { tf!("Overridden Files · {folder}", folder = folder) },
+            key: scan::files_folder_key(folder),
+            folder: (!folder.is_empty()).then(|| folder.to_owned()),
+            items: found(items),
+        });
+        self.groups = objects.chain(files).filter(|group| !group.items.is_empty()).collect();
+    }
+
+    /// After the queue changed: keeps the selection if it is still listed,
+    /// or moves to the first open conflict.
+    fn reselect(&mut self, library: &Library) -> Task<Message> {
+        if self.selected.is_some_and(|s| !self.queue.contains(&s)) {
+            self.selected = None;
+            if let Some(next) = self.first_open(library) {
+                return self.select(library, next);
+            }
+        }
+        Task::none()
+    }
+
+    /// After the queue changed because of an ignore: rebuilds it, and when the
+    /// selected conflict left it, moves to the next open one after it in the
+    /// order drawn.
+    fn rebuild_advancing(&mut self, library: &Library) -> Task<Message> {
+        let before = self.listing.clone();
+        let selected = self.selected;
+        self.rebuild(library);
+        let Some(gone) = selected.filter(|s| !self.queue.contains(s)) else { return Task::none() };
+        let at = before.iter().position(|&i| i == gone).map_or(0, |at| at + 1);
+        let next = before.iter().cycle().skip(at).take(before.len()).copied().find(|i| self.queue.contains(i) && self.status(library, *i).is_open());
+        match next {
+            Some(next) => {
+                self.selected = None;
+                self.select(library, next)
+            }
+            None => self.reselect(library),
+        }
+    }
+
+    /// The settings key that ignores `item` by itself.
+    fn ignore_key(&self, item: Item) -> Option<String> {
+        let a = self.analysis.as_deref()?;
+        Some(match item {
+            Item::Object(i) => scan::object_key(&a.report.objects[i].category, &a.report.objects[i].key),
+            Item::File(i) => scan::file_key(&a.report.files[i].path),
+        })
     }
 
     fn refresh_picker(&mut self) {
@@ -1697,6 +1931,7 @@ impl State {
         self.filter = Filter::All;
         self.search.clear();
         self.refresh_picker();
+        self.regroup();
         if self.selected.is_some_and(|s| self.in_scope(s)) {
             return Task::none();
         }
@@ -1708,6 +1943,9 @@ impl State {
 
     fn status(&self, library: &Library, item: Item) -> Status {
         let Some(a) = &self.analysis else { return Status::NeedsMerge };
+        if self.ignored.contains_key(&item) {
+            return Status::Ignored;
+        }
         match item {
             Item::Object(i) => {
                 let c = &a.report.objects[i];
@@ -1723,6 +1961,62 @@ impl State {
         }
     }
 
+    /// Every listed conflict's status at once, for drawing the queue: the
+    /// outdated merges are looked up in sets rather than by a scan of the
+    /// list for each conflict.
+    ///
+    /// Computed once per change of the patch's merges or outdated list (and
+    /// of the queue, which clears it), however many times a frame asks.
+    fn standings(&self, library: &Library) -> Standing {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        if let Some(patch) = &library.patch {
+            patch.merges().iter().for_each(|m| (&m.category, &m.key).hash(&mut hasher));
+            patch.files().iter().for_each(|f| f.path.hash(&mut hasher));
+        }
+        for s in library.stale.iter().filter(|s| !s.untracked) {
+            (&s.object, &s.path).hash(&mut hasher);
+        }
+        let key = hasher.finish();
+        if let Some((cached, standing)) = &*self.standing_cache.borrow()
+            && *cached == key
+        {
+            return standing.clone();
+        }
+        let standing = Rc::new(self.compute_standings(library));
+        *self.standing_cache.borrow_mut() = Some((key, standing.clone()));
+        standing
+    }
+
+    fn compute_standings(&self, library: &Library) -> HashMap<Item, Status> {
+        let Some(a) = &self.analysis else { return HashMap::new() };
+        let outdated = library.stale.iter().filter(|s| !s.untracked);
+        let objects: BTreeSet<(&str, &str)> = outdated.clone().filter_map(|s| s.object.as_ref().map(|(category, key)| (category.as_str(), key.as_str()))).collect();
+        let files: BTreeSet<String> = outdated.filter(|s| s.object.is_none()).map(|s| s.path.to_ascii_lowercase()).collect();
+        self.queue
+            .iter()
+            .map(|&item| {
+                let status = if self.ignored.contains_key(&item) {
+                    Status::Ignored
+                } else {
+                    match item {
+                        Item::Object(i) => {
+                            let c = &a.report.objects[i];
+                            let merged = library.merged(&c.category, &c.key);
+                            standing(merged, merged && objects.contains(&(c.category.as_str(), c.key.as_str())), a.simple.contains_key(&i), false)
+                        }
+                        Item::File(i) => {
+                            let path = &a.report.files[i].path;
+                            let merged = library.merged_file(path);
+                            standing(merged, merged && files.contains(&path.to_ascii_lowercase()), false, true)
+                        }
+                    }
+                };
+                (item, status)
+            })
+            .collect()
+    }
+
     /// Whether the conflict involves the mod picked in the queue's filter.
     fn in_scope(&self, item: Item) -> bool {
         match (&self.analysis, &self.mod_filter) {
@@ -1731,22 +2025,21 @@ impl State {
         }
     }
 
-    /// The queue as filtered and searched, with open items before Done ones.
-    fn shown(&self, library: &Library) -> Vec<Item> {
-        self.shown_by(&|item| self.status(library, item))
+    /// The queue as filtered and searched, in the order it is drawn: the
+    /// open conflicts folder by folder, then the Done ones.
+    fn shown_by(&self, status: &dyn Fn(Item) -> Status) -> Vec<Item> {
+        let (sections, done) = self.sections_by(status);
+        sections.into_iter().flat_map(|(_, items)| items).chain(done).collect()
     }
 
-    fn shown_by(&self, status: &dyn Fn(Item) -> Status) -> Vec<Item> {
-        let Some(a) = &self.analysis else { return Vec::new() };
-        let query = self.search.trim().to_lowercase();
-        let mut shown: Vec<Item> = self
-            .queue
-            .iter()
-            .copied()
-            .filter(|&item| {
-                if !self.in_scope(item) {
-                    return false;
-                }
+    /// The groups' open conflicts, by group index and without the empty
+    /// groups, and the Done conflicts of all of them.
+    fn sections_by(&self, status: &dyn Fn(Item) -> Status) -> (Vec<(usize, Vec<Item>)>, Vec<Item>) {
+        let mut sections = Vec::new();
+        let mut done = Vec::new();
+        for (at, group) in self.groups.iter().enumerate() {
+            let mut open = Vec::new();
+            for &item in &group.items {
                 let status = status(item);
                 let by_filter = match self.filter {
                     Filter::All => true,
@@ -1755,20 +2048,27 @@ impl State {
                     Filter::Files => matches!(item, Item::File(_)),
                     Filter::Done => status == Status::Done,
                 };
-                by_filter
-                    && (query.is_empty()
-                        || match item {
-                            Item::Object(i) => {
-                                let c = &a.report.objects[i];
-                                c.key.to_lowercase().contains(&query) || c.category.to_lowercase().contains(&query)
-                            }
-                            Item::File(i) => a.report.files[i].path.to_lowercase().contains(&query),
-                        })
-            })
-            .collect();
-        // Stable: the open ones keep the scan's order, then the Done ones.
-        shown.sort_by_cached_key(|&item| status(item) == Status::Done);
-        shown
+                if !by_filter {
+                    continue;
+                }
+                if status == Status::Done { done.push(item) } else { open.push(item) }
+            }
+            if !open.is_empty() {
+                sections.push((at, open));
+            }
+        }
+        (sections, done)
+    }
+
+    /// How many conflicts of the mod filter wait to be merged or are done,
+    /// as `(all, done)`; ignored ones count for neither.
+    fn progress(&self, standing: &HashMap<Item, Status>) -> (usize, usize) {
+        self.queue
+            .iter()
+            .filter(|&&item| self.in_scope(item))
+            .filter_map(|item| standing.get(item))
+            .filter(|&&status| status != Status::Ignored)
+            .fold((0, 0), |(all, done), &status| (all + 1, done + usize::from(status == Status::Done)))
     }
 
     /// Whether the Done rows are on screen.
@@ -1778,12 +2078,10 @@ impl State {
 
     /// What the keyboard can step through: the rows actually drawn.
     fn visible(&self, library: &Library) -> Vec<Item> {
-        let shown = self.shown(library);
-        if self.done_expanded() {
-            shown
-        } else {
-            shown.into_iter().filter(|&item| self.status(library, item) != Status::Done).collect()
-        }
+        let standing = self.standings(library);
+        let status = |item: Item| standing.get(&item).copied().unwrap_or(Status::NeedsMerge);
+        let shown = self.shown_by(&status);
+        if self.done_expanded() { shown } else { shown.into_iter().filter(|&item| status(item) != Status::Done).collect() }
     }
 
     fn first_open(&self, library: &Library) -> Option<Item> {
@@ -1791,8 +2089,7 @@ impl State {
     }
 
     fn first_open_by(&self, status: &dyn Fn(Item) -> Status) -> Option<Item> {
-        let mut scoped = self.queue.iter().copied().filter(|&i| self.in_scope(i));
-        scoped.clone().find(|&i| status(i) != Status::Done).or_else(|| scoped.next())
+        self.listing.iter().copied().find(|&i| status(i).is_open()).or_else(|| self.listing.first().copied())
     }
 
     /// After resolving one: the next conflict not done yet. One whose merge
@@ -1805,9 +2102,9 @@ impl State {
     }
 
     fn next_open_by(&self, status: &dyn Fn(Item) -> Status) -> Option<Item> {
-        let start = self.selected.and_then(|s| self.queue.iter().position(|&i| i == s)).map_or(0, |p| p + 1);
-        let n = self.queue.len();
-        (0..n).map(|k| self.queue[(start + k) % n.max(1)]).find(|&i| self.in_scope(i) && status(i) != Status::Done)
+        let start = self.selected.and_then(|s| self.listing.iter().position(|&i| i == s)).map_or(0, |p| p + 1);
+        let n = self.listing.len();
+        (0..n).map(|k| self.listing[(start + k) % n.max(1)]).find(|&i| status(i).is_open())
     }
 
     fn select(&mut self, library: &Library, item: Item) -> Task<Message> {
@@ -2354,6 +2651,38 @@ impl State {
         Ok(prints)
     }
 
+    /// Keeps every outdated merge (or, with `untracked`, every one saved by an
+    /// older version) as it is, tracking what its sources hold now. A merge
+    /// whose mods are no longer in the scan is left for the player to look at.
+    fn keep_all(&self, library: &mut Library, untracked: bool) -> (String, bool) {
+        if library.patch.is_none() {
+            return (t!("The merged patch couldn't be opened"), true);
+        }
+        let merges = library.still_outdated(untracked);
+        if merges.is_empty() {
+            return (t!("Nothing to keep: the merges changed since the last check"), true);
+        }
+        let mut left = 0;
+        let ready: Vec<(patch::Stale, Vec<Print>)> = merges
+            .into_iter()
+            .filter_map(|stale| match self.current_prints(library, &stale) {
+                Ok(prints) => Some((stale, prints)),
+                Err(_) => {
+                    left += 1;
+                    None
+                }
+            })
+            .collect();
+        match library.keep_merges(&ready) {
+            Err(e) => (e, true),
+            Ok(0) => (t!("Its mods don't conflict over these any more. Remove them from the patch, or enable the mods and rescan."), true),
+            Ok(kept) => {
+                let done = tnf!("Kept {count} merge as it is", "Kept {count} merges as they are", count = kept);
+                if left > 0 { (tf!("{kept}; {left} left because their mods aren't in the scan", kept = done, left = left), false) } else { (done, false) }
+            }
+        }
+    }
+
     /// Asks the configured AI provider to merge the object, off the UI thread.
     fn merge_ai(&mut self, library: &Library) -> Task<Message> {
         let (Some(versions), Some(item), Some(a)) = (self.versions.clone(), self.selected, self.analysis.clone()) else { return Task::none() };
@@ -2511,10 +2840,9 @@ impl State {
     pub fn status_line(&self, library: &Library) -> String {
         match &self.analysis {
             Some(a) => {
-                let scoped: Vec<Item> = self.queue.iter().copied().filter(|&i| self.in_scope(i)).collect();
-                let done = scoped.iter().filter(|&&i| self.status(library, i) == Status::Done).count();
-                let hidden = a.report.objects.len() + a.report.files.len() - self.queue.len();
-                tf!("{count} conflicts between {mods} mods · {done} done · {hidden} ignored", count = scoped.len(), mods = a.names.len(), done = done, hidden = hidden)
+                let standing = self.standings(library);
+                let (total, done) = self.progress(&standing);
+                tf!("{count} conflicts between {mods} mods · {done} done · {hidden} ignored", count = total, mods = a.names.len(), done = done, hidden = self.ignored.len())
             }
             None => String::new(),
         }
@@ -2587,9 +2915,8 @@ impl State {
     }
 
     fn queue_pane<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
-        let scoped: Vec<Item> = self.queue.iter().copied().filter(|&i| self.in_scope(i)).collect();
-        let total = scoped.len();
-        let done = scoped.iter().filter(|&&i| self.status(library, i) == Status::Done).count();
+        let standing = self.standings(library);
+        let (total, done) = self.progress(&standing);
         let progress = {
             let w = 300.0 * done as f32 / total.max(1) as f32;
             row![container(space()).width(w).height(8).style(move |_| surface(p.success, p.success, 4.0)), container(space()).width(Fill).height(8).style(move |_| surface(p.container_high, p.container_high, 4.0))].spacing(2)
@@ -2610,17 +2937,34 @@ impl State {
         }))
         .spacing(4)
         .wrap();
-        let shown = self.shown(library);
-        let split = shown.partition_point(|&item| self.status(library, item) != Status::Done);
-        let (open, done_items) = shown.split_at(split);
-        let more = open.len().saturating_sub(QUEUE_LIMIT);
-        let mut list = column(open.iter().copied().take(QUEUE_LIMIT).map(|i| self.queue_row(library, p, a, i))).spacing(4);
+        let status_of = |item: Item| standing.get(&item).copied().unwrap_or(Status::NeedsMerge);
+        let (sections, done_items) = self.sections_by(&status_of);
+        let mut list = column![].spacing(4);
+        let mut budget = QUEUE_LIMIT;
+        let mut more = 0;
+        for (at, items) in &sections {
+            if budget == 0 {
+                more += items.len();
+                continue;
+            }
+            let group = &self.groups[*at];
+            list = list.push(self.group_heading(library, p, group, items.len()));
+            if self.folder_menu.as_ref() == Some(&group.key) {
+                list = list.push(self.folder_actions(library, p, group));
+            }
+            let shown = items.len().min(budget);
+            budget -= shown;
+            more += items.len() - shown;
+            for &i in items.iter().take(shown) {
+                list = list.push(self.queue_row(p, i, status_of(i)));
+            }
+        }
         if more > 0 {
             list = list.push(container(text(tnf!("{count} more; search to narrow them", "{count} more; search to narrow them", count = more)).size(12).color(c(p.muted))).padding(10));
         }
         if !done_items.is_empty() {
             let done_more = done_items.len().saturating_sub(QUEUE_LIMIT);
-            let rows = column(done_items.iter().copied().take(QUEUE_LIMIT).map(|i| self.queue_row(library, p, a, i))).spacing(4);
+            let rows = column(done_items.iter().copied().take(QUEUE_LIMIT).map(|i| self.queue_row(p, i, Status::Done))).spacing(4);
             // The Done filter asks for these; elsewhere they stay folded away
             // at the bottom until opened.
             if self.filter != Filter::Done {
@@ -2637,7 +2981,11 @@ impl State {
         }
         let mut errors: Element<'a, Message> = space().into();
         if !a.report.errors.is_empty() || !a.report.skipped.is_empty() {
-            errors = text(tf!("{files} files couldn't be read, {mods} mods were skipped", files = a.report.errors.len(), mods = a.report.skipped.len())).size(11).color(c(p.warning)).into();
+            errors = button(text(tf!("{files} files couldn't be read, {mods} mods were skipped", files = a.report.errors.len(), mods = a.report.skipped.len())).size(11).color(c(p.warning)))
+                .padding([4, 8])
+                .on_press(Message::OpenProblems)
+                .style(move |_, s| ghost(p.warning, s))
+                .into();
         }
         container(
             column![
@@ -2645,10 +2993,12 @@ impl State {
                 progress,
                 text(tf!("{done} done · {left} to go", done = done, left = total - done)).size(11).color(c(p.muted)),
                 errors,
+                self.outdated_banner(library, p),
                 text_input(&t!("Search objects and files"), &self.search).on_input(Message::Search).padding([8, 14]).style(move |_, _| field(p, 999.0, false)),
                 self.mod_picker_view(p),
                 filters,
                 scrollable(list).height(Fill),
+                self.ignored_toggle(p),
             ]
             .spacing(10),
         )
@@ -2691,24 +3041,92 @@ impl State {
         .into()
     }
 
-    fn queue_row<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, item: Item) -> Element<'a, Message> {
+    /// A folder's heading in the queue, with the count of what is listed
+    /// under it and the button for its actions; right-clicking it opens them too.
+    fn group_heading<'a>(&'a self, library: &'a Library, p: &'a Palette, group: &'a Group, count: usize) -> Element<'a, Message> {
+        let open = self.folder_menu.as_ref() == Some(&group.key);
+        let ignored = library.settings.ignored.contains(&group.key);
+        let actions = button(icon(icons::SETTINGS, 16, if open { p.on_window } else { p.muted }))
+            .padding([4, 8])
+            .on_press(Message::FolderMenu(group.key.clone()))
+            .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+        let heading = row![
+            text(group.title.as_str()).size(12).color(c(p.muted)).width(Fill).wrapping(text::Wrapping::Glyph),
+            if ignored { chip(t!("ignored"), p.muted) } else { space().into() },
+            text(count.to_string()).size(12).color(c(p.muted)),
+            actions,
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        mouse_area(container(heading).padding([6, 8])).on_right_press(Message::FolderMenu(group.key.clone())).into()
+    }
+
+    /// What a folder heading offers: ignoring the whole folder, or making a
+    /// rule for the conflicts of its folder that a mod wins.
+    fn folder_actions<'a>(&'a self, library: &'a Library, p: &'a Palette, group: &'a Group) -> Element<'a, Message> {
+        let ignored = library.settings.ignored.contains(&group.key);
+        let mut actions = row![
+            button(row![icon(if ignored { icons::REVEAL } else { icons::HIDE }, 14, p.on_window), text(if ignored { t!("Stop Ignoring Folder") } else { t!("Ignore Folder") }).size(12)].spacing(6).align_y(iced::Center))
+                .padding([6, 10])
+                .on_press(Message::ToggleFolderIgnored(group.key.clone()))
+                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+        ]
+        .spacing(6);
+        if let Some(folder) = &group.folder {
+            let position = self.mod_filter.as_deref().and_then(|id| self.analysis.as_ref()?.ids.iter().position(|m| m == id));
+            let label = match position.and_then(|m| self.analysis.as_ref()?.names.get(m)) {
+                Some(name) => tf!("Ignore Where {mod_name} Wins…", mod_name = name.as_str()),
+                None => t!("Ignore Where a Mod Wins…"),
+            };
+            actions = actions.push(
+                button(text(label).size(12))
+                    .padding([6, 10])
+                    .on_press(Message::OpenRuleBuilder { folder: Some(folder.clone()), position })
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            );
+        }
+        container(actions.wrap()).padding([2, 8]).into()
+    }
+
+    /// The queue's note about merges whose mods changed since, which leads
+    /// to the Patch page where they are settled.
+    fn outdated_banner<'a>(&self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let count = outdated_count(&library.stale);
+        if count == 0 {
+            return space().into();
+        }
+        button(row![icon(icons::WARNING, 14, p.warning), text(tnf!("{count} outdated merge", "{count} outdated merges", count = count)).size(12).width(Fill), text(t!("Review")).size(12).color(c(p.muted))].spacing(8).align_y(iced::Center))
+            .width(Fill)
+            .padding([6, 10])
+            .on_press(Message::View(View::Patches))
+            .style(move |_, s| pill(p.container_high, p.on_window, s))
+            .into()
+    }
+
+    /// The queue's Show Ignored switch, with how many conflicts are ignored.
+    fn ignored_toggle<'a>(&self, p: &'a Palette) -> Element<'a, Message> {
+        if self.ignored.is_empty() && !self.show_ignored {
+            return space().into();
+        }
+        button(row![icon(if self.show_ignored { icons::REVEAL } else { icons::HIDE }, 14, p.muted), text(if self.show_ignored { t!("Hide ignored") } else { tnf!("Show {count} ignored", "Show {count} ignored", count = self.ignored.len()) }).size(12)].spacing(6).align_y(iced::Center))
+            .padding([6, 10])
+            .on_press(Message::ToggleShowIgnored)
+            .style(move |_, s| pill(p.container_high, p.on_window, s))
+            .into()
+    }
+
+    fn queue_row<'a>(&'a self, p: &'a Palette, item: Item, status: Status) -> Element<'a, Message> {
         let selected = self.selected == Some(item);
-        let status = self.status(library, item);
         let (label, tone) = status_look(p, status);
         let edited = selected && self.merged.is_some();
-        let (title, subtitle) = match item {
-            Item::Object(i) => {
-                let cf = &a.report.objects[i];
-                let mods = mods_of_object(cf).into_iter().map(|m| initials(&a.names[m])).collect::<Vec<_>>().join(" · ");
-                (cf.key.clone(), format!("{} · {mods}", cf.category))
-            }
-            Item::File(i) => {
-                let f = &a.report.files[i];
-                let mods = f.mods.iter().map(|&m| initials(&a.names[m])).collect::<Vec<_>>().join(" · ");
-                (f.path.rsplit('/').next().unwrap_or(&f.path).to_owned(), format!("{} · {mods}", scan::file_folder(&f.path)))
-            }
+        let analysis = self.analysis.as_deref();
+        let title = match (item, analysis) {
+            (Item::Object(i), Some(a)) => a.report.objects[i].key.as_str(),
+            (Item::File(i), Some(a)) => file_name(&a.report.files[i].path),
+            _ => "",
         };
-        let subtitle = if status == Status::Stale { tf!("{mods} · merge out of date", mods = subtitle.as_str()) } else { subtitle };
+        let row_label = self.labels.get(&item);
+        let subtitle = row_label.map_or_else(String::new, |l| subtitle(l, status, self.ignored.get(&item).copied()));
         let warn: Element<'a, Message> = if status == Status::Stale { icon(icons::WARNING, 16, p.warning) } else { space().into() };
         let content = row![
             container(space()).width(4).height(40).style(move |_| surface(tone, tone, 2.0)),
@@ -2718,7 +3136,7 @@ impl State {
         ]
         .spacing(12)
         .align_y(iced::Center);
-        button(content)
+        let main = button(content)
             .width(Fill)
             .padding([10, 12])
             .on_press(Message::Select(item))
@@ -2726,8 +3144,25 @@ impl State {
                 let mut st = if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
                 st.border.radius = 16.0.into();
                 st
-            })
-            .into()
+            });
+        let main: Element<'a, Message> = match row_label {
+            Some(l) => tooltip(main, container(text(l.hover.as_str()).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom).into(),
+            None => main.into(),
+        };
+        if status != Status::Ignored {
+            return main;
+        }
+        let action = self.ignored.get(&item).copied().map(stop_ignoring);
+        let stop = button(text(if action == Some(StopIgnoring::EditRules) { t!("Rules…") } else { t!("Stop ignoring") }).size(12))
+            .padding([6, 10])
+            .on_press_maybe((action != Some(StopIgnoring::UseFolderHeading)).then_some(Message::StopIgnoring(item)))
+            .style(move |_, s| pill(p.container_high, p.on_window, s));
+        let stop: Element<'a, Message> = if action == Some(StopIgnoring::UseFolderHeading) {
+            tooltip(stop, container(text(t!("Its whole folder is ignored. Use Stop Ignoring Folder on the folder's heading.")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Left).into()
+        } else {
+            stop.into()
+        };
+        row![main, stop].spacing(6).align_y(iced::Center).into()
     }
 
     fn detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
@@ -2763,7 +3198,7 @@ impl State {
             column![text(scan::file_folder(&f.path).to_owned()).size(12).color(c(p.accent)), text(f.path.rsplit('/').next().unwrap_or(&f.path).to_owned()).font(MONO).size(24)].spacing(2).padding([0, 8]),
             banner(p, if done { t!("The merged patch ships its own copy of this file.") } else { t!("Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch.") }),
             scrollable(rows).height(Fill),
-            container(row![space().width(Fill), button(row![icon(icons::HIDE, 16, p.muted), text(t!("Ignore…")).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center)).padding([10, 14]).on_press(Message::OpenIgnore).style(move |_, s| ghost(p.on_window, s))]).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0)),
+            container(row![space().width(Fill), self.ignore_button(p)]).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0)),
         ]
         .spacing(12)
         .width(Fill)
@@ -2982,7 +3417,7 @@ impl State {
                 space().width(Fill),
                 keep,
                 self.merge_tool_button(p),
-                button(row![icon(icons::HIDE, 16, p.muted), text(t!("Ignore…")).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center)).padding([10, 14]).on_press(Message::OpenIgnore).style(move |_, s| ghost(p.on_window, s)),
+                self.ignore_button(p),
                 rule_button(p),
             ]
         };
@@ -3337,6 +3772,7 @@ impl State {
             column![
                 row![text(target.name.as_str()).size(20), space().width(Fill), text(tnf!("{count} changed since merged", "{count} changed since merged", count = stale_count)).size(12).color(c(if stale_count > 0 { p.warning } else { p.muted }))].align_y(iced::Center),
                 text(t!("The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again.")).size(13).color(c(p.muted)),
+                self.bulk_bar(library, p),
                 scrollable(list).height(Fill),
             ]
             .spacing(12)
@@ -3347,6 +3783,45 @@ impl State {
         .height(Fill)
         .style(move |_| surface(p.container_low, p.on_window, 24.0))
         .into()
+    }
+
+    /// Actions on all the outdated merges at once, and on all those saved by
+    /// an older version, when there are several of them.
+    fn bulk_bar<'a>(&self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let outdated = library.stale.iter().filter(|s| !s.untracked).count();
+        let picks = library.stale.iter().filter(|s| !s.untracked && s.pick.is_some()).count();
+        let unchecked = library.stale.iter().filter(|s| s.untracked).count();
+        let action = |label: String, message: Message, tone: Rgb| -> Element<'a, Message> { button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| pill(tone, p.on_window, s)).into() };
+        let mut bar = column![].spacing(6);
+        if outdated > 1 {
+            let mut line = row![text(tnf!("{count} outdated merge", "{count} outdated merges", count = outdated)).size(12).color(c(p.muted)).width(Fill)].spacing(6).align_y(iced::Center);
+            if picks > 1 {
+                line = line.push(action(tnf!("Use {count} new version", "Use {count} new versions", count = picks), Message::UpdateAllPicks, p.accent));
+            }
+            line = line.push(action(t!("Keep all as they are"), Message::KeepAll(false), p.container_high));
+            line = line.push(action(tnf!("Remove {count} from the patch", "Remove all {count} from the patch", count = outdated), Message::RemoveAll(false), p.container_high));
+            bar = bar.push(line);
+        }
+        if unchecked > 1 {
+            let line = row![
+                text(tnf!("{count} merge saved by an older version", "{count} merges saved by an older version", count = unchecked)).size(12).color(c(p.muted)).width(Fill),
+                action(t!("Keep all as they are"), Message::KeepAll(true), p.container_high),
+                action(tnf!("Remove {count} from the patch", "Remove all {count} from the patch", count = unchecked), Message::RemoveAll(true), p.container_high),
+            ]
+            .spacing(6)
+            .align_y(iced::Center);
+            bar = bar.push(line);
+        }
+        bar.into()
+    }
+
+    /// The button that ignores the open conflict, or stops ignoring it.
+    fn ignore_button<'a>(&self, p: &'a Palette) -> Element<'a, Message> {
+        let (glyph, label, message) = match self.selected.filter(|item| self.ignored.contains_key(item)) {
+            Some(item) => (icons::REVEAL, t!("Stop ignoring"), Message::StopIgnoring(item)),
+            None => (icons::HIDE, t!("Ignore…"), Message::OpenIgnore),
+        };
+        button(row![icon(glyph, 16, p.muted), text(label).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center)).padding([10, 14]).on_press(message).style(move |_, s| ghost(p.on_window, s)).into()
     }
 
     fn ignored<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
@@ -3712,15 +4187,96 @@ fn status_look(p: &Palette, s: Status) -> (String, Rgb) {
         Status::File => (t!("File"), p.accent),
         Status::Stale => (t!("Out of date"), p.warning),
         Status::Done => (t!("Done"), p.success),
+        Status::Ignored => (t!("Ignored"), p.muted),
     }
+}
+
+/// Every ignored conflict of the scan, and what hides it.
+fn ignored_items(a: &Analysis, ignores: &Ignores) -> HashMap<Item, Why> {
+    let why = |item_key: String, folder_key: String, rule: Option<usize>, dependencies: bool| {
+        if ignores.keys.contains(&item_key) {
+            Some(Why::Item)
+        } else if ignores.keys.contains(&folder_key) {
+            Some(Why::Folder)
+        } else if let Some(line) = rule {
+            Some(Why::Rule(line))
+        } else {
+            dependencies.then_some(Why::Dependencies)
+        }
+    };
+    let objects = a.report.objects.iter().enumerate().filter_map(|(i, c)| {
+        let by = why(
+            scan::object_key(&c.category, &c.key),
+            scan::objects_folder_key(&c.category),
+            ignores.rules.hiding_object(c, ignores.names),
+            ignores.dependencies.is_some_and(|d| c.builds_on_dependencies(d)),
+        )?;
+        Some((Item::Object(i), by))
+    });
+    let files = a.report.files.iter().enumerate().filter_map(|(i, c)| {
+        let by = why(
+            scan::file_key(&c.path),
+            scan::files_folder_key(scan::file_folder(&c.path)),
+            ignores.rules.hiding_file(c, ignores.names),
+            ignores.dependencies.is_some_and(|d| c.builds_on_dependencies(d)),
+        )?;
+        Some((Item::File(i), by))
+    });
+    objects.chain(files).collect()
+}
+
+/// What each queue row says about its conflict, for a scan.
+fn describe(a: &Analysis) -> HashMap<Item, RowLabel> {
+    let label = |positions: Vec<usize>, winner: Option<usize>, hover: String| {
+        let names: Vec<&str> = positions.iter().map(|&m| a.names[m].as_str()).collect();
+        let mods = if names.len() > 3 { tf!("{names} and {count} more", names = names[..3].join(", "), count = names.len() - 3) } else { names.join(", ") };
+        RowLabel { mods, winner: winner.map(|m| a.names[m].clone()), hover }
+    };
+    let objects = a.report.objects.iter().enumerate().map(|(i, c)| {
+        let hover = c.definitions.iter().map(|d| tf!("{name}: {file}", name = a.names[d.mod_position].as_str(), file = d.file.as_str())).collect::<Vec<_>>().join("\n");
+        (Item::Object(i), label(mods_of_object(c).into_iter().collect(), c.winner().map(|(w, _)| c.definitions[w].mod_position), hover))
+    });
+    let files = a.report.files.iter().enumerate().map(|(i, c)| {
+        let hover = std::iter::once(c.path.clone()).chain(c.mods.iter().map(|&m| a.names[m].clone())).collect::<Vec<_>>().join("\n");
+        (Item::File(i), label(c.mods.clone(), c.mods.last().copied(), hover))
+    });
+    objects.chain(files).collect()
+}
+
+/// The line under a row's title: the mods, and where the conflict stands.
+fn subtitle(label: &RowLabel, status: Status, why: Option<Why>) -> String {
+    let mods = label.mods.as_str();
+    match status {
+        Status::Ignored => match why {
+            Some(Why::Rule(line)) => tf!("{mods} · ignored by rule {line}", mods = mods, line = line + 1),
+            Some(Why::Dependencies) => tf!("{mods} · a patch of its dependency", mods = mods),
+            Some(Why::Folder) => tf!("{mods} · ignored with its folder", mods = mods),
+            _ => tf!("{mods} · ignored", mods = mods),
+        },
+        Status::Stale => tf!("{mods} · merge out of date", mods = mods),
+        Status::Done => tf!("{mods} · saved to patch", mods = mods),
+        Status::Simple => tf!("{mods} · simple, no AI needed", mods = mods),
+        Status::NeedsMerge | Status::File => match &label.winner {
+            Some(name) => tf!("{mods} · {name} wins", mods = mods, name = name.as_str()),
+            None => label.mods.clone(),
+        },
+    }
+}
+
+/// Whether the search (lowercase) finds the conflict by its name, folder or path.
+fn matches_search(a: &Analysis, item: Item, query: &str) -> bool {
+    query.is_empty()
+        || match item {
+            Item::Object(i) => {
+                let c = &a.report.objects[i];
+                c.key.to_lowercase().contains(query) || c.category.to_lowercase().contains(query)
+            }
+            Item::File(i) => a.report.files[i].path.to_lowercase().contains(query),
+        }
 }
 
 fn placeholder<'a>(p: &'a Palette, title: String, about: String) -> Element<'a, Message> {
     container(column![text(title).size(20), text(about).size(13).color(c(p.muted))].spacing(8).max_width(640)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 24.0)).into()
-}
-
-fn initials(name: &str) -> String {
-    name.split_whitespace().filter_map(|w| w.chars().next()).filter(|c| c.is_alphanumeric()).take(3).collect()
 }
 
 /// A mod's name short enough for a button.
@@ -4432,6 +4988,7 @@ mod tests {
         let mut state = State::new();
         state.queue = (0..analysis.report.objects.len()).map(Item::Object).chain((0..analysis.report.files.len()).map(Item::File)).collect();
         state.analysis = Some(Arc::new(analysis));
+        state.regroup();
         state
     }
 
@@ -4479,12 +5036,15 @@ mod tests {
         let open = |_: Item| Status::NeedsMerge;
 
         state.mod_filter = Some("c".to_owned());
+        state.regroup();
         assert_eq!(state.shown_by(&open), vec![Item::Object(1), Item::Object(2), Item::File(0)]);
 
         state.mod_filter = Some("a".to_owned());
+        state.regroup();
         assert_eq!(state.shown_by(&open), vec![Item::Object(0), Item::Object(2), Item::File(1)]);
 
         state.mod_filter = None;
+        state.regroup();
         assert_eq!(state.shown_by(&open).len(), 5, "clearing the filter shows everything");
     }
 
@@ -4596,5 +5156,226 @@ mod tests {
         assert!(matches!(chord(key.as_ref(), keyboard::Modifiers::ALT), Some(Message::StepBlock(-1))));
         let typed = normalized(&umlaut, Physical::Code(Code::BracketLeft), keyboard::Modifiers::empty());
         assert_eq!(typed, umlaut, "typing is untouched without Alt");
+    }
+
+    fn analysis_in_folders(objects: &[(&str, &str, &[usize])], files: &[(&str, &[usize])]) -> Analysis {
+        let mut analysis = analysis_of(&[], files);
+        analysis.report.objects = objects
+            .iter()
+            .map(|(category, key, mods)| ObjectConflict { category: (*category).into(), key: (*key).into(), definitions: mods.iter().map(|&m| conflicts::Definition { mod_position: m, file: "f.txt".into() }).collect() })
+            .collect();
+        analysis
+    }
+
+    fn titles(state: &State) -> Vec<&str> {
+        state.groups.iter().map(|g| g.title.as_str()).collect()
+    }
+
+    #[test]
+    fn the_queue_is_grouped_by_folder_with_object_folders_first() {
+        let state = queue_state(analysis_in_folders(
+            &[("events", "e1", &[0, 1]), ("common/buildings", "lab", &[0, 1]), ("events", "e2", &[1, 2])],
+            &[("gfx/a.dds", &[0, 1]), ("top.txt", &[0, 1]), ("gfx/b.dds", &[1, 2])],
+        ));
+
+        assert_eq!(titles(&state), vec!["common/buildings", "events", "Overridden Files", "Overridden Files · gfx"]);
+        assert_eq!(state.groups[1].items, vec![Item::Object(0), Item::Object(2)]);
+        assert_eq!(state.groups[3].items, vec![Item::File(0), Item::File(2)]);
+        assert_eq!(state.groups[1].key, "objects-in:events");
+        assert_eq!(state.groups[3].key, "files-in:gfx");
+        assert_eq!(state.groups[2].folder, None, "a rule can't name the root folder");
+    }
+
+    #[test]
+    fn stepping_through_the_queue_follows_the_folders_as_drawn() {
+        let state = queue_state(analysis_in_folders(&[("events", "e1", &[0, 1]), ("common/buildings", "lab", &[0, 1]), ("events", "e2", &[1, 2])], &[]));
+
+        let order = state.shown_by(&|_| Status::NeedsMerge);
+
+        assert_eq!(order, vec![Item::Object(1), Item::Object(0), Item::Object(2)]);
+    }
+
+    #[test]
+    fn searching_keeps_only_the_folders_with_a_match() {
+        let mut state = queue_state(analysis_in_folders(&[("events", "e1", &[0, 1]), ("common/buildings", "lab", &[0, 1])], &[("gfx/a.dds", &[0, 1])]));
+
+        state.search = "LAB".to_owned();
+        state.regroup();
+
+        assert_eq!(titles(&state), vec!["common/buildings"]);
+        assert_eq!(state.listing.len(), 3, "the keyboard order doesn't depend on the search");
+    }
+
+    #[test]
+    fn ignored_conflicts_say_what_hides_them() {
+        let a = analysis_in_folders(
+            &[("events", "own", &[0, 1]), ("common/buildings", "in_folder", &[0, 1]), ("common/buildings", "other", &[0, 1])],
+            &[("gfx/a.dds", &[0, 1]), ("sound/x.wav", &[0, 1]), ("interface/y.gui", &[1, 2])],
+        );
+        let keys: BTreeSet<String> = ["object:events:own", "objects-in:common/buildings", "file:sound/x.wav"].map(str::to_owned).into();
+        let rules = Rules::parse("gfx/**");
+        let depends_on = vec![BTreeSet::new(), BTreeSet::from([0]), BTreeSet::from([0, 1])];
+        let ignores = Ignores { keys: &keys, rules: &rules, names: &a.names, dependencies: Some(&depends_on) };
+
+        let ignored = ignored_items(&a, &ignores);
+
+        assert_eq!(ignored.get(&Item::Object(0)), Some(&Why::Item));
+        assert_eq!(ignored.get(&Item::Object(1)), Some(&Why::Folder));
+        assert_eq!(ignored.get(&Item::Object(2)), Some(&Why::Folder));
+        assert_eq!(ignored.get(&Item::File(0)), Some(&Why::Rule(0)));
+        assert_eq!(ignored.get(&Item::File(1)), Some(&Why::Item));
+        assert_eq!(ignored.get(&Item::File(2)), Some(&Why::Dependencies));
+    }
+
+    #[test]
+    fn an_ignored_conflict_is_neither_open_nor_counted() {
+        let mut state = queue_state(analysis_in_folders(&[("events", "e1", &[0, 1]), ("events", "e2", &[0, 1])], &[]));
+        state.ignored.insert(Item::Object(0), Why::Item);
+        let status = |item: Item| if item == Item::Object(0) { Status::Ignored } else { Status::NeedsMerge };
+
+        assert_eq!(state.first_open_by(&status), Some(Item::Object(1)), "an ignored conflict isn't the next one to merge");
+        let standing: HashMap<Item, Status> = [(Item::Object(0), Status::Ignored), (Item::Object(1), Status::Done)].into();
+        assert_eq!(state.progress(&standing), (1, 1), "ignored conflicts count for neither total nor done");
+    }
+
+    fn library_without_disk() -> Library {
+        Library {
+            user_dir: PathBuf::from("user"),
+            backup_dir: PathBuf::from("backups"),
+            game: None,
+            settings: drukhal_core::settings::Settings::default(),
+            collections: drukhal_core::mods::collections::Collections::starting_with(Vec::new()),
+            state: drukhal_core::load_order_state::State::new(Vec::new()),
+            error: None,
+            issues: HashMap::new(),
+            patch: None,
+            stale: Vec::new(),
+            analysis: None,
+            last_session: None,
+            saves: 0,
+        }
+    }
+
+    fn scanned_state() -> State {
+        let mut state = State::new();
+        state.analysis = Some(Arc::new(analysis_in_folders(&[("events", "e1", &[0, 1]), ("events", "e2", &[0, 1]), ("common/buildings", "lab", &[0, 1])], &[])));
+        state
+    }
+
+    #[test]
+    fn stop_ignoring_removes_only_the_conflicts_own_key() {
+        let state = scanned_state();
+
+        assert_eq!(state.ignore_key(Item::Object(1)).as_deref(), Some("object:events:e2"));
+        assert_eq!(stop_ignoring(Why::Item), StopIgnoring::RemoveKey);
+        assert_eq!(stop_ignoring(Why::Folder), StopIgnoring::UseFolderHeading, "the folder's key is the heading's to remove");
+        assert_eq!(stop_ignoring(Why::Rule(0)), StopIgnoring::EditRules);
+        assert_eq!(stop_ignoring(Why::Dependencies), StopIgnoring::EditRules);
+    }
+
+    #[test]
+    fn ignoring_and_stopping_rebuild_the_queue_and_its_groups() {
+        let mut state = scanned_state();
+        let mut library = library_without_disk();
+        state.rebuild(&library);
+        assert_eq!(titles(&state), vec!["common/buildings", "events"]);
+
+        library.settings.ignored.insert("objects-in:events".to_owned());
+        state.rebuild(&library);
+        assert_eq!(titles(&state), vec!["common/buildings"]);
+        assert_eq!(state.ignored.get(&Item::Object(0)), Some(&Why::Folder));
+
+        state.show_ignored = true;
+        state.rebuild(&library);
+        assert_eq!(titles(&state), vec!["common/buildings", "events"], "shown again while Show Ignored is on");
+
+        library.settings.ignored.insert("object:events:e1".to_owned());
+        state.rebuild(&library);
+        assert_eq!(state.ignored.get(&Item::Object(0)), Some(&Why::Item), "its own key is the first thing that hides it");
+        library.settings.ignored.remove("object:events:e1");
+        state.rebuild(&library);
+        assert_eq!(state.ignored.get(&Item::Object(0)), Some(&Why::Folder), "with only the folder left, the row says so");
+    }
+
+    #[test]
+    fn ignoring_the_open_conflict_moves_on_to_the_next_one_as_drawn() {
+        let mut state = scanned_state();
+        let mut library = library_without_disk();
+        state.rebuild(&library);
+        state.selected = Some(Item::Object(2));
+
+        library.settings.ignored.insert("object:common/buildings:lab".to_owned());
+        let _load = state.rebuild_advancing(&library);
+
+        assert_eq!(state.selected, Some(Item::Object(0)), "the lab was drawn first; the next one after it wraps to e1");
+    }
+
+    #[test]
+    fn a_rescan_closes_the_folder_menu_and_rebuilds_the_labels() {
+        let mut state = scanned_state();
+        let mut library = library_without_disk();
+        state.folder_menu = Some("objects-in:events".to_owned());
+        let rescanned = Arc::new(analysis_in_folders(&[("events", "e9", &[0, 1])], &[]));
+
+        let _ = state.update(&mut library, Message::Scanned(rescanned));
+
+        assert_eq!(state.folder_menu, None);
+        assert_eq!(titles(&state), vec!["events"]);
+        assert_eq!(state.labels[&Item::Object(0)].mods, "Alpha, Beta");
+    }
+
+    #[test]
+    fn swapping_the_patch_for_another_with_as_many_merges_changes_the_standings() {
+        let mut state = scanned_state();
+        let mut library = library_without_disk();
+        state.rebuild(&library);
+        let root = std::env::temp_dir().join(format!("drukhal-standing-{}", std::process::id()));
+        let user = root.join("user");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        let target = patch::Target::new("drukhal_patch_test", "Test");
+        let mut first = patch::Patch::open(&user, &target).unwrap();
+        first.save(&user, None, "events", "e1", "x = 1", vec![]).unwrap();
+        library.patch = Some(first);
+        assert_eq!(state.standings(&library)[&Item::Object(0)], Status::Done);
+
+        let mut other = patch::Patch::open(&user, &target).unwrap();
+        other.remove("events", "e1").unwrap();
+        other.save(&user, None, "events", "e2", "x = 1", vec![]).unwrap();
+        library.patch = Some(other);
+
+        let standing = state.standings(&library);
+        assert_eq!((standing[&Item::Object(0)], standing[&Item::Object(1)]), (Status::NeedsMerge, Status::Done));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_search_closes_the_folder_menu() {
+        let mut state = scanned_state();
+        state.folder_menu = Some("objects-in:events".to_owned());
+
+        let _ = state.update(&mut library_without_disk(), Message::Search("lab".into()));
+
+        assert_eq!(state.folder_menu, None);
+    }
+
+    #[test]
+    fn a_row_says_which_mods_and_where_the_conflict_stands() {
+        let label = RowLabel { mods: "Alpha, Beta".into(), winner: Some("Beta".into()), hover: String::new() };
+
+        assert_eq!(subtitle(&label, Status::NeedsMerge, None), "Alpha, Beta · Beta wins");
+        assert_eq!(subtitle(&label, Status::Simple, None), "Alpha, Beta · simple, no AI needed");
+        assert_eq!(subtitle(&label, Status::Stale, None), "Alpha, Beta · merge out of date");
+        assert_eq!(subtitle(&label, Status::Done, None), "Alpha, Beta · saved to patch");
+        assert_eq!(subtitle(&label, Status::Ignored, Some(Why::Rule(2))), "Alpha, Beta · ignored by rule 3");
+        assert_eq!(subtitle(&label, Status::Ignored, Some(Why::Item)), "Alpha, Beta · ignored");
+    }
+
+    #[test]
+    fn row_labels_name_the_mods_and_the_winner() {
+        let labels = describe(&analysis_of(&[("one", &[0, 1, 2])], &[("gfx/x.dds", &[1, 2])]));
+
+        assert_eq!(labels[&Item::Object(0)].mods, "Alpha, Beta, Gamma");
+        assert_eq!(labels[&Item::File(0)].mods, "Beta, Gamma");
+        assert_eq!(labels[&Item::File(0)].winner.as_deref(), Some("Gamma"), "the mod that loads last wins a file");
     }
 }

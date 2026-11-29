@@ -296,6 +296,7 @@ impl App {
                 }
             }
             Message::Modifiers(modifiers) => self.mods.modifiers(modifiers),
+            Message::Conflicts(conflicts_view::Message::OpenProblems) => return self.update(Message::OpenFix),
             Message::Conflicts(m) => {
                 let opens_menu = matches!(m, conflicts_view::Message::OpenMenuAt(..) | conflicts_view::Message::OpenEditMenu(..));
                 let scanned = matches!(m, conflicts_view::Message::Scanned(_));
