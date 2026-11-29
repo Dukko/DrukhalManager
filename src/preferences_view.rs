@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use drukhal_core::merge::ai::{self, Provider};
 use drukhal_core::merge::{collection, conflicts, external};
+use drukhal_core::diagnostics;
 use drukhal_core::settings::{self, DisabledOrder, GameOptions, Settings, UpdateOptions};
 use drukhal_core::update::{self, Release};
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input};
@@ -15,6 +16,85 @@ use iced::{Background, Color, Element, Fill, Shadow, Task, Vector};
 use crate::library::Library;
 use crate::palette::Palette;
 use crate::style::{MONO, c, field, ghost, icon, icons, pill, surface};
+
+const WEBSITE: &str = "https://github.com/Dukko/DrukhalManager";
+const ISSUES: &str = "https://github.com/Dukko/DrukhalManager/issues";
+
+/// One line of the keyboard reference: what to press, and what it does.
+pub struct Shortcut {
+    pub keys: &'static str,
+    pub label: fn() -> String,
+}
+
+const fn shortcut(keys: &'static str, label: fn() -> String) -> Shortcut {
+    Shortcut { keys, label }
+}
+
+pub const GENERAL_SHORTCUTS: &[Shortcut] = &[
+    shortcut("Ctrl+K", || t!("Command Palette")),
+    shortcut("Ctrl+,", || t!("Preferences")),
+    shortcut("Ctrl+1", || t!("Load Order")),
+    shortcut("Ctrl+2", || t!("Conflicts")),
+    shortcut("Esc", || t!("Close or Go Back")),
+];
+
+pub const LOAD_ORDER_SHORTCUTS: &[Shortcut] = &[
+    shortcut("Ctrl+S", || t!("Save Load Order")),
+    shortcut("Ctrl+Z", || t!("Undo")),
+    shortcut("Ctrl+Shift+Z", || t!("Redo")),
+    shortcut("F5", || t!("Reload Mods")),
+    shortcut("Ctrl+Enter", || t!("Launch the Game")),
+];
+
+/// The conflict page's keys, as `conflicts_view::chord` handles them.
+pub const CONFLICT_SHORTCUTS: &[Shortcut] = &[
+    shortcut("Alt+Page Down", || t!("Next Conflict")),
+    shortcut("Alt+Page Up", || t!("Previous Conflict")),
+    shortcut("Alt+Left", || t!("Use the Left Version")),
+    shortcut("Alt+Right", || t!("Use the Right Version")),
+    shortcut("Alt+Down", || t!("Next Difference")),
+    shortcut("Alt+Up", || t!("Previous Difference")),
+    shortcut("Alt+T", || t!("Take Change")),
+    shortcut("Alt+M", || t!("Merge with AI")),
+    shortcut("Alt+E", || t!("Open in Merge Tool…")),
+    shortcut("Alt+Z", || t!("Undo Last Step")),
+    shortcut("Alt+S", || t!("Save to Patch")),
+    shortcut("Alt+I", || t!("Ignore the Conflict, or Stop Ignoring It")),
+    shortcut("Alt+C", || t!("Copy This Over")),
+    shortcut("Alt+]", || t!("Next Block")),
+    shortcut("Alt+[", || t!("Previous Block")),
+    shortcut("Alt+A", || t!("Apply Above")),
+    shortcut("Alt+B", || t!("Apply Below")),
+    shortcut("Alt+R", || t!("Replace With It")),
+    shortcut("Ctrl+Z", || t!("Undo")),
+    shortcut("Ctrl+Y", || t!("Use the AI Merge Anyway")),
+    shortcut("Ctrl+S", || t!("Save to Patch")),
+    shortcut("Ctrl+R", || t!("Scan for Conflicts")),
+    shortcut("Ctrl+L", || t!("Look Up Objects")),
+    shortcut("Ctrl+Shift+F", || t!("Clean Up the Code")),
+];
+
+/// The facts a bug report starts with: versions, the system, and the state
+/// of the library. No keys, prompts or file contents.
+fn diagnostic_facts(library: &Library) -> Vec<(&'static str, String)> {
+    let env = |name: &str| std::env::var(name).unwrap_or_else(|_| "unknown".to_owned());
+    vec![
+        ("DrukhalManager", format!("{} ({})", update::CURRENT, if drukhal_core::platform::is_flatpak() { "Flatpak" } else { "native" })),
+        ("Stellaris", library.game.as_ref().and_then(|g| g.version.clone()).unwrap_or_else(|| "not found".to_owned())),
+        ("System", diagnostics::distro()),
+        ("Desktop", format!("{} ({})", env("XDG_CURRENT_DESKTOP"), env("XDG_SESSION_TYPE"))),
+        ("UI", "iced".to_owned()),
+        ("Mods", format!("{} installed, {} enabled", library.state.mods.len(), library.state.enabled.len())),
+        ("Collection", library.collections.active.clone()),
+    ]
+}
+
+fn provider_summary(kind: Kind, model: &str) -> String {
+    match kind {
+        Kind::Claude => format!("Claude, {model}"),
+        Kind::OpenRouter | Kind::Other => format!("OpenAI-compatible, {model}"),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -26,10 +106,12 @@ pub enum Tab {
     Appearance,
     Backups,
     Updates,
+    Shortcuts,
+    About,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [Tab::Game, Tab::Mods, Tab::Merging, Tab::Ai, Tab::Steam, Tab::Appearance, Tab::Backups, Tab::Updates];
+    const ALL: [Tab; 10] = [Tab::Game, Tab::Mods, Tab::Merging, Tab::Ai, Tab::Steam, Tab::Appearance, Tab::Backups, Tab::Updates, Tab::Shortcuts, Tab::About];
 
     fn label(self) -> String {
         match self {
@@ -41,6 +123,8 @@ impl Tab {
             Tab::Appearance => t!("Appearance"),
             Tab::Backups => t!("Backups"),
             Tab::Updates => t!("Updates"),
+            Tab::Shortcuts => t!("Keyboard Shortcuts"),
+            Tab::About => t!("About"),
         }
     }
 
@@ -54,6 +138,8 @@ impl Tab {
             Tab::Appearance => icons::SWAP,
             Tab::Backups => icons::FOLDER,
             Tab::Updates => icons::REFRESH,
+            Tab::Shortcuts => icons::LIST,
+            Tab::About => icons::LINK,
         }
     }
 }
@@ -102,6 +188,9 @@ pub struct Draft {
     prereleases: bool,
     skipped_version: Option<String>,
     backup_dir: PathBuf,
+    /// The facts for the bug-report text that don't change while the sheet
+    /// is open; the AI provider is added when copying.
+    facts: Vec<(&'static str, String)>,
     checking: bool,
     checked: Option<Result<Release, String>>,
     /// What the last action that couldn't fit a field had to say.
@@ -148,6 +237,10 @@ pub enum Message {
     OpenReleases,
     OpenRelease(String),
     OpenSteamKeyPage,
+    OpenWebsite,
+    OpenIssues,
+    CopyDiagnostics,
+    OpenLogFolder,
     Save,
     Close,
 }
@@ -207,6 +300,7 @@ impl Draft {
             prereleases: s.updates.prereleases,
             skipped_version: s.updates.skipped_version.clone(),
             backup_dir: library.backup_dir.clone(),
+            facts: diagnostic_facts(library),
             checking: false,
             checked: None,
             notice: None,
@@ -319,10 +413,29 @@ impl Draft {
             Message::OpenReleases => self.open(update::RELEASES_URL),
             Message::OpenRelease(url) => self.open(&url),
             Message::OpenSteamKeyPage => self.open("https://steamcommunity.com/dev/apikey"),
+            Message::OpenWebsite => self.open(WEBSITE),
+            Message::OpenIssues => self.open(ISSUES),
+            Message::CopyDiagnostics => {
+                let mut facts = self.facts.clone();
+                facts.insert(5, ("AI provider", self.provider_summary()));
+                task = iced::clipboard::write(diagnostics::report(&facts, 200));
+                self.notice = Some((t!("Copied the diagnostics; paste them into your bug report"), false));
+            }
+            Message::OpenLogFolder => {
+                let dir = diagnostics::dir();
+                match std::fs::create_dir_all(&dir) {
+                    Ok(()) => self.open(&dir.display().to_string()),
+                    Err(e) => self.notice = Some((tf!("Could not open the log folder: {error}", error = e), true)),
+                }
+            }
             Message::Close => return (Some(Ok(None)), task),
             Message::Save => return (Some(self.save(current).map(Some)), task),
         }
         (None, task)
+    }
+
+    fn provider_summary(&self) -> String {
+        provider_summary(self.kind, self.model.trim())
     }
 
     fn open(&mut self, target: &str) {
@@ -405,6 +518,8 @@ impl Draft {
             Tab::Appearance => appearance_page(p),
             Tab::Backups => self.backups_page(p),
             Tab::Updates => self.updates_page(p),
+            Tab::Shortcuts => shortcuts_page(p),
+            Tab::About => self.about_page(p),
         };
         let rail = column(Tab::ALL.into_iter().map(|tab| {
             let on = tab == self.tab;
@@ -680,7 +795,7 @@ impl Draft {
 
     fn updates_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let flatpak = drukhal_core::platform::is_flatpak();
-        let version = tf!("Version {version}{flatpak}", version = update::CURRENT, flatpak = if flatpak { t!(" (Flatpak)") } else { String::new() });
+        let version = if flatpak { tf!("Version {version} (Flatpak)", version = update::CURRENT) } else { tf!("Version {version}", version = update::CURRENT) };
         let mut rows = vec![
             text(version).size(13).into(),
             text(t!("DrukhalManager")).size(18).into(),
@@ -723,6 +838,34 @@ impl Draft {
     }
 }
 
+impl Draft {
+    fn about_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
+        let link = |label: String, message: Message| button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| pill(p.container_high, p.on_window, s));
+        let about = self.group(
+            p,
+            t!("About DrukhalManager"),
+            vec![
+                text(t!("DrukhalManager")).size(18).into(),
+                text(if drukhal_core::platform::is_flatpak() { tf!("Version {version} (Flatpak)", version = update::CURRENT) } else { tf!("Version {version}", version = update::CURRENT) }).size(13).into(),
+                self.label(p, t!("Manage Stellaris mods and merge their conflicts")),
+                self.label(p, t!("Made by Dukko. Released under the MIT License.")),
+                row![link(t!("Website"), Message::OpenWebsite), link(t!("Report an Issue"), Message::OpenIssues)].spacing(6).into(),
+                text(t!("A Fork Of")).size(13).color(c(p.accent)).into(),
+                self.label(p, t!("Irony Mod Manager by Mario (bcssov), © 2020 Mario, MIT License")),
+            ],
+        );
+        let troubleshooting = self.group(
+            p,
+            t!("Troubleshooting"),
+            vec![
+                self.label(p, t!("Paste the diagnostics into a bug report. They hold versions, the system and the end of the log, never keys or file contents.")),
+                row![link(t!("Copy Diagnostics"), Message::CopyDiagnostics), link(t!("Open Log Folder"), Message::OpenLogFolder)].spacing(6).into(),
+            ],
+        );
+        column![about, troubleshooting].spacing(14).into()
+    }
+}
+
 fn appearance_page<'a>(p: &'a Palette) -> Element<'a, Message> {
     let swatch = |color: crate::palette::Rgb| container(space()).width(28).height(28).style(move |_| surface(color, color, 999.0)).into();
     container(
@@ -738,4 +881,50 @@ fn appearance_page<'a>(p: &'a Palette) -> Element<'a, Message> {
     .width(Fill)
     .style(move |_| surface(p.container, p.on_window, 16.0))
     .into()
+}
+
+fn shortcuts_page<'a>(p: &'a Palette) -> Element<'a, Message> {
+    let list = |title: String, items: &'static [Shortcut]| -> Element<'a, Message> {
+        let rows = items.iter().map(|item| {
+            row![
+                text((item.label)()).size(13).width(Fill),
+                container(text(item.keys).font(MONO).size(12)).padding([3, 8]).style(move |_| surface(p.container_low, p.on_window, 8.0)),
+            ]
+            .spacing(12)
+            .align_y(iced::Center)
+            .into()
+        });
+        container(column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8)).padding(14).width(Fill).style(move |_| surface(p.container, p.on_window, 16.0)).into()
+    };
+    column![list(t!("General"), GENERAL_SHORTCUTS), list(t!("Load Order"), LOAD_ORDER_SHORTCUTS), list(t!("Conflicts"), CONFLICT_SHORTCUTS)].spacing(14).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(items: &[Shortcut]) -> Vec<&'static str> {
+        items.iter().map(|i| i.keys).collect()
+    }
+
+    #[test]
+    fn keys_are_unique_within_a_group() {
+        for group in [GENERAL_SHORTCUTS, LOAD_ORDER_SHORTCUTS, CONFLICT_SHORTCUTS] {
+            let mut seen = keys(group);
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), group.len());
+        }
+    }
+
+    #[test]
+    fn conflict_keys_do_not_shadow_the_window_wide_ones() {
+        let general = keys(GENERAL_SHORTCUTS);
+        assert!(keys(CONFLICT_SHORTCUTS).iter().all(|k| !general.contains(k)));
+    }
+
+    #[test]
+    fn provider_is_summarised_without_its_key() {
+        assert_eq!(provider_summary(Kind::Claude, "claude-x"), "Claude, claude-x");
+    }
 }
