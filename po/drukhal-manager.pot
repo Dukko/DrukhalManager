@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 17:52+0000\n"
+"POT-Creation-Date: 2026-11-29 17:59+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -666,7 +666,7 @@ msgstr ""
 msgid "Stellaris {version}"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/fix_view.rs
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/file_merge_view.rs src/fix_view.rs
 msgid "Stopped"
 msgstr ""
 
@@ -848,7 +848,7 @@ msgstr ""
 msgid "Updated copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/file_merge_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Stopping…"
 msgstr ""
 
@@ -860,7 +860,7 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
 msgid "Stop"
 msgstr ""
 
@@ -884,7 +884,7 @@ msgstr ""
 msgid "Waiting for merge tool…"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/main.rs
+#: src/behind_view.rs src/conflicts_view.rs src/file_merge_view.rs src/main.rs
 msgid "Merge Tool…"
 msgstr ""
 
@@ -1016,7 +1016,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -2254,11 +2254,11 @@ msgstr ""
 msgid "The merge was rejected: {error}"
 msgstr ""
 
-#: src/conflicts_view.rs src/conflicts_view.rs src/preferences_view.rs src/main.rs
+#: src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs src/preferences_view.rs src/main.rs
 msgid "Merge with AI"
 msgstr ""
 
-#: src/conflicts_view.rs src/fix_view.rs src/preferences_view.rs src/preferences_view.rs
+#: src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/preferences_view.rs src/preferences_view.rs
 msgid "Save to Patch"
 msgstr ""
 
@@ -2266,7 +2266,7 @@ msgstr ""
 msgid "Save as script name"
 msgstr ""
 
-#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs
 msgid "Merging…"
 msgstr ""
 
@@ -2282,7 +2282,7 @@ msgstr ""
 msgid "Nothing to merge is open"
 msgstr ""
 
-#: src/conflicts_view.rs src/conflicts_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs src/main.rs
 msgid "This conflict is no longer in the scan"
 msgstr ""
 
@@ -2694,6 +2694,12 @@ msgstr ""
 msgid "Discard"
 msgstr ""
 
+#. One file object by object with the AI, instead of the whole
+#. folder at once; not while a bulk merge is running.
+#: src/conflicts_view.rs
+msgid "Merge File…"
+msgstr ""
+
 #: src/conflicts_view.rs src/conflicts_view.rs src/main.rs
 msgid "Take change"
 msgstr ""
@@ -3085,6 +3091,188 @@ msgstr ""
 
 #: src/external_tool.rs
 msgid "The merge tool failed"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "This file was merged before. Saving replaces that merge with this one."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "The merge tool's result is below. Review it, then save it to the patch."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "{tool} was closed without saving, so nothing changed."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Loaded {name}'s version into the editor."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Loaded the base game's version into the editor."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "{count} object couldn't be merged; hover the row for the reason. They keep the last mod's version."
+msgid_plural "{count} objects couldn't be merged; hover the row for the reason. They keep the last mod's version."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/file_merge_view.rs src/merge_all_view.rs src/merge_all_view.rs src/merge_all_view.rs
+msgid "The merge failed unexpectedly"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Merged with AI. Review the result below or click Merge Tool… before saving."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "AI merge was rejected: {error}"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "AI merge was stopped"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "AI merge failed: {error}"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Choose a merge tool in Preferences, on the Merging page, first."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Could not read {name}'s copy."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Merged file"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "The collection changed since this merge was opened, so it was not saved"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "The merge in the patch changed since this merge was opened, so it was not saved"
+msgstr ""
+
+#: src/file_merge_view.rs src/file_merge_view.rs
+msgid "Retry Failed"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Merge {count} Conflict with AI"
+msgid_plural "Merge {count} Conflicts with AI"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/file_merge_view.rs src/file_merge_view.rs src/file_merge_view.rs
+msgid "Merged"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Merge the file below with a mod's copy in your merge tool; what you save there replaces it"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Ask {model} to merge this file"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Ask {model} to merge each conflicting object"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Merge the file below with"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "{name}'s Copy"
+msgstr ""
+
+#: src/file_merge_view.rs src/file_merge_view.rs src/file_merge_view.rs
+msgid "Objects"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Reading each mod's copy…"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "This file could not be read."
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Base game version"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Used in game (loaded last)"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Overridden by later mods"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Inline Script"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Conflicting File"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "{count} mod ships this file; {winner} wins in game unless merged."
+msgid_plural "{count} mods ship this file; {winner} wins in game unless merged."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/file_merge_view.rs
+msgid "Recovered from {from}"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Only {from} changes this; using its version"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Changed differently by {sources}"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Merge failed"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Whose version to keep"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Merged File"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Review and edit before saving. Merging conflicts rebuilds this from the objects above, replacing manual edits."
+msgstr ""
+
+#: src/file_merge_view.rs src/merge_all_view.rs
+msgid "Stop after the object being merged"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Thinking…"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Use as Base"
+msgstr ""
+
+#: src/file_merge_view.rs
+msgid "Reading the mods' copies failed unexpectedly"
 msgstr ""
 
 #: src/fix_view.rs
@@ -4311,10 +4499,6 @@ msgstr ""
 msgid "Merged into the patch"
 msgstr ""
 
-#: src/merge_all_view.rs src/merge_all_view.rs src/merge_all_view.rs
-msgid "The merge failed unexpectedly"
-msgstr ""
-
 #: src/merge_all_view.rs
 msgid "The model's result was rejected, even after a correction: {error}"
 msgstr ""
@@ -4351,10 +4535,6 @@ msgstr ""
 
 #: src/merge_all_view.rs
 msgid "with {model}"
-msgstr ""
-
-#: src/merge_all_view.rs
-msgid "Stop after the object being merged"
 msgstr ""
 
 #: src/merge_all_view.rs
@@ -6304,8 +6484,12 @@ msgstr ""
 msgid "Change notes"
 msgstr ""
 
-#: src/main.rs src/main.rs src/main.rs src/main.rs
+#: src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs
 msgid "Wait for Merge All to finish or stop it first"
+msgstr ""
+
+#: src/main.rs src/main.rs src/main.rs
+msgid "Close the file merge first"
 msgstr ""
 
 #: src/main.rs src/main.rs src/main.rs

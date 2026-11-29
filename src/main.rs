@@ -20,6 +20,7 @@ mod compat_patch_view;
 mod conflicts_view;
 mod crash_hunt_view;
 mod external_tool;
+mod file_merge_view;
 mod fix_view;
 mod game_update_view;
 mod housekeeping_view;
@@ -140,6 +141,8 @@ struct App {
     /// A Merge All with AI: its sheet while shown, and its run if the sheet
     /// was closed while merging.
     merge_all: Option<merge_all_view::State>,
+    /// The file merged object by object, while open.
+    file_merge: Option<file_merge_view::State>,
     /// The game session started from here, until its files say it ended.
     watch: Option<session::Watch>,
     /// The last thing that happened, and whether it went wrong.
@@ -253,6 +256,7 @@ enum Layer {
     History,
     SteamAccess,
     GameUpdate,
+    FileMerge,
     MergeAll,
     Fix,
     Crash,
@@ -272,6 +276,7 @@ struct Open {
     history: bool,
     steam_access: bool,
     game_update: bool,
+    file_merge: bool,
     merge_all: bool,
     fix: bool,
     crash: bool,
@@ -287,6 +292,7 @@ impl Open {
             (self.history, Layer::History),
             (self.steam_access, Layer::SteamAccess),
             (self.game_update, Layer::GameUpdate),
+            (self.file_merge, Layer::FileMerge),
             (self.merge_all, Layer::MergeAll),
             (self.fix, Layer::Fix),
             (self.crash, Layer::Crash),
@@ -317,6 +323,7 @@ enum Message {
     SteamAccess(steam_access_view::Message),
     Fix(fix_view::Message),
     MergeAll(merge_all_view::Message),
+    FileMerge(file_merge_view::Message),
     OpenFix,
     CloseFix,
     /// The game started from here has ended, or left a crash report.
@@ -377,7 +384,7 @@ impl App {
         let script = script_profile_view::State::new(&library);
         let crash = crash_hunt_view::State::new();
         let updates = updates_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, game_update: game_update_view::State::default(), steam_access: steam_access_view::State::default(), log_changed: false, fix: None, merge_all: None, watch: None, notice: None, history: notices::History::default(), history_open: false, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, game_update: game_update_view::State::default(), steam_access: steam_access_view::State::default(), log_changed: false, fix: None, merge_all: None, file_merge: None, watch: None, notice: None, history: notices::History::default(), history_open: false, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
         app.restore = app.library.drifted_from_collection();
         let noticed = app.game_update.startup(&mut app.library);
         app.tell(noticed);
@@ -423,9 +430,11 @@ impl App {
     fn step(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Palette(p) => self.palette = p,
-            Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_) if self.fix.is_some() || self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) => {}
+            Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_) if self.fix.is_some() || self.file_merge.is_some() || self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) => {}
             Message::Mods(m) if self.merge_all.is_some() && swaps_patch(&m) => self.say(t!("Wait for Merge All to finish or stop it first"), true),
+            Message::Mods(m) if self.file_merge.is_some() && swaps_patch(&m) => self.say(t!("Close the file merge first"), true),
             Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) | Message::GameUpdate(game_update_view::Message::Disable) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
+            Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) | Message::GameUpdate(game_update_view::Message::Disable) if self.file_merge.is_some() => self.say(t!("Close the file merge first"), true),
             Message::Updates(updates_view::Message::InstallUpdate | updates_view::Message::Restart) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
             Message::RunCommand(cmd) if self.library.moving_patch() && touches_patch(&cmd.run) => self.say(t!("Wait for the merged patch to finish moving"), true),
             m if self.library.moving_patch() && touches_patch(&m) => self.say(t!("Wait for the merged patch to finish moving"), true),
@@ -447,6 +456,10 @@ impl App {
                 if self.merge_all.is_some() {
                     return Task::none();
                 }
+                if self.file_merge.is_some() {
+                    self.say(t!("Close the file merge first"), true);
+                    return Task::none();
+                }
                 let picks: Vec<merge_all_view::Pick> = items
                     .iter()
                     .map(|item| match *item {
@@ -457,8 +470,26 @@ impl App {
                 self.library.open_patch();
                 let (state, task) = merge_all_view::State::open(&analysis, &self.library, title, &picks);
                 self.merge_all = Some(state);
-                self.conflicts.set_merge_all_busy(true);
+                self.refresh_merge_busy();
                 return task.map(Message::MergeAll);
+            }
+            Message::Conflicts(conflicts_view::Message::MergeFile(i)) => {
+                if self.file_merge.is_some() {
+                    return Task::none();
+                }
+                if self.merge_all.is_some() {
+                    self.say(t!("Wait for Merge All to finish or stop it first"), true);
+                    return Task::none();
+                }
+                let Some(analysis) = self.library.analysis.clone() else { return Task::none() };
+                self.library.open_patch();
+                let Some((state, task)) = file_merge_view::State::open(&analysis, &self.library, i) else {
+                    self.say(t!("This conflict is no longer in the scan"), true);
+                    return Task::none();
+                };
+                self.file_merge = Some(state);
+                self.refresh_merge_busy();
+                return task.map(Message::FileMerge);
             }
             Message::Conflicts(m) => {
                 let opens_menu = matches!(m, conflicts_view::Message::OpenMenuAt(..) | conflicts_view::Message::OpenEditMenu(..));
@@ -621,6 +652,31 @@ impl App {
                 }
                 return task.map(Message::MergeAll);
             }
+            Message::FileMerge(m) => {
+                let Some(state) = &mut self.file_merge else { return Task::none() };
+                let (task, events) = state.update(&mut self.library, m);
+                let mut settings = false;
+                for event in events {
+                    match event {
+                        file_merge_view::Event::Closed => self.file_merge = None,
+                        file_merge_view::Event::SetUpAi => {
+                            self.file_merge = None;
+                            settings = true;
+                        }
+                        // The queue keeps its selection and shows the saved
+                        // file as merged; no new scan is needed for that.
+                        file_merge_view::Event::Saved(message) => {
+                            self.file_merge = None;
+                            self.say(message, false);
+                        }
+                    }
+                }
+                self.refresh_merge_busy();
+                if settings {
+                    return Task::batch([task.map(Message::FileMerge), self.update(Message::OpenSettings)]);
+                }
+                return task.map(Message::FileMerge);
+            }
             Message::Fix(m) => {
                 let Some(fix) = &mut self.fix else { return Task::none() };
                 let (task, notice) = fix.update(&mut self.library, m);
@@ -657,6 +713,7 @@ impl App {
                 Layer::GameUpdate => {
                     self.game_update.escape();
                 }
+                Layer::FileMerge => return self.update(Message::FileMerge(file_merge_view::Message::Close)),
                 Layer::MergeAll => return self.update(Message::MergeAll(merge_all_view::Message::Close)),
                 Layer::Fix => {
                     if let Some(fix) = &mut self.fix {
@@ -707,12 +764,12 @@ impl App {
                 if self.command.is_none() && self.settings.is_none() && modifiers.command() && key.as_ref() == keyboard::Key::Character(",") {
                     return self.update(Message::OpenSettings);
                 }
-                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && self.pending.is_none() && !self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) && self.conflicts.view == conflicts_view::View::Behind && !self.conflicts.behind.has_sheet()
+                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && self.pending.is_none() && self.file_merge.is_none() && !self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) && self.conflicts.view == conflicts_view::View::Behind && !self.conflicts.behind.has_sheet()
                     && let Some(message) = behind_view::chord(key.as_ref(), modifiers)
                 {
                     return self.update(Message::Conflicts(conflicts_view::Message::Behind(message)));
                 }
-                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && !self.conflicts.has_sheet() {
+                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && self.file_merge.is_none() && !self.conflicts.has_sheet() {
                     // The chords work while typing in the merge; the single
                     // keys only where no text field has the keyboard.
                     let typing = self.conflicts.takes_text_input();
@@ -831,6 +888,11 @@ impl App {
         Task::none()
     }
 
+    /// Neither bulk nor single-file merges start while either runs.
+    fn refresh_merge_busy(&mut self) {
+        self.conflicts.set_merge_all_busy(self.merge_all.is_some() || self.file_merge.is_some());
+    }
+
     /// The topmost thing drawn over the page.
     fn top_layer(&self) -> Layer {
         Open {
@@ -839,6 +901,7 @@ impl App {
             history: self.history_open,
             steam_access: self.steam_access.is_open(),
             game_update: self.game_update.is_open(),
+            file_merge: self.file_merge.is_some(),
             merge_all: self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible),
             fix: self.fix.is_some(),
             crash: self.mode == Mode::Mods && self.crash.visible(),
@@ -1124,6 +1187,9 @@ impl App {
         }
         if let Some(merge_all) = self.merge_all.as_ref().filter(|m| m.is_visible()) {
             layers = layers.push(opaque(merge_all.view(p).map(Message::MergeAll)));
+        }
+        if let Some(file_merge) = &self.file_merge {
+            layers = layers.push(opaque(file_merge.view(p).map(Message::FileMerge)));
         }
         if let Some(overlay) = self.game_update.overlay(p) {
             layers = layers.push(overlay.map(Message::GameUpdate));
@@ -1477,7 +1543,8 @@ mod tests {
     fn the_topmost_layer_is_the_one_drawn_last() {
         assert_eq!(Open::default().top(), Layer::Page);
         assert_eq!(Open { history: true, game_update: true, steam_access: true, ..Open::default() }.top(), Layer::History);
-        assert_eq!(Open { game_update: true, merge_all: true, fix: true, ..Open::default() }.top(), Layer::GameUpdate);
+        assert_eq!(Open { game_update: true, file_merge: true, merge_all: true, fix: true, ..Open::default() }.top(), Layer::GameUpdate);
+        assert_eq!(Open { file_merge: true, merge_all: true, fix: true, ..Open::default() }.top(), Layer::FileMerge);
         assert_eq!(Open { fix: true, crash: true, settings: true, patches: true, ..Open::default() }.top(), Layer::Fix);
         assert_eq!(Open { crash: true, settings: true, patches: true, ..Open::default() }.top(), Layer::Crash);
         assert_eq!(Open { settings: true, patches: true, ..Open::default() }.top(), Layer::Settings);

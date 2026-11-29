@@ -1056,6 +1056,8 @@ pub enum Message {
     /// Merge All with AI over a folder's conflicts that aren't ignored; the
     /// app opens the sheet.
     MergeAll { title: String, items: Vec<Item> },
+    /// Merge the file alone, object by object with the AI; the app opens it.
+    MergeFile(usize),
     CloseMenu,
     /// A version pane scrolled: `(pane, vertical offset in pixels)`.
     Scrolled(usize, f32),
@@ -1501,6 +1503,8 @@ impl State {
                 Task::none()
             }
             Message::MergeAll { .. } => Task::none(),
+            // The app opens the file merge; the queue only offers it.
+            Message::MergeFile(_) => Task::none(),
             Message::CloseMenu => {
                 self.menu = None;
                 Task::none()
@@ -4034,6 +4038,13 @@ impl State {
                 .push(button(text(t!("Use It Anyway")).size(13)).padding([10, 16]).on_press(Message::UseAiAnyway).style(move |_, s| pill(p.warning, p.on_window, s)))
                 .push(button(text(t!("Edit by hand")).size(13)).padding([10, 16]).on_press(Message::EditByHand).style(move |_, s| pill(p.container, p.on_window, s)))
                 .push(button(text(t!("Discard")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::DiscardAiDraft).style(move |_, s| ghost(p.on_window, s)));
+        }
+        if let Item::File(i) = item
+            && a.report.files.get(i).is_some_and(|f| drukhal_core::merge::file_merge::mergeable(&f.path))
+        {
+            // One file object by object with the AI, instead of the whole
+            // folder at once; not while a bulk merge is running.
+            actions = actions.push(button(text(t!("Merge File…")).size(13)).padding([10, 16]).on_press_maybe((!self.merge_all_busy).then_some(Message::MergeFile(i))).style(move |_, s| pill(p.container, p.on_window, s)));
         }
         let actions = container(actions.spacing(10).align_y(iced::Center)).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
         let mut banners = if warning.is_some() && why.is_empty() { column![] } else { column![banner(p, why)] };

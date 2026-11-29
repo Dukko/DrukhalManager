@@ -961,7 +961,7 @@ fn input(analysis: &Analysis, library: &Library, pick: Pick) -> Option<Input> {
 
 /// The active collection and the folder of its open patch; `None` while the
 /// patch isn't open.
-fn patch_context(library: &Library) -> Option<(String, PathBuf)> {
+pub(crate) fn patch_context(library: &Library) -> Option<(String, PathBuf)> {
     let patch = library.patch.as_ref()?;
     Some((library.collections.active.clone(), patch.target().root(&library.user_dir)))
 }
@@ -1119,7 +1119,7 @@ fn prepare_file(shared: &Shared, input: Input) -> Prepared {
 
 /// How a plan combines the copies' objects, e.g. "12 objects kept as is ·
 /// 2 conflicts to merge".
-fn describe(plan: &Plan) -> String {
+pub(crate) fn describe(plan: &Plan) -> String {
     let count = |test: fn(&Piece) -> bool| plan.items.iter().filter(|i| test(&i.status)).count();
     let (same, recovered, one, conflicts) = (
         count(|s| *s == Piece::Same),
@@ -1226,7 +1226,7 @@ fn spawn(run: u64, i: usize, work: impl FnOnce(&mut dyn FnMut(Progress)) -> Fini
     }))
 }
 
-fn push_thinking(thinking: &mut String, piece: &str) {
+pub(crate) fn push_thinking(thinking: &mut String, piece: &str) {
     thinking.push_str(piece);
     if thinking.len() > 200_000 {
         let from = thinking.len() - 100_000;
