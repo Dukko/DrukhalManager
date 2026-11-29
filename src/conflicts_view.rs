@@ -387,7 +387,6 @@ pub enum Message {
     /// The merge editor changed: feed its text back into the merge review.
     EditMerge(text_editor::Action),
     /// Leave the merge editor, keeping its text.
-    EndEdit,
     /// Draw more lines in the read-only panes of a large file.
     ShowMoreLines,
     ShowAllLines,
@@ -564,6 +563,10 @@ impl State {
                         _ => {}
                     }
                     self.versions = Some(versions);
+                    // The right-hand pane is editable as soon as it opens:
+                    // start from the game's copy or the saved merge.
+                    self.editing = true;
+                    self.merge_editor = text_editor::Content::with_text(&self.merge_lines().join("\n"));
                     self.refocus();
                 }
                 Task::none()
@@ -849,10 +852,6 @@ impl State {
                     self.merged = Some(edited_merge_lines(&text));
                     self.refocus();
                 }
-                Task::none()
-            }
-            Message::EndEdit => {
-                self.editing = false;
                 Task::none()
             }
             Message::ShowMoreLines => {
@@ -2073,10 +2072,6 @@ impl State {
                 self.merge_tool_button(p),
                 button(text(t!("Undo")).size(13)).padding([10, 16]).on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo)).style(move |_, s| pill(p.container, p.on_window, s)),
                 button(text(t!("Start over")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::Reset).style(move |_, s| ghost(p.on_window, s)),
-                button(text(if self.editing { t!("Done editing") } else { t!("Edit by hand") }).size(13))
-                    .padding([10, 16])
-                    .on_press(if self.editing { Message::EndEdit } else { Message::EditByHand })
-                    .style(move |_, s| pill(p.container, p.on_window, s)),
                 rule_button(p),
             ]
         } else {

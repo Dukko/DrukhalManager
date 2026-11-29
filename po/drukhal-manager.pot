@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 02:41+0000\n"
+"POT-Creation-Date: 2026-11-29 03:00+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2263,14 +2263,6 @@ msgid "Start over"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "Done editing"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Edit by hand"
-msgstr ""
-
-#: src/conflicts_view.rs
 msgid "Keep {name}"
 msgstr ""
 
@@ -2280,6 +2272,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Set up AI in the settings"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Edit by hand"
 msgstr ""
 
 #: src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs
