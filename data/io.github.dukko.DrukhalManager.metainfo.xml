@@ -36,6 +36,18 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-rc.1" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>The Conflicts queue groups by folder, with ignore rules and bulk actions for outdated merges</li>
+          <li>Merge All with AI for a whole folder, and per-object Merge File with AI</li>
+          <li>Inline scripts merged by AI are saved with the merge, and edited, merged and saved in both Conflicts and the game update view</li>
+          <li>The game update dialog lists mods the new version doesn't cover, with Workshop links and one-click disabling</li>
+          <li>Game Errors can be fixed with AI or by hand, and the Flatpak build updates itself from the Updates page</li>
+          <li>Zipped mods unpack at startup, and dismissing a requirement says so with an Undo card</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-beta.7" date="2026-11-29" type="development">
       <description>
         <ul>
