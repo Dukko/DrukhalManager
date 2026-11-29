@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 05:12+0000\n"
+"POT-Creation-Date: 2026-11-29 11:29+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -182,7 +182,7 @@ msgstr ""
 msgid "{name} {missing}"
 msgstr ""
 
-#: core/src/merge/script_check.rs src/collections_view.rs src/conflicts_view.rs
+#: core/src/merge/script_check.rs src/collections_view.rs src/conflicts_view.rs src/fix_view.rs
 msgid "Could not read {file}: {error}"
 msgstr ""
 
@@ -538,7 +538,7 @@ msgstr ""
 msgid "Players report that the native Linux build's checksum doesn't match the Windows build's, even with the same mods and files. Whoever runs the native Linux build can switch to the Windows build through Proton: in Steam, open Stellaris's Properties, and under Compatibility force a Proton version."
 msgstr ""
 
-#: core/src/paradox/error_log.rs src/logs_view.rs
+#: core/src/paradox/error_log.rs src/fix_view.rs src/logs_view.rs
 msgid "Problems"
 msgstr ""
 
@@ -662,7 +662,7 @@ msgstr ""
 msgid "Stellaris {version}"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/fix_view.rs
 msgid "Stopped"
 msgstr ""
 
@@ -702,7 +702,7 @@ msgstr ""
 msgid "The mod's copy couldn't be read, so it can't be updated here."
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/fix_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Set up an AI provider in the settings first"
 msgstr ""
 
@@ -844,7 +844,7 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Stop"
 msgstr ""
 
@@ -1000,7 +1000,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/mods_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/mods_view.rs src/script_check_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -2771,6 +2771,186 @@ msgstr ""
 msgid "The merge tool failed"
 msgstr ""
 
+#: src/fix_view.rs
+msgid "line {line}: {message}"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "{mod_name} · {message}"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Could not open {path}: {error}"
+msgstr ""
+
+#: src/fix_view.rs src/fix_view.rs src/script_check_view.rs
+msgid "The fix failed"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "This can't be repaired automatically. Fix it by hand below; the file is checked before saving."
+msgstr ""
+
+#: src/fix_view.rs src/fix_view.rs src/fix_view.rs
+msgid "Not found in the file"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "The AI found nothing to change"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "The file still has a syntax error at {error}"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Files the game will misread, and mods that couldn't be scanned"
+msgstr ""
+
+#: src/fix_view.rs src/mods_view.rs
+msgid "Open Folder"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Fix Again…"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Edit Fix…"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Fix…"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "The game keeps reading after a missing or extra }, but everything after it gets nested inside the broken object and stops working. Fix… repairs the braces, and the fixed copy is saved through the merged patch, so the mod itself is never modified."
+msgstr ""
+
+#: src/fix_view.rs src/preferences_view.rs src/preferences_view.rs
+msgid "Save to Patch"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Fix {count} Object with AI"
+msgid_plural "Fix {count} Objects with AI"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/fix_view.rs
+msgid "Fix {file}"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Repairing…"
+msgstr ""
+
+#: src/fix_view.rs src/fix_view.rs
+msgid "Before"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "The mod's copy"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Fixed File"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Review and edit before saving. It replaces the mod's copy through the merged patch."
+msgstr ""
+
+#: src/fix_view.rs src/script_check_view.rs
+msgid "Fix with AI"
+msgstr ""
+
+#: src/fix_view.rs src/fix_view.rs
+msgid "Retry"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Braces changed; check its nesting"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "The object changed after this fix was made. Use Retry so the AI sees the current text."
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Braces were fixed unambiguously so the file parses cleanly. Review and save to the merged patch."
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Braces were fixed so the file parses and every object is separate again. {count} object may still be nested wrongly inside."
+msgid_plural "Braces were fixed so the file parses and every object is separate again. {count} objects may still be nested wrongly inside."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/fix_view.rs src/fix_view.rs
+msgid "Keep original"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Leave the object as the mechanical repair made it"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Removes: {lines}"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "The result is shorter and the AI didn't say what it dropped"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Apply the fix"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Option {number}"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Not reviewed"
+msgstr ""
+
+#: src/fix_view.rs src/script_check_view.rs
+msgid "Fixing…"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Review below"
+msgstr ""
+
+#: src/fix_view.rs src/script_check_view.rs
+msgid "Fixed"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Unchanged"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Kept original"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "Not fixed; check it by hand"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "The object now"
+msgstr ""
+
+#: src/fix_view.rs
+msgid "After"
+msgstr ""
+
+#: src/fix_view.rs src/mods_view.rs
+msgid "Apply"
+msgstr ""
+
 #: src/housekeeping_view.rs
 msgid "Looking for mods that change nothing…"
 msgstr ""
@@ -3850,10 +4030,6 @@ msgid "Add note…"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Open Folder"
-msgstr ""
-
-#: src/mods_view.rs
 msgid "Get Required Mods"
 msgstr ""
 
@@ -3927,10 +4103,6 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Sort Load Order"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Apply"
 msgstr ""
 
 #: src/mods_view.rs src/preferences_view.rs src/main.rs
@@ -4175,10 +4347,6 @@ msgstr ""
 
 #: src/preferences_view.rs src/main.rs
 msgid "Undo Last Step"
-msgstr ""
-
-#: src/preferences_view.rs src/preferences_view.rs
-msgid "Save to Patch"
 msgstr ""
 
 #: src/preferences_view.rs
@@ -4799,10 +4967,6 @@ msgid "The mod's copy couldn't be read, so it can't be fixed here."
 msgstr ""
 
 #: src/script_check_view.rs
-msgid "The fix failed"
-msgstr ""
-
-#: src/script_check_view.rs
 msgid "Saved a copy of {file} without the byte-order mark to the merged patch"
 msgstr ""
 
@@ -4866,7 +5030,7 @@ msgstr ""
 msgid "Ignore this mod"
 msgstr ""
 
-#: src/script_check_view.rs src/script_check_view.rs
+#: src/script_check_view.rs src/script_check_view.rs src/main.rs
 msgid "{count} problem"
 msgid_plural "{count} problems"
 msgstr[0] ""
@@ -4874,10 +5038,6 @@ msgstr[1] ""
 
 #: src/script_check_view.rs
 msgid "{category} · {problems}"
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Fixed"
 msgstr ""
 
 #: src/script_check_view.rs
@@ -4934,14 +5094,6 @@ msgstr ""
 
 #: src/script_check_view.rs
 msgid "The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it and try again."
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Fixing…"
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Fix with AI"
 msgstr ""
 
 #: src/script_check_view.rs
@@ -5283,6 +5435,14 @@ msgid "Change notes"
 msgstr ""
 
 #: src/main.rs
+msgid "No file the game will misread was found"
+msgstr ""
+
+#: src/main.rs
+msgid "Scan the load order first"
+msgstr ""
+
+#: src/main.rs
 msgid "Stellaris crashed"
 msgstr ""
 
@@ -5382,6 +5542,10 @@ msgstr ""
 
 #: src/main.rs
 msgid "Check the scripts"
+msgstr ""
+
+#: src/main.rs
+msgid "Fix files the game will misread…"
 msgstr ""
 
 #: src/main.rs

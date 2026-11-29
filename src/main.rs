@@ -20,6 +20,7 @@ mod compat_patch_view;
 mod conflicts_view;
 mod crash_hunt_view;
 mod external_tool;
+mod fix_view;
 mod housekeeping_view;
 mod ignore_rules_view;
 mod library;
@@ -123,6 +124,9 @@ struct App {
     script: script_profile_view::State,
     crash: crash_hunt_view::State,
     updates: updates_view::State,
+    /// The Problems list and its fix sheets, while open. Everything else is
+    /// shut out while it is.
+    fix: Option<fix_view::State>,
     /// The game session started from here, until its files say it ended.
     watch: Option<session::Watch>,
     /// The last thing that happened, and whether it went wrong.
@@ -188,6 +192,9 @@ enum Message {
     Script(script_profile_view::Message),
     Crash(crash_hunt_view::Message),
     Updates(updates_view::Message),
+    Fix(fix_view::Message),
+    OpenFix,
+    CloseFix,
     /// The game started from here has ended, or left a crash report.
     SessionEnded { crashed: bool },
     /// The game never showed up: the launch was cancelled, or it failed.
@@ -241,7 +248,7 @@ impl App {
         let script = script_profile_view::State::new(&library);
         let crash = crash_hunt_view::State::new();
         let updates = updates_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, fix: None, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
         app.restore = app.library.drifted_from_collection();
         let scan = if app.mode == Mode::Conflicts { app.conflicts.scan(&app.library).map(Message::Conflicts) } else { Task::none() };
         // Updates at start-up, when the settings ask for it.
@@ -276,6 +283,7 @@ impl App {
     fn step(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Palette(p) => self.palette = p,
+            Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_) if self.fix.is_some() => {}
             Message::Mode(m) => {
                 self.mode = m;
                 self.command = None;
@@ -411,6 +419,27 @@ impl App {
                 }
                 return task.map(Message::Updates);
             }
+            Message::Fix(m) => {
+                let Some(fix) = &mut self.fix else { return Task::none() };
+                let (task, notice) = fix.update(&mut self.library, m);
+                if let Some(notice) = notice {
+                    self.notice = Some(notice);
+                }
+                return task.map(Message::Fix);
+            }
+            Message::OpenFix if self.fix.is_none() => match &self.library.analysis {
+                Some(analysis) => {
+                    let state = fix_view::State::open(analysis);
+                    if state.is_empty() {
+                        self.notice = Some((t!("No file the game will misread was found"), false));
+                    } else {
+                        self.fix = Some(state);
+                    }
+                }
+                None => self.notice = Some((t!("Scan the load order first"), true)),
+            },
+            Message::OpenFix => {}
+            Message::CloseFix => self.close_fix(),
             Message::SessionEnded { crashed } => return self.session_ended(crashed),
             Message::SessionGaveUp => {
                 diagnostics::log!("game", "Stellaris didn't start within half an hour; stopped watching");
@@ -425,6 +454,12 @@ impl App {
                     self.command = None;
                 } else if self.settings.is_some() {
                     self.settings = None;
+                } else if let Some(fix) = &mut self.fix {
+                    if fix.fixing() {
+                        let _ = fix.update(&mut self.library, fix_view::Message::Close);
+                    } else {
+                        self.close_fix();
+                    }
                 } else if self.patches.escape() {
                     // The compatibility patch dialog closed.
                     let _ = self.library.save_settings();
@@ -438,6 +473,16 @@ impl App {
                     let _ = self.mods.update(&mut self.library, mods_view::Message::SortClose);
                 } else {
                     return self.update(Message::Mods(mods_view::Message::Escape));
+                }
+            }
+            Message::Key(key, modifiers) if self.fix.is_some() => {
+                let message = match key.as_ref() {
+                    keyboard::Key::Character("s") if modifiers.command() => Some(fix_view::Message::Save),
+                    keyboard::Key::Character("m") if modifiers.alt() => Some(fix_view::Message::AiAll),
+                    _ => None,
+                };
+                if let Some(message) = message {
+                    return self.update(Message::Fix(message));
                 }
             }
             Message::Key(key, modifiers) => {
@@ -604,6 +649,14 @@ impl App {
 
     /// After a session that started from here: records the save it made and
     /// says what errors the game logged about the mods.
+    /// Closes the Problems list, stopping a fix still in flight.
+    fn close_fix(&mut self) {
+        if let Some(fix) = &mut self.fix {
+            let _ = fix.update(&mut self.library, fix_view::Message::Close);
+        }
+        self.fix = None;
+    }
+
     fn session_ended(&mut self, crashed: bool) -> Task<Message> {
         let Some(watch) = self.watch.take() else { return Task::none() };
         if watch.hunt {
@@ -774,6 +827,14 @@ impl App {
         if self.mode == Mode::Mods && self.crash.visible() {
             layers = layers.push(self.crash.overlay(&self.library, p).map(Message::Crash));
         }
+        if let Some(fix) = &self.fix {
+            let back = button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::CloseFix).style(move |_, s| ghost(p.on_window, s));
+            let list = column![row![space().width(Fill), back], fix.view(&self.library, p).map(Message::Fix)].spacing(8);
+            layers = layers.push(opaque(container(list).padding(12).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 0.0))));
+            if let Some(overlay) = fix.overlay(p) {
+                layers = layers.push(overlay.map(Message::Fix));
+            }
+        }
         if let Some(query) = &self.command {
             layers = layers.push(self.commands(query));
         }
@@ -850,10 +911,17 @@ impl App {
         let switch = container(row![segment(Mode::Mods, t!("Mods"), icons::LIST), segment(Mode::Conflicts, t!("Conflicts"), icons::WARNING)].spacing(4))
             .padding(4)
             .style(move |_| surface(p.container_low, p.on_window, 999.0));
-        let actions: Element<'_, Message> = match self.mode {
+        let mut actions: Element<'_, Message> = match self.mode {
             Mode::Mods => self.mods.header_actions(&self.library, p).map(Message::Mods),
             Mode::Conflicts => self.conflicts.header_actions(p).map(Message::Conflicts),
         };
+        if self.mode == Mode::Conflicts
+            && let Some(problems) = self.library.analysis.as_deref().map(|a| fix_view::State::pending(a, &self.library)).filter(|&n| n > 0)
+        {
+            let label = tnf!("{count} problem", "{count} problems", count = problems);
+            let button = button(row![icon(icons::WARNING, 16, p.warning), text(label).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::OpenFix).style(move |_, s| pill(p.container_high, p.on_window, s));
+            actions = row![button, actions].spacing(12).align_y(iced::Center).into();
+        }
         let kbd = button(text("Ctrl K").size(12).font(MONO).color(c(p.muted))).padding([4, 8]).on_press(Message::OpenCommands).style(move |_, s| ghost(p.muted, s));
         let gear = button(icon(icons::SETTINGS, 20, p.on_window)).padding(10).on_press(Message::OpenSettings).style(move |_, s| ghost(p.on_window, s));
         row![text("Drukhal").font(DISPLAY).size(30), space().width(12), switch, space().width(Fill), actions, kbd, gear].spacing(10).align_y(iced::Center).into()
@@ -901,6 +969,7 @@ impl App {
                     conflicts(t!("Objects the game update changed"), "", conflicts_view::Message::View(conflicts_view::View::Behind)),
                     conflicts(t!("Check the load order"), "", conflicts_view::Message::View(conflicts_view::View::Order)),
                     conflicts(t!("Check the scripts"), "", conflicts_view::Message::View(conflicts_view::View::Script)),
+                    Command { name: t!("Fix files the game will misread…"), keys: "", run: Box::new(Message::OpenFix) },
                     conflicts(t!("Look up an object…"), "Ctrl L", conflicts_view::Message::View(conflicts_view::View::Lookup)),
                     conflicts(t!("Save merge"), "Alt S", conflicts_view::Message::SaveMerge),
                     conflicts(t!("Undo Last Step"), "Alt Z", conflicts_view::Message::Undo),
