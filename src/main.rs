@@ -375,6 +375,7 @@ impl App {
                     use conflicts_view::{Message as M, Op};
                     let message = match key.as_ref() {
                         keyboard::Key::Character("z") if modifiers.command() => Some(M::Undo),
+                        keyboard::Key::Character("y") if modifiers.command() => Some(M::UseAiAnyway),
                         keyboard::Key::Character("s") if modifiers.command() => Some(M::SaveMerge),
                         keyboard::Key::Character("r") if modifiers.command() => Some(M::Scan),
                         keyboard::Key::Character("l") if modifiers.command() => Some(M::View(conflicts_view::View::Lookup)),
@@ -721,6 +722,7 @@ impl App {
                 vec![
                     conflicts(t!("Rescan"), "Ctrl R", conflicts_view::Message::Scan),
                     conflicts(t!("Merge with AI"), "", conflicts_view::Message::MergeAi),
+                    conflicts(t!("Use It Anyway"), "Ctrl Y", conflicts_view::Message::UseAiAnyway),
                     conflicts(t!("Merge every simple conflict"), "", conflicts_view::Message::MergeSimple),
                     conflicts(t!("Show the merged patch"), "", conflicts_view::Message::View(conflicts_view::View::Patches)),
                     conflicts(t!("Objects the game update changed"), "", conflicts_view::Message::View(conflicts_view::View::Behind)),

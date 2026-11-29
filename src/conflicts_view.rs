@@ -173,7 +173,59 @@ enum Ai {
     Running,
     /// The model's notes on what it combined.
     Notes(String),
+    /// Validation rejected the answer; the draft is kept for review and
+    /// goes into the editable merge only after the player confirms it.
+    Rejected { script: String, problem: String },
+    /// The player chose to use a rejected draft anyway.
+    Overridden { problem: String },
     Failed(String),
+}
+
+/// The model's answer, with the problem that made validation reject it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AiDraft {
+    pub script: String,
+    pub notes: String,
+    pub problem: Option<String>,
+}
+
+/// Tracks the last scroll we passed on so the panes' own `on_scroll`
+/// echoes don't start a loop. See [`Message::Scrolled`].
+#[derive(Debug, Default)]
+struct ScrollSync {
+    /// The pane that caused the last scroll we propagated, and its offset.
+    last: Option<(usize, f32)>,
+}
+
+impl ScrollSync {
+    /// The panes to scroll to `offset` after `from` scrolled there.
+    /// An echo from a pane we just scrolled is ignored.
+    fn sync(&mut self, from: usize, offset: f32, panes: usize) -> Vec<usize> {
+        if !offset.is_finite() {
+            return Vec::new();
+        }
+        if let Some((source, sent)) = self.last
+            && source != from
+            && (sent - offset).abs() <= SCROLL_EPSILON
+        {
+            return Vec::new();
+        }
+        self.last = Some((from, offset));
+        (0..panes).filter(|&n| n != from).collect()
+    }
+
+    fn reset(&mut self) {
+        self.last = None;
+    }
+}
+
+/// Pixels of slack when recognising a scroll echo from a pane we just moved.
+const SCROLL_EPSILON: f32 = 0.5;
+
+/// A stable id for a version pane's scrollable, so scroll commands keep
+/// finding it as the merge is edited and conflicts are selected.
+fn pane_id(index: usize) -> iced::widget::Id {
+    iced::widget::Id::from(format!("conflicts-pane-{index}"))
 }
 
 pub struct State {
@@ -196,6 +248,8 @@ pub struct State {
     compare: Compare,
     menu: Option<(Block, Point)>,
     focus: Option<Block>,
+    /// Keeps the version panes' vertical scroll in step.
+    scroll: ScrollSync,
     /// The diff hunk Take Change works on, kept in step with `focus`.
     change: Option<Change>,
     /// While the external tool is running, its action is disabled.
@@ -225,6 +279,8 @@ pub enum Message {
     Compare(Compare),
     OpenMenu(Block),
     CloseMenu,
+    /// A version pane scrolled: `(pane, vertical offset in pixels)`.
+    Scrolled(usize, f32),
     Apply(Op, Block),
     StepBlock(isize),
     ApplyFocused(Op),
@@ -243,7 +299,11 @@ pub enum Message {
     /// Save one mod's copy of an overridden file (by scanned position).
     KeepFile(usize),
     MergeAi,
-    AiDone(Item, Result<(String, String), String>),
+    AiDone(Item, Result<AiDraft, String>),
+    /// Put a rejected AI draft into the merge, with the player's consent.
+    UseAiAnyway,
+    /// Throw away a rejected draft and go back to the plain view.
+    DiscardAiDraft,
     OpenIgnore,
     PickScope(usize),
     ConfirmIgnore,
@@ -298,6 +358,7 @@ impl State {
             compare: Compare::Merge,
             menu: None,
             focus: None,
+            scroll: ScrollSync::default(),
             change: None,
             tool_running: false,
             ignore: None,
@@ -389,6 +450,7 @@ impl State {
             Message::Loaded(versions) => {
                 if Some(versions.item) == self.selected {
                     self.loading = false;
+                    self.scroll.reset();
                     // A merge already in the patch is what's edited.
                     match (versions.item, &self.analysis) {
                         (Item::Object(i), Some(a)) => {
@@ -408,6 +470,8 @@ impl State {
             }
             Message::Compare(c) => {
                 self.compare = c;
+                // Panes may come and go (the base game's), so their indices change.
+                self.scroll.reset();
                 Task::none()
             }
             Message::OpenMenu(block) => {
@@ -419,6 +483,12 @@ impl State {
             Message::CloseMenu => {
                 self.menu = None;
                 Task::none()
+            }
+            Message::Scrolled(pane, offset) => {
+                let panes = self.versions.as_ref().map_or(0, |v| v.sources.len() + usize::from(self.compare == Compare::Base && v.vanilla.is_some()));
+                Task::batch(self.scroll.sync(pane, offset, panes).into_iter().map(|other| {
+                    iced::widget::operation::scroll_to(pane_id(other), iced::widget::operation::AbsoluteOffset { x: None, y: Some(offset) })
+                }))
             }
             Message::Apply(op, block) => {
                 self.menu = None;
@@ -512,6 +582,10 @@ impl State {
                 Task::none()
             }
             Message::SaveMerge => {
+                if matches!(self.ai, Some(Ai::Rejected { .. })) {
+                    notice = Some((t!("This result failed validation. Use It Anyway to save it, or fix it by hand."), true));
+                    return (Task::none(), notice);
+                }
                 let (Some(versions), Some(item)) = (self.versions.clone(), self.selected) else { return (Task::none(), None) };
                 let Some(analysis) = self.analysis.clone() else { return (Task::none(), None) };
                 let text = self.merge_lines().join("\n");
@@ -522,7 +596,10 @@ impl State {
                     }
                     Item::File(i) => {
                         let path = &analysis.report.files[i].path;
-                        let checked = drukhal_core::merge::validate::validate_file(path, &text, versions.vanilla.as_ref(), &versions.sources, None);
+                        // A confirmed AI draft may lack a mod's additions;
+                        // the player chose it. Still check syntax and shape.
+                        let sources: &[Source] = if matches!(self.ai, Some(Ai::Overridden { .. })) { &[] } else { &versions.sources };
+                        let checked = drukhal_core::merge::validate::validate_file(path, &text, versions.vanilla.as_ref(), sources, None);
                         match checked.error_summary() {
                             Some(problems) => Err(problems),
                             None => library.save_file_merge(path, format!("{}\n", text.trim_end()).as_bytes(), versions.prints.clone()),
@@ -589,14 +666,34 @@ impl State {
             Message::AiDone(item, result) => {
                 if Some(item) == self.selected {
                     match result {
-                        Ok((script, notes)) => {
-                            self.undo.push(self.merged.clone());
-                            self.merged = Some(script.lines().map(str::to_owned).collect());
-                            self.refocus();
-                            self.ai = Some(Ai::Notes(notes));
-                        }
+                        Ok(draft) => match draft.problem {
+                            None => {
+                                self.undo.push(self.merged.clone());
+                                self.merged = Some(draft.script.lines().map(str::to_owned).collect());
+                                self.refocus();
+                                self.ai = Some(Ai::Notes(draft.notes));
+                            }
+                            // Don't put a rejected answer in the editor: it
+                            // needs an explicit "Use It Anyway" first.
+                            Some(problem) => self.ai = Some(Ai::Rejected { script: draft.script, problem }),
+                        },
                         Err(e) => self.ai = Some(Ai::Failed(e)),
                     }
+                }
+                Task::none()
+            }
+            Message::UseAiAnyway => {
+                if let Some(Ai::Rejected { script, problem }) = self.ai.clone() {
+                    self.undo.push(self.merged.clone());
+                    self.merged = Some(script.lines().map(str::to_owned).collect());
+                    self.refocus();
+                    self.ai = Some(Ai::Overridden { problem });
+                }
+                Task::none()
+            }
+            Message::DiscardAiDraft => {
+                if matches!(self.ai, Some(Ai::Rejected { .. })) {
+                    self.ai = None;
                 }
                 Task::none()
             }
@@ -900,6 +997,7 @@ impl State {
         self.undo.clear();
         self.menu = None;
         self.focus = None;
+        self.scroll.reset();
         self.change = None;
         self.tool_running = false;
         self.ai = None;
@@ -1212,7 +1310,9 @@ impl State {
                         Some(path) => ai::merge_file_checked_cancellable(&provider, &ctx, path, versions.vanilla.as_ref(), &versions.sources, None, None, &mut |_| {})?,
                         None => ai::merge_checked_cancellable(&provider, &ctx, versions.vanilla.as_ref(), &versions.sources, None, None, &mut |_| {})?,
                     };
-                    checked.script.map(|script| (script, checked.merged.notes)).map_err(|why| tf!("The AI's merge didn't pass the checks: {reason}", reason = why))
+                    // `Checked` keeps the model's last answer even when the
+                    // validator rejects it, so it can be reviewed and used.
+                    Ok(ai_draft(checked))
                 })
                 .await
                 .unwrap_or_else(|_| Err(t!("The merge failed")))
@@ -1597,6 +1697,7 @@ impl State {
         let winner_name = self.winner().map(|w| v.sources[w].label.clone()).unwrap_or_default();
         let why = match (&self.ai, self.compare, self.merged.is_some()) {
             (Some(Ai::Running), _, _) => t!("Merging with AI…"),
+            (Some(Ai::Rejected { .. } | Ai::Overridden { .. }), _, _) => String::new(),
             (Some(Ai::Failed(e)), _, _) => e.clone(),
             (Some(Ai::Notes(notes)), _, _) => tf!("AI merge: {notes} Review it, then save.", notes = notes.as_str()),
             (None, Compare::Base, _) => t!("Coloured lines are what each mod changed from the base game; green where every mod made the same change. A bar at the left marks what you can still add to the merge."),
@@ -1609,15 +1710,21 @@ impl State {
                 (Item::Object(_), None) => String::new(),
             },
         };
+        let warning = match &self.ai {
+            Some(Ai::Rejected { problem, .. }) => Some(tf!("The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it.", problem = problem.as_str())),
+            Some(Ai::Overridden { problem }) => Some(tf!("You chose to use a result that failed validation: {problem}. Check it before saving.", problem = problem.as_str())),
+            _ => None,
+        };
         let mut panes = row![].spacing(12).height(Fill);
-        if self.compare == Compare::Base
-            && let Some(vanilla) = &v.vanilla
+        let has_base = self.compare == Compare::Base && v.vanilla.is_some();
+        if let Some(vanilla) = &v.vanilla
+            && has_base
         {
-            panes = panes.push(base_pane(p, vanilla, library.game_version()));
+            panes = panes.push(base_pane(p, vanilla, library.game_version(), 0));
         }
         let merge = self.merge_lines();
         for n in 0..v.sources.len() {
-            panes = panes.push(self.code_pane(p, v, n, &merge));
+            panes = panes.push(self.code_pane(p, v, n, &merge, n + usize::from(has_base)));
         }
         if v.sources.is_empty() {
             panes = panes.push(placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", "))));
@@ -1631,7 +1738,7 @@ impl State {
                 .style(move |_, s| ghost(p.on_window, s))
                 .into()
         };
-        let actions = if self.merged.is_some() {
+        let mut actions = if self.merged.is_some() {
             row![
                 button(row![icon(icons::OK, 18, p.on_accent), text(t!("Save merge")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::SaveMerge).style(move |_, s| pill(p.accent, p.on_accent, s)),
                 text(tf!("{count} lines · Ctrl+S", count = merge.len())).size(12).color(c(p.muted)),
@@ -1660,8 +1767,17 @@ impl State {
                 rule_button(p),
             ]
         };
+        if matches!(self.ai, Some(Ai::Rejected { .. })) {
+            actions = actions
+                .push(button(text(t!("Use It Anyway")).size(13)).padding([10, 16]).on_press(Message::UseAiAnyway).style(move |_, s| pill(p.warning, p.on_window, s)))
+                .push(button(text(t!("Discard")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::DiscardAiDraft).style(move |_, s| ghost(p.on_window, s)));
+        }
         let actions = container(actions.spacing(10).align_y(iced::Center)).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
-        column![head, banner(p, why), panes, actions].spacing(12).width(Fill).into()
+        let mut banners = if warning.is_some() && why.is_empty() { column![] } else { column![banner(p, why)] };
+        if let Some(message) = warning {
+            banners = banners.push(warning_banner(p, message));
+        }
+        column![head, banners, panes, actions].spacing(12).width(Fill).into()
     }
 
     /// A compact diff bar above a version's lines: where its changed hunks
@@ -1719,7 +1835,7 @@ impl State {
     /// mark the blocks it lacks, which a right-click or the keyboard adds.
     /// Compared with the base game, the colours show what each mod changed
     /// from vanilla instead.
-    fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String]) -> Element<'a, Message> {
+    fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String], pane: usize) -> Element<'a, Message> {
         let source = &v.sources[n];
         let wins = Some(n) == self.winner();
         let lines: Vec<String> = if wins { merge.to_vec() } else { source.text.lines().map(str::to_owned).collect() };
@@ -1838,7 +1954,14 @@ impl State {
             body = body.push(bar);
         }
         body = body
-            .push(container(scrollable(container(rows).padding([8, 0])).direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() }).width(Fill).height(Fill))
+            .push(container(
+                scrollable(container(rows).padding([8, 0]))
+                    .id(pane_id(pane))
+                    .on_scroll(move |viewport| Message::Scrolled(pane, viewport.absolute_offset().y))
+                    .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
+                    .width(Fill)
+                    .height(Fill),
+            )
                 .width(Fill)
                 .height(Fill)
                 .style(move |_| surface(p.window, p.on_window, 12.0)))
@@ -2188,8 +2311,38 @@ fn banner<'a>(p: &'a Palette, message: String) -> Element<'a, Message> {
         .into()
 }
 
+/// A banner for a validation problem the player has to decide about.
+fn warning_banner<'a>(p: &'a Palette, message: String) -> Element<'a, Message> {
+    container(row![icon(icons::WARNING, 20, p.warning), text(message).size(13).color(c(p.warning))].spacing(12).align_y(iced::Center))
+        .padding([14, 16])
+        .width(Fill)
+        .style(move |_| container::Style { background: Some(Background::Color(alpha(p.warning, 0.14))), ..surface(p.container, p.on_window, 16.0) })
+        .into()
+}
+
+/// Keeps the model's answer when validation rejected it, so the player can
+/// review it or use it deliberately. The structured problems are added
+/// when the summary doesn't already say them.
+fn ai_draft(checked: ai::Checked) -> AiDraft {
+    let problem = match &checked.script {
+        Ok(_) => None,
+        Err(summary) => {
+            let mut reason = summary.clone();
+            for problem in &checked.problems {
+                if !reason.contains(&problem.message) {
+                    reason.push_str("; ");
+                    reason.push_str(&problem.message);
+                }
+            }
+            Some(reason)
+        }
+    };
+    let script = checked.script.unwrap_or(checked.merged.script);
+    AiDraft { script, notes: checked.merged.notes, problem }
+}
+
 /// The base game's version, for reference: read-only and narrower.
-fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>) -> Element<'a, Message> {
+fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>, pane: usize) -> Element<'a, Message> {
     let rows = column(vanilla.text.lines().enumerate().map(|(k, line)| {
         row![text(format!("{:>3}", k + 1)).font(MONO).size(12).color(alpha(p.muted, 0.6)), text(line.replace('\t', "    ")).font(MONO).size(12.5).color(c(p.muted)).wrapping(text::Wrapping::None)].spacing(12).height(20).align_y(iced::Center).into()
     }));
@@ -2201,7 +2354,14 @@ fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>) 
             ]
             .spacing(10)
             .align_y(iced::Center),
-            container(scrollable(container(rows).padding([8, 12])).direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() }).width(Fill).height(Fill))
+            container(
+                scrollable(container(rows).padding([8, 12]))
+                    .id(pane_id(pane))
+                    .on_scroll(move |viewport| Message::Scrolled(pane, viewport.absolute_offset().y))
+                    .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
+                    .width(Fill)
+                    .height(Fill),
+            )
                 .width(Fill)
                 .height(Fill)
                 .style(move |_| surface(p.window, p.on_window, 12.0)),
@@ -2352,5 +2512,70 @@ mod tests {
         let h = hunks(&theirs, &ours);
         // The `gpm` block takes its own closing brace with it.
         assert!(h.iter().any(|h| h.src.contains(&2) && h.src.contains(&4)), "{h:?}");
+    }
+
+    #[test]
+    fn scroll_sync_passes_an_offset_to_the_other_panes() {
+        let mut sync = ScrollSync::default();
+        assert_eq!(sync.sync(1, 120.0, 3), vec![0, 2]);
+        // The panes just scrolled report the same offset back: no echo loop.
+        assert_eq!(sync.sync(0, 120.0, 3), Vec::<usize>::new());
+        assert_eq!(sync.sync(2, 120.4, 3), Vec::<usize>::new());
+        // Scrolling another pane at a new offset takes ownership of the sync.
+        assert_eq!(sync.sync(2, 240.0, 3), vec![0, 1]);
+        assert_eq!(sync.sync(1, 240.0, 3), Vec::<usize>::new());
+        sync.reset();
+        assert_eq!(sync.sync(0, 240.0, 3), vec![1, 2]);
+    }
+
+    #[test]
+    fn scroll_sync_ignores_offsets_that_cannot_be_used() {
+        let mut sync = ScrollSync::default();
+        assert_eq!(sync.sync(0, f32::NAN, 2), Vec::<usize>::new());
+        assert_eq!(sync.sync(0, f32::INFINITY, 2), Vec::<usize>::new());
+        assert_eq!(sync.sync(0, 12.0, 2), vec![1]);
+        assert_eq!(sync.sync(1, 12.2, 2), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn pane_ids_are_stable_and_distinct() {
+        assert_eq!(pane_id(2), pane_id(2));
+        assert_ne!(pane_id(0), pane_id(1));
+    }
+
+    fn checked(script: Result<String, String>) -> ai::Checked {
+        ai::Checked {
+            merged: ai::Merged { script: "kept = 1".into(), notes: "combined".into(), usage: None },
+            script,
+            problems: Vec::new(),
+            retried: false,
+            scripts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn ai_draft_keeps_a_rejected_answer_and_every_problem() {
+        use drukhal_core::merge::validate::{Problem, ProblemKind, Severity};
+        let mut answer = checked(Err("Missing additions from Mod B".into()));
+        answer.problems.push(Problem {
+            severity: Severity::Error,
+            kind: ProblemKind::DroppedAddition,
+            message: "Missing additions from Mod B: x".into(),
+            source_label: Some("Mod B".into()),
+        });
+        let draft = ai_draft(answer);
+        assert_eq!(draft.script, "kept = 1", "the rejected answer is still available");
+        assert_eq!(draft.notes, "combined");
+        let problem = draft.problem.unwrap();
+        assert!(problem.contains("Missing additions from Mod B"), "{problem}");
+        assert!(problem.contains("Missing additions from Mod B: x"), "{problem}");
+    }
+
+    #[test]
+    fn ai_draft_accepts_a_valid_answer() {
+        let draft = ai_draft(checked(Ok("clean = 1".into())));
+        assert_eq!(draft.script, "clean = 1");
+        assert_eq!(draft.notes, "combined");
+        assert_eq!(draft.problem, None);
     }
 }
