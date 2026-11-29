@@ -28,6 +28,7 @@ mod logs_view;
 mod merge_all_view;
 mod mod_details;
 mod mods_view;
+mod notices;
 mod order_check_view;
 mod palette;
 mod preferences_view;
@@ -50,7 +51,7 @@ use iced::{Background, Color, Element, Fill, Shadow, Subscription, Task, Theme, 
 
 use library::Library;
 use palette::Palette;
-use style::{DISPLAY, MONO, SANS, c, ghost, icon, icons, pill, surface};
+use style::{DISPLAY, MONO, SANS, c, filled_chip, ghost, icon, icons, pill, surface};
 
 fn main() -> iced::Result {
     // Before any UI, so the first string the app shows is translated too.
@@ -135,6 +136,9 @@ struct App {
     watch: Option<session::Watch>,
     /// The last thing that happened, and whether it went wrong.
     notice: Option<(String, bool)>,
+    /// Everything the status line said lately, behind the bell.
+    history: notices::History,
+    history_open: bool,
     command: Option<String>,
     /// The preferences sheet, while open.
     settings: Option<preferences_view::Draft>,
@@ -189,9 +193,44 @@ fn swaps_patch(message: &mods_view::Message) -> bool {
         message,
         mods_view::Message::SwitchCollection(_)
             | mods_view::Message::NewCollection
-            | mods_view::Message::Collections(collections_view::Message::Switch(_))
+            | mods_view::Message::Collections(collections_view::Message::Switch(_) | collections_view::Message::MovePatch)
             | mods_view::Message::Housekeeping(housekeeping_view::Message::Restore(_))
     )
+}
+
+/// Whether a message changes the collections or the merged patch, which a
+/// move of the patch to another folder must not have changed under it.
+fn touches_patch(message: &Message) -> bool {
+    use collections_view::Message as Collections;
+    match message {
+        Message::Mods(m) => {
+            swaps_patch(m)
+                || matches!(
+                    m,
+                    mods_view::Message::Collections(
+                        Collections::Forget(_)
+                            | Collections::New
+                            | Collections::Duplicate
+                            | Collections::Rename
+                            | Collections::Delete
+                            | Collections::Freeze
+                            | Collections::Unfreeze
+                            | Collections::Merge
+                            | Collections::Import
+                            | Collections::NameConfirmed
+                            | Collections::Confirm
+                            | Collections::MergeConfirmed
+                            | Collections::ImportConfirmed
+                    ) | mods_view::Message::Housekeeping(housekeeping_view::Message::BackupNow | housekeeping_view::Message::ReloadMods)
+                )
+        }
+        Message::Patches(compat_patch_view::Message::ReloadMods) | Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) => true,
+        Message::Conflicts(conflicts_view::Message::SaveMerge | conflicts_view::Message::MergeSimple | conflicts_view::Message::MergeAll { .. }) => true,
+        Message::Fix(fix_view::Message::Save) => true,
+        // Saving new folders reads the library again, forgetting the move.
+        Message::Settings(preferences_view::Message::Save) => true,
+        _ => false,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -231,6 +270,11 @@ enum Message {
     RunCommand(Command),
     CloseCommands,
     DismissNotice,
+    ToggleHistory,
+    CloseHistory,
+    ClearHistory,
+    ForgetNotice(u64),
+    CopyDiagnostics,
     Shot(window::Screenshot),
     CloseRequested,
     Unsaved(Choice),
@@ -265,7 +309,7 @@ impl App {
         let script = script_profile_view::State::new(&library);
         let crash = crash_hunt_view::State::new();
         let updates = updates_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, fix: None, merge_all: None, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, fix: None, merge_all: None, watch: None, notice: None, history: notices::History::default(), history_open: false, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
         app.restore = app.library.drifted_from_collection();
         let scan = if app.mode == Mode::Conflicts { app.conflicts.scan(&app.library).map(Message::Conflicts) } else { Task::none() };
         // Updates at start-up, when the settings ask for it.
@@ -301,8 +345,10 @@ impl App {
         match message {
             Message::Palette(p) => self.palette = p,
             Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_) if self.fix.is_some() || self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) => {}
-            Message::Mods(m) if self.merge_all.is_some() && swaps_patch(&m) => self.notice = Some((t!("Wait for Merge All to finish or stop it first"), true)),
-            Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) if self.merge_all.is_some() => self.notice = Some((t!("Wait for Merge All to finish or stop it first"), true)),
+            Message::Mods(m) if self.merge_all.is_some() && swaps_patch(&m) => self.say(t!("Wait for Merge All to finish or stop it first"), true),
+            Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
+            Message::RunCommand(cmd) if self.library.moving_patch() && touches_patch(&cmd.run) => self.say(t!("Wait for the merged patch to finish moving"), true),
+            m if self.library.moving_patch() && touches_patch(&m) => self.say(t!("Wait for the merged patch to finish moving"), true),
             Message::Mode(m) => {
                 self.mode = m;
                 self.command = None;
@@ -345,9 +391,7 @@ impl App {
                 if opens_behind_menu {
                     self.conflicts.behind.place_menu(self.cursor);
                 }
-                if let Some(notice) = notice {
-                    self.notice = Some(notice);
-                }
+                self.tell(notice);
                 // The profile is credited from this scan.
                 if scanned {
                     self.script.refresh(&self.library);
@@ -384,9 +428,7 @@ impl App {
                 if opens_menu {
                     self.mods.place_menu(self.cursor);
                 }
-                if let Some(notice) = notice {
-                    self.notice = Some(notice);
-                }
+                self.tell(notice);
                 if self.mods.page() != before {
                     self.refresh_page();
                 }
@@ -401,9 +443,7 @@ impl App {
             Message::Patches(m) => {
                 let reloaded = matches!(m, compat_patch_view::Message::ReloadMods);
                 let (task, notice, effect) = self.patches.update(&mut self.library, m);
-                if let Some(notice) = notice {
-                    self.notice = Some(notice);
-                }
+                self.tell(notice);
                 if effect == compat_patch_view::Effect::OpenPreferences {
                     self.settings = Some(preferences_view::Draft::new(&self.library));
                 }
@@ -421,16 +461,12 @@ impl App {
                     return Task::none();
                 }
                 let (task, notice) = self.logs.update(&mut self.library, m);
-                if let Some(notice) = notice {
-                    self.notice = Some(notice);
-                }
+                self.tell(notice);
                 return task.map(Message::Logs);
             }
             Message::Saves(m) => {
                 let (effect, notice) = self.saves.update(&mut self.library, m);
-                if let Some(notice) = notice {
-                    self.notice = Some(notice);
-                }
+                self.tell(notice);
                 match effect {
                     saves_view::Effect::Launch { resume, force: true } => return self.begin_launch(resume),
                     saves_view::Effect::Launch { resume, force: false } => return self.launch(resume),
@@ -438,18 +474,15 @@ impl App {
                 }
             }
             Message::Script(m) => {
-                if let Some(notice) = self.script.update(&self.library, m) {
-                    self.notice = Some(notice);
-                }
+                let notice = self.script.update(&self.library, m);
+                self.tell(notice);
             }
             Message::Crash(m) => {
                 if matches!(m, crash_hunt_view::Message::Open) {
                     self.mode = Mode::Mods;
                 }
                 let (effect, notice) = self.crash.update(&mut self.library, m);
-                if let Some(notice) = notice {
-                    self.notice = Some(notice);
-                }
+                self.tell(notice);
                 if let crash_hunt_view::Effect::LaunchTest { started } = effect {
                     let played = self.library.played();
                     self.watch = Some(session::Watch { started, played, hunt: true });
@@ -457,9 +490,7 @@ impl App {
             }
             Message::Updates(m) => {
                 let (task, notice) = self.updates.update(&mut self.library, m);
-                if let Some(notice) = notice {
-                    self.notice = Some(notice);
-                }
+                self.tell(notice);
                 return task.map(Message::Updates);
             }
             Message::MergeAll(m) => {
@@ -474,7 +505,7 @@ impl App {
                             self.merge_all = None;
                             settings = true;
                         }
-                        merge_all_view::Event::Notice(message, error) => self.notice = Some((message, error)),
+                        merge_all_view::Event::Notice(message, error) => self.say(message, error),
                     }
                 }
                 self.conflicts.set_merge_all_busy(self.merge_all.is_some());
@@ -486,21 +517,19 @@ impl App {
             Message::Fix(m) => {
                 let Some(fix) = &mut self.fix else { return Task::none() };
                 let (task, notice) = fix.update(&mut self.library, m);
-                if let Some(notice) = notice {
-                    self.notice = Some(notice);
-                }
+                self.tell(notice);
                 return task.map(Message::Fix);
             }
             Message::OpenFix if self.fix.is_none() => match &self.library.analysis {
                 Some(analysis) => {
                     let state = fix_view::State::open(analysis);
                     if state.is_empty() {
-                        self.notice = Some((t!("No file the game will misread was found"), false));
+                        self.say(t!("No file the game will misread was found"), false);
                     } else {
                         self.fix = Some(state);
                     }
                 }
-                None => self.notice = Some((t!("Scan the load order first"), true)),
+                None => self.say(t!("Scan the load order first"), true),
             },
             Message::OpenFix => {}
             Message::CloseFix => self.close_fix(),
@@ -516,6 +545,8 @@ impl App {
                     self.pending = None;
                 } else if self.command.is_some() {
                     self.command = None;
+                } else if self.history_open {
+                    self.close_history();
                 } else if self.settings.is_some() {
                     self.settings = None;
                 } else if self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) {
@@ -600,7 +631,7 @@ impl App {
                     Some(Ok(None)) => self.settings = None,
                     Some(Ok(Some(saved))) => {
                         self.settings = None;
-                        self.notice = Some((saved.notice, false));
+                        self.say(saved.notice, false);
                         if saved.reload {
                             // Other folders: read the game and the mods again.
                             self.library = Library::load();
@@ -613,7 +644,7 @@ impl App {
                             self.mods.settings_changed(&self.library);
                         }
                     }
-                    Some(Err(e)) => self.notice = Some((e, true)),
+                    Some(Err(e)) => self.say(e, true),
                 }
                 return task.map(Message::Settings);
             }
@@ -628,6 +659,19 @@ impl App {
             }
             Message::CloseCommands => self.command = None,
             Message::DismissNotice => self.notice = None,
+            Message::ToggleHistory if self.history_open => self.close_history(),
+            Message::ToggleHistory => {
+                self.history_open = true;
+                self.history.mark_seen();
+            }
+            Message::CloseHistory => self.close_history(),
+            Message::ClearHistory => self.history.clear(),
+            Message::ForgetNotice(id) => self.history.dismiss(id),
+            Message::CopyDiagnostics => {
+                self.say(t!("Copied the diagnostics; paste them into your bug report"), false);
+                return iced::clipboard::write(preferences_view::diagnostics_report(&self.library));
+            }
+            Message::CloseRequested if self.library.moving_patch() => self.say(t!("Wait for the merged patch to finish moving"), true),
             Message::CloseRequested => {
                 if !self.library.state.dirty {
                     return iced::exit();
@@ -656,13 +700,33 @@ impl App {
         Task::none()
     }
 
+    /// Shows `text` in the status line and keeps it in the history.
+    fn say(&mut self, text: String, error: bool) {
+        self.history.push(&text, error, std::time::Instant::now());
+        if self.history_open {
+            self.history.mark_seen();
+        }
+        self.notice = Some((text, error));
+    }
+
+    fn close_history(&mut self) {
+        self.history_open = false;
+        self.history.mark_seen();
+    }
+
+    fn tell(&mut self, notice: Option<(String, bool)>) {
+        if let Some((text, error)) = notice {
+            self.say(text, error);
+        }
+    }
+
     fn restore_order(&mut self) {
         self.restore = false;
         let active = self.library.collections.active.clone();
-        self.notice = Some(match self.library.activate_collection(&active) {
-            Ok(saved) => (saved, false),
-            Err(e) => (e, true),
-        });
+        match self.library.activate_collection(&active) {
+            Ok(saved) => self.say(saved, false),
+            Err(e) => self.say(e, true),
+        }
         self.mods.settings_changed(&self.library);
     }
 
@@ -674,7 +738,7 @@ impl App {
             Ok(false) => return Task::none(),
             Ok(true) => {}
             Err(e) => {
-                self.notice = Some((e, true));
+                self.say(e, true);
                 return Task::none();
             }
         }
@@ -709,10 +773,13 @@ impl App {
         }
         match self.library.launch(resume) {
             Ok(message) => {
-                self.notice = (!message.is_empty()).then_some((message, false));
+                self.notice = None;
+                if !message.is_empty() {
+                    self.say(message, false);
+                }
                 self.watch = Some(session::Watch { started, played, hunt });
             }
-            Err(e) => self.notice = Some((e, true)),
+            Err(e) => self.say(e, true),
         }
         self.updates.refresh(&self.library);
         Task::none()
@@ -758,7 +825,7 @@ impl App {
         if patch > 0 {
             title.push_str(&tnf!(", {count} from the merged patch", ", {count} from the merged patch", count = patch));
         }
-        self.notice = Some((title, crashed));
+        self.say(title, crashed);
         if crashed {
             self.mods.show(mods_view::View::Logs);
         }
@@ -909,6 +976,9 @@ impl App {
         if let Some(merge_all) = self.merge_all.as_ref().filter(|m| m.is_visible()) {
             layers = layers.push(opaque(merge_all.view(p).map(Message::MergeAll)));
         }
+        if self.history_open {
+            layers = layers.push(self.history_panel());
+        }
         if let Some(query) = &self.command {
             layers = layers.push(self.commands(query));
         }
@@ -1005,8 +1075,54 @@ impl App {
             actions = row![row![reopen, stop].spacing(4).align_y(iced::Center), actions].spacing(12).align_y(iced::Center).into();
         }
         let kbd = button(text("Ctrl K").size(12).font(MONO).color(c(p.muted))).padding([4, 8]).on_press(Message::OpenCommands).style(move |_, s| ghost(p.muted, s));
+        let unseen = self.history.unseen();
+        let bell_icon = icon(icons::BELL, 20, p.on_window);
+        let bell_face: Element<'_, Message> = if unseen > 0 {
+            let count = if unseen > 99 { "99+".to_owned() } else { unseen.to_string() };
+            row![bell_icon, filled_chip(count, p.accent, p.on_accent)].spacing(4).align_y(iced::Center).into()
+        } else {
+            bell_icon
+        };
+        let bell = button(bell_face).padding(10).on_press(Message::ToggleHistory).style(move |_, s| ghost(p.on_window, s));
         let gear = button(icon(icons::SETTINGS, 20, p.on_window)).padding(10).on_press(Message::OpenSettings).style(move |_, s| ghost(p.on_window, s));
-        row![text("Drukhal").font(DISPLAY).size(30), space().width(12), switch, space().width(Fill), actions, kbd, gear].spacing(10).align_y(iced::Center).into()
+        row![text("Drukhal").font(DISPLAY).size(30), space().width(12), switch, space().width(Fill), actions, kbd, bell, gear].spacing(10).align_y(iced::Center).into()
+    }
+
+    /// The notices the status line has said, newest first, as a card under
+    /// the bell.
+    fn history_panel(&self) -> Element<'_, Message> {
+        let p = &self.palette;
+        let now = std::time::Instant::now();
+        let entries = self.history.entries();
+        let clear = button(text(t!("Clear All")).size(12)).padding([4, 10]).on_press_maybe((!entries.is_empty()).then_some(Message::ClearHistory)).style(move |_, s| ghost(p.on_window, s));
+        let head = row![text(t!("Notifications")).size(16), space().width(Fill), clear].align_y(iced::Center);
+        let body: Element<'_, Message> = if entries.is_empty() {
+            text(t!("No notifications")).size(13).color(c(p.muted)).into()
+        } else {
+            let list = column(entries.iter().map(|entry| {
+                let mut when = notices::age(now.duration_since(entry.at));
+                if entry.count > 1 {
+                    when.push_str(&tnf!(" · {count} time", " · {count} times", count = entry.count));
+                }
+                let tone = if entry.error { p.error } else { p.on_window };
+                row![
+                    column![text(entry.text.as_str()).size(13).color(c(tone)), text(when).size(11).color(c(p.muted))].spacing(2).width(Fill),
+                    button(text(t!("Dismiss")).size(12)).padding([4, 10]).on_press(Message::ForgetNotice(entry.id)).style(move |_, s| ghost(p.muted, s)),
+                ]
+                .spacing(8)
+                .align_y(iced::Center)
+                .into()
+            }))
+            .spacing(10)
+            .padding(iced::Padding { right: 12.0, ..iced::Padding::ZERO });
+            iced::widget::scrollable(list).height(iced::Length::Shrink).into()
+        };
+        let card = container(column![head, body].spacing(12)).padding(16).width(400).max_height(520).style(move |_| container::Style {
+            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+            ..surface(p.container_high, p.on_window, 20.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill)).on_press(Message::CloseHistory);
+        stack![scrim, container(opaque(card)).width(Fill).align_right(Fill).padding(iced::Padding { top: 68.0, right: 12.0, ..iced::Padding::ZERO })].into()
     }
 
     /// The current mode's commands, plus going to the other mode.
@@ -1028,8 +1144,21 @@ impl App {
                     Command { name: t!("Find Compatibility Patches…"), keys: "", run: Box::new(Message::Patches(compat_patch_view::Message::Open)) },
                     Command { name: t!("Find the crashing mod"), keys: "", run: Box::new(Message::Crash(crash_hunt_view::Message::Open)) },
                     Command { name: t!("Check for a DrukhalManager update"), keys: "", run: Box::new(Message::Updates(updates_view::Message::CheckNow)) },
+                    Command { name: t!("Reload mods"), keys: "F5", run: Box::new(Message::Patches(compat_patch_view::Message::ReloadMods)) },
+                    mods(t!("Smart Sort…"), "", mods_view::Message::OpenSort),
                     mods(t!("Go to Collections"), "", mods_view::Message::View(mods_view::View::Collections)),
+                    mods(t!("Rename collection…"), "", mods_view::Message::Collections(collections_view::Message::Rename)),
+                    mods(t!("Duplicate collection…"), "", mods_view::Message::Collections(collections_view::Message::Duplicate)),
+                    mods(t!("Merge into One Mod…"), "", mods_view::Message::Collections(collections_view::Message::Merge)),
+                    mods(t!("Move the merged patch"), "", mods_view::Message::Collections(collections_view::Message::MovePatch)),
+                    mods(t!("Import a collection…"), "", mods_view::Message::Collections(collections_view::Message::Import)),
+                    mods(t!("Export this collection…"), "", mods_view::Message::Collections(collections_view::Message::Export)),
                     mods(t!("Go to Housekeeping"), "", mods_view::Message::View(mods_view::View::Housekeeping)),
+                    mods(t!("Repair descriptors"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenRepair)),
+                    mods(t!("Unused mods"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenUnused)),
+                    mods(t!("Merged patch backups"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenBackups)),
+                    mods(t!("DLCs"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenDlcs)),
+                    mods(t!("Mod requirements"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenRequirements)),
                 ];
                 for coll in &self.library.collections.list {
                     if coll.name != self.library.collections.active {
@@ -1037,6 +1166,8 @@ impl App {
                     }
                 }
                 list.push(Command { name: t!("Settings"), keys: "Ctrl ,", run: Box::new(Message::OpenSettings) });
+                list.push(Command { name: t!("Notifications"), keys: "", run: Box::new(Message::ToggleHistory) });
+                list.push(Command { name: t!("Copy Diagnostics"), keys: "", run: Box::new(Message::CopyDiagnostics) });
                 list.push(Command { name: t!("Go to Conflicts"), keys: "Ctrl 2", run: Box::new(Message::Mode(Mode::Conflicts)) });
                 list
             }
@@ -1073,6 +1204,8 @@ impl App {
                     conflicts(t!("Edit ignore rules…"), "", conflicts_view::Message::OpenRules),
                     conflicts(t!("Show ignored conflicts"), "", conflicts_view::Message::View(conflicts_view::View::Ignored)),
                     Command { name: t!("Settings"), keys: "Ctrl ,", run: Box::new(Message::OpenSettings) },
+                    Command { name: t!("Notifications"), keys: "", run: Box::new(Message::ToggleHistory) },
+                    Command { name: t!("Copy Diagnostics"), keys: "", run: Box::new(Message::CopyDiagnostics) },
                     Command { name: t!("Go to Mods"), keys: "Ctrl 1", run: Box::new(Message::Mode(Mode::Mods)) },
                 ]
             }
@@ -1159,6 +1292,19 @@ mod tests {
     #[test]
     fn a_failed_save_stops_everything_with_its_error() {
         assert_eq!(proceeds(Choice::Save, || Err("disk full".to_owned())), Err("disk full".to_owned()));
+    }
+
+    #[test]
+    fn a_patch_move_holds_up_switching_saving_and_backups_but_not_browsing() {
+        let switch = Message::Mods(mods_view::Message::SwitchCollection("Ironman".to_owned()));
+        let rename = Message::Mods(mods_view::Message::Collections(collections_view::Message::Rename));
+        let restore = Message::Mods(mods_view::Message::Housekeeping(housekeeping_view::Message::Restore(0)));
+        let save_merge = Message::Conflicts(conflicts_view::Message::SaveMerge);
+        let second_move = Message::Mods(mods_view::Message::Collections(collections_view::Message::MovePatch));
+        let browse = Message::Mods(mods_view::Message::View(mods_view::View::Collections));
+
+        assert!(touches_patch(&switch) && touches_patch(&rename) && touches_patch(&restore) && touches_patch(&save_merge) && touches_patch(&second_move));
+        assert!(!touches_patch(&browse));
     }
 
     #[test]

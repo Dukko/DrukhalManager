@@ -1426,6 +1426,7 @@ mod tests {
             analysis: None,
             last_session: None,
             saves: 0,
+            moving_patch: false,
         };
         library.open_patch();
         let user_dir = library.user_dir.clone();

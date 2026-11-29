@@ -139,6 +139,15 @@ pub struct State {
     busy: Option<String>,
 }
 
+/// A merged patch's move and how it ended, for the collection it was made for.
+#[derive(Debug, Clone)]
+pub struct PatchMove {
+    collection: String,
+    from: patch::Target,
+    to: patch::Target,
+    result: Result<(), String>,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     Switch(String),
@@ -151,6 +160,10 @@ pub enum Message {
     Freeze,
     Unfreeze,
     Merge,
+    /// Move the active collection's merged patch to the Extra Mod Folder, or
+    /// back to the game's mod folder.
+    MovePatch,
+    PatchMoved(Box<PatchMove>),
     Import,
     Export,
     Multiplayer,
@@ -279,6 +292,37 @@ impl State {
                     let name = collection::mod_name(&active, library.settings.game.merged_name.as_deref());
                     self.sheet = Some(Sheet::Merge { active, name, count: inputs.len(), left_out, zip: library.settings.game.merge_to_zip });
                 }
+            }
+            Message::MovePatch if library.moving_patch() => notice = Some((t!("The merged patch is still moving"), true)),
+            Message::MovePatch => match library.plan_patch_move() {
+                Err(e) => notice = Some((e, true)),
+                Ok((from, to)) => {
+                    // Closed while it moves, and opened again from where it ends up.
+                    library.patch = None;
+                    library.set_moving_patch(true);
+                    let (collection, user_dir) = (library.collections.active.clone(), library.user_dir.clone());
+                    self.busy = Some(tf!("Moving {name}…", name = from.name.clone()));
+                    task = Task::perform(
+                        async move {
+                            let moved = tokio::task::spawn_blocking({
+                                let (user_dir, from, to) = (user_dir, from.clone(), to.clone());
+                                move || patch::relocate(&user_dir, &from, &to)
+                            })
+                            .await;
+                            let result = match moved {
+                                Ok(result) => result.map_err(|e| e.to_string()),
+                                Err(_) => Err(t!("The move failed")),
+                            };
+                            PatchMove { collection, from, to, result }
+                        },
+                        |moved| Message::PatchMoved(Box::new(moved)),
+                    );
+                }
+            },
+            Message::PatchMoved(moved) => {
+                self.busy = None;
+                let PatchMove { collection, from, to, result } = *moved;
+                notice = Some(library.patch_moved(&collection, &from, &to, result).map_or_else(|e| (e, true), |moved| (moved, false)));
             }
             Message::Import => {
                 let playsets = launcher_db::playsets(&library.user_dir).unwrap_or_default();
@@ -1253,6 +1297,10 @@ impl State {
         ]
         .spacing(8)
         .align_y(iced::Center);
+        if collection.patch.is_some() && (collection.patch_dir.is_some() || library.settings.game.extra_mod_dir.is_some()) {
+            let label = if collection.patch_dir.is_some() { t!("Move Patch to the Mod Folder") } else { t!("Move Patch to the Extra Mod Folder") };
+            actions = actions.push(action(label, icons::FOLDER, Message::MovePatch, false));
+        }
         actions = if frozen > 0 {
             actions.push(action(t!("Unfreeze"), icons::REFRESH, Message::Unfreeze, false))
         } else {

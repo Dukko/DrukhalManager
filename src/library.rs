@@ -41,9 +41,29 @@ pub struct Library {
     /// How many times the load order was saved, for noticing a save made
     /// somewhere else.
     pub saves: u32,
+    /// Whether the merged patch is being moved to another folder: it is
+    /// closed, and nothing may open or write it, or it would reappear at the
+    /// old path.
+    pub moving_patch: bool,
 }
 
 impl Library {
+    pub fn moving_patch(&self) -> bool {
+        self.moving_patch
+    }
+
+    pub fn set_moving_patch(&mut self, moving: bool) {
+        self.moving_patch = moving;
+    }
+
+    /// The open patch, for writing. Refused while the patch is moving.
+    fn writable_patch(&mut self) -> Result<&mut Patch, String> {
+        if self.moving_patch() {
+            return Err(t!("The merged patch is moving…"));
+        }
+        self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))
+    }
+
     /// Finds the game and the mods, and reads the load order and the
     /// collections. Blocking: a few hundred small files.
     pub fn load() -> Self {
@@ -90,6 +110,7 @@ impl Library {
             analysis: None,
             last_session: LastSession::load(&last_session::path()),
             saves: 0,
+            moving_patch: false,
         };
         library.recheck();
         library.open_patch();
@@ -352,6 +373,9 @@ impl Library {
 
     /// Opens the active collection's patch, so the views know what's merged.
     pub fn open_patch(&mut self) {
+        if self.moving_patch() {
+            return;
+        }
         let target = self.patch_target();
         if self.patch.as_ref().is_some_and(|p| *p.target() == target) {
             return;
@@ -404,6 +428,9 @@ impl Library {
     /// the caller to change it afterwards. When this fails nothing may be
     /// changed: the change couldn't be undone.
     pub fn backup_patch(&mut self, reason: &str) -> Result<(), String> {
+        if self.moving_patch() {
+            return Err(t!("The merged patch is moving…"));
+        }
         let target = match &self.patch {
             Some(patch) => patch.target().clone(),
             None => self.patch_target(),
@@ -424,14 +451,12 @@ impl Library {
     }
 
     fn remove_entries(&mut self, entries: &[(Option<(String, String)>, String)]) -> Result<String, String> {
-        if self.patch.is_none() {
-            return Err(t!("The merged patch couldn't be opened"));
-        }
+        self.writable_patch()?;
         if entries.is_empty() {
             return Err(t!("Nothing to remove: the merges changed since the last check"));
         }
         self.backup_patch(snapshot::BEFORE_REMOVING)?;
-        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
+        let patch = self.writable_patch()?;
         let mut done = 0;
         let mut failure = None;
         for (object, path) in entries {
@@ -476,7 +501,7 @@ impl Library {
         let roots = self.stale_roots();
         let version = self.game_version().map(str::to_owned);
         let user_dir = self.user_dir.clone();
-        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
+        let patch = self.writable_patch()?;
         let picks: Vec<patch::Pick> = patch.picks_to_update(&roots).into_iter().filter(|p| only.is_none_or(|stale| p.matches(stale))).collect();
         if picks.is_empty() {
             self.check_stale();
@@ -484,7 +509,7 @@ impl Library {
         }
         let total = picks.len();
         self.backup_patch(snapshot::BEFORE_UPDATING_PICKS)?;
-        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
+        let patch = self.writable_patch()?;
         let mut done = 0;
         let mut failure = None;
         for pick in picks {
@@ -510,7 +535,7 @@ impl Library {
     /// many were before it.
     pub fn keep_merges(&mut self, merges: &[(patch::Stale, Vec<Print>)]) -> Result<usize, String> {
         let version = self.game_version().map(str::to_owned);
-        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
+        let patch = self.writable_patch()?;
         let mut kept = 0;
         let mut failure = None;
         for (stale, prints) in merges {
@@ -537,7 +562,7 @@ impl Library {
     /// again, against `prints` (what its sources hold now).
     pub fn keep_merge(&mut self, stale: &patch::Stale, prints: Vec<Print>) -> Result<String, String> {
         let version = self.game_version().map(str::to_owned);
-        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
+        let patch = self.writable_patch()?;
         let result = match (&stale.object, stale.content && !stale.untracked) {
             // Only the saved script changed: accept it as it is.
             (Some((category, key)), true) => patch.accept(category, key),
@@ -564,7 +589,7 @@ impl Library {
         let game_dir = self.game_dir();
         let version = self.game_version().map(str::to_owned);
         let user_dir = self.user_dir.clone();
-        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
+        let patch = self.writable_patch()?;
         patch.save_for_game(&user_dir, version.as_deref(), game_dir.as_deref(), category, key, script, prints).map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
         self.check_stale();
         self.patch_saved()
@@ -575,7 +600,7 @@ impl Library {
         self.open_patch();
         let version = self.game_version().map(str::to_owned);
         let user_dir = self.user_dir.clone();
-        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
+        let patch = self.writable_patch()?;
         patch.save_file(&user_dir, version.as_deref(), path, contents, prints).map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
         self.check_stale();
         self.patch_saved()
@@ -672,7 +697,79 @@ impl Library {
         self.error = None;
         self.recheck();
         self.open_patch();
-        Ok(reload_summary(&added, &removed, &restored))
+        Ok(reload_summary(&added, &synced.updated, &removed, &restored))
+    }
+
+    /// Where the active collection's merged patch moves to: the Extra Mod
+    /// Folder, or back to the game's mod folder if it's there already.
+    pub fn plan_patch_move(&mut self) -> Result<(Target, Target), String> {
+        let from = self.patch_target();
+        if !from.root(&self.user_dir).is_dir() {
+            return Err(t!("This collection has no merged patch yet"));
+        }
+        let to_dir = if from.dir.is_some() {
+            None
+        } else {
+            match self.settings.game.extra_mod_dir.clone() {
+                Some(dir) => Some(dir),
+                None => return Err(t!("Choose an Extra Mod Folder in Preferences → Game first")),
+            }
+        };
+        let to = from.clone().in_dir(to_dir);
+        Ok((from, to))
+    }
+
+    /// Remembers where `collection`'s patch is after the move from `from` to
+    /// `to` ended with `moved`, and reads the mods again so the list finds it
+    /// there. After a failure the patch is taken to be where its files are.
+    pub fn patch_moved(&mut self, collection: &str, from: &Target, to: &Target, moved: Result<(), String>) -> Result<String, String> {
+        self.set_moving_patch(false);
+        let mut problems = Vec::new();
+        let chosen = match moved {
+            Ok(()) => to,
+            Err(error) => match whereabouts(&self.user_dir, from, to) {
+                Whereabouts::Old | Whereabouts::Neither => {
+                    problems.push(tf!("Could not move the merged patch: {error}", error = error));
+                    from
+                }
+                Whereabouts::New => {
+                    problems.push(tf!("The merged patch moved, but finishing the move failed: {error}", error = error));
+                    to
+                }
+                Whereabouts::Both => {
+                    problems.push(tf!(
+                        "Could not finish moving the merged patch: {error}. It is now in {new}, and the old copy remains in {old}; delete one of them by hand.",
+                        error = error,
+                        new = to.root(&self.user_dir).display().to_string(),
+                        old = from.root(&self.user_dir).display().to_string()
+                    ));
+                    to
+                }
+            },
+        };
+        self.set_patch_dir(collection, chosen);
+        if let Err(e) = self.save_collections() {
+            problems.push(e);
+        }
+        self.patch = None;
+        if let Err(e) = self.reload_mods() {
+            problems.push(e);
+        }
+        if !problems.is_empty() {
+            return Err(problems.join(" · "));
+        }
+        let place = match &chosen.dir {
+            Some(dir) => dir.display().to_string(),
+            None => t!("the game's mod folder"),
+        };
+        Ok(tf!("Moved {name} to {place}", name = chosen.name.as_str(), place = place))
+    }
+
+    /// Records where `collection`'s merged patch is kept.
+    pub fn set_patch_dir(&mut self, collection: &str, target: &Target) {
+        if let Some(c) = self.collections.get_mut(collection) {
+            c.patch_dir = target.dir.clone();
+        }
     }
 
     /// Adds `c` under a unique name and makes it the active collection, its
@@ -731,13 +828,32 @@ impl Library {
     }
 }
 
+/// Where a patch is after a move that failed.
+#[derive(Debug, PartialEq, Eq)]
+enum Whereabouts {
+    Old,
+    New,
+    /// Copied across drives, but the old folder couldn't be deleted.
+    Both,
+    Neither,
+}
+
+fn whereabouts(user_dir: &std::path::Path, from: &Target, to: &Target) -> Whereabouts {
+    match (patch::holds_patch(&from.root(user_dir)), patch::holds_patch(&to.root(user_dir))) {
+        (true, false) => Whereabouts::Old,
+        (false, true) => Whereabouts::New,
+        (true, true) => Whereabouts::Both,
+        (false, false) => Whereabouts::Neither,
+    }
+}
+
 /// A collection with no installed mods has nothing to restore.
 fn drifted(saved: &[String], current: &[String]) -> bool {
     !saved.is_empty() && saved != current
 }
 
-/// What a reload found, for the status line: "2 new mods: A, B · 1 removed: C".
-fn reload_summary(added: &[String], removed: &[String], restored: &[String]) -> String {
+/// What a reload found, for the status line: "2 new mods: A, B · 1 updated: C · D was removed".
+fn reload_summary(added: &[String], updated: &[String], removed: &[String], restored: &[String]) -> String {
     let names = |names: &[String]| match names {
         [first, second, third, rest @ ..] if !rest.is_empty() => tf!("{first}, {second}, {third} and {count} more", first = first, second = second, third = third, count = rest.len()),
         _ => names.join(", "),
@@ -746,8 +862,13 @@ fn reload_summary(added: &[String], removed: &[String], restored: &[String]) -> 
     if !added.is_empty() {
         parts.push(tnf!("{count} new mod: {names}", "{count} new mods: {names}", count = added.len(), names = names(added)));
     }
-    if !removed.is_empty() {
-        parts.push(tnf!("{count} mod removed: {names}", "{count} mods removed: {names}", count = removed.len(), names = names(removed)));
+    if !updated.is_empty() {
+        parts.push(tf!("{count} updated: {names}", count = updated.len(), names = names(updated)));
+    }
+    match removed {
+        [] => {}
+        [only] => parts.push(tf!("{name} was removed", name = only.as_str())),
+        _ => parts.push(tf!("{count} mods were removed: {names}", count = removed.len(), names = names(removed))),
     }
     if !restored.is_empty() {
         parts.push(tf!("back in the load order: {names}", names = names(restored)));
@@ -799,6 +920,7 @@ mod tests {
             analysis: None,
             last_session: None,
             saves: 0,
+            moving_patch: false,
         }
     }
 
@@ -812,6 +934,27 @@ mod tests {
         opened.save(&library.user_dir, None, "common/buildings", "lab", "lab = { cost = 1 }", vec![]).unwrap();
         library.patch = Some(opened);
         (root, library)
+    }
+
+    #[test]
+    fn nothing_writes_the_patch_while_it_moves_and_the_old_folder_stays_gone() {
+        let (root, mut library) = with_patch("moving");
+        let old = library.patch.as_ref().unwrap().target().root(&library.user_dir);
+        std::fs::remove_dir_all(&old).unwrap();
+        library.patch = None;
+        library.set_moving_patch(true);
+
+        let saved = library.save_merge("common/buildings", "farm", "farm = {}", vec![]);
+        let file = library.save_file_merge("gfx/a.txt", b"a", vec![]);
+        let removed = library.remove_merge(Some(&("common/buildings".to_owned(), "lab".to_owned())), "");
+        let backed_up = library.backup_patch("test");
+
+        let moving = "The merged patch is moving…";
+        assert_eq!((saved.unwrap_err(), file.unwrap_err(), removed.unwrap_err(), backed_up.unwrap_err()), (moving.to_owned(), moving.to_owned(), moving.to_owned(), moving.to_owned()));
+        assert!(!old.exists(), "the patch must not reappear at the old path");
+        assert!(library.patch.is_none());
+        library.set_moving_patch(false);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -925,5 +1068,74 @@ mod tests {
         assert!(library.switch_loses_changes(&other));
         assert!(!library.switch_loses_changes(&active), "same collection");
         assert!(!library.switch_loses_changes("Missing"), "unknown collection");
+    }
+
+    fn names(list: &[&str]) -> Vec<String> {
+        list.iter().map(|&n| n.to_owned()).collect()
+    }
+
+    #[test]
+    fn a_reload_reports_added_updated_and_removed_mods() {
+        assert_eq!(reload_summary(&[], &[], &[], &[]), "Mods reloaded, none added or removed");
+        assert_eq!(reload_summary(&names(&["A", "B"]), &[], &[], &[]), "2 new mods: A, B");
+        assert_eq!(reload_summary(&[], &names(&["C"]), &[], &[]), "1 updated: C");
+        assert_eq!(reload_summary(&[], &[], &names(&["Giga"]), &[]), "Giga was removed");
+        assert_eq!(
+            reload_summary(&names(&["A", "B", "C", "D", "E"]), &names(&["F"]), &names(&["X", "Y"]), &names(&["Z"])),
+            "5 new mods: A, B, C and 2 more · 1 updated: F · 2 mods were removed: X, Y · back in the load order: Z"
+        );
+    }
+
+    #[test]
+    fn moving_the_patch_needs_a_patch_and_somewhere_to_put_it() {
+        let root = std::env::temp_dir().join(format!("drukhal-move-patch-{}", std::process::id()));
+        let mut library = library_in(&root);
+        // Given a folder here, so `patch_target` doesn't save the user's collections.
+        let (target, _) = library.collections.patch_target(false, |_| false);
+
+        let no_patch = library.plan_patch_move();
+        assert_eq!(no_patch.unwrap_err(), "This collection has no merged patch yet");
+
+        std::fs::create_dir_all(target.root(&library.user_dir)).unwrap();
+        let no_folder = library.plan_patch_move();
+        assert_eq!(no_folder.unwrap_err(), "Choose an Extra Mod Folder in Preferences → Game first");
+
+        library.settings.game.extra_mod_dir = Some(root.join("extra"));
+        let (from, to) = library.plan_patch_move().unwrap();
+        assert_eq!((from.dir, to.dir), (None, Some(root.join("extra"))));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_move_leaves_the_patch_where_its_files_are() {
+        let root = std::env::temp_dir().join(format!("drukhal-move-failed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let from = Target::new("drukhal_patch_x", "X");
+        let to = from.clone().in_dir(Some(root.join("extra")));
+        let user = root.join("user");
+        std::fs::create_dir_all(from.root(&user)).unwrap();
+        std::fs::create_dir_all(to.root(&user)).unwrap();
+
+        assert_eq!(whereabouts(&user, &from, &to), Whereabouts::Neither);
+        std::fs::write(from.root(&user).join("descriptor.mod"), "name=\"X\"").unwrap();
+        assert_eq!(whereabouts(&user, &from, &to), Whereabouts::Old);
+        std::fs::write(to.root(&user).join("drukhal_merges.json"), "{}").unwrap();
+        assert_eq!(whereabouts(&user, &from, &to), Whereabouts::Both);
+        std::fs::remove_file(from.root(&user).join("descriptor.mod")).unwrap();
+        assert_eq!(whereabouts(&user, &from, &to), Whereabouts::New);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_finished_move_is_recorded_for_the_collection_that_moved_not_the_active_one() {
+        let mut library = library_in(&std::env::temp_dir());
+        let other = library.collections.add("Other", Vec::new());
+        let active = library.collections.active.clone();
+        let target = Target::new("drukhal_patch_other", "Other").in_dir(Some(PathBuf::from("/extra")));
+
+        library.set_patch_dir(&other, &target);
+
+        assert_eq!(library.collections.get(&other).unwrap().patch_dir, Some(PathBuf::from("/extra")));
+        assert_eq!(library.collections.get(&active).unwrap().patch_dir, None);
     }
 }

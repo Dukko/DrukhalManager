@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 13:28+0000\n"
+"POT-Creation-Date: 2026-11-29 13:31+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1060,7 +1060,7 @@ msgstr ""
 msgid "The updated inline script `{name}` has an unsafe path"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/merge_all_view.rs src/merge_all_view.rs
+#: src/behind_view.rs src/conflicts_view.rs src/library.rs src/merge_all_view.rs src/merge_all_view.rs
 msgid "The merged patch couldn't be opened"
 msgstr ""
 
@@ -1288,6 +1288,18 @@ msgstr ""
 
 #: src/collections_view.rs
 msgid "Enable some mods to merge first"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The merged patch is still moving"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Moving {name}…"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "The move failed"
 msgstr ""
 
 #: src/collections_view.rs
@@ -1707,6 +1719,14 @@ msgid "Merge into One Mod"
 msgstr ""
 
 #: src/collections_view.rs
+msgid "Move Patch to the Mod Folder"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Move Patch to the Extra Mod Folder"
+msgstr ""
+
+#: src/collections_view.rs
 msgid "Playing"
 msgstr ""
 
@@ -1972,7 +1992,7 @@ msgstr ""
 msgid "not updated within this time"
 msgstr ""
 
-#: src/compat_patch_view.rs src/main.rs src/main.rs
+#: src/compat_patch_view.rs src/main.rs src/main.rs src/main.rs
 msgid "Dismiss"
 msgstr ""
 
@@ -3150,6 +3170,10 @@ msgid "Apply"
 msgstr ""
 
 #: src/housekeeping_view.rs
+msgid "No descriptors need repair"
+msgstr ""
+
+#: src/housekeeping_view.rs
 msgid "Looking for mods that change nothing…"
 msgstr ""
 
@@ -3187,7 +3211,7 @@ msgstr ""
 msgid "Backed up the merged patch"
 msgstr ""
 
-#: src/housekeeping_view.rs
+#: src/housekeeping_view.rs src/library.rs
 msgid "This collection has no merged patch yet"
 msgstr ""
 
@@ -3379,7 +3403,7 @@ msgid_plural "{count} descriptors need a look"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/housekeeping_view.rs
+#: src/housekeeping_view.rs src/main.rs
 msgid "Repair descriptors"
 msgstr ""
 
@@ -3387,7 +3411,7 @@ msgstr ""
 msgid "Repair…"
 msgstr ""
 
-#: src/housekeeping_view.rs
+#: src/housekeeping_view.rs src/main.rs
 msgid "Unused mods"
 msgstr ""
 
@@ -3399,7 +3423,7 @@ msgstr ""
 msgid "Look for them…"
 msgstr ""
 
-#: src/housekeeping_view.rs
+#: src/housekeeping_view.rs src/main.rs
 msgid "Merged patch backups"
 msgstr ""
 
@@ -3431,7 +3455,7 @@ msgstr ""
 msgid "Show requirements…"
 msgstr ""
 
-#: src/housekeeping_view.rs
+#: src/housekeeping_view.rs src/main.rs
 msgid "Reload mods"
 msgstr ""
 
@@ -3671,6 +3695,10 @@ msgid_plural "shows {count} conflicts again"
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/library.rs src/library.rs
+msgid "The merged patch is moving…"
+msgstr ""
+
 #: src/library.rs
 msgid "Could not save load order: {error}"
 msgstr ""
@@ -3796,6 +3824,30 @@ msgid "Could not reload mods: {error}"
 msgstr ""
 
 #: src/library.rs
+msgid "Choose an Extra Mod Folder in Preferences → Game first"
+msgstr ""
+
+#: src/library.rs
+msgid "Could not move the merged patch: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "The merged patch moved, but finishing the move failed: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "Could not finish moving the merged patch: {error}. It is now in {new}, and the old copy remains in {old}; delete one of them by hand."
+msgstr ""
+
+#: src/library.rs
+msgid "the game's mod folder"
+msgstr ""
+
+#: src/library.rs
+msgid "Moved {name} to {place}"
+msgstr ""
+
+#: src/library.rs
 msgid "{first}, {second}, {third} and {count} more"
 msgstr ""
 
@@ -3806,10 +3858,16 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/library.rs
-msgid "{count} mod removed: {names}"
-msgid_plural "{count} mods removed: {names}"
-msgstr[0] ""
-msgstr[1] ""
+msgid "{count} updated: {names}"
+msgstr ""
+
+#: src/library.rs
+msgid "{name} was removed"
+msgstr ""
+
+#: src/library.rs
+msgid "{count} mods were removed: {names}"
+msgstr ""
 
 #: src/library.rs
 msgid "back in the load order: {names}"
@@ -4705,6 +4763,18 @@ msgstr ""
 msgid "Continue last save"
 msgstr ""
 
+#: src/notices.rs
+msgid "Just now"
+msgstr ""
+
+#: src/notices.rs
+msgid "{minutes} min ago"
+msgstr ""
+
+#: src/notices.rs
+msgid "{hours} h ago"
+msgstr ""
+
 #: src/order_check_view.rs
 msgid "Checking the load order…"
 msgstr ""
@@ -4933,7 +5003,7 @@ msgstr ""
 msgid "Could not clear the AI cache: {error}"
 msgstr ""
 
-#: src/preferences_view.rs
+#: src/preferences_view.rs src/main.rs
 msgid "Copied the diagnostics; paste them into your bug report"
 msgstr ""
 
@@ -5261,7 +5331,7 @@ msgstr ""
 msgid "Paste the diagnostics into a bug report. They hold versions, the system and the end of the log, never keys or file contents."
 msgstr ""
 
-#: src/preferences_view.rs
+#: src/preferences_view.rs src/main.rs src/main.rs
 msgid "Copy Diagnostics"
 msgstr ""
 
@@ -5914,6 +5984,10 @@ msgstr ""
 msgid "Wait for Merge All to finish or stop it first"
 msgstr ""
 
+#: src/main.rs src/main.rs src/main.rs
+msgid "Wait for the merged patch to finish moving"
+msgstr ""
+
 #: src/main.rs
 msgid "No file the game will misread was found"
 msgstr ""
@@ -5973,6 +6047,24 @@ msgid "Merging {done} of {total}…"
 msgstr ""
 
 #: src/main.rs
+msgid "Clear All"
+msgstr ""
+
+#: src/main.rs src/main.rs src/main.rs
+msgid "Notifications"
+msgstr ""
+
+#: src/main.rs
+msgid "No notifications"
+msgstr ""
+
+#: src/main.rs
+msgid " · {count} time"
+msgid_plural " · {count} times"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/main.rs
 msgid "Show game errors"
 msgstr ""
 
@@ -5989,11 +6081,47 @@ msgid "Check for a DrukhalManager update"
 msgstr ""
 
 #: src/main.rs
+msgid "Smart Sort…"
+msgstr ""
+
+#: src/main.rs
 msgid "Go to Collections"
 msgstr ""
 
 #: src/main.rs
+msgid "Rename collection…"
+msgstr ""
+
+#: src/main.rs
+msgid "Duplicate collection…"
+msgstr ""
+
+#: src/main.rs
+msgid "Merge into One Mod…"
+msgstr ""
+
+#: src/main.rs
+msgid "Move the merged patch"
+msgstr ""
+
+#: src/main.rs
+msgid "Import a collection…"
+msgstr ""
+
+#: src/main.rs
+msgid "Export this collection…"
+msgstr ""
+
+#: src/main.rs
 msgid "Go to Housekeeping"
+msgstr ""
+
+#: src/main.rs
+msgid "DLCs"
+msgstr ""
+
+#: src/main.rs
+msgid "Mod requirements"
 msgstr ""
 
 #: src/main.rs

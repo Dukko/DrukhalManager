@@ -2428,6 +2428,7 @@ mod tests {
             analysis: None,
             last_session: None,
             saves: 0,
+            moving_patch: false,
         }
     }
 

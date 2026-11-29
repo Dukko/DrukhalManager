@@ -106,5 +106,6 @@ pub mod icons {
         TRASH = "user-trash",
         SAVE = "document-save",
         TOOLS = "applications-science",
+        BELL = "preferences-system-notifications",
     }
 }

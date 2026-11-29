@@ -1038,6 +1038,12 @@ pub fn link(user_dir: &Path, target: &Target) -> io::Result<()> {
     }
 }
 
+/// Whether a patch's own files, its descriptor or its list of merges, are in
+/// `root`: that folder holds the patch, not just a leftover.
+pub fn holds_patch(root: &Path) -> bool {
+    root.join(MANIFEST).is_file() || root.join("descriptor.mod").is_file()
+}
+
 /// Moves the patch `from` to where `to` keeps it, and points the
 /// descriptor the launcher finds it by there. Moving between drives
 /// copies, then deletes the old folder.
@@ -1858,6 +1864,7 @@ mod tests {
         std::fs::remove_dir(home.root(&user)).unwrap();
         relocate(&user, &away, &home).unwrap();
         assert!(home.root(&user).join(MANIFEST).is_file() && !away.root(&user).exists());
+        assert!(holds_patch(&home.root(&user)) && !holds_patch(&away.root(&user)));
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -89,6 +89,30 @@ fn diagnostic_facts(library: &Library) -> Vec<(&'static str, String)> {
     ]
 }
 
+/// The same report About copies, for the saved settings, so it can be
+/// copied from the command palette without opening Preferences.
+pub fn diagnostics_report(library: &Library) -> String {
+    let (provider, model) = match &library.settings.provider {
+        Provider::Anthropic { model, .. } | Provider::OpenAiCompatible { model, .. } => (kind_of(&library.settings.provider), model),
+    };
+    report(diagnostic_facts(library), provider, model)
+}
+
+/// The report with the AI provider line, shared by the palette and About so
+/// they can't differ.
+fn report(mut facts: Vec<(&'static str, String)>, kind: Kind, model: &str) -> String {
+    facts.insert(5, ("AI provider", provider_summary(kind, model.trim())));
+    diagnostics::report(&facts, 200)
+}
+
+fn kind_of(provider: &Provider) -> Kind {
+    match provider {
+        Provider::Anthropic { .. } => Kind::Claude,
+        Provider::OpenAiCompatible { base_url, .. } if base_url.contains("openrouter.ai") => Kind::OpenRouter,
+        Provider::OpenAiCompatible { .. } => Kind::Other,
+    }
+}
+
 fn provider_summary(kind: Kind, model: &str) -> String {
     match kind {
         Kind::Claude => format!("Claude, {model}"),
@@ -256,10 +280,10 @@ pub struct Saved {
 impl Draft {
     pub fn new(library: &Library) -> Self {
         let s = &library.settings;
-        let (kind, api_key, model, base_url) = match &s.provider {
-            Provider::Anthropic { api_key, model } => (Kind::Claude, api_key.clone(), model.clone(), String::new()),
-            Provider::OpenAiCompatible { base_url, model, api_key } if base_url.contains("openrouter.ai") => (Kind::OpenRouter, api_key.clone(), model.clone(), base_url.clone()),
-            Provider::OpenAiCompatible { base_url, model, api_key } => (Kind::Other, api_key.clone(), model.clone(), base_url.clone()),
+        let kind = kind_of(&s.provider);
+        let (api_key, model, base_url) = match &s.provider {
+            Provider::Anthropic { api_key, model } => (api_key.clone(), model.clone(), String::new()),
+            Provider::OpenAiCompatible { base_url, model, api_key } => (api_key.clone(), model.clone(), base_url.clone()),
         };
         let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let game_language = settings::game_language(&library.user_dir);
@@ -416,9 +440,7 @@ impl Draft {
             Message::OpenWebsite => self.open(WEBSITE),
             Message::OpenIssues => self.open(ISSUES),
             Message::CopyDiagnostics => {
-                let mut facts = self.facts.clone();
-                facts.insert(5, ("AI provider", self.provider_summary()));
-                task = iced::clipboard::write(diagnostics::report(&facts, 200));
+                task = iced::clipboard::write(report(self.facts.clone(), self.kind, &self.model));
                 self.notice = Some((t!("Copied the diagnostics; paste them into your bug report"), false));
             }
             Message::OpenLogFolder => {
@@ -432,10 +454,6 @@ impl Draft {
             Message::Save => return (Some(self.save(current).map(Some)), task),
         }
         (None, task)
-    }
-
-    fn provider_summary(&self) -> String {
-        provider_summary(self.kind, self.model.trim())
     }
 
     fn open(&mut self, target: &str) {

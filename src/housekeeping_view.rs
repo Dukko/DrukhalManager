@@ -118,7 +118,11 @@ impl State {
             Message::OpenRepair => {
                 let findings = repair::find(&library.user_dir, &library.state.mods);
                 self.findings = findings.stale.len() + findings.orphans.len();
-                self.sheet = Some(Sheet::Repair(findings));
+                if self.findings == 0 {
+                    notice = Some((t!("No descriptors need repair"), false));
+                } else {
+                    self.sheet = Some(Sheet::Repair(findings));
+                }
             }
             Message::OpenUnused => {
                 self.sheet = Some(Sheet::Unused { rows: Vec::new(), scanning: true, error: None });
