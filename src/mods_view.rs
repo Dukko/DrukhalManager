@@ -7,14 +7,15 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use drukhal_core::load_order_state::State as LoadOrder;
 use drukhal_core::mods::checks::Severity;
 use drukhal_core::mods::filter::{self, Facts, Query};
 use drukhal_core::mods::smart_sort::{self, Category, Placement, Profile, Run};
 use drukhal_core::mods::{self, Source};
 use drukhal_core::paradox::steam::ItemState;
-use drukhal_core::paradox::workshop;
+use drukhal_core::paradox::{error_log, workshop};
 use drukhal_core::settings::DisabledOrder;
-use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
+use iced::widget::{button, checkbox, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
 use iced::{Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard, mouse};
 
 use crate::bulk_view;
@@ -131,7 +132,37 @@ pub struct State {
     menu: Option<(usize, Point)>,
     /// What's typed in the row menu's load position field.
     position_input: Option<String>,
+    /// A requirement the player dismissed from the details pane, by Workshop
+    /// id and name, until they move on to another mod.
+    dismissed: Option<(u64, String)>,
+    /// The errors the game's last log credits to each mod, by id, as of
+    /// the last read.
+    game_errors: Option<GameErrors>,
+    /// The read of the log under way, if one is.
+    errors_wanted: Option<ErrorsKey>,
 }
+
+/// What the credited errors were worked out from: the log as written, and
+/// the load order (which decides which mod's copy of a file loads).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ErrorsKey {
+    written: Option<std::time::SystemTime>,
+    revision: u64,
+}
+
+struct GameErrors {
+    key: ErrorsKey,
+    by_mod: HashMap<String, usize>,
+}
+
+/// Credits the log's errors to mods; `log` is read here, so not on the UI thread.
+fn credit_errors(log: &std::path::Path, mods: &[error_log::LogMod]) -> HashMap<String, usize> {
+    let src = std::fs::read(log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    error_log::analyze(&src, mods).groups.iter().filter_map(|g| Some((g.mod_id.clone()?, g.total()))).collect()
+}
+
+/// The mod search field, so Ctrl+F can focus it.
+pub const SEARCH_INPUT: &str = "mod-search";
 
 #[derive(Debug, Clone)]
 pub enum Message {
@@ -177,6 +208,13 @@ pub enum Message {
     NewCollection,
     /// Open the Workshop search for compatibility patches.
     FindPatches,
+    /// Enable every mod, or disable them all when they're all on.
+    ToggleAll,
+    /// The errors credited to each mod, read in the background for this key.
+    GameErrorsRead(ErrorsKey, HashMap<String, usize>),
+    /// Open the list of enabled mods the game's version isn't covered by;
+    /// the app routes this.
+    OutdatedMods,
     OpenFolder(usize),
     OpenWorkshop(u64),
     /// From the row menu: open the Workshop item in Steam.
@@ -240,6 +278,9 @@ impl State {
             collections: collections_view::State::new(),
             housekeeping: housekeeping_view::State::new(library),
             menu: None,
+            dismissed: None,
+            game_errors: None,
+            errors_wanted: None,
         };
         state.sync_details(library);
         state.refresh(library);
@@ -272,6 +313,7 @@ impl State {
 
     /// Reads the selected mod's name and note into the editors.
     fn sync_details(&mut self, library: &Library) {
+        self.dismissed = None;
         let Some(i) = self.selected.filter(|&i| i < library.state.mods.len()) else {
             self.alias.clear();
             self.note = text_editor::Content::new();
@@ -320,7 +362,7 @@ impl State {
             self.facts[i] = Facts {
                 text: text.join(" ").to_lowercase(),
                 enabled,
-                achievements: !enabled || !care_achievements || !self.changes_checksum(m),
+                achievements: !enabled || !(care_achievements || self.selected == Some(i)) || !self.changes_checksum(m),
                 source: m.source,
                 version,
                 conflicts: counts[i] > 0,
@@ -403,6 +445,16 @@ impl State {
             }
             Message::View(v) => {
                 self.view = v;
+                if v == View::Collections {
+                    task = self.collections.refresh_frozen(library).map(Message::Collections);
+                }
+                None
+            }
+            Message::GameErrorsRead(key, by_mod) => {
+                if self.errors_wanted == Some(key) {
+                    self.errors_wanted = None;
+                    self.game_errors = Some(GameErrors { key, by_mod });
+                }
                 None
             }
             Message::Bulk(m) => {
@@ -557,7 +609,8 @@ impl State {
             Message::Launch { resume } => done(library.launch(resume)),
             Message::SwitchCollection(name) => done(library.switch_collection(&name)),
             Message::NewCollection => done(library.new_collection()),
-            Message::FindPatches => None,
+            Message::FindPatches | Message::OutdatedMods => None,
+            Message::ToggleAll => toggle_all(&mut library.state).map(|done| (done, false)),
             Message::OpenFolder(i) => {
                 let folder = library.mod_at(i).content.clone();
                 match folder {
@@ -893,6 +946,34 @@ impl State {
                 let by = if matches!(action, mod_details::Message::Up) { -1 } else { 1 };
                 self.update(library, Message::MoveBy(pos, by)).1
             }
+            mod_details::Message::SortDependencies => self.update(library, Message::SortDependencies).1,
+            mod_details::Message::GetRequired => {
+                let i = self.selected?;
+                self.update(library, Message::GetRequirements(i)).1
+            }
+            mod_details::Message::NotNeeded(steam_id) => {
+                let name = library.state.mods.iter().flat_map(|m| &m.requires).find(|r| r.steam_id == steam_id).map(|r| r.name.clone());
+                library.settings.ignored_requirements.insert(steam_id);
+                for m in &mut library.state.mods {
+                    m.requires.retain(|r| r.steam_id != steam_id);
+                }
+                let saved = library.save_settings();
+                self.dismissed = Some((steam_id, name.unwrap_or_else(|| tf!("Workshop item {id}", id = steam_id))));
+                saved.err().map(|e| (e, true))
+            }
+            mod_details::Message::UndoNotNeeded(steam_id) => {
+                self.dismissed = None;
+                library.settings.ignored_requirements.remove(&steam_id);
+                let cache = mods::requirements::Cache::load(&mods::requirements::Cache::path());
+                cache.apply(&mut library.state.mods, &library.settings.ignored_requirements);
+                library.save_settings().err().map(|e| (e, true))
+            }
+            // The app shows the Conflicts page.
+            mod_details::Message::ReviewMerges => None,
+            mod_details::Message::ShowLogs => {
+                self.view = View::Logs;
+                None
+            }
             mod_details::Message::Folder => self.selected.and_then(|i| self.update(library, Message::OpenFolder(i)).1),
             mod_details::Message::Workshop => {
                 let id = self.selected.and_then(|i| library.mod_at(i).descriptor.remote_file_id);
@@ -913,7 +994,7 @@ impl State {
             .on_press(Message::View(View::Collections))
             .style(move |_, s| pill(p.container_high, p.on_window, s));
         let search: Element<'a, Message> = if self.view == View::LoadOrder {
-            text_input(&t!("Search mods"), &self.search).on_input(Message::Search).padding([10, 16]).width(260).style(move |_, _| field(p, 999.0, false)).into()
+            text_input(&t!("Search mods"), &self.search).id(SEARCH_INPUT).on_input(Message::Search).padding([10, 16]).width(260).style(move |_, _| field(p, 999.0, false)).into()
         } else {
             space().width(260).into()
         };
@@ -931,6 +1012,13 @@ impl State {
     pub fn status(&self, library: &Library) -> String {
         let game = library.game_version().map_or_else(|| t!("Stellaris not found"), |v| tf!("Stellaris {version}", version = v));
         tf!("{installed} mods installed · {on} in the load order · {game}", installed = library.state.mods.len(), on = library.state.enabled.len(), game = game)
+    }
+
+    /// Ctrl+F: shows the load order, whose search is the one that filters
+    /// mods, and puts the cursor in it.
+    pub fn focus_search(&mut self) -> Task<Message> {
+        self.view = View::LoadOrder;
+        iced::widget::operation::focus(SEARCH_INPUT)
     }
 
     /// Which page the rail has selected.
@@ -1065,6 +1153,13 @@ impl State {
                 list = list.push(self.mod_row(library, p, i, Some(pos)));
                 list = list.push(drop_line(p, over.is_some_and(|(_, below)| below)));
             }
+            // What the collection holds that isn't installed isn't searched,
+            // so it only shows while nothing narrows the list.
+            if self.search.trim().is_empty()
+                && let Some(missing) = collections_view::not_installed(library, p)
+            {
+                list = list.push(container(missing.map(Message::Collections)).padding([8, 8]));
+            }
             let disabled = library.state.disabled_in(library.settings.disabled_order, &library.settings.aliases);
             let shown = disabled.iter().filter(|&&i| matches(i)).count();
             list = list.push(section(p, tf!("Not in the load order ({count})", count = shown)));
@@ -1106,6 +1201,15 @@ impl State {
         let sort = |label: String, message: Message, primary: bool| {
             button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| if primary { pill(p.container_high, p.on_window, s) } else { ghost(p.muted, s) })
         };
+        let all_on = !library.state.mods.is_empty() && library.state.enabled.len() == library.state.mods.len();
+        let outdated = library.state.enabled.iter().filter(|&&i| self.facts.get(i).is_some_and(|facts| facts.outdated)).count();
+        let outdated_button = (outdated > 0).then(|| {
+            let version = library.game_version().map_or_else(|| t!("this game"), |v| format!("v{}", drukhal_core::mods::game_update::major_minor(v)));
+            button(text(tnf!("{count} mod not updated for {version}…", "{count} mods not updated for {version}…", count = outdated, version = version)).size(12).color(c(p.warning)))
+                .padding([6, 12])
+                .on_press(Message::OutdatedMods)
+                .style(move |_, s| ghost(p.warning, s))
+        });
         let head = column![
             row![
                 text(t!("Load order")).size(20),
@@ -1118,8 +1222,15 @@ impl State {
                 sort(t!("Sort Collection…"), Message::OpenSortMenu(SortMenu::Collection), true),
                 (self.filter != filter::View::All || !self.search.trim().is_empty()).then(|| sort(t!("Select All Shown"), Message::Bulk(bulk_view::Message::SelectShown), false)),
                 sort(t!("Sort Disabled…"), Message::OpenSortMenu(SortMenu::Disabled), false),
+                outdated_button,
+                tooltip(
+                    checkbox(all_on).label(t!("Enable All")).size(16).text_size(12).on_toggle(|_| Message::ToggleAll),
+                    container(text(t!("Enable or disable every mod")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                    tooltip::Position::Bottom,
+                ),
             ]
             .spacing(6)
+            .align_y(iced::Center)
             .wrap(),
             filters,
         ]
@@ -1253,8 +1364,65 @@ impl State {
 
     fn inspector<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let mut thumbnails = self.thumbnails.borrow_mut();
-        mod_details::inspector(library, &mut thumbnails, p, self.selected, &self.alias, &self.note).map(Message::Details)
+        let i = self.selected.filter(|&i| i < library.state.mods.len());
+        let scanned = library.analysis.as_ref().is_some_and(|a| a.revision == library.state.revision);
+        let extras = mod_details::Extras {
+            conflicts: i.filter(|_| scanned).and_then(|i| self.conflict_counts.get(i).copied()),
+            keeps_achievements: i.and_then(|i| self.facts.get(i)).is_none_or(|facts| facts.achievements),
+            game_errors: i.and_then(|i| self.game_errors.as_ref()?.by_mod.get(&library.mod_at(i).id).copied()).unwrap_or(0),
+            dismissed: self.dismissed.as_ref().map(|(id, name)| (*id, name.as_str())),
+        };
+        mod_details::inspector(library, &mut thumbnails, p, self.selected, &self.alias, &self.note, &extras).map(Message::Details)
     }
+
+    /// The load order the credited errors are, or are about to be, worked
+    /// out for; the app asks for a new read when it moves on.
+    pub fn errors_revision(&self) -> Option<u64> {
+        self.errors_wanted.or(self.game_errors.as_ref().map(|known| known.key)).map(|key| key.revision)
+    }
+
+    /// Reads the game's last log in the background and credits its errors
+    /// to the mods, unless that's been done for this log and load order.
+    /// `log_changed` says the log may have been written since the last
+    /// look, which costs a look at the file.
+    pub fn refresh_game_errors(&mut self, library: &Library, log_changed: bool) -> Task<Message> {
+        let log = error_log::path(&library.user_dir);
+        let known = self.errors_wanted.or(self.game_errors.as_ref().map(|known| known.key));
+        let written = match known {
+            Some(key) if !log_changed => key.written,
+            _ => std::fs::metadata(&log).and_then(|m| m.modified()).ok(),
+        };
+        let key = ErrorsKey { written, revision: library.state.revision };
+        if known == Some(key) {
+            return Task::none();
+        }
+        self.errors_wanted = Some(key);
+        let mods: Vec<error_log::LogMod> = library
+            .state
+            .enabled
+            .iter()
+            .map(|&i| {
+                let m = &library.state.mods[i];
+                error_log::LogMod { id: m.id.clone(), name: library.display_name(i).to_owned(), root: m.content.as_deref().and_then(mods::archive::cached), steam_id: m.descriptor.remote_file_id, is_patch: drukhal_core::merge::patch::is_patch(&m.id) }
+            })
+            .collect();
+        Task::perform(async move { tokio::task::spawn_blocking(move || credit_errors(&log, &mods)).await.unwrap_or_default() }, move |by_mod| Message::GameErrorsRead(key, by_mod))
+    }
+}
+
+/// Like a select-all checkbox: enables everything unless everything is
+/// already enabled, in which case it disables everything. Says what it did.
+fn toggle_all(state: &mut LoadOrder) -> Option<String> {
+    let enable = state.enabled.len() < state.mods.len();
+    let changed = if enable { state.disabled().len() } else { state.enabled.len() };
+    if changed == 0 || !state.set_all(enable) {
+        return None;
+    }
+    Some(if enable {
+        tnf!("Enabled {count} mod", "Enabled {count} mods", count = changed)
+    } else {
+        tnf!("Disabled {count} mod", "Disabled {count} mods", count = changed)
+    })
 }
 
 /// The name a mod goes by: the player's alias for it, else its own.
@@ -1434,6 +1602,37 @@ mod tests {
             steam: None,
             requires: requires.iter().map(|&steam_id| mods::Required { steam_id, name: String::new() }).collect(),
         }
+    }
+
+    #[test]
+    fn enable_all_turns_on_what_is_off_while_any_mod_is_off() {
+        let mut state = LoadOrder::new(vec![workshop_mod("a", 1, &[]), workshop_mod("b", 2, &[]), workshop_mod("c", 3, &[])]);
+        state.set_enabled(1, true);
+
+        let said = toggle_all(&mut state);
+
+        assert_eq!(said.as_deref(), Some("Enabled 2 mods"));
+        assert_eq!(state.enabled.len(), 3);
+    }
+
+    #[test]
+    fn enable_all_turns_everything_off_once_everything_is_on_and_can_be_undone() {
+        let mut state = LoadOrder::new(vec![workshop_mod("a", 1, &[]), workshop_mod("b", 2, &[])]);
+        toggle_all(&mut state);
+
+        let said = toggle_all(&mut state);
+
+        assert_eq!(said.as_deref(), Some("Disabled 2 mods"));
+        assert!(state.enabled.is_empty());
+        assert!(state.undo());
+        assert_eq!(state.enabled.len(), 2);
+    }
+
+    #[test]
+    fn enable_all_with_no_mods_does_nothing() {
+        let mut state = LoadOrder::new(Vec::new());
+
+        assert_eq!(toggle_all(&mut state), None);
     }
 
     #[test]

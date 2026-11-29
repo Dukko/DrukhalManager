@@ -59,6 +59,20 @@ pub fn unreachable_roots(home: &Path) -> Vec<PathBuf> {
     targets.into_iter().collect()
 }
 
+/// The `flatpak override` that lets the app `app_id` see `roots`, quoted
+/// so it can be pasted into bash, zsh or fish.
+pub fn flatpak_override_command(app_id: &str, roots: &[PathBuf]) -> String {
+    let paths: Vec<String> = roots.iter().map(|p| shell_quote(&format!("--filesystem={}", p.display()))).collect();
+    format!("flatpak override --user {} {}", paths.join(" "), shell_quote(app_id))
+}
+
+/// `word` as one shell word: left alone when it has only safe characters,
+/// else in single quotes with each `'` written as `'\''`.
+fn shell_quote(word: &str) -> String {
+    let safe = !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:,@%+=".contains(c));
+    if safe { word.to_owned() } else { format!("'{}'", word.replace('\'', r"'\''")) }
+}
+
 /// Only a sandbox hides folders, and there's none on Windows.
 #[cfg(windows)]
 pub fn unreachable_roots(_home: &Path) -> Vec<PathBuf> {
@@ -287,6 +301,23 @@ fn states_in(src: &str) -> HashMap<u64, ItemState> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_override_command_names_every_folder_and_the_app() {
+        let roots = [PathBuf::from("/mnt/games/Steam"), PathBuf::from("/data/steam")];
+
+        assert_eq!(flatpak_override_command("io.example.App", &roots), "flatpak override --user --filesystem=/mnt/games/Steam --filesystem=/data/steam io.example.App");
+    }
+
+    #[test]
+    fn the_override_command_quotes_folders_with_spaces_and_quotes() {
+        let roots = [PathBuf::from("/mnt/My Games/Steam"), PathBuf::from("/data/it's $HOME")];
+
+        assert_eq!(
+            flatpak_override_command("io.example.App", &roots),
+            r"flatpak override --user '--filesystem=/mnt/My Games/Steam' '--filesystem=/data/it'\''s $HOME' io.example.App"
+        );
+    }
 
     #[test]
     fn lists_installed_workshop_items() {

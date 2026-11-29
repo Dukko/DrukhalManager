@@ -18,6 +18,22 @@ pub fn is_update(last: Option<&str>, now: &str) -> bool {
     last.is_some_and(|last| major_minor(last) != major_minor(now))
 }
 
+/// What the start-up check found out about the game's version.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Noticed {
+    /// The version to remember for next time.
+    pub remember: String,
+    /// Whether it is an update the mods have to catch up with.
+    pub update: bool,
+}
+
+/// Compares the installed game version with the one remembered from the
+/// last run. `None` when there is nothing new to remember.
+pub fn noticed(last: Option<&str>, now: Option<&str>) -> Option<Noticed> {
+    let now = now?;
+    (last != Some(now)).then(|| Noticed { remember: now.to_owned(), update: is_update(last, now) })
+}
+
 /// An enabled mod whose `supported_version` doesn't cover the game.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Outdated {
@@ -56,6 +72,15 @@ mod tests {
         assert!(!is_update(Some("v4.1.0"), "v4.1.2"));
         assert!(!is_update(None, "v4.1.0"));
         assert_eq!(major_minor("v3.14.15926"), "3.14");
+    }
+
+    #[test]
+    fn remembers_a_new_version_and_flags_only_major_or_minor_changes() {
+        assert_eq!(noticed(Some("v4.0.23"), Some("v4.1.0")), Some(Noticed { remember: "v4.1.0".into(), update: true }));
+        assert_eq!(noticed(Some("v4.1.0"), Some("v4.1.2")), Some(Noticed { remember: "v4.1.2".into(), update: false }));
+        assert_eq!(noticed(None, Some("v4.1.0")), Some(Noticed { remember: "v4.1.0".into(), update: false }));
+        assert_eq!(noticed(Some("v4.1.0"), Some("v4.1.0")), None);
+        assert_eq!(noticed(Some("v4.1.0"), None), None);
     }
 
     #[test]

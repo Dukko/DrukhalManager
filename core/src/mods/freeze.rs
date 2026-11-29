@@ -67,6 +67,16 @@ pub fn size(contents: &[&Path]) -> u64 {
     contents.iter().map(|p| walk(p)).sum()
 }
 
+/// The frozen copies whose Workshop mod Steam has updated since they were
+/// made, by copy id. `times` is [`crate::paradox::steam::updated_times`].
+pub fn updated_on_workshop<'a>(frozen: &'a BTreeMap<String, Frozen>, times: &HashMap<u64, u64>) -> Vec<&'a str> {
+    frozen
+        .iter()
+        .filter(|(_, f)| matches!((f.updated, times.get(&f.steam_id)), (Some(then), Some(&now)) if now > then))
+        .map(|(copy, _)| copy.as_str())
+        .collect()
+}
+
 /// Copies `sources` into `mod/drukhal_frozen/<folder>/` in `user_dir` and
 /// writes their descriptors. Returns each copy's id and what it froze.
 /// `updated` is when Steam last updated each item. On failure, the copies
@@ -187,6 +197,15 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_copies_whose_workshop_mod_is_newer_count_as_updated() {
+        let copy = |steam_id: u64, updated: Option<u64>| Frozen { workshop: format!("mod/ugc_{steam_id}.mod"), steam_id, updated };
+        let frozen: BTreeMap<String, Frozen> = [("a".to_owned(), copy(1, Some(100))), ("b".to_owned(), copy(2, Some(100))), ("c".to_owned(), copy(3, None)), ("d".to_owned(), copy(4, Some(100)))].into();
+        let times: HashMap<u64, u64> = [(1, 200), (2, 100), (3, 500)].into();
+
+        assert_eq!(updated_on_workshop(&frozen, &times), ["a"]);
+    }
 
     #[test]
     fn freezes_and_unfreezes() {

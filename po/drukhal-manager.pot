@@ -1016,7 +1016,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -1431,6 +1431,20 @@ msgid "The clipboard doesn't hold a load order"
 msgstr ""
 
 #: src/collections_view.rs
+msgid "No frozen mod has been updated on the Workshop"
+msgstr ""
+
+#: src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/game_update_view.rs src/housekeeping_view.rs src/mods_view.rs src/mods_view.rs
+msgid "Could not open the Workshop page: {error}"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Opening {count} Workshop page in browser…"
+msgid_plural "Opening {count} Workshop pages in browser…"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
 msgid "The last collection stays"
 msgstr ""
 
@@ -1650,6 +1664,26 @@ msgstr ""
 msgid "Multiplayer Check"
 msgstr ""
 
+#: src/collections_view.rs
+msgid "this mod"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "these mods"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Steam has newer versions of {mods} than “{name}” uses:\n"
+"\n"
+"{list}\n"
+"\n"
+"The collection keeps its copies until you unfreeze it."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Updated on the Workshop"
+msgstr ""
+
 #: src/collections_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/mods_view.rs src/preferences_view.rs src/main.rs
 msgid "Save"
 msgstr ""
@@ -1680,6 +1714,10 @@ msgstr ""
 
 #: src/collections_view.rs
 msgid "Compare"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Unfreeze…"
 msgstr ""
 
 #: src/collections_view.rs src/mods_view.rs
@@ -1727,15 +1765,17 @@ msgid "Move Patch to the Extra Mod Folder"
 msgstr ""
 
 #: src/collections_view.rs
-msgid "Playing"
+msgid "{count} frozen mod updated on the Workshop"
+msgid_plural "{count} frozen mods updated on the Workshop"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Show"
 msgstr ""
 
 #: src/collections_view.rs
-msgid "In this collection but not installed"
-msgstr ""
-
-#: src/collections_view.rs src/conflicts_view.rs src/housekeeping_view.rs
-msgid "Remove"
+msgid "Playing"
 msgstr ""
 
 #: src/collections_view.rs
@@ -1758,6 +1798,40 @@ msgstr ""
 
 #: src/collections_view.rs
 msgid "A collection is a load order you can switch to. Switching saves the current one first, and sets the Paradox Launcher's playset too."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Not Installed"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Open {count} Workshop page in browser"
+msgid_plural "Open {count} Workshop pages in browser"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/collections_view.rs
+msgid "Open All in Browser"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Loads after {name} once it's installed"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Loads first once it's installed"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Not installed, so it's left out of the game's load order"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Open on the Steam Workshop to subscribe"
+msgstr ""
+
+#: src/collections_view.rs src/conflicts_view.rs src/housekeeping_view.rs
+msgid "Remove"
 msgstr ""
 
 #: src/collections_view.rs
@@ -1882,10 +1956,6 @@ msgstr ""
 msgid "Opened the Workshop page in your browser"
 msgstr ""
 
-#: src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/mods_view.rs src/mods_view.rs
-msgid "Could not open the Workshop page: {error}"
-msgstr ""
-
 #: src/compat_patch_view.rs
 msgid "No Workshop Mods Enabled"
 msgstr ""
@@ -1960,7 +2030,7 @@ msgid_plural "{count} patches for your enabled mods have not been updated within
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/compat_patch_view.rs src/conflicts_view.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
+#: src/compat_patch_view.rs src/conflicts_view.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
 msgid "Undo"
 msgstr ""
 
@@ -1984,7 +2054,7 @@ msgid_plural "subscribers"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/compat_patch_view.rs
+#: src/compat_patch_view.rs src/mod_details.rs
 msgid "updated {when}"
 msgstr ""
 
@@ -2000,7 +2070,7 @@ msgstr ""
 msgid "Open Workshop Page"
 msgstr ""
 
-#: src/compat_patch_view.rs
+#: src/compat_patch_view.rs src/mods_view.rs
 msgid "Workshop item {id}"
 msgstr ""
 
@@ -2024,7 +2094,7 @@ msgstr[1] ""
 msgid "{list} and {last}"
 msgstr ""
 
-#: src/compat_patch_view.rs
+#: src/compat_patch_view.rs src/mod_details.rs
 msgid "enabled"
 msgstr ""
 
@@ -2356,7 +2426,7 @@ msgstr[1] ""
 msgid "{files} files couldn't be read, {mods} mods were skipped"
 msgstr ""
 
-#: src/conflicts_view.rs src/ignore_rules_view.rs src/mods_view.rs
+#: src/conflicts_view.rs src/ignore_rules_view.rs src/mod_details.rs src/mods_view.rs
 msgid "{count} conflict"
 msgid_plural "{count} conflicts"
 msgstr[0] ""
@@ -2408,7 +2478,7 @@ msgid_plural "{count} outdated merges"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/mod_details.rs
 msgid "Review"
 msgstr ""
 
@@ -3193,6 +3263,74 @@ msgstr ""
 msgid "Apply"
 msgstr ""
 
+#: src/game_update_view.rs
+msgid "The game's version couldn't be read"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Every enabled mod supports Stellaris {version}"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "{count} enabled mod doesn't say it supports Stellaris {version} yet. Mods often still work, but some break saves or crash the game until their authors update them."
+msgid_plural "{count} enabled mods don't say they support Stellaris {version} yet. Mods often still work, but some break saves or crash the game until their authors update them."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/game_update_view.rs
+msgid " The update also changed files behind {count} merge in the merged patch; they're listed on the Conflicts page."
+msgid_plural " The update also changed files behind {count} merges in the merged patch; they're listed on the Conflicts page."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/game_update_view.rs
+msgid "\n"
+"\n"
+"To keep playing as before, you can roll the game back in Steam: Stellaris › Properties › Betas lists the previous versions."
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Stellaris Updated to {version}"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Mods Not Updated for {version}"
+msgstr ""
+
+#: src/game_update_view.rs src/mod_details.rs
+msgid "Supports {version}"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid " · Updated since the game was"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Keep Them Enabled"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Disable Them for Now"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Before Stellaris {version}"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Could not save the collection “{name}”, so no mod was disabled: {error}"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Disabled {count} mod; “{name}” has the full load order"
+msgid_plural "Disabled {count} mods; “{name}” has the full load order"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/game_update_view.rs
+msgid "“{name}” has the full load order, but the load order without the outdated mods couldn't be saved: {error}. They're off here until you save."
+msgstr ""
+
 #: src/housekeeping_view.rs
 msgid "No descriptors need repair"
 msgstr ""
@@ -3397,7 +3535,7 @@ msgstr ""
 msgid "installed but off"
 msgstr ""
 
-#: src/housekeeping_view.rs
+#: src/housekeeping_view.rs src/mod_details.rs
 msgid "not installed"
 msgstr ""
 
@@ -3621,7 +3759,7 @@ msgstr ""
 msgid "{mod_name} wins"
 msgstr ""
 
-#: src/ignore_rules_view.rs src/preferences_view.rs
+#: src/ignore_rules_view.rs src/mod_details.rs src/preferences_view.rs
 msgid "None"
 msgstr ""
 
@@ -3985,7 +4123,7 @@ msgstr ""
 msgid "No error.log yet; the game writes it when it runs."
 msgstr ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/mod_details.rs
 msgid "No errors"
 msgstr ""
 
@@ -4097,33 +4235,33 @@ msgstr ""
 msgid "Open GitHub"
 msgstr ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/mod_details.rs
 msgid "today"
 msgstr ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/mod_details.rs
 msgid "yesterday"
 msgstr ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/mod_details.rs
 msgid "{count} day ago"
 msgid_plural "{count} days ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/mod_details.rs
 msgid "{count} week ago"
 msgid_plural "{count} weeks ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/mod_details.rs
 msgid "{count} month ago"
 msgid_plural "{count} months ago"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/mod_details.rs
 msgid "{count} year ago"
 msgid_plural "{count} years ago"
 msgstr[0] ""
@@ -4380,7 +4518,53 @@ msgid "Pick a mod to see it here."
 msgstr ""
 
 #: src/mod_details.rs
+msgid "{count} merge saved by an older version needs checking; see the Conflicts page"
+msgid_plural "{count} merges saved by an older version need checking; see the Conflicts page"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mod_details.rs
+msgid "{count} merge or fix is out of date because mods changed; see the Conflicts page"
+msgid_plural "{count} merges or fixes are out of date because mods changed; see the Conflicts page"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mod_details.rs
+msgid "“{name}” is no longer treated as required"
+msgstr ""
+
+#: src/mod_details.rs
 msgid "Nothing to look at."
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Not scanned"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "{count} error"
+msgid_plural "{count} errors"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mod_details.rs src/mod_details.rs
+msgid "Last game"
+msgstr ""
+
+#: src/mod_details.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
+msgid "Conflicts"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Achievements"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Kept"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Turns them off"
 msgstr ""
 
 #: src/mod_details.rs
@@ -4405,6 +4589,14 @@ msgstr ""
 
 #: src/mod_details.rs
 msgid "Use the mod's name"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Needs"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "disabled"
 msgstr ""
 
 #: src/mod_details.rs
@@ -4453,6 +4645,22 @@ msgstr ""
 
 #: src/mod_details.rs
 msgid "To look at"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Sort"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Get"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Not Needed"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Stop treating “{name}” as required"
 msgstr ""
 
 #: src/mods_view.rs src/mods_view.rs src/saves_view.rs
@@ -4696,6 +4904,16 @@ msgid "Nothing matches."
 msgstr ""
 
 #: src/mods_view.rs
+msgid "this game"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "{count} mod not updated for {version}…"
+msgid_plural "{count} mods not updated for {version}…"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mods_view.rs
 msgid "Unsaved changes · Ctrl+S"
 msgstr ""
 
@@ -4709,6 +4927,14 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Sort Disabled…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Enable All"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Enable or disable every mod"
 msgstr ""
 
 #: src/mods_view.rs
@@ -4754,6 +4980,18 @@ msgstr ""
 #: src/mods_view.rs
 msgid "These are counted from the last conflict scan."
 msgstr ""
+
+#: src/mods_view.rs
+msgid "Enabled {count} mod"
+msgid_plural "Enabled {count} mods"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mods_view.rs
+msgid "Disabled {count} mod"
+msgid_plural "Disabled {count} mods"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/mods_view.rs
 msgid "Local"
@@ -4873,10 +5111,6 @@ msgstr ""
 
 #: src/preferences_view.rs src/preferences_view.rs
 msgid "Preferences"
-msgstr ""
-
-#: src/preferences_view.rs src/preferences_view.rs src/main.rs
-msgid "Conflicts"
 msgstr ""
 
 #: src/preferences_view.rs
@@ -5820,6 +6054,26 @@ msgstr ""
 msgid "Forget"
 msgstr ""
 
+#: src/steam_access_view.rs
+msgid "Copied the command"
+msgstr ""
+
+#: src/steam_access_view.rs
+msgid " and "
+msgstr ""
+
+#: src/steam_access_view.rs
+msgid "Steam is installed at {paths}, outside your home folder, so DrukhalManager can't see it from its sandbox and can't find Stellaris. Run this once in a terminal, then restart DrukhalManager:"
+msgstr ""
+
+#: src/steam_access_view.rs
+msgid "Copy Command"
+msgstr ""
+
+#: src/steam_access_view.rs
+msgid "Allow Access to Steam"
+msgstr ""
+
 #: src/updates_view.rs
 msgid "No Workshop mods are in the load order"
 msgstr ""
@@ -6090,6 +6344,10 @@ msgstr[1] ""
 
 #: src/main.rs
 msgid "Show game errors"
+msgstr ""
+
+#: src/main.rs src/main.rs
+msgid "Mods not updated for this game…"
 msgstr ""
 
 #: src/main.rs

@@ -21,6 +21,7 @@ mod conflicts_view;
 mod crash_hunt_view;
 mod external_tool;
 mod fix_view;
+mod game_update_view;
 mod housekeeping_view;
 mod ignore_rules_view;
 mod library;
@@ -37,6 +38,7 @@ mod script_check_view;
 mod script_profile_view;
 mod session;
 mod smart_sort_view;
+mod steam_access_view;
 mod style;
 mod thumbnails;
 mod tool_ui;
@@ -126,6 +128,12 @@ struct App {
     script: script_profile_view::State,
     crash: crash_hunt_view::State,
     updates: updates_view::State,
+    /// The mods the game's version isn't covered by, while shown.
+    game_update: game_update_view::State,
+    /// How to let the Flatpak see Steam, while shown.
+    steam_access: steam_access_view::State,
+    /// The game's log was probably written since it was last read.
+    log_changed: bool,
     /// The Problems list and its fix sheets, while open. Everything else is
     /// shut out while it is.
     fix: Option<fix_view::State>,
@@ -227,9 +235,65 @@ fn touches_patch(message: &Message) -> bool {
         Message::Patches(compat_patch_view::Message::ReloadMods) | Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) => true,
         Message::Conflicts(conflicts_view::Message::SaveMerge | conflicts_view::Message::MergeSimple | conflicts_view::Message::MergeAll { .. }) => true,
         Message::Fix(fix_view::Message::Save) => true,
+        // Keeps a collection and rewrites the load order.
+        Message::GameUpdate(game_update_view::Message::Disable) => true,
         // Saving new folders reads the library again, forgetting the move.
         Message::Settings(preferences_view::Message::Save) => true,
         _ => false,
+    }
+}
+
+/// What can be drawn over the page, from the top of the window down.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Layer {
+    Pending,
+    Command,
+    History,
+    SteamAccess,
+    GameUpdate,
+    MergeAll,
+    Fix,
+    Crash,
+    Settings,
+    Patches,
+    /// None of the above: the page and its own sheets.
+    Page,
+}
+
+/// Which of the layers are open. The order of `top` is the order they are
+/// stacked in `App::view`, so Escape and the page's shortcuts agree with
+/// what's on screen.
+#[derive(Debug, Default, Clone, Copy)]
+struct Open {
+    pending: bool,
+    command: bool,
+    history: bool,
+    steam_access: bool,
+    game_update: bool,
+    merge_all: bool,
+    fix: bool,
+    crash: bool,
+    settings: bool,
+    patches: bool,
+}
+
+impl Open {
+    fn top(self) -> Layer {
+        [
+            (self.pending, Layer::Pending),
+            (self.command, Layer::Command),
+            (self.history, Layer::History),
+            (self.steam_access, Layer::SteamAccess),
+            (self.game_update, Layer::GameUpdate),
+            (self.merge_all, Layer::MergeAll),
+            (self.fix, Layer::Fix),
+            (self.crash, Layer::Crash),
+            (self.settings, Layer::Settings),
+            (self.patches, Layer::Patches),
+        ]
+        .into_iter()
+        .find_map(|(open, layer)| open.then_some(layer))
+        .unwrap_or(Layer::Page)
     }
 }
 
@@ -247,6 +311,8 @@ enum Message {
     Script(script_profile_view::Message),
     Crash(crash_hunt_view::Message),
     Updates(updates_view::Message),
+    GameUpdate(game_update_view::Message),
+    SteamAccess(steam_access_view::Message),
     Fix(fix_view::Message),
     MergeAll(merge_all_view::Message),
     OpenFix,
@@ -309,8 +375,13 @@ impl App {
         let script = script_profile_view::State::new(&library);
         let crash = crash_hunt_view::State::new();
         let updates = updates_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, fix: None, merge_all: None, watch: None, notice: None, history: notices::History::default(), history_open: false, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, game_update: game_update_view::State::default(), steam_access: steam_access_view::State::default(), log_changed: false, fix: None, merge_all: None, watch: None, notice: None, history: notices::History::default(), history_open: false, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
         app.restore = app.library.drifted_from_collection();
+        let noticed = app.game_update.startup(&mut app.library);
+        app.tell(noticed);
+        if app.library.game.is_none() && platform::is_flatpak() {
+            app.steam_access.open(&platform::home_dir());
+        }
         let scan = if app.mode == Mode::Conflicts { app.conflicts.scan(&app.library).map(Message::Conflicts) } else { Task::none() };
         // Updates at start-up, when the settings ask for it.
         let check = if app.library.settings.updates.check_at_startup {
@@ -324,7 +395,8 @@ impl App {
         // GTK checked the Workshop in the background at start-up and every
         // half hour, so "not downloaded yet" is up to date without a click.
         let workshop = app.updates.update(&mut app.library, updates_view::Message::AutoCheck).0.map(Message::Updates);
-        (app, Task::batch([shot, scan, check, previews, workshop]))
+        let errors = app.mods.refresh_game_errors(&app.library, true).map(Message::Mods);
+        (app, Task::batch([shot, scan, check, previews, workshop, errors]))
     }
 
     fn title(&self) -> String {
@@ -338,6 +410,11 @@ impl App {
         if self.library.saves > saves || self.library.collections.active != active {
             self.restore = false;
         }
+        // The errors credited to each mod follow the load order and the log.
+        let log_changed = std::mem::take(&mut self.log_changed);
+        if log_changed || Some(self.library.state.revision) != self.mods.errors_revision() {
+            return Task::batch([task, self.mods.refresh_game_errors(&self.library, log_changed).map(Message::Mods)]);
+        }
         task
     }
 
@@ -346,7 +423,7 @@ impl App {
             Message::Palette(p) => self.palette = p,
             Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_) if self.fix.is_some() || self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) => {}
             Message::Mods(m) if self.merge_all.is_some() && swaps_patch(&m) => self.say(t!("Wait for Merge All to finish or stop it first"), true),
-            Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
+            Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) | Message::GameUpdate(game_update_view::Message::Disable) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
             Message::RunCommand(cmd) if self.library.moving_patch() && touches_patch(&cmd.run) => self.say(t!("Wait for the merged patch to finish moving"), true),
             m if self.library.moving_patch() && touches_patch(&m) => self.say(t!("Wait for the merged patch to finish moving"), true),
             Message::Mode(m) => {
@@ -416,6 +493,12 @@ impl App {
                 }
                 if matches!(m, mods_view::Message::FindPatches) {
                     return self.update(Message::Patches(compat_patch_view::Message::Open));
+                }
+                if matches!(m, mods_view::Message::OutdatedMods) {
+                    return self.update(Message::GameUpdate(game_update_view::Message::Open { after_update: false }));
+                }
+                if matches!(m, mods_view::Message::Details(mod_details::Message::ReviewMerges)) {
+                    return self.update(Message::Mode(Mode::Conflicts));
                 }
                 if let Some(name) = switch_target(&m)
                     && self.library.switch_loses_changes(name)
@@ -493,6 +576,19 @@ impl App {
                 self.tell(notice);
                 return task.map(Message::Updates);
             }
+            Message::GameUpdate(m) => {
+                let disabled = matches!(m, game_update_view::Message::Disable);
+                let notice = self.game_update.update(&mut self.library, m);
+                self.tell(notice);
+                if disabled {
+                    self.mods.settings_changed(&self.library);
+                }
+            }
+            Message::SteamAccess(m) => {
+                let (task, notice) = self.steam_access.update(m);
+                self.tell(notice);
+                return task.map(Message::SteamAccess);
+            }
             Message::MergeAll(m) => {
                 let Some(state) = &mut self.merge_all else { return Task::none() };
                 let (task, events) = state.update(&mut self.library, m);
@@ -540,38 +636,49 @@ impl App {
             }
             Message::Cursor(at) => self.cursor = at,
             Message::Released => return self.update(Message::Mods(mods_view::Message::DragEnd)),
-            Message::Escape => {
-                if self.pending.is_some() {
-                    self.pending = None;
-                } else if self.command.is_some() {
-                    self.command = None;
-                } else if self.history_open {
-                    self.close_history();
-                } else if self.settings.is_some() {
-                    self.settings = None;
-                } else if self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) {
-                    return self.update(Message::MergeAll(merge_all_view::Message::Close));
-                } else if let Some(fix) = &mut self.fix {
-                    if fix.fixing() {
-                        let _ = fix.update(&mut self.library, fix_view::Message::Close);
-                    } else {
-                        self.close_fix();
-                    }
-                } else if self.patches.escape() {
-                    // The compatibility patch dialog closed.
-                    let _ = self.library.save_settings();
-                } else if self.crash.escape() || self.logs.escape() || self.saves.escape() {
-                    // One of the Mods pages' sheets closed.
-                } else if self.mode == Mode::Conflicts {
-                    let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseMenu);
-                    let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseIgnore);
-                    let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseSheet);
-                } else if self.mods.sorting() {
-                    let _ = self.mods.update(&mut self.library, mods_view::Message::SortClose);
-                } else {
-                    return self.update(Message::Mods(mods_view::Message::Escape));
+            Message::Escape => match self.top_layer() {
+                Layer::Pending => self.pending = None,
+                Layer::Command => self.command = None,
+                Layer::History => self.close_history(),
+                Layer::SteamAccess => {
+                    self.steam_access.escape();
                 }
-            }
+                Layer::GameUpdate => {
+                    self.game_update.escape();
+                }
+                Layer::MergeAll => return self.update(Message::MergeAll(merge_all_view::Message::Close)),
+                Layer::Fix => {
+                    if let Some(fix) = &mut self.fix {
+                        if fix.fixing() {
+                            let _ = fix.update(&mut self.library, fix_view::Message::Close);
+                        } else {
+                            self.close_fix();
+                        }
+                    }
+                }
+                Layer::Crash => {
+                    self.crash.escape();
+                }
+                Layer::Settings => self.settings = None,
+                Layer::Patches => {
+                    // The compatibility patch dialog closed.
+                    self.patches.escape();
+                    let _ = self.library.save_settings();
+                }
+                Layer::Page => {
+                    if self.crash.escape() || self.logs.escape() || self.saves.escape() {
+                        // One of the Mods pages' sheets closed.
+                    } else if self.mode == Mode::Conflicts {
+                        let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseMenu);
+                        let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseIgnore);
+                        let _ = self.conflicts.update(&mut self.library, conflicts_view::Message::CloseSheet);
+                    } else if self.mods.sorting() {
+                        let _ = self.mods.update(&mut self.library, mods_view::Message::SortClose);
+                    } else {
+                        return self.update(Message::Mods(mods_view::Message::Escape));
+                    }
+                }
+            },
             Message::Key(key, modifiers) if self.fix.is_some() => {
                 let message = match key.as_ref() {
                     keyboard::Key::Character("s") if modifiers.command() => Some(fix_view::Message::Save),
@@ -601,6 +708,19 @@ impl App {
                     let message = conflicts_view::chord(key.as_ref(), modifiers).or_else(|| if typing || modifiers.command() || modifiers.alt() { None } else { conflicts_view::plain_key(key.as_ref()) });
                     if let Some(message) = message.filter(|m| self.conflicts.accepts(m, typing)) {
                         return self.update(Message::Conflicts(message));
+                    }
+                }
+                if self.top_layer() == Layer::Page
+                    && (self.mode != Mode::Mods || self.mods.overlay(&self.library, &self.palette).is_none())
+                    && modifiers.command()
+                    && !modifiers.shift()
+                    && !modifiers.alt()
+                    && key.as_ref() == keyboard::Key::Character("f")
+                {
+                    match self.mode {
+                        Mode::Mods => return self.mods.focus_search().map(Message::Mods),
+                        Mode::Conflicts if !self.conflicts.has_sheet() => return self.conflicts.focus_search().map(Message::Conflicts),
+                        Mode::Conflicts => {}
                     }
                 }
                 if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Mods && modifiers.command() {
@@ -698,6 +818,23 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    /// The topmost thing drawn over the page.
+    fn top_layer(&self) -> Layer {
+        Open {
+            pending: self.pending.is_some(),
+            command: self.command.is_some(),
+            history: self.history_open,
+            steam_access: self.steam_access.is_open(),
+            game_update: self.game_update.is_open(),
+            merge_all: self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible),
+            fix: self.fix.is_some(),
+            crash: self.mode == Mode::Mods && self.crash.visible(),
+            settings: self.settings.is_some(),
+            patches: self.patches.is_open(),
+        }
+        .top()
     }
 
     /// Shows `text` in the status line and keeps it in the history.
@@ -802,6 +939,7 @@ impl App {
             return Task::none();
         }
         self.library.record_session(watch.started, watch.played);
+        self.log_changed = true;
         self.logs.refresh(&self.library);
         self.saves.refresh(&self.library);
         self.script.refresh(&self.library);
@@ -976,6 +1114,12 @@ impl App {
         if let Some(merge_all) = self.merge_all.as_ref().filter(|m| m.is_visible()) {
             layers = layers.push(opaque(merge_all.view(p).map(Message::MergeAll)));
         }
+        if let Some(overlay) = self.game_update.overlay(p) {
+            layers = layers.push(overlay.map(Message::GameUpdate));
+        }
+        if let Some(overlay) = self.steam_access.overlay(p) {
+            layers = layers.push(overlay.map(Message::SteamAccess));
+        }
         if self.history_open {
             layers = layers.push(self.history_panel());
         }
@@ -1137,6 +1281,7 @@ impl App {
                     mods(t!("Saves"), "", mods_view::Message::View(mods_view::View::Saves)),
                     mods(t!("Script performance"), "", mods_view::Message::View(mods_view::View::ScriptProfile)),
                     mods(t!("Mod updates"), "", mods_view::Message::View(mods_view::View::Updates)),
+                    mods(t!("Mods not updated for this game…"), "", mods_view::Message::OutdatedMods),
                     mods(t!("Save load order"), "Ctrl S", mods_view::Message::Save),
                     mods(t!("Undo"), "Ctrl Z", mods_view::Message::Undo),
                     mods(t!("Redo"), "Ctrl Shift Z", mods_view::Message::Redo),
@@ -1183,6 +1328,7 @@ impl App {
                     conflicts(t!("Check the load order"), "", conflicts_view::Message::View(conflicts_view::View::Order)),
                     conflicts(t!("Check the scripts"), "", conflicts_view::Message::View(conflicts_view::View::Script)),
                     Command { name: t!("Fix files the game will misread…"), keys: "", run: Box::new(Message::OpenFix) },
+                    Command { name: t!("Mods not updated for this game…"), keys: "", run: Box::new(Message::GameUpdate(game_update_view::Message::Open { after_update: false })) },
                     conflicts(t!("Look up an object…"), "Ctrl L", conflicts_view::Message::View(conflicts_view::View::Lookup)),
                     conflicts(t!("Save merge"), "Alt S", conflicts_view::Message::SaveMerge),
                     conflicts(t!("Undo Last Step"), "Alt Z", conflicts_view::Message::Undo),
@@ -1305,6 +1451,26 @@ mod tests {
 
         assert!(touches_patch(&switch) && touches_patch(&rename) && touches_patch(&restore) && touches_patch(&save_merge) && touches_patch(&second_move));
         assert!(!touches_patch(&browse));
+    }
+
+    #[test]
+    fn setting_mods_aside_after_a_game_update_waits_for_a_patch_move_but_looking_does_not() {
+        let disable = Message::GameUpdate(game_update_view::Message::Disable);
+        let look = Message::GameUpdate(game_update_view::Message::Open { after_update: false });
+
+        assert!(touches_patch(&disable));
+        assert!(!touches_patch(&look));
+    }
+
+    #[test]
+    fn the_topmost_layer_is_the_one_drawn_last() {
+        assert_eq!(Open::default().top(), Layer::Page);
+        assert_eq!(Open { history: true, game_update: true, steam_access: true, ..Open::default() }.top(), Layer::History);
+        assert_eq!(Open { game_update: true, merge_all: true, fix: true, ..Open::default() }.top(), Layer::GameUpdate);
+        assert_eq!(Open { fix: true, crash: true, settings: true, patches: true, ..Open::default() }.top(), Layer::Fix);
+        assert_eq!(Open { crash: true, settings: true, patches: true, ..Open::default() }.top(), Layer::Crash);
+        assert_eq!(Open { settings: true, patches: true, ..Open::default() }.top(), Layer::Settings);
+        assert_eq!(Open { pending: true, command: true, history: true, ..Open::default() }.top(), Layer::Pending);
     }
 
     #[test]

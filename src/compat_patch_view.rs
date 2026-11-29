@@ -109,6 +109,11 @@ impl State {
         Self { cache: Cache::load(&Cache::path()), sheet: None, run: 0, dirty: false }
     }
 
+    /// Whether the dialog is open.
+    pub fn is_open(&self) -> bool {
+        self.sheet.is_some()
+    }
+
     /// Escape closes the dialog, stopping a search if one is running.
     pub fn escape(&mut self) -> bool {
         if self.sheet.is_none() {
