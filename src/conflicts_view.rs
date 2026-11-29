@@ -9,8 +9,12 @@
 //! (`Alt+[` `Alt+]` between blocks, then `Alt+A`, `Alt+B` or `Alt+R`). Comparing with the base
 //! game shows what each mod changed from vanilla instead.
 
+mod folding;
+mod images;
+
+use std::borrow::Cow;
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -19,6 +23,7 @@ use std::time::Duration;
 
 use drukhal_core::diff::{self, Diff};
 use drukhal_core::merge::conflicts::{self, FileConflict, ObjectConflict};
+use drukhal_core::merge::inline_scripts::{self, InlineScriptComparison};
 use drukhal_core::merge::ignore_rules::Rules;
 use drukhal_core::merge::patch::{self, Print};
 use drukhal_core::merge::scan::{self, Analysis, Ignores};
@@ -31,8 +36,10 @@ use iced::keyboard;
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, tooltip};
 use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector};
 
+use crate::behind_view;
 use crate::code_editor::{self, code_editor};
 use crate::library::Library;
+use folding::Folding;
 use crate::palette::{Palette, Rgb};
 use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
 
@@ -213,6 +220,9 @@ pub struct Versions {
     pub missing: Vec<String>,
     /// The source the game uses, and why.
     pub winner: Option<(usize, conflicts::Reason)>,
+    /// For each source, the inline scripts it and the version the game uses
+    /// differ on.
+    pub inline: Vec<Vec<InlineScriptComparison>>,
 }
 
 impl std::fmt::Debug for Versions {
@@ -354,6 +364,7 @@ struct PaneKey {
     version: usize,
     merge: String,
     compare: Compare,
+    ignore_spacing: bool,
 }
 
 /// Everything a version pane needs to draw, computed once per key.
@@ -368,6 +379,8 @@ struct PaneData {
     /// The merge against the base game, for the draft pane when the base
     /// game is shown: what its reference pane scrolls by.
     base_diff: Diff,
+    /// The runs of the version's lines Changed Lines Only folds away.
+    fold_runs: Vec<Range<usize>>,
 }
 
 /// Why one line of a version pane is tinted. The cached diff flags above
@@ -384,12 +397,15 @@ enum LineTint {
     FromBase,
     /// A line in the currently selected difference, on either side.
     Change,
+    /// The marker standing for a folded run of lines.
+    Folded,
 }
 
 impl LineTint {
     fn color(self, p: &Palette) -> Option<Color> {
         match self {
             Self::Plain => None,
+            Self::Folded => Some(alpha(p.outline, 0.25)),
             Self::Differs => Some(alpha(p.error, 0.22)),
             Self::Shared => Some(alpha(p.success, 0.22)),
             Self::FromBase => Some(alpha(p.accent, 0.18)),
@@ -918,6 +934,22 @@ pub struct State {
     /// The read-only versions' buffers: `TextEditor` needs a `Content` to
     /// hold the selection, even when no edits are allowed.
     source_editors: Vec<code_editor::Content>,
+    /// Changed Lines Only: the read-only panes fold away their unchanged
+    /// runs. Kept for the session, as in the GTK app.
+    fold: bool,
+    /// Ignore Spacing: lines that differ only in whitespace are the same.
+    ignore_spacing: bool,
+    /// The folds the player opened, as (version, first line of the run).
+    opened_folds: HashSet<(usize, usize)>,
+    /// What each read-only pane has folded; a pane missing here shows all.
+    foldings: Vec<Folding>,
+    /// The inline script sheet: the version it compares with the merge, and
+    /// the script shown.
+    inline_open: Option<(usize, usize)>,
+    /// The copies of an overridden image, and which one the first is
+    /// compared with.
+    images: Option<Arc<images::Copies>>,
+    image_right: usize,
     /// The read-only pane last clicked or selected in, which Copy This Over
     /// takes from when nothing is selected.
     last_pane: Option<usize>,
@@ -960,6 +992,16 @@ pub enum Message {
     Step(isize),
     Loaded(Arc<Versions>),
     Compare(Compare),
+    /// Fold the read-only panes' unchanged runs, or show every line.
+    ToggleFold,
+    /// Count lines that differ only in spacing as the same, or as different.
+    ToggleIgnoreSpacing,
+    /// Open the inline scripts a version differs on from the merge.
+    OpenInline(usize),
+    /// The copies of the selected overridden image, read.
+    ImagesLoaded(Arc<images::Copies>),
+    /// Compare the copy before this one with it (by index into the copies).
+    ImageRight(usize),
     /// Merge All with AI over a folder's conflicts that aren't ignored; the
     /// app opens the sheet.
     MergeAll { title: String, items: Vec<Item> },
@@ -1103,6 +1145,13 @@ impl State {
             editing: false,
             merge_editor: code_editor::Content::new(),
             source_editors: Vec::new(),
+            fold: false,
+            ignore_spacing: false,
+            opened_folds: HashSet::new(),
+            foldings: Vec::new(),
+            inline_open: None,
+            images: None,
+            image_right: 0,
             last_pane: None,
             panes: RefCell::new(HashMap::new()),
             merging_simple: false,
@@ -1121,7 +1170,7 @@ impl State {
     }
 
     pub fn has_sheet(&self) -> bool {
-        self.ignore.is_some() || self.ignore_rules.has_sheet() || self.behind.has_sheet()
+        self.ignore.is_some() || self.inline_open.is_some() || self.ignore_rules.has_sheet() || self.behind.has_sheet()
     }
 
     /// Whether the current view has a field the keyboard is typing in, so
@@ -1228,6 +1277,9 @@ impl State {
                     // start from the game's copy or the saved merge. The
                     // left one keeps the version the game actually uses.
                     self.source_editors = versions.sources.iter().map(|s| code_editor::Content::with_text(&s.text)).collect();
+                    self.foldings.clear();
+                    self.opened_folds.clear();
+                    self.inline_open = None;
                     self.versions = Some(versions);
                     self.editing = true;
                     self.merge_editor = code_editor::Content::with_text(&self.merge_lines().join("\n"));
@@ -1239,10 +1291,58 @@ impl State {
                 self.compare = c;
                 // Panes may come and go (the base game's), so their indices change.
                 self.scroll.reset();
+                self.refresh_folds();
+                Task::none()
+            }
+            Message::ToggleFold => {
+                self.fold = !self.fold;
+                self.opened_folds.clear();
+                self.refresh_folds();
+                Task::none()
+            }
+            Message::ToggleIgnoreSpacing => {
+                self.ignore_spacing = !self.ignore_spacing;
+                // The blocks and differences are found again, so what was
+                // pointed at may no longer be there.
+                self.focus = None;
+                self.change = None;
+                self.refocus();
+                Task::none()
+            }
+            Message::OpenInline(n) => {
+                if self.versions.as_ref().is_some_and(|v| v.inline.get(n).is_some_and(|scripts| !scripts.is_empty())) {
+                    self.inline_open = Some((n, 0));
+                }
+                Task::none()
+            }
+            Message::ImagesLoaded(copies) => {
+                if Some(&copies.path) == self.selected_file_path().as_ref() {
+                    self.image_right = copies.copies.len().saturating_sub(1);
+                    self.images = Some(copies);
+                }
+                Task::none()
+            }
+            Message::ImageRight(at) => {
+                if self.images.as_ref().is_some_and(|copies| (1..copies.copies.len()).contains(&at)) {
+                    self.image_right = at;
+                }
+                Task::none()
+            }
+            Message::Behind(behind_view::Message::SelectInline(at)) if self.inline_open.is_some() => {
+                if let (Some((n, _)), Some(v)) = (self.inline_open, &self.versions)
+                    && at < v.inline.get(n).map_or(0, Vec::len)
+                {
+                    self.inline_open = Some((n, at));
+                }
+                Task::none()
+            }
+            Message::Behind(behind_view::Message::CloseInline) if self.inline_open.is_some() => {
+                self.inline_open = None;
                 Task::none()
             }
             Message::OpenMenuAt(n, line) => {
                 // The block at (or nearest to) the right-clicked line.
+                let line = self.version_line(n, line);
                 return match block_at_line(&self.pane_data_for(n), line) {
                     Some(block) => (self.open_block_menu(block), None),
                     None => {
@@ -1257,7 +1357,7 @@ impl State {
             }
             Message::MenuCopy(n) => {
                 self.menu = None;
-                match self.editor_ref(n).and_then(code_editor::Content::selection) {
+                match self.selected_text(n) {
                     Some(selection) => iced::clipboard::write(selection),
                     None => Task::none(),
                 }
@@ -1347,7 +1447,7 @@ impl State {
                 if let (Some(change), Some(v)) = (self.change, self.versions.as_ref()) {
                     let merge = self.merge_lines().join("\n");
                     if let Some(source) = v.sources.get(change.version)
-                        && let Some(taken) = take_change(&merge, &source.text, change.hunk)
+                        && let Some(taken) = take_change(&merge, &source.text, change.hunk, self.ignore_spacing)
                     {
                         self.set_merged(&taken, true);
                     }
@@ -1578,9 +1678,12 @@ impl State {
                     return (Task::none(), None);
                 }
                 self.last_pane = Some(n);
+                let clicked = matches!(action, text_editor::Action::Click(_));
                 self.act_on_pane(n, |state| {
-                    if let Some(editor) = state.source_editors.get_mut(n) {
-                        editor.perform(action);
+                    let Some(editor) = state.source_editors.get_mut(n) else { return };
+                    editor.perform(action);
+                    if clicked {
+                        state.open_fold_at_cursor(n);
                     }
                 })
             }
@@ -1740,6 +1843,7 @@ impl State {
                 task.map(Message::Script)
             }
             Message::CloseSheet => {
+                self.inline_open = None;
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();
                 self.behind.close_sheet();
@@ -2134,13 +2238,28 @@ impl State {
         self.editing = false;
         self.merge_editor = code_editor::Content::new();
         self.source_editors.clear();
+        self.foldings.clear();
+        self.opened_folds.clear();
+        self.inline_open = None;
+        self.images = None;
+        self.image_right = 0;
         let Some(a) = self.analysis.clone() else { return Task::none() };
         if let Item::File(i) = item
             && !drukhal_core::merge::file_merge::mergeable(&a.report.files[i].path)
         {
             // Not text the editor can merge (images, sounds…): keep one copy.
             self.loading = false;
-            return Task::none();
+            let path = a.report.files[i].path.clone();
+            if !images::is_image(&path) {
+                return Task::none();
+            }
+            let mods: Vec<(String, usize, Option<PathBuf>)> = a.report.files[i].mods.iter().map(|&m| (a.names[m].clone(), m, a.roots[m].clone())).collect();
+            let game_dir = library.game_dir();
+            let unread = images::Copies { path: path.clone(), copies: Vec::new() };
+            return Task::perform(
+                async move { tokio::task::spawn_blocking(move || images::load(&path, game_dir.as_deref(), mods)).await },
+                move |copies| Message::ImagesLoaded(Arc::new(copies.unwrap_or_else(|_| unread.clone()))),
+            );
         }
         self.loading = true;
         let game_dir = library.game_dir();
@@ -2154,7 +2273,7 @@ impl State {
             },
             move |r| match r {
             Ok(v) => Message::Loaded(Arc::new(v)),
-            Err(_) => Message::Loaded(Arc::new(Versions { item, vanilla: None, sources: Vec::new(), positions: Vec::new(), prints: Vec::new(), missing: Vec::new(), winner: None })),
+            Err(_) => Message::Loaded(Arc::new(Versions { item, vanilla: None, sources: Vec::new(), positions: Vec::new(), prints: Vec::new(), missing: Vec::new(), winner: None, inline: Vec::new() })),
             },
         )
     }
@@ -2191,7 +2310,7 @@ impl State {
             panes.retain(|&n| n != last);
             panes.insert(0, last);
         }
-        let selected = panes.iter().find_map(|&n| self.source_editors.get(n).and_then(code_editor::Content::selection).filter(|s| !s.is_empty()));
+        let selected = panes.iter().find_map(|&n| self.selected_text(n).filter(|s| !s.is_empty()));
         let (text, whole_lines) = match selected {
             Some(text) => (text, false),
             None => {
@@ -2201,7 +2320,7 @@ impl State {
                     (!lines.is_empty()).then(|| lines.join("\n"))
                 };
                 let at_cursor = panes.first().and_then(|&n| {
-                    let line = self.source_editors.get(n)?.cursor().position.line;
+                    let line = self.version_line(n, self.source_editors.get(n)?.cursor().position.line);
                     let hunk = difference_at(&self.pane_data_for(n).diff, line)?;
                     lines_of(n, hunk)
                 });
@@ -2257,6 +2376,22 @@ impl State {
         self.versions.as_ref()?.winner.map(|(w, _)| w)
     }
 
+    /// The path of the selected overridden file.
+    fn selected_file_path(&self) -> Option<String> {
+        match (self.selected?, &self.analysis) {
+            (Item::File(i), Some(a)) => Some(a.report.files.get(i)?.path.clone()),
+            _ => None,
+        }
+    }
+
+    /// The inline scripts one version and the merge differ on, side by side
+    /// in the sheet the game update view uses.
+    fn inline_sheet<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let (n, at) = self.inline_open?;
+        let scripts = self.versions.as_ref()?.inline.get(n)?;
+        Some(behind_view::inline_sheet(p, scripts, at).map(Message::Behind))
+    }
+
     /// The right-hand pane is the merge draft, whichever version wins in game.
     fn editable_pane(&self) -> usize {
         self.versions.as_ref().map_or(0, |v| editable_version(v))
@@ -2277,8 +2412,9 @@ impl State {
         let Some(v) = self.versions.clone() else { return Task::none() };
         let Some(editor) = self.editor_ref(from) else { return Task::none() };
         let (Some(top), lines) = (editor.scroll_top(), editor.line_count()) else { return Task::none() };
-        let top = clamp_top(top, lines);
         let editable = self.editable_pane();
+        let top = clamp_top(top, lines);
+        let top = if from == editable { top } else { self.version_line(from, top) };
         let merge = self.merge_lines().join("\n");
         let data: Vec<Arc<PaneData>> = (0..v.sources.len()).map(|n| self.pane_data_in(n, &merge)).collect();
         let in_merge = if from == editable { Some(top) } else { counterpart(&data[from].diff.rows, false, top) };
@@ -2288,6 +2424,7 @@ impl State {
             .filter_map(|n| if n == editable { Some((n, in_merge)) } else { counterpart(&data[n].diff.rows, true, in_merge).map(|line| (n, line)) })
             .collect();
         for (n, line) in targets {
+            let line = if n == editable { line } else { self.shown_line(n, line) };
             self.editor_mut(n).scroll_to_line(line);
         }
         if v.vanilla.is_some() && self.compare == Compare::Base {
@@ -2406,11 +2543,12 @@ impl State {
             version: n,
             merge: merge.to_owned(),
             compare: self.compare,
+            ignore_spacing: self.ignore_spacing,
         };
         if let Some(data) = self.panes.borrow().get(&key) {
             return data.clone();
         }
-        let data = Arc::new(compute_pane_data(v, n, &key.merge, key.compare));
+        let data = Arc::new(compute_pane_data(v, n, &key.merge, key.compare, key.ignore_spacing));
         let mut panes = self.panes.borrow_mut();
         // Bound the memory held for long editing sessions.
         if panes.len() >= 48 {
@@ -2448,14 +2586,93 @@ impl State {
             .focus
             .and_then(|f| self.change_from_block(f))
             .or_else(|| self.change.filter(|c| changes.contains(c)));
+        self.refresh_folds();
     }
 
-    /// The line diff between the merge and one version, ignoring spacing.
+    /// The line a read-only pane shows for line `line` of its version.
+    fn shown_line(&self, n: usize, line: usize) -> usize {
+        self.foldings.get(n).map_or(line, |folding| folding.to_shown(line))
+    }
+
+    /// The line of a read-only pane's version that its line `shown` shows.
+    fn version_line(&self, n: usize, shown: usize) -> usize {
+        self.foldings.get(n).map_or(shown, |folding| folding.to_line(shown))
+    }
+
+    /// The text selected in pane `n`. Where the selection takes in a fold's
+    /// marker, the lines the fold hides come from the version's own text, so
+    /// the marker never reaches the clipboard or the merge.
+    fn selected_text(&self, n: usize) -> Option<String> {
+        let editor = self.editor_ref(n)?;
+        let plain = editor.selection()?;
+        let (Some(folding), Some(v)) = (self.foldings.get(n), &self.versions) else { return Some(plain) };
+        let cursor = editor.cursor();
+        let Some(anchor) = cursor.selection else { return Some(plain) };
+        let (start, end) = if (anchor.line, anchor.column) <= (cursor.position.line, cursor.position.column) { (anchor, cursor.position) } else { (cursor.position, anchor) };
+        if !(start.line..=end.line).any(|line| folding.run_at(line).is_some()) {
+            return Some(plain);
+        }
+        let lines: Vec<&str> = v.sources.get(n)?.text.lines().collect();
+        let (first, from) = folding.run_at(start.line).map_or_else(|| (folding.to_line(start.line), start.column), |run| (run.start, 0));
+        let (last, to) = folding.run_at(end.line).map_or_else(|| (folding.to_line(end.line), Some(end.column)), |run| (run.end - 1, None));
+        let chars = |line: &str, from: usize, to: Option<usize>| line.chars().skip(from).take(to.map_or(usize::MAX, |to| to.saturating_sub(from))).collect::<String>();
+        let picked: Vec<String> = (first..=last)
+            .map(|l| {
+                let line = lines.get(l).copied().unwrap_or_default();
+                chars(line, if l == first { from } else { 0 }, if l == last { to } else { None })
+            })
+            .collect();
+        Some(picked.join("\n"))
+    }
+
+    /// Opens the fold whose marker line the cursor of read-only pane `n` is on.
+    fn open_fold_at_cursor(&mut self, n: usize) {
+        let Some(line) = self.source_editors.get(n).map(|editor| editor.cursor().position.line) else { return };
+        if let Some(run) = self.foldings.get(n).and_then(|folding| folding.run_at(line)) {
+            self.opened_folds.insert((n, run.start));
+            self.refresh_folds();
+        }
+    }
+
+    /// Folds, or unfolds, the read-only panes to match Changed Lines Only and
+    /// the merge. A pane is rebuilt only when what it folds has changed; its
+    /// first visible line and cursor stay on the same line of the version.
+    fn refresh_folds(&mut self) {
+        let Some(v) = self.versions.clone() else { return };
+        let editable = self.editable_pane();
+        for n in (0..v.sources.len()).filter(|&n| n != editable) {
+            let runs = if self.fold { self.pane_data_for(n).fold_runs.iter().filter(|run| !self.opened_folds.contains(&(n, run.start))).cloned().collect() } else { Vec::new() };
+            let new = Folding::new(runs);
+            let old = self.foldings.get(n).cloned().unwrap_or_default();
+            if new == old {
+                continue;
+            }
+            if let Some(editor) = self.source_editors.get(n) {
+                let text = if new.is_empty() { v.sources[n].text.clone() } else { new.text(&self.pane_data_for(n).lines, fold_marker) };
+                let (cursor, top) = (editor.cursor().position, editor.scroll_top());
+                let mut fresh = code_editor::Content::with_text(&text);
+                let line = new.to_shown(old.to_line(cursor.line)).min(fresh.line_count().saturating_sub(1));
+                let column = fresh.line(line).map_or(0, |l| cursor.column.min(l.text.chars().count()));
+                fresh.move_to(text_editor::Cursor { position: text_editor::Position { line, column }, selection: None });
+                if let Some(top) = top {
+                    let version_top = old.to_line(clamp_top(top, editor.line_count()));
+                    fresh.scroll_to_line(new.to_shown(version_top).min(fresh.line_count().saturating_sub(1)));
+                }
+                self.source_editors[n] = fresh;
+            }
+            if self.foldings.len() <= n {
+                self.foldings.resize(n + 1, Folding::default());
+            }
+            self.foldings[n] = new;
+        }
+    }
+
+    /// The line diff between the merge and one version.
     fn version_diff(&self, version: usize) -> Diff {
         let Some(source) = self.versions.as_ref().and_then(|v| v.sources.get(version)) else {
             return Diff::default();
         };
-        diff::lines(&self.merge_lines().join("\n"), &source.text, true)
+        line_diff(&self.merge_lines().join("\n"), &source.text, self.ignore_spacing)
     }
 
     /// Every changed hunk the other versions offer, in reading order.
@@ -2477,7 +2694,7 @@ impl State {
         let source = v.sources.get(block.version)?;
         let merge = self.merge_lines();
         let theirs: Vec<&str> = source.text.lines().collect();
-        let local = hunks(&theirs, &merge).get(block.hunk)?.clone();
+        let local = hunks(&theirs, &merge, self.ignore_spacing).get(block.hunk)?.clone();
         let d = self.version_diff(block.version);
         if d.hunks.is_empty() {
             return None;
@@ -2500,7 +2717,7 @@ impl State {
         let source = v.sources.get(change.version)?;
         let merge = self.merge_lines();
         let theirs: Vec<&str> = source.text.lines().collect();
-        let blocks = hunks(&theirs, &merge);
+        let blocks = hunks(&theirs, &merge, self.ignore_spacing);
         let h = self.version_diff(change.version).hunks.get(change.hunk)?.clone();
         if blocks.is_empty() {
             return None;
@@ -2521,7 +2738,7 @@ impl State {
         let Some(v) = &self.versions else { return };
         let source: Vec<&str> = v.sources[block.version].text.lines().collect();
         let merge = self.merge_lines();
-        let Some(h) = hunks(&source, &merge).get(block.hunk).cloned() else { return };
+        let Some(h) = hunks(&source, &merge, self.ignore_spacing).get(block.hunk).cloned() else { return };
         let theirs: Vec<String> = source[h.src.clone()].iter().map(|l| l.to_string()).collect();
         let mut next = merge.clone();
         match op {
@@ -2876,6 +3093,7 @@ impl State {
             .overlay(p)
             .map(|element| element.map(Message::IgnoreRules))
             .or_else(|| self.ignore_sheet(p))
+            .or_else(|| self.inline_sheet(p))
             .or_else(|| self.menu(p))
             .or_else(|| self.behind.overlay(p).map(|element| element.map(Message::Behind)))
             .or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
@@ -3215,15 +3433,78 @@ impl State {
         }))
         .spacing(8);
         let done = library.merged_file(&f.path);
+        let copies: Element<'a, Message> = match (&self.images, images::is_image(&f.path)) {
+            (Some(copies), true) if copies.readable() >= 2 => self.image_pair(p, f, copies),
+            (Some(_), true) => column![warning_banner(p, t!("Fewer than two copies of this image could be read, so there is nothing to show side by side.")), scrollable(rows).height(Fill)].spacing(12).into(),
+            (None, true) => placeholder(p, t!("Reading the images…"), String::new()),
+            _ => scrollable(rows).height(Fill).into(),
+        };
         column![
             column![text(scan::file_folder(&f.path).to_owned()).size(12).color(c(p.accent)), text(f.path.rsplit('/').next().unwrap_or(&f.path).to_owned()).font(MONO).size(24)].spacing(2).padding([0, 8]),
             banner(p, if done { t!("The merged patch ships its own copy of this file.") } else { t!("Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch.") }),
-            scrollable(rows).height(Fill),
+            copies,
             container(row![space().width(Fill), self.ignore_button(p)]).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0)),
         ]
         .spacing(12)
         .width(Fill)
         .into()
+    }
+
+    /// Two copies of an image side by side, with the buttons that pick which
+    /// two, and to keep either.
+    fn image_pair<'a>(&'a self, p: &'a Palette, f: &'a FileConflict, copies: &'a images::Copies) -> Element<'a, Message> {
+        let last = copies.copies.len() - 1;
+        let right = self.image_right.clamp(1, last);
+        let left = right - 1;
+        let winner = f.mods.last().copied();
+        let picks = row(copies.copies.iter().enumerate().map(|(i, copy)| {
+            let on = i == left || i == right;
+            button(text(copy.label.as_str()).size(12))
+                .padding([6, 12])
+                .on_press(Message::ImageRight(i.max(1)))
+                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                .into()
+        }))
+        .spacing(6);
+        let card = |i: usize| -> Element<'a, Message> {
+            let copy = &copies.copies[i];
+            let wins = copy.position.is_some() && copy.position == winner;
+            let badge: Element<'a, Message> = if wins { filled_chip(t!("In game"), p.accent, p.on_accent) } else { space().into() };
+            let shown: Element<'a, Message> = match &copy.picture {
+                Ok(picture) => column![
+                    container(iced::widget::image(picture.handle.clone()).content_fit(iced::ContentFit::ScaleDown).width(Fill).height(Fill)).center(Fill),
+                    text(format!("{} × {} · {}", picture.width, picture.height, images::size_label(picture.bytes))).size(12).color(c(p.muted)),
+                ]
+                .spacing(8)
+                .align_x(iced::Center)
+                .height(Fill)
+                .into(),
+                Err(reason) => container(text(reason.as_str()).size(14).color(c(p.muted))).center(Fill).into(),
+            };
+            let keep: Element<'a, Message> = match copy.position {
+                Some(position) if !wins => button(text(tf!("Keep {name}'s", name = short(&copy.label))).size(13)).padding([8, 14]).on_press_maybe(copy.picture.is_ok().then_some(Message::KeepFile(position))).style(move |_, s| pill(p.container_high, p.on_window, s)).into(),
+                _ => space().into(),
+            };
+            container(
+                column![
+                    row![column![text(copy.label.as_str()).size(15), text(f.path.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill), badge].spacing(10).align_y(iced::Center),
+                    container(shown).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+                    keep,
+                ]
+                .spacing(10)
+                .align_x(iced::Center),
+            )
+            .padding(16)
+            .width(Length::FillPortion(1))
+            .height(Fill)
+            .style(move |_| container::Style { border: Border { radius: 20.0.into(), width: if wins { 2.0 } else { 0.0 }, color: c(p.accent) }, ..surface(p.container, p.on_window, 20.0) })
+            .into()
+        };
+        let mut body = column![scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))].spacing(10).height(Fill);
+        if copies.identical(left, right) {
+            body = body.push(banner(p, t!("These two copies are identical.")));
+        }
+        body.push(row![card(left), card(right)].spacing(12).height(Fill)).into()
     }
 
     /// Opens the merge tool chosen in Preferences on two of these versions.
@@ -3324,9 +3605,24 @@ impl State {
         let compare = container(row![text(t!("Compare with")).size(12).color(c(p.muted)), segment(t!("the merge"), Compare::Merge), segment(t!("the base game"), Compare::Base)].spacing(4).align_y(iced::Center))
             .padding([2, 4])
             .style(move |_| container::Style { border: Border { radius: 999.0.into(), width: 1.0, color: alpha(p.outline, 0.5) }, ..Default::default() });
+        let option = |label: String, tip: String, on: bool, message: Message| {
+            let toggle = button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+            tooltip(toggle, container(text(tip).size(12)).padding([6, 10]).max_width(320).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom)
+        };
+        let options = container(
+            row![
+                option(t!("Changed Lines Only"), t!("Fold runs of lines that are the same in both, keeping a few around each difference. Click a fold to open it"), self.fold, Message::ToggleFold),
+                option(t!("Ignore Spacing"), t!("Don't count lines that only differ in spacing or indentation"), self.ignore_spacing, Message::ToggleIgnoreSpacing),
+            ]
+            .spacing(4)
+            .align_y(iced::Center),
+        )
+        .padding([2, 4])
+        .style(move |_| container::Style { border: Border { radius: 999.0.into(), width: 1.0, color: alpha(p.outline, 0.5) }, ..Default::default() });
         let head = row![
             column![text(place).size(12).color(c(p.accent)), text(title).font(MONO).size(24)].spacing(2).width(Fill),
             compare,
+            options,
             step(t!("Previous"), icons::PREVIOUS, -1),
             step(t!("Next"), icons::NEXT, 1),
         ]
@@ -3539,16 +3835,30 @@ impl State {
         } else {
             text(t!("Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over")).font(MONO).size(11).color(c(p.muted)).into()
         };
+        let scripts = v.inline.get(n).map_or(0, Vec::len);
+        let inline: Element<'a, Message> = if scripts == 0 {
+            space().into()
+        } else {
+            let label = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = scripts);
+            let open = button(text(label).size(12)).padding([5, 10]).on_press(Message::OpenInline(n)).style(move |_, s| pill(p.container_high, p.on_window, s));
+            tooltip(open,container(text(t!("Compare the inline script files that differ or were replaced between this version and the merge")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom).into()
+        };
         let mut body = column![
             row![
                 container(text(format!("#{}", v.positions[n] + 1)).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)),
                 column![text(source.label.as_str()).size(15), text(source.file.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill),
+                inline,
                 badge,
             ]
             .spacing(10)
             .align_y(iced::Center),
         ];
-        let colors = line_tints(&data, base_mode, self.lit_lines(n)).into_iter().map(|tint| tint.color(p)).collect();
+        let tints = line_tints(&data, base_mode, self.lit_lines(n));
+        let tints = match self.foldings.get(n) {
+            Some(folding) if !editable && !folding.is_empty() => folding.per_shown(&tints, LineTint::Folded),
+            _ => tints,
+        };
+        let colors = tints.into_iter().map(|tint| tint.color(p)).collect();
         let editor = code_editor(if editable { &self.merge_editor } else { &self.source_editors[n] })
             .id(pane_id(pane))
             .on_action(move |action| if editable { Message::MergeAction(action) } else { Message::PaneAction(n, action) })
@@ -3607,7 +3917,7 @@ impl State {
             MenuKind::Block(block) => {
                 let source: Vec<&str> = v.sources[block.version].text.lines().collect();
                 let merge = self.merge_lines();
-                let h = hunks(&source, &merge).get(block.hunk)?.clone();
+                let h = hunks(&source, &merge, self.ignore_spacing).get(block.hunk)?.clone();
                 let into = short(&v.sources[self.winner()?].label);
                 let what = tnf!("{count} line", "{count} lines", count = h.src.len());
                 let lines = |r: &Range<usize>| if r.len() == 1 { tf!("line {n}", n = r.start + 1) } else { tf!("lines {from}–{to}", from = r.start + 1, to = r.end) };
@@ -3931,7 +4241,34 @@ fn load_versions(a: &Analysis, i: usize, game_dir: Option<PathBuf>) -> Versions 
         let d = &c.definitions[w];
         loaded.sources.iter().position(|s| s.file == d.file && s.label == a.names[d.mod_position]).map(|at| (at, reason))
     });
-    Versions { item: Item::Object(i), vanilla: loaded.vanilla, sources: loaded.sources, positions, prints: loaded.prints, missing: loaded.missing, winner }
+    let inline = inline_differences(a, &loaded.sources, &positions, winner.map(|(w, _)| w), game_dir.as_deref());
+    Versions { item: Item::Object(i), vanilla: loaded.vanilla, sources: loaded.sources, positions, prints: loaded.prints, missing: loaded.missing, winner, inline }
+}
+
+/// For each version, the inline scripts it and the version the game uses
+/// differ on. The game's version stands for the merge as it starts. Blocking.
+fn inline_differences(a: &Analysis, sources: &[Source], positions: &[usize], winner: Option<usize>, game_dir: Option<&std::path::Path>) -> Vec<Vec<InlineScriptComparison>> {
+    let Some(winning) = winner.and_then(|w| sources.get(w)) else { return vec![Vec::new(); sources.len()] };
+    // Any mod's scripts can be called from the merge, the one loaded last first.
+    let mut left: Vec<(&str, &std::path::Path)> = a.roots.iter().enumerate().rev().filter_map(|(position, root)| Some((a.name(position), root.as_deref()?))).collect();
+    left.extend(game_dir.map(|dir| ("Vanilla", dir)));
+    sources
+        .iter()
+        .enumerate()
+        .map(|(n, source)| {
+            if Some(n) == winner {
+                return Vec::new();
+            }
+            let mut right: Vec<(&str, &std::path::Path)> = Vec::new();
+            if let Some(&position) = positions.get(n)
+                && let Some(Some(root)) = a.roots.get(position)
+            {
+                right.push((a.name(position), root.as_path()));
+            }
+            right.extend(game_dir.map(|dir| ("Vanilla", dir)));
+            inline_scripts::find_comparisons(&winning.text, &left, &source.text, &right)
+        })
+        .collect()
 }
 
 /// Reads every mod's copy of overridden file `i`, and the base game's.
@@ -3955,7 +4292,7 @@ fn load_file_versions(a: &Analysis, i: usize, game_dir: Option<PathBuf>) -> Vers
     let mods: Vec<patch::SourceMod> = f.mods.iter().filter_map(|&m| Some((a.ids[m].clone(), a.names[m].clone(), a.roots[m].clone()?))).collect();
     let prints = patch::file_prints(&f.path, game_dir.as_deref(), &mods);
     let winner = (!sources.is_empty()).then(|| (sources.len() - 1, conflicts::Reason::LoadOrder));
-    Versions { item: Item::File(i), vanilla, sources, positions, prints, missing, winner }
+    Versions { item: Item::File(i), vanilla, sources, positions, prints, missing, winner, inline: Vec::new() }
 }
 
 fn mods_of_object(c: &ObjectConflict) -> BTreeSet<usize> {
@@ -4000,10 +4337,15 @@ fn edited_merge_lines(text: &str) -> Vec<String> {
     text.lines().map(str::to_owned).collect()
 }
 
+/// The line that stands for a folded run of `count` lines.
+fn fold_marker(count: usize) -> String {
+    tnf!("⋯ {count} unchanged line · click to show", "⋯ {count} unchanged lines · click to show", count = count)
+}
+
 /// Computes one pane's diff, blocks and highlights. Called once per key by
 /// [`State::pane_data_for`], not on every redraw: `hunks` is quadratic in
 /// the number of lines and a large file has hundreds of them.
-fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare) -> PaneData {
+fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, ignore_spacing: bool) -> PaneData {
     let source = &v.sources[n];
     let merge = edited_merge_lines(merge);
     // The right-hand pane is the merge draft, not necessarily the version
@@ -4017,12 +4359,12 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare) -> P
     if editable {
         for other in v.sources.iter().enumerate().filter(|(m, _)| *m != n).map(|(_, o)| o) {
             let theirs: Vec<&str> = other.text.lines().collect();
-            for h in hunks(&theirs, &merge) {
+            for h in hunks(&theirs, &merge, ignore_spacing) {
                 h.dst.for_each(|l| differs[l] = true);
             }
         }
     } else {
-        for (k, h) in hunks(&as_str, &merge).iter().enumerate() {
+        for (k, h) in hunks(&as_str, &merge, ignore_spacing).iter().enumerate() {
             for line in h.src.clone() {
                 block[line] = Some(Block { version: n, hunk: k });
                 differs[line] = true;
@@ -4034,7 +4376,7 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare) -> P
     let base_mode = compare == Compare::Base && v.vanilla.is_some();
     if base_mode && let Some(vanilla) = &v.vanilla {
         let base: Vec<String> = vanilla.text.lines().map(str::to_owned).collect();
-        for h in hunks(&as_str, &base) {
+        for h in hunks(&as_str, &base, ignore_spacing) {
             h.src.for_each(|l| from_base[l] = true);
         }
         // Same change: every version changed a line from the base game into
@@ -4044,7 +4386,7 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare) -> P
             .iter()
             .map(|o| {
                 let theirs: Vec<&str> = o.text.lines().collect();
-                hunks(&theirs, &base).into_iter().flat_map(|h| theirs[h.src].iter().map(|x| x.trim_end().to_owned()).collect::<Vec<_>>()).collect()
+                hunks(&theirs, &base, ignore_spacing).into_iter().flat_map(|h| theirs[h.src].iter().map(|x| x.trim_end().to_owned()).collect::<Vec<_>>()).collect()
             })
             .collect();
         for (l, line) in lines.iter().enumerate().filter(|(l, _)| from_base[*l]) {
@@ -4052,10 +4394,21 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare) -> P
             shared[l] = !content.is_empty() && changes.iter().all(|c| c.iter().any(|x| x == line.trim_end()));
         }
     }
-    let diff = diff::lines(&merge.join("\n"), &source.text, true);
+    let diff = line_diff(&merge.join("\n"), &source.text, ignore_spacing);
     let base_diff = match &v.vanilla {
-        Some(vanilla) if editable && base_mode => diff::lines(&merge.join("\n"), &vanilla.text, true),
+        Some(vanilla) if editable && base_mode => line_diff(&merge.join("\n"), &vanilla.text, ignore_spacing),
         _ => Diff::default(),
+    };
+    let fold_runs = if editable {
+        Vec::new()
+    } else {
+        // What is tinted stays open, and so does what the selected
+        // difference can light.
+        let mut changed = if base_mode { from_base.clone() } else { differs.clone() };
+        for h in &diff.hunks {
+            changed[h.right.clone()].fill(true);
+        }
+        folding::runs(&changed)
     };
     PaneData {
         lines,
@@ -4065,6 +4418,7 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare) -> P
         shared,
         diff,
         base_diff,
+        fold_runs,
     }
 }
 
@@ -4115,22 +4469,23 @@ fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>, 
 }
 
 /// Takes diff hunk `hunk` of `other` into `merge` (Take Change).
-fn take_change(merge: &str, other: &str, hunk: usize) -> Option<String> {
-    let d = diff::lines(merge, other, true);
+fn take_change(merge: &str, other: &str, hunk: usize, ignore_spacing: bool) -> Option<String> {
+    let d = line_diff(merge, other, ignore_spacing);
     let h = d.hunks.get(hunk)?;
     Some(diff::take(merge, other, h))
 }
 
 /// The blocks where `src` and `dst` differ, in order, by the longest
 /// common run of lines. Trailing spaces don't count; indentation does, or
-/// a nested `}` would match the object's closing one.
-pub fn hunks<S: AsRef<str>>(src: &[&str], dst: &[S]) -> Vec<Hunk> {
+/// a nested `}` would match the object's closing one. With `ignore_spacing`
+/// no spacing counts.
+pub fn hunks<S: AsRef<str>>(src: &[&str], dst: &[S], ignore_spacing: bool) -> Vec<Hunk> {
     let (n, m) = (src.len(), dst.len());
     // Lines are compared as small ids, so the quadratic table below does
     // integer compares instead of string compares.
-    let mut ids: HashMap<&str, u32> = HashMap::new();
-    let src_ids: Vec<u32> = src.iter().map(|l| { let next = ids.len() as u32; *ids.entry(l.trim_end()).or_insert(next) }).collect();
-    let dst_ids: Vec<u32> = dst.iter().map(|l| { let next = ids.len() as u32; *ids.entry(l.as_ref().trim_end()).or_insert(next) }).collect();
+    let mut ids: HashMap<Cow<str>, u32> = HashMap::new();
+    let src_ids: Vec<u32> = src.iter().map(|l| { let next = ids.len() as u32; *ids.entry(compared(l, ignore_spacing)).or_insert(next) }).collect();
+    let dst_ids: Vec<u32> = dst.iter().map(|l| { let next = ids.len() as u32; *ids.entry(compared(l.as_ref(), ignore_spacing)).or_insert(next) }).collect();
     let same = |i: usize, j: usize| src_ids[i] == dst_ids[j];
     // lcs[i * (m + 1) + j]: the longest common run of src[i..] and dst[j..].
     let w = m + 1;
@@ -4162,7 +4517,23 @@ pub fn hunks<S: AsRef<str>>(src: &[&str], dst: &[S]) -> Vec<Hunk> {
     if let Some((si, sj)) = open {
         out.push(Hunk { src: si..n, dst: sj..m });
     }
-    balance(out, src, dst)
+    balance(out, src, dst, ignore_spacing)
+}
+
+/// What two lines are compared by.
+fn compared(line: &str, ignore_spacing: bool) -> Cow<'_, str> {
+    if ignore_spacing { Cow::Owned(line.split_whitespace().collect::<Vec<_>>().join(" ")) } else { Cow::Borrowed(line.trim_end()) }
+}
+
+/// The line diff between two texts as the player has chosen to compare them.
+/// Lines are compared as [`hunks`] does, so both find the same differences.
+fn line_diff(merge: &str, other: &str, ignore_spacing: bool) -> Diff {
+    if ignore_spacing {
+        return diff::lines(merge, other, true);
+    }
+    // Each line keeps its own newline: joining would lose a trailing blank line.
+    let trimmed = |text: &str| text.lines().flat_map(|line| [line.trim_end(), "\n"]).collect::<String>();
+    diff::lines(&trimmed(merge), &trimmed(other), false)
 }
 
 /// Widens each block until its braces balance on both sides, so a block
@@ -4170,9 +4541,9 @@ pub fn hunks<S: AsRef<str>>(src: &[&str], dst: &[S]) -> Vec<Hunk> {
 /// out, since another block's `}` matches it, and adding the block would
 /// then land inside the merge's next object. Blocks that come to touch
 /// are joined.
-fn balance<S: AsRef<str>>(hunks: Vec<Hunk>, src: &[&str], dst: &[S]) -> Vec<Hunk> {
+fn balance<S: AsRef<str>>(hunks: Vec<Hunk>, src: &[&str], dst: &[S], ignore_spacing: bool) -> Vec<Hunk> {
     let depth = |lines: &mut dyn Iterator<Item = &str>| -> i32 { lines.map(|l| l.split('#').next().unwrap_or("")).map(|l| l.matches('{').count() as i32 - l.matches('}').count() as i32).sum() };
-    let same = |i: usize, j: usize| src[i].trim_end() == dst[j].as_ref().trim_end();
+    let same = |i: usize, j: usize| compared(src[i], ignore_spacing) == compared(dst[j].as_ref(), ignore_spacing);
     let mut out: Vec<Hunk> = Vec::new();
     for (k, mut h) in hunks.iter().cloned().enumerate() {
         let (next_src, next_dst) = hunks.get(k + 1).map_or((src.len(), dst.len()), |n| (n.src.start, n.dst.start));
@@ -4342,28 +4713,88 @@ mod tests {
     fn finds_changed_added_and_removed_blocks() {
         let src = ["a", "b", "x", "c", "y", "z"];
         let dst = ["a", "b", "c", "w", "d"];
-        assert_eq!(hunks(&src, &dst), vec![Hunk { src: 2..3, dst: 2..2 }, Hunk { src: 4..6, dst: 3..5 }]);
-        assert_eq!(hunks(&["a"], &["a"]), vec![]);
+        assert_eq!(hunks(&src, &dst, false), vec![Hunk { src: 2..3, dst: 2..2 }, Hunk { src: 4..6, dst: 3..5 }]);
+        assert_eq!(hunks(&["a"], &["a"], false), vec![]);
     }
 
     #[test]
     fn take_change_copies_one_hunk_from_the_other_version() {
         let merge = "a\nb\nc\n";
         let other = "a\nB\nc\n";
-        assert_eq!(take_change(merge, other, 0).as_deref(), Some("a\nB\nc\n"));
-        assert_eq!(take_change(merge, merge, 0), None, "no hunk when they agree");
+        assert_eq!(take_change(merge, other, 0, false).as_deref(), Some("a\nB\nc\n"));
+        assert_eq!(take_change(merge, merge, 0, false), None, "no hunk when they agree");
         // With two hunks, only the picked one is copied across.
         let other = "A\nb\nC\n";
-        assert_eq!(take_change(merge, other, 0).as_deref(), Some("A\nb\nc\n"));
-        assert_eq!(take_change(merge, other, 1).as_deref(), Some("a\nb\nC\n"));
-        assert_eq!(take_change(merge, other, 2), None);
+        assert_eq!(take_change(merge, other, 0, false).as_deref(), Some("A\nb\nc\n"));
+        assert_eq!(take_change(merge, other, 1, false).as_deref(), Some("a\nb\nC\n"));
+        assert_eq!(take_change(merge, other, 2, false), None);
+    }
+
+    #[test]
+    fn spacing_only_changes_are_differences_until_ignore_spacing_is_on() {
+        let merge = "a = {\n\tb = 1\n}\n";
+        let other = "a = {\n    b  =  1\n}\n";
+
+        assert_eq!(hunks(&other.lines().collect::<Vec<_>>(), &merge.lines().collect::<Vec<_>>(), false), vec![Hunk { src: 1..2, dst: 1..2 }]);
+        assert_eq!(hunks(&other.lines().collect::<Vec<_>>(), &merge.lines().collect::<Vec<_>>(), true), vec![]);
+        assert_eq!(line_diff(merge, other, false).hunks.len(), 1);
+        assert_eq!(line_diff(merge, other, true).hunks.len(), 0);
+        assert_eq!(take_change(merge, other, 0, false).as_deref(), Some("a = {\n    b  =  1\n}\n"));
+        assert_eq!(take_change(merge, other, 0, true), None, "nothing to take when only spacing differs");
+    }
+
+    #[test]
+    fn a_version_ending_in_an_extra_blank_line_differs_in_both_finders_and_can_be_taken() {
+        let merge = "a\nb";
+        let other = "a\nb\n\n";
+
+        assert_eq!(hunks(&other.lines().collect::<Vec<_>>(), &merge.lines().collect::<Vec<_>>(), false).len(), 1);
+        assert_eq!(line_diff(merge, other, false).hunks.len(), 1, "the blank line is a difference here too");
+        assert_eq!(take_change(merge, other, 0, false).as_deref(), Some("a\nb\n"));
+    }
+
+    #[test]
+    fn selecting_across_a_fold_takes_the_hidden_lines_not_the_marker() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+        let at = |line, column| text_editor::Position { line, column };
+
+        state.source_editors[0].move_to(text_editor::Cursor { position: at(2, 4), selection: Some(at(0, 0)) });
+        let text = state.selected_text(0).unwrap();
+
+        assert!(!text.contains('⋯'), "{text}");
+        assert!(text.starts_with("line 0\nline 1\n") && text.ends_with("line 47\nline"), "{text}");
+        assert_eq!(text.lines().count(), 49);
+    }
+
+    #[test]
+    fn copy_over_from_a_selection_across_a_fold_puts_real_lines_in_the_merge() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+        state.last_pane = Some(0);
+        let at = |line, column| text_editor::Position { line, column };
+
+        state.source_editors[0].move_to(text_editor::Cursor { position: at(1, 7), selection: Some(at(0, 0)) });
+        state.copy_over();
+
+        let merged = state.merge_editor.text();
+        assert!(!merged.contains('⋯'));
+        assert!(merged.starts_with("line 0\nline 1\n"), "{merged}");
+    }
+
+    #[test]
+    fn trailing_spaces_never_count_as_a_difference() {
+        assert_eq!(hunks(&["a  ", "b"], &["a", "b\t"], false), vec![]);
+        assert_eq!(line_diff("a\nb", "a  \nb\t", false).hunks.len(), 0);
     }
 
     #[test]
     fn blocks_are_whole_objects() {
         let theirs = ["x = {", "\tcost = 300", "\tgpm = {", "\t\ta = 1", "\t}", "}"];
         let ours = ["x = {", "\tcost = 250", "\tecc = {", "\t\tb = 2", "\t}", "}"];
-        let h = hunks(&theirs, &ours);
+        let h = hunks(&theirs, &ours, false);
         // The `gpm` block takes its own closing brace with it.
         assert!(h.iter().any(|h| h.src.contains(&2) && h.src.contains(&4)), "{h:?}");
     }
@@ -4520,6 +4951,7 @@ mod tests {
             prints: Vec::new(),
             missing: Vec::new(),
             winner: Some((0, conflicts::Reason::LastFile)),
+            inline: Vec::new(),
         }
     }
 
@@ -4528,11 +4960,11 @@ mod tests {
         let versions = sample_versions(); // A (the winner) is on the left
         let merge = "a\nx";
         assert_eq!(editable_version(&versions), 1, "the right pane is the draft");
-        let read_only = compute_pane_data(&versions, 0, merge, Compare::Merge);
+        let read_only = compute_pane_data(&versions, 0, merge, Compare::Merge, false);
         assert_eq!(read_only.lines, vec!["a", "b"], "the left pane shows the game's version");
         assert!(read_only.block.iter().flatten().any(|b| *b == Block { version: 0, hunk: 0 }));
         assert!(read_only.differs[1], "the changed line is highlighted");
-        let draft = compute_pane_data(&versions, 1, merge, Compare::Merge);
+        let draft = compute_pane_data(&versions, 1, merge, Compare::Merge, false);
         assert_eq!(draft.lines, vec!["a", "x"], "the right pane edits the merge");
         assert!(draft.block.iter().all(Option::is_none), "it has no blocks of its own");
     }
@@ -4562,7 +4994,7 @@ mod tests {
     fn a_blank_line_only_one_version_has_is_a_difference() {
         let versions = two_versions("a = 1\n\nb = 2\n", "a = 1\nb = 2\n");
         let merge = "a = 1\nb = 2\n";
-        let left = compute_pane_data(&versions, 0, merge, Compare::Merge);
+        let left = compute_pane_data(&versions, 0, merge, Compare::Merge, false);
         assert_eq!(left.differs, vec![false, true, false], "the extra blank line is tinted");
         assert_eq!(left.diff.hunks.len(), 1, "and counts as a difference");
     }
@@ -4599,6 +5031,7 @@ mod tests {
             prints: Vec::new(),
             missing: Vec::new(),
             winner: Some((1, conflicts::Reason::LastFile)),
+            inline: Vec::new(),
         };
         let mut state = State::new();
         state.selected = Some(Item::Object(0));
@@ -4643,6 +5076,7 @@ mod tests {
             prints: Vec::new(),
             missing: Vec::new(),
             winner: Some((1, conflicts::Reason::LastFile)),
+            inline: Vec::new(),
         }
     }
 
@@ -4656,8 +5090,8 @@ mod tests {
         let versions = two_versions(&left, &format!("{BLOCK_A}{BLOCK_B}"));
         let merge = format!("{BLOCK_A}{BLOCK_B}{BLOCK_C}");
 
-        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge);
-        let merge_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge);
+        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge, false);
+        let merge_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge, false);
 
         assert_eq!(flagged(&source_pane), Vec::<&str>::new(), "the copied block no longer differs on the left");
         assert_eq!(flagged(&merge_pane), Vec::<&str>::new(), "nor does the pasted block on the right");
@@ -4670,7 +5104,7 @@ mod tests {
         let versions = two_versions(&left, BLOCK_A);
         let merge = format!("{BLOCK_A}{BLOCK_C}");
 
-        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge);
+        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge, false);
 
         assert_eq!(flagged(&source_pane), Vec::<&str>::new());
     }
@@ -4681,8 +5115,8 @@ mod tests {
         let versions = two_versions(&left, &format!("{BLOCK_A}{BLOCK_B}"));
         let merge = format!("{BLOCK_A}b = {{\n\ty = 2\n{BLOCK_C}}}\n");
 
-        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge);
-        let merge_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge);
+        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge, false);
+        let merge_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge, false);
 
         assert!(flagged(&source_pane).contains(&"c = {"), "{:?}", flagged(&source_pane));
         assert!(flagged(&merge_pane).contains(&"c = {"), "{:?}", flagged(&merge_pane));
@@ -4832,7 +5266,7 @@ mod tests {
     fn pane_data_finds_blocks_and_is_cached_until_the_merge_changes() {
         let versions = sample_versions();
         let merge = "a\nx";
-        let data = compute_pane_data(&versions, 0, merge, Compare::Merge);
+        let data = compute_pane_data(&versions, 0, merge, Compare::Merge, false);
         assert!(data.block.iter().flatten().any(|b| *b == Block { version: 0, hunk: 0 }));
         assert!(data.differs[1], "the changed line is highlighted");
         assert!(!data.differs[0], "a shared line is not");
@@ -4856,6 +5290,7 @@ mod tests {
             prints: Vec::new(),
             missing: Vec::new(),
             winner: Some((2, conflicts::Reason::LastFile)),
+            inline: Vec::new(),
         };
         let mut state = editing_state("a\nb\nc\nd\ne\nf");
         state.selected = Some(Item::Object(0));
@@ -5120,7 +5555,7 @@ mod tests {
         let mut state = editing_state(&text);
         state.selected = Some(Item::Object(0));
         state.source_editors = vec![code_editor::Content::with_text(&text), code_editor::Content::with_text(&text)];
-        state.versions = Some(Arc::new(Versions { item: Item::Object(0), vanilla: None, sources: vec![source("A"), source("B")], positions: vec![0, 1], prints: Vec::new(), missing: Vec::new(), winner: Some((1, conflicts::Reason::LastFile)) }));
+        state.versions = Some(Arc::new(Versions { item: Item::Object(0), vanilla: None, sources: vec![source("A"), source("B")], positions: vec![0, 1], prints: Vec::new(), missing: Vec::new(), winner: Some((1, conflicts::Reason::LastFile)), inline: Vec::new() }));
 
         let _ = state.act_on_pane(1, |s| s.merge_editor.scroll_to_line(120));
 
@@ -5128,14 +5563,186 @@ mod tests {
         assert!((state.source_editors[0].scroll_top().unwrap() - state.merge_editor.scroll_top().unwrap()).abs() <= 1.0, "the other pane kept up: {:?}", state.source_editors[0].scroll_top());
     }
 
+    const HUNDRED: usize = 100;
+
+    /// Version A differs from the merge on line 50 only; B is the merge, and
+    /// the editable pane.
+    fn long_state() -> State {
+        let long: String = (0..HUNDRED).map(|n| format!("line {n}\n")).collect();
+        let other = long.replace("line 50\n", "other 50\n");
+        let source = |label: &str, text: &str| Source { label: label.into(), file: "f.txt".into(), text: text.into() };
+        let mut state = editing_state(&long);
+        state.selected = Some(Item::Object(0));
+        state.source_editors = vec![code_editor::Content::with_text(&other), code_editor::Content::with_text(&long)];
+        let sources = vec![source("A", &other), source("B", &long)];
+        state.versions = Some(Arc::new(Versions { item: Item::Object(0), vanilla: None, sources, positions: vec![0, 1], prints: Vec::new(), missing: Vec::new(), winner: Some((1, conflicts::Reason::LastFile)), inline: Vec::new() }));
+        state
+    }
+
+    #[test]
+    fn changed_lines_only_folds_what_the_read_only_pane_shares_with_the_merge() {
+        let mut state = long_state();
+
+        state.fold = true;
+        state.refresh_folds();
+
+        assert_eq!(state.foldings[0], Folding::new(vec![0..47, 54..100]));
+        assert_eq!(state.source_editors[0].line_count(), 9, "a marker, seven lines, a marker");
+        assert_eq!(state.source_editors[0].line(0).unwrap().text, "⋯ 47 unchanged lines · click to show");
+        assert_eq!(state.source_editors[0].line(4).unwrap().text, "other 50");
+        assert_eq!(state.merge_editor.line_count(), HUNDRED + 1, "the draft is never folded");
+        assert_eq!((state.shown_line(0, 50), state.shown_line(0, 10), state.shown_line(0, 99)), (4, 0, 8));
+        assert_eq!((state.version_line(0, 4), state.version_line(0, 0), state.version_line(0, 8)), (50, 0, 54));
+    }
+
+    #[test]
+    fn turning_changed_lines_only_off_gives_every_line_back() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+
+        state.fold = false;
+        state.refresh_folds();
+
+        assert_eq!(state.source_editors[0].line_count(), HUNDRED + 1);
+        assert_eq!(state.source_editors[0].line(50).unwrap().text, "other 50");
+        assert_eq!(state.shown_line(0, 50), 50);
+    }
+
+    #[test]
+    fn an_opened_fold_stays_open_and_the_rest_stay_folded() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+
+        state.opened_folds.insert((0, 0));
+        state.refresh_folds();
+
+        assert_eq!(state.foldings[0], Folding::new(std::iter::once(54..100).collect()));
+        assert_eq!(state.source_editors[0].line_count(), 55);
+        assert_eq!(state.source_editors[0].line(50).unwrap().text, "other 50");
+    }
+
+    #[test]
+    fn a_click_on_a_folds_marker_opens_it_and_one_on_a_line_does_not() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+        let at = |line| text_editor::Cursor { position: text_editor::Position { line, column: 0 }, selection: None };
+
+        state.source_editors[0].move_to(at(4));
+        state.open_fold_at_cursor(0);
+        assert_eq!(state.foldings[0], Folding::new(vec![0..47, 54..100]), "line 4 is a changed line");
+
+        state.source_editors[0].move_to(at(0));
+        state.open_fold_at_cursor(0);
+        assert_eq!(state.foldings[0], Folding::new(std::iter::once(54..100).collect()), "line 0 was the first marker");
+        assert_eq!(state.source_editors[0].line_count(), 55);
+    }
+
+    #[test]
+    fn scrolling_either_side_of_a_folded_pane_lands_on_the_matching_line() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+
+        let _ = state.act_on_pane(1, |s| s.merge_editor.scroll_to_line(50));
+        assert_eq!(state.source_editors[0].scroll_top().unwrap().round() as usize, 4, "merge line 50 sits on the fifth shown line");
+
+        let _ = state.act_on_pane(0, |s| s.source_editors[0].scroll_to_line(8));
+        assert_eq!(state.merge_editor.scroll_top().unwrap().round() as usize, 54, "the last marker's line, 54, is the first it hides");
+    }
+
+    #[test]
+    fn right_clicking_a_folded_pane_finds_the_block_by_its_version_line() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+
+        let (shown, line) = (4, state.version_line(0, 4));
+
+        assert_eq!(line, 50);
+        assert_eq!(block_at_line(&state.pane_data_for(0), line), Some(Block { version: 0, hunk: 0 }));
+        assert_eq!(state.shown_line(0, line), shown);
+    }
+
+    #[test]
+    fn a_folded_pane_tints_its_markers_and_keeps_the_difference_tint_on_its_line() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+        let tints = line_tints(&state.pane_data_for(0), false, 0..0);
+
+        let shown = state.foldings[0].per_shown(&tints, LineTint::Folded);
+
+        assert_eq!(shown.len(), 9);
+        assert_eq!((shown[0], shown[4], shown[8]), (LineTint::Folded, LineTint::Differs, LineTint::Folded));
+    }
+
+    #[test]
+    fn nothing_folds_while_the_pane_and_the_merge_agree() {
+        let mut state = long_state();
+        state.merged = Some(state.versions.as_ref().unwrap().sources[0].text.lines().map(str::to_owned).collect());
+        state.fold = true;
+
+        state.refresh_folds();
+
+        assert_eq!(state.source_editors[0].line_count(), HUNDRED + 1);
+    }
+
+    #[test]
+    fn a_fold_follows_the_merge_as_it_is_edited() {
+        let mut state = long_state();
+        state.fold = true;
+        state.refresh_folds();
+
+        state.set_merged(&state.merge_lines().join("\n").replace("line 80", "edited 80"), true);
+
+        assert_eq!(state.foldings[0], Folding::new(vec![0..47, 54..77, 84..100]));
+    }
+
+    #[test]
+    fn ignore_spacing_drops_the_blocks_that_only_differ_in_indentation() {
+        let mut state = long_state();
+        let sources = &state.versions.as_ref().unwrap().sources;
+        let reindented = sources[0].text.replace("line 20\n", "  line   20\n");
+        state.versions = Some(Arc::new(two_versions(&reindented, &sources[1].text)));
+
+        let strict = flagged(&state.pane_data_for(0)).len();
+        state.ignore_spacing = true;
+        let loose = flagged(&state.pane_data_for(0)).len();
+
+        assert_eq!((strict, loose), (2, 1), "only line 50 still differs once spacing is ignored");
+    }
+
+    #[test]
+    fn inline_scripts_are_compared_for_each_version_with_the_one_the_game_uses() {
+        let dir = std::env::temp_dir().join("drukhal-inline-differences");
+        let _ = std::fs::remove_dir_all(&dir);
+        for (mod_dir, body) in [("alpha", "a = 1"), ("beta", "a = 2")] {
+            std::fs::create_dir_all(dir.join(mod_dir).join("common/inline_scripts")).unwrap();
+            std::fs::write(dir.join(mod_dir).join("common/inline_scripts/shared.txt"), body).unwrap();
+        }
+        let mut analysis = analysis_of(&[], &[]);
+        analysis.roots = vec![Some(dir.join("alpha")), Some(dir.join("beta")), None];
+        let source = |label: &str| Source { label: label.into(), file: "f.txt".into(), text: "x = { inline_script = shared }".into() };
+
+        let found = inline_differences(&analysis, &[source("Alpha"), source("Beta")], &[0, 1], Some(1), None);
+
+        assert_eq!(found.len(), 2);
+        assert_eq!(found[0].len(), 1, "Alpha's copy of the script differs from Beta's, which the game uses");
+        assert_eq!((found[0][0].left.source_label.as_str(), found[0][0].right.source_label.as_str()), ("Beta", "Alpha"));
+        assert!(found[1].is_empty(), "the version the game uses has nothing to compare with itself");
+    }
+
     #[test]
     fn the_base_game_diff_is_computed_once_with_the_drafts_pane_data() {
         let mut versions = two_versions("a\nb\nc", "a\nx\nc");
         versions.vanilla = Some(Source { label: "Base game".into(), file: "f.txt".into(), text: "a\nb\nc".into() });
 
-        let draft = compute_pane_data(&versions, 1, "a\nx\nc", Compare::Base);
-        let read_only = compute_pane_data(&versions, 0, "a\nx\nc", Compare::Base);
-        let merge_view = compute_pane_data(&versions, 1, "a\nx\nc", Compare::Merge);
+        let draft = compute_pane_data(&versions, 1, "a\nx\nc", Compare::Base, false);
+        let read_only = compute_pane_data(&versions, 0, "a\nx\nc", Compare::Base, false);
+        let merge_view = compute_pane_data(&versions, 1, "a\nx\nc", Compare::Merge, false);
 
         assert_eq!(draft.base_diff.hunks.len(), 1, "the merge differs from the base game in one place");
         assert!(read_only.base_diff.rows.is_empty() && merge_view.base_diff.rows.is_empty(), "nothing is computed that no one scrolls by");

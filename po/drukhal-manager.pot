@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 12:15+0000\n"
+"POT-Creation-Date: 2026-11-29 13:28+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -942,7 +942,7 @@ msgstr ""
 msgid "Copy the highlighted difference from the mod's version into the editable result"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs
 msgid "Inline Script ({count})"
 msgid_plural "Inline Scripts ({count})"
 msgstr[0] ""
@@ -2020,6 +2020,26 @@ msgstr ""
 msgid "Needs {list}, {status}"
 msgstr ""
 
+#: src/conflicts_view/images.rs
+msgid "Base Game"
+msgstr ""
+
+#: src/conflicts_view/images.rs
+msgid "The mod's files weren't found"
+msgstr ""
+
+#: src/conflicts_view/images.rs
+msgid "Could not read this copy"
+msgstr ""
+
+#: src/conflicts_view/images.rs src/conflicts_view/images.rs
+msgid "Too big to show"
+msgstr ""
+
+#: src/conflicts_view/images.rs src/conflicts_view/images.rs
+msgid "This image can't be read"
+msgstr ""
+
 #: src/conflicts_view.rs
 msgid "All"
 msgstr ""
@@ -2366,12 +2386,20 @@ msgstr ""
 msgid "Every conflict here is merged or ignored."
 msgstr ""
 
-#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
 msgid "In game"
 msgstr ""
 
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs
 msgid "Keep {name}'s"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Fewer than two copies of this image could be read, so there is nothing to show side by side."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Reading the images…"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2380,6 +2408,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "These two copies are identical."
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2426,6 +2458,22 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "the base game"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Changed Lines Only"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Fold runs of lines that are the same in both, keeping a few around each difference. Click a fold to open it"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Ignore Spacing"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Don't count lines that only differ in spacing or indentation"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2546,6 +2594,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Compare the inline script files that differ or were replaced between this version and the merge"
 msgstr ""
 
 #: src/conflicts_view.rs src/logs_view.rs
@@ -2735,6 +2787,12 @@ msgstr ""
 #: src/conflicts_view.rs
 msgid "Every file in this folder"
 msgstr ""
+
+#: src/conflicts_view.rs
+msgid "⋯ {count} unchanged line · click to show"
+msgid_plural "⋯ {count} unchanged lines · click to show"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/conflicts_view.rs
 msgid "Base game"

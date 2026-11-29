@@ -1730,26 +1730,34 @@ impl State {
     /// The inline scripts the mod and the game differ on, side by side.
     fn inline_overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
         let at = self.inline_open?;
-        let comparison = self.inline.get(at)?;
-        let picks = row(self.inline.iter().enumerate().map(|(i, c)| {
-            button(text(c.left.name.as_str()).font(MONO).size(12))
-                .padding([6, 12])
-                .on_press(Message::SelectInline(i))
-                .style(move |_, s| if i == at { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
-                .into()
-        }))
-        .spacing(6);
-        let panes = row![
-            container(code_pane(p, comparison.left.source_label.clone(), comparison.left.path.clone(), &comparison.left.text, Fill)).width(Length::FillPortion(1)),
-            container(code_pane(p, comparison.right.source_label.clone(), comparison.right.path.clone(), &comparison.right.text, Fill)).width(Length::FillPortion(1)),
-        ]
-        .spacing(12)
-        .height(Fill);
-        let body = column![scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())), panes].spacing(10);
-        let close = button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::CloseInline).style(move |_, s| pill(p.accent, p.on_accent, s));
-        let title = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = self.inline.len());
-        Some(sheet(p, title, body.into(), row![close].into(), Message::CloseInline))
+        self.inline.get(at)?;
+        Some(inline_sheet(p, &self.inline, at))
     }
+}
+
+/// The sheet comparing `scripts[at]`'s two versions side by side, with a
+/// button for each script. Picking one sends [`Message::SelectInline`];
+/// closing the sheet, [`Message::CloseInline`].
+pub(crate) fn inline_sheet<'a>(p: &'a Palette, scripts: &'a [InlineScriptComparison], at: usize) -> Element<'a, Message> {
+    let comparison = &scripts[at.min(scripts.len().saturating_sub(1))];
+    let picks = row(scripts.iter().enumerate().map(|(i, c)| {
+        button(text(c.left.name.as_str()).font(MONO).size(12))
+            .padding([6, 12])
+            .on_press(Message::SelectInline(i))
+            .style(move |_, s| if i == at { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+            .into()
+    }))
+    .spacing(6);
+    let panes = row![
+        container(code_pane(p, comparison.left.source_label.clone(), comparison.left.path.clone(), &comparison.left.text, Fill)).width(Length::FillPortion(1)),
+        container(code_pane(p, comparison.right.source_label.clone(), comparison.right.path.clone(), &comparison.right.text, Fill)).width(Length::FillPortion(1)),
+    ]
+    .spacing(12)
+    .height(Fill);
+    let body = column![scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())), panes].spacing(10);
+    let close = button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::CloseInline).style(move |_, s| pill(p.accent, p.on_accent, s));
+    let title = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = scripts.len());
+    sheet(p, title, body.into(), row![close].into(), Message::CloseInline)
 }
 
 /// A sheet over the page: a card with a title, a body and its buttons, on a
