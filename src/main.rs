@@ -61,7 +61,7 @@ fn main() -> iced::Result {
         .font(include_bytes!("../data/fonts/FiraCode.ttf").as_slice())
         .font(include_bytes!("../data/fonts/DMSerifDisplay.ttf").as_slice())
         .default_font(SANS)
-        .window(window::Settings { size: iced::Size::new(1320.0, 820.0), min_size: Some(iced::Size::new(960.0, 600.0)), platform_specific: platform_window(), ..Default::default() })
+        .window(window::Settings { size: iced::Size::new(1320.0, 820.0), min_size: Some(iced::Size::new(960.0, 600.0)), exit_on_close_request: false, platform_specific: platform_window(), ..Default::default() })
         .run()
 }
 
@@ -131,6 +131,46 @@ struct App {
     settings: Option<preferences_view::Draft>,
     /// Where the mouse is, for the dragged row.
     cursor: iced::Point,
+    /// What waits for the player's answer about unsaved changes.
+    pending: Option<Pending>,
+    /// Whether to offer putting the active collection's load order back,
+    /// since the game's no longer matches it.
+    restore: bool,
+}
+
+/// What the unsaved changes are standing in the way of.
+#[derive(Debug, Clone)]
+enum Pending {
+    Close,
+    /// Switching collection, by the message that asked for it.
+    Switch { name: String, message: mods_view::Message },
+    /// Putting the collection's load order back over the edited one.
+    Restore,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Choice {
+    Save,
+    Discard,
+    Cancel,
+}
+
+/// Whether the answer lets what the unsaved changes held up go ahead.
+/// Only Save runs `save`; its error means nothing goes ahead.
+fn proceeds(choice: Choice, save: impl FnOnce() -> Result<String, String>) -> Result<bool, String> {
+    match choice {
+        Choice::Cancel => Ok(false),
+        Choice::Discard => Ok(true),
+        Choice::Save => save().map(|_| true),
+    }
+}
+
+/// The collection a message switches to, if it switches.
+fn switch_target(message: &mods_view::Message) -> Option<&str> {
+    match message {
+        mods_view::Message::SwitchCollection(name) | mods_view::Message::Collections(collections_view::Message::Switch(name)) => Some(name),
+        _ => None,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -167,6 +207,10 @@ enum Message {
     CloseCommands,
     DismissNotice,
     Shot(window::Screenshot),
+    CloseRequested,
+    Unsaved(Choice),
+    RestoreOrder,
+    DismissRestore,
 }
 
 /// A command palette entry: what it does, as a message to run.
@@ -196,7 +240,8 @@ impl App {
         let script = script_profile_view::State::new(&library);
         let crash = crash_hunt_view::State::new();
         let updates = updates_view::State::new(&library);
-        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN };
+        let mut app = Self { palette, fixed_palette: args.palette, screenshot: args.screenshot, mode: args.mode, library, mods, patches: compat_patch_view::State::new(), conflicts: conflicts_view::State::new(), logs, saves, script, crash, updates, watch: None, notice: None, command: None, settings: None, cursor: iced::Point::ORIGIN, pending: None, restore: false };
+        app.restore = app.library.drifted_from_collection();
         let scan = if app.mode == Mode::Conflicts { app.conflicts.scan(&app.library).map(Message::Conflicts) } else { Task::none() };
         // Updates at start-up, when the settings ask for it.
         let check = if app.library.settings.updates.check_at_startup {
@@ -218,6 +263,16 @@ impl App {
     }
 
     fn update(&mut self, message: Message) -> Task<Message> {
+        let (saves, active) = (self.library.saves, self.library.collections.active.clone());
+        let task = self.step(message);
+        // A save from anywhere, or another collection, settles what the banner pointed out.
+        if self.library.saves > saves || self.library.collections.active != active {
+            self.restore = false;
+        }
+        task
+    }
+
+    fn step(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Palette(p) => self.palette = p,
             Message::Mode(m) => {
@@ -262,6 +317,12 @@ impl App {
                 if matches!(m, mods_view::Message::FindPatches) {
                     return self.update(Message::Patches(compat_patch_view::Message::Open));
                 }
+                if let Some(name) = switch_target(&m)
+                    && self.library.switch_loses_changes(name)
+                {
+                    self.pending = Some(Pending::Switch { name: name.to_owned(), message: m });
+                    return Task::none();
+                }
                 let before = self.mods.page();
                 let (task, notice) = self.mods.update(&mut self.library, m);
                 if opens_menu {
@@ -287,6 +348,8 @@ impl App {
                 if reloaded {
                     // Reloading can change the mods' indexes under the views.
                     self.mods.settings_changed(&self.library);
+                    // Unsaved edits would only look like drift.
+                    self.restore = !self.library.state.dirty && self.library.drifted_from_collection();
                 }
                 return task.map(Message::Patches);
             }
@@ -345,7 +408,9 @@ impl App {
             Message::Cursor(at) => self.cursor = at,
             Message::Released => return self.update(Message::Mods(mods_view::Message::DragEnd)),
             Message::Escape => {
-                if self.command.is_some() {
+                if self.pending.is_some() {
+                    self.pending = None;
+                } else if self.command.is_some() {
                     self.command = None;
                 } else if self.settings.is_some() {
                     self.settings = None;
@@ -431,6 +496,7 @@ impl App {
                         if saved.reload {
                             // Other folders: read the game and the mods again.
                             self.library = Library::load();
+                            self.restore = self.library.drifted_from_collection();
                             self.mods = mods_view::State::new(&self.library);
                             self.conflicts = conflicts_view::State::new();
                             self.script = script_profile_view::State::new(&self.library);
@@ -454,6 +520,21 @@ impl App {
             }
             Message::CloseCommands => self.command = None,
             Message::DismissNotice => self.notice = None,
+            Message::CloseRequested => {
+                if !self.library.state.dirty {
+                    return iced::exit();
+                }
+                self.pending = Some(Pending::Close);
+            }
+            Message::Unsaved(choice) => return self.answer_unsaved(choice),
+            Message::RestoreOrder => {
+                if self.library.state.dirty {
+                    self.pending = Some(Pending::Restore);
+                } else {
+                    self.restore_order();
+                }
+            }
+            Message::DismissRestore => self.restore = false,
             Message::Shot(shot) => {
                 if let Some(path) = self.screenshot.take() {
                     match image::save_buffer(&path, &shot.rgba, shot.size.width, shot.size.height, image::ColorType::Rgba8) {
@@ -465,6 +546,41 @@ impl App {
             }
         }
         Task::none()
+    }
+
+    fn restore_order(&mut self) {
+        self.restore = false;
+        let active = self.library.collections.active.clone();
+        self.notice = Some(match self.library.activate_collection(&active) {
+            Ok(saved) => (saved, false),
+            Err(e) => (e, true),
+        });
+        self.mods.settings_changed(&self.library);
+    }
+
+    /// Carries on with what the unsaved changes held up, or drops it. A
+    /// save that fails keeps everything as it was, with the error shown.
+    fn answer_unsaved(&mut self, choice: Choice) -> Task<Message> {
+        let Some(pending) = self.pending.take() else { return Task::none() };
+        match proceeds(choice, || self.library.save()) {
+            Ok(false) => return Task::none(),
+            Ok(true) => {}
+            Err(e) => {
+                self.notice = Some((e, true));
+                return Task::none();
+            }
+        }
+        if choice == Choice::Discard {
+            self.library.state.dirty = false;
+        }
+        match pending {
+            Pending::Close => iced::exit(),
+            Pending::Switch { message, .. } => self.update(Message::Mods(message)),
+            Pending::Restore => {
+                self.restore_order();
+                Task::none()
+            }
+        }
     }
 
     /// Starts the game, asking first if continuing a save played with a
@@ -585,8 +701,9 @@ impl App {
             iced::Event::Mouse(iced::mouse::Event::ButtonPressed(iced::mouse::Button::Right)) => Some(Message::RightPressed),
             _ => None,
         });
+        let close = window::close_requests().map(|_| Message::CloseRequested);
         let workshop_timer = iced::time::every(std::time::Duration::from_secs(30 * 60)).map(|_| Message::Updates(updates_view::Message::AutoCheck));
-        Subscription::batch([palette, keys, modifiers, mouse, workshop_timer, session::subscription(self.watch.clone(), &self.library.user_dir)])
+        Subscription::batch([palette, keys, modifiers, mouse, close, workshop_timer, session::subscription(self.watch.clone(), &self.library.user_dir)])
     }
 
     fn theme(&self) -> Theme {
@@ -628,7 +745,12 @@ impl App {
             .color(c(p.muted))
             .into(),
         };
-        let main = container(column![self.header(), container(body).height(Fill), status].spacing(12).padding(12)).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 0.0));
+        let mut page = column![self.header()].spacing(12).padding(12);
+        if self.restore {
+            page = page.push(self.restore_banner());
+        }
+        let page = page.push(container(body).height(Fill)).push(status);
+        let main = container(page).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 0.0));
         let mut layers = stack![main];
         if self.mode == Mode::Conflicts
             && let Some(overlay) = self.conflicts.overlay(p)
@@ -662,7 +784,62 @@ impl App {
         if let Some(query) = &self.command {
             layers = layers.push(self.commands(query));
         }
+        if let Some(pending) = &self.pending {
+            layers = layers.push(self.unsaved_sheet(pending));
+        }
         layers.into()
+    }
+
+    /// The game's load order isn't the active collection's: offers putting
+    /// the collection's back.
+    fn restore_banner(&self) -> Element<'_, Message> {
+        let p = &self.palette;
+        let message = tf!("The game's load order doesn't match the collection “{collection}”. Something else changed it, like the Paradox Launcher.", collection = self.library.collections.active.as_str());
+        container(
+            row![
+                text(message).size(13).width(Fill),
+                button(text(t!("Restore")).size(13).color(c(p.on_accent))).padding([6, 14]).on_press(Message::RestoreOrder).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                button(text(t!("Dismiss")).size(13)).padding([6, 14]).on_press(Message::DismissRestore).style(move |_, s| ghost(p.on_window, s)),
+            ]
+            .spacing(10)
+            .align_y(iced::Center),
+        )
+        .padding([8, 14])
+        .width(Fill)
+        .style(move |_| surface(p.container_high, p.on_window, 14.0))
+        .into()
+    }
+
+    /// Save, discard or keep going, for the unsaved load order.
+    fn unsaved_sheet(&self, pending: &Pending) -> Element<'_, Message> {
+        let p = &self.palette;
+        let body = match pending {
+            Pending::Close => t!("The load order has unsaved changes. Unsaved changes will be lost if you close."),
+            Pending::Restore => tf!("“{collection}” will replace the load order, which has unsaved changes. Save them first?", collection = self.library.collections.active.as_str()),
+            Pending::Switch { name, .. } => tf!("“{current}” has unsaved changes. Save them before switching to “{next}”?", current = self.library.collections.active.as_str(), next = name.as_str()),
+        };
+        let card = container(
+            column![
+                text(t!("Save Changes?")).size(20),
+                text(body).size(13),
+                row![
+                    space().width(Fill),
+                    button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::Unsaved(Choice::Cancel)).style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Discard")).size(14).color(c(p.error))).padding([10, 18]).on_press(Message::Unsaved(Choice::Discard)).style(move |_, s| ghost(p.error, s)),
+                    button(text(t!("Save")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::Unsaved(Choice::Save)).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(14),
+        )
+        .padding(22)
+        .width(520)
+        .style(move |_| container::Style {
+            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+            ..surface(p.container_high, p.on_window, 26.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Unsaved(Choice::Cancel));
+        stack![scrim, container(opaque(card)).center(Fill)].into()
     }
 
     fn header(&self) -> Element<'_, Message> {
@@ -791,5 +968,48 @@ pub fn source_name(source: &palette::Source) -> String {
             format!("Omarchy · {theme}")
         }
         palette::Source::Builtin => t!("Built-in Material"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn switching_from_the_rail_or_the_collections_page_names_its_collection() {
+        let from_rail = mods_view::Message::SwitchCollection("Ironman".to_owned());
+        let from_page = mods_view::Message::Collections(collections_view::Message::Switch("Ironman".to_owned()));
+
+        assert_eq!(switch_target(&from_rail), Some("Ironman"));
+        assert_eq!(switch_target(&from_page), Some("Ironman"));
+    }
+
+    #[test]
+    fn cancel_keeps_everything_without_saving() {
+        let result = proceeds(Choice::Cancel, || panic!("cancel must not save"));
+
+        assert_eq!(result, Ok(false));
+    }
+
+    #[test]
+    fn discard_goes_ahead_without_saving() {
+        let result = proceeds(Choice::Discard, || panic!("discard must not save"));
+
+        assert_eq!(result, Ok(true));
+    }
+
+    #[test]
+    fn save_goes_ahead_once_saved() {
+        assert_eq!(proceeds(Choice::Save, || Ok("saved".to_owned())), Ok(true));
+    }
+
+    #[test]
+    fn a_failed_save_stops_everything_with_its_error() {
+        assert_eq!(proceeds(Choice::Save, || Err("disk full".to_owned())), Err("disk full".to_owned()));
+    }
+
+    #[test]
+    fn other_messages_switch_nothing() {
+        assert_eq!(switch_target(&mods_view::Message::Save), None);
     }
 }

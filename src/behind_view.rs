@@ -18,6 +18,7 @@ use drukhal_core::merge::inline_scripts;
 use drukhal_core::merge::patch::{Merge, Print, VANILLA};
 use drukhal_core::merge::scan::Analysis;
 use drukhal_core::merge::source::{self, Source};
+use drukhal_core::merge::snapshot;
 use drukhal_core::merge::update_all;
 use drukhal_core::merge::{validate, vocabulary};
 use drukhal_core::{diagnostics, merge_dialog};
@@ -257,6 +258,8 @@ struct Batch {
     price: Option<Price>,
     stopping: bool,
     problem: Option<String>,
+    /// Whether the patch was backed up for this run, before its first save.
+    backed_up: bool,
 }
 
 pub struct State {
@@ -519,6 +522,7 @@ impl State {
                     price: None,
                     stopping: false,
                     problem: None,
+                    backed_up: false,
                 });
                 Task::perform(
                     async move { tokio::task::spawn_blocking(move || ai::price(&price_provider)).await.ok().flatten() },
@@ -618,6 +622,17 @@ impl State {
                 let (index, mod_text, done) = info;
                 let Some(b) = data.behind.get(index).cloned() else { return (Task::none(), None) };
                 let Some(now) = b.now.clone() else { return (Task::none(), None) };
+                // Before the run's first save, so a run that saves nothing leaves no backup.
+                let backed_up = self.batch.as_ref().is_some_and(|b| b.backed_up);
+                if !backed_up && let Err(error) = library.backup_patch(snapshot::BEFORE_UPDATING_ALL) {
+                    if let Some(batch) = self.batch.as_mut().filter(|b| b.id == id) {
+                        batch.problem = Some(error);
+                    }
+                    return (Task::none(), None);
+                }
+                if let Some(batch) = self.batch.as_mut().filter(|b| b.id == id) {
+                    batch.backed_up = true;
+                }
                 match save_update(library, &data, &b, &now, &mod_text, &done.script, &done.scripts) {
                     Ok(_) => {
                         if let Some(batch) = self.batch.as_mut().filter(|b| b.id == id) {
@@ -1455,6 +1470,7 @@ mod tests {
             price: None,
             stopping: false,
             problem: None,
+            backed_up: false,
         };
         let line = batch_summary(&batch);
         assert!(line.contains("Updated 1 of 0"), "{line}");

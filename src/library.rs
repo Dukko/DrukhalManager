@@ -9,6 +9,7 @@ use std::time::SystemTime;
 
 use drukhal_core::load_order_state::State;
 use drukhal_core::merge::patch::{self, Patch, Print, Target};
+use drukhal_core::merge::snapshot;
 use drukhal_core::mods::collections::{self, Collection, Collections};
 use drukhal_core::mods::last_session::{self, LastSession};
 use drukhal_core::mods::{self, Mod, archive, checks, saves};
@@ -37,6 +38,9 @@ pub struct Library {
     /// The enabled Workshop mods' versions when the game was last launched
     /// from here, to tell which ones Steam changed since.
     pub last_session: Option<LastSession>,
+    /// How many times the load order was saved, for noticing a save made
+    /// somewhere else.
+    pub saves: u32,
 }
 
 impl Library {
@@ -85,6 +89,7 @@ impl Library {
             stale: Vec::new(),
             analysis: None,
             last_session: LastSession::load(&last_session::path()),
+            saves: 0,
         };
         library.recheck();
         library.open_patch();
@@ -108,7 +113,6 @@ impl Library {
     pub fn save(&mut self) -> Result<String, String> {
         let ids = self.state.enabled_ids();
         mods::load_order::save(&self.user_dir, &self.backup_dir, &ids).map_err(|e| tf!("Could not save load order: {error}", error = e))?;
-        self.state.dirty = false;
         let active = self.collections.active.clone();
         if let Some(c) = self.collections.get_mut(&active) {
             c.update(ids, &self.state.mods);
@@ -116,6 +120,8 @@ impl Library {
         if let Err(e) = self.collections.save(&collections::path()) {
             return Err(tf!("Could not save collections: {error}", error = e));
         }
+        self.state.dirty = false;
+        self.saves += 1;
         Ok(self.sync_launcher())
     }
 
@@ -174,6 +180,19 @@ impl Library {
                 count = missing.len()
             )
         })
+    }
+
+    /// Whether switching to `name` would leave unsaved changes behind, so
+    /// the player should be asked first.
+    pub fn switch_loses_changes(&self, name: &str) -> bool {
+        self.state.dirty && name != self.collections.active && self.collections.get(name).is_some()
+    }
+
+    /// Whether the load order the game has no longer matches the active
+    /// collection, which something else (the Paradox Launcher) changed.
+    pub fn drifted_from_collection(&self) -> bool {
+        let saved = self.collections.active().installed(&self.state.mods);
+        drifted(&saved, &self.state.enabled_ids())
     }
 
     /// Starts a collection holding the current load order, and switches to it.
@@ -381,8 +400,23 @@ impl Library {
         };
     }
 
+    /// Copies the active collection's merged patch into its backups, for
+    /// the caller to change it afterwards. When this fails nothing may be
+    /// changed: the change couldn't be undone.
+    pub fn backup_patch(&mut self, reason: &str) -> Result<(), String> {
+        let target = match &self.patch {
+            Some(patch) => patch.target().clone(),
+            None => self.patch_target(),
+        };
+        snapshot::take(&self.user_dir, &target, &self.backup_dir, reason).map(drop).map_err(|e| tf!("Could not back up the merged patch first, so nothing was changed: {error}", error = e))
+    }
+
     /// Takes a merge (object or file) out of the patch.
     pub fn remove_merge(&mut self, object: Option<&(String, String)>, path: &str) -> Result<String, String> {
+        if self.patch.is_none() {
+            return Err(t!("The merged patch couldn't be opened"));
+        }
+        self.backup_patch(snapshot::BEFORE_REMOVING)?;
         let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
         match object {
             Some((category, key)) => patch.remove(category, key),
@@ -403,6 +437,8 @@ impl Library {
         if picks.is_empty() {
             return Err(t!("There's no newer version to take"));
         }
+        self.backup_patch(snapshot::BEFORE_UPDATING_PICKS)?;
+        let patch = self.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
         patch.update_picks(&user_dir, version.as_deref(), picks).map_err(|e| tf!("Could not change the merged patch: {error}", error = e))?;
         self.check_stale();
         Ok(t!("Took the new version"))
@@ -606,6 +642,11 @@ impl Library {
     }
 }
 
+/// A collection with no installed mods has nothing to restore.
+fn drifted(saved: &[String], current: &[String]) -> bool {
+    !saved.is_empty() && saved != current
+}
+
 /// What a reload found, for the status line: "2 new mods: A, B · 1 removed: C".
 fn reload_summary(added: &[String], removed: &[String], restored: &[String]) -> String {
     let names = |names: &[String]| match names {
@@ -643,5 +684,96 @@ fn load_collections(state: &State) -> Collections {
             let _ = platform::rename(&path, path.with_extension("json.unreadable"));
             Collections::starting_with(state.enabled_ids())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    fn library_in(root: &std::path::Path) -> Library {
+        Library {
+            user_dir: root.join("user"),
+            backup_dir: root.join("backups"),
+            game: None,
+            settings: Settings::default(),
+            collections: Collections::starting_with(Vec::new()),
+            state: State::new(Vec::new()),
+            error: None,
+            issues: HashMap::new(),
+            patch: None,
+            stale: Vec::new(),
+            analysis: None,
+            last_session: None,
+            saves: 0,
+        }
+    }
+
+    fn with_patch(name: &str) -> (std::path::PathBuf, Library) {
+        let root = std::env::temp_dir().join(format!("drukhal-library-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("user").join("mod")).unwrap();
+        let mut library = library_in(&root);
+        let target = Target::new("drukhal_patch_test", "Test");
+        let mut opened = Patch::open(&library.user_dir, &target).unwrap();
+        opened.save(&library.user_dir, None, "common/buildings", "lab", "lab = { cost = 1 }", vec![]).unwrap();
+        library.patch = Some(opened);
+        (root, library)
+    }
+
+    #[test]
+    fn removing_a_merge_backs_the_patch_up_first() {
+        let (root, mut library) = with_patch("remove");
+        let target = library.patch.as_ref().unwrap().target().clone();
+
+        library.remove_merge(Some(&("common/buildings".to_owned(), "lab".to_owned())), "").unwrap();
+
+        let backups = snapshot::list(&library.backup_dir, &target);
+        assert_eq!(backups.len(), 1);
+        assert_eq!((backups[0].reason.as_str(), backups[0].merges), (snapshot::BEFORE_REMOVING, 1));
+        assert!(!library.merged("common/buildings", "lab"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_failed_backup_leaves_the_merge_in_place() {
+        let (root, mut library) = with_patch("failed");
+        // A file where the backups folder must go: the snapshot can't be written.
+        std::fs::write(&library.backup_dir, b"in the way").unwrap();
+
+        let result = library.remove_merge(Some(&("common/buildings".to_owned(), "lab".to_owned())), "");
+
+        assert!(result.unwrap_err().starts_with("Could not back up the merged patch first, so nothing was changed"));
+        assert!(library.merged("common/buildings", "lab"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_game_load_order_differing_from_the_collection_is_drift() {
+        assert!(drifted(&ids(&["a", "b"]), &ids(&["b", "a"])));
+        assert!(drifted(&ids(&["a", "b"]), &ids(&["a"])));
+        assert!(!drifted(&ids(&["a", "b"]), &ids(&["a", "b"])));
+    }
+
+    #[test]
+    fn an_empty_collection_is_never_drift() {
+        assert!(!drifted(&[], &ids(&["a"])));
+    }
+
+    #[test]
+    fn only_a_dirty_switch_to_another_collection_asks() {
+        let mut library = library_in(&std::env::temp_dir());
+        let other = library.collections.add("Other", Vec::new());
+        let active = library.collections.active.clone();
+
+        assert!(!library.switch_loses_changes(&other), "clean load order");
+        library.state.dirty = true;
+        assert!(library.switch_loses_changes(&other));
+        assert!(!library.switch_loses_changes(&active), "same collection");
+        assert!(!library.switch_loses_changes("Missing"), "unknown collection");
     }
 }
