@@ -684,11 +684,7 @@ impl State {
                 .map_err(|e| tf!("The model's result was rejected, even after a correction: {error}", error = e.as_str()))?;
             self.unchanged(library, i)?;
             self.ensure_backup(library)?;
-            for merged in &checked.scripts {
-                write_script(library, &merged.name, &merged.script, merged.prints.clone())?;
-            }
-            library.save_merge(&job.category, &job.key, &script, job.prints.clone())?;
-            set_scripts(library, &job.category, &job.key, checked.scripts.iter().map(|s| s.name.clone()).collect())
+            library.save_merge_with_scripts(&job.category, &job.key, &script, job.prints.clone(), &checked.scripts).map(drop)
         })();
         if let Err(e) = saved {
             return RowState::Failed(e);
@@ -1193,27 +1189,12 @@ fn save_file(state: &mut State, library: &mut Library, job: &FileJob, plan: &Pla
     let save = staged.prepare_save(&plan.category, &contents)?;
     state.ensure_backup(library)?;
     for script in &save.scripts {
-        write_script(library, &script.name, &script.script, script.prints.clone())?;
+        library.save_inline_script(&script.name, &script.script, script.prints.clone())?;
     }
     library.save_file_merge(&job.path, contents.as_bytes(), job.prints.clone())?;
     if record_scripts {
-        let names = save.record_scripts.unwrap_or_default();
-        let patch = library.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
-        patch.set_file_scripts(&job.path, names).map_err(|e| tf!("Could not change the merged patch: {error}", error = e.to_string()))?;
-        library.check_stale();
+        library.set_file_scripts(&job.path, save.record_scripts.unwrap_or_default())?;
     }
-    Ok(())
-}
-
-fn write_script(library: &mut Library, name: &str, script: &str, prints: Vec<Print>) -> Result<(), String> {
-    let path = inline_scripts::file_path(name).ok_or_else(|| tf!("Unsafe inline script path: {name}", name = name))?;
-    library.save_file_merge(&path, script.as_bytes(), prints).map(drop)
-}
-
-fn set_scripts(library: &mut Library, category: &str, key: &str, names: Vec<String>) -> Result<(), String> {
-    let patch = library.patch.as_mut().ok_or_else(|| t!("The merged patch couldn't be opened"))?;
-    patch.set_scripts(category, key, names).map_err(|e| tf!("Could not change the merged patch: {error}", error = e.to_string()))?;
-    library.check_stale();
     Ok(())
 }
 
@@ -1255,7 +1236,7 @@ fn push_thinking(thinking: &mut String, piece: &str) {
 }
 
 /// The last `lines` non-empty lines of `text`, cut to the last `max` characters.
-fn tail(text: &str, lines: usize, max: usize) -> String {
+pub(crate) fn tail(text: &str, lines: usize, max: usize) -> String {
     let mut last: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty()).rev().take(lines).collect();
     last.reverse();
     let joined = last.join("\n");

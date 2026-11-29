@@ -8,6 +8,8 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use drukhal_core::load_order_state::State;
+use drukhal_core::merge::ai::MergedScript;
+use drukhal_core::merge::inline_scripts;
 use drukhal_core::merge::patch::{self, Patch, Print, Target};
 use drukhal_core::merge::snapshot;
 use drukhal_core::mods::collections::{self, Collection, Collections};
@@ -606,6 +608,39 @@ impl Library {
         self.patch_saved()
     }
 
+    /// Saves a merged inline script into the patch under its script name.
+    pub fn save_inline_script(&mut self, name: &str, script: &str, prints: Vec<Print>) -> Result<String, String> {
+        let path = inline_scripts::file_path(name).ok_or_else(|| tf!("Unsafe inline script path: {name}", name = name))?;
+        self.save_file_merge(&path, script.as_bytes(), prints)
+    }
+
+    /// Records which inline scripts a merged object calls.
+    pub fn set_object_scripts(&mut self, category: &str, key: &str, names: Vec<String>) -> Result<(), String> {
+        self.writable_patch()?.set_scripts(category, key, names).map_err(|e| tf!("Could not change the merged patch: {error}", error = e.to_string()))?;
+        self.check_stale();
+        Ok(())
+    }
+
+    /// Records which inline scripts a merged file ships.
+    pub fn set_file_scripts(&mut self, path: &str, names: Vec<String>) -> Result<(), String> {
+        self.writable_patch()?.set_file_scripts(path, names).map_err(|e| tf!("Could not change the merged patch: {error}", error = e.to_string()))?;
+        self.check_stale();
+        Ok(())
+    }
+
+    /// Saves a merged object with the inline scripts the merge brought:
+    /// the scripts first, then the object, then which scripts it uses.
+    pub fn save_merge_with_scripts(&mut self, category: &str, key: &str, script: &str, prints: Vec<Print>, scripts: &[MergedScript]) -> Result<String, String> {
+        self.open_patch();
+        self.writable_patch()?;
+        for merged in scripts {
+            self.save_inline_script(&merged.name, &merged.script, merged.prints.clone())?;
+        }
+        let message = self.save_merge(category, key, script, prints)?;
+        self.set_object_scripts(category, key, scripts.iter().map(|s| s.name.clone()).collect())?;
+        Ok(message)
+    }
+
     /// Makes sure the patch is in the load order, last, once it has
     /// content, and saves the load order if it had to be added.
     fn patch_saved(&mut self) -> Result<String, String> {
@@ -953,6 +988,22 @@ mod tests {
         assert_eq!((saved.unwrap_err(), file.unwrap_err(), removed.unwrap_err(), backed_up.unwrap_err()), (moving.to_owned(), moving.to_owned(), moving.to_owned(), moving.to_owned()));
         assert!(!old.exists(), "the patch must not reappear at the old path");
         assert!(library.patch.is_none());
+        library.set_moving_patch(false);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_merge_with_inline_scripts_writes_nothing_while_the_patch_moves() {
+        let (root, mut library) = with_patch("moving-scripts");
+        let root_of_patch = library.patch.as_ref().unwrap().target().root(&library.user_dir);
+        library.set_moving_patch(true);
+        let script = MergedScript { name: "MECR/lab_cost".into(), script: "cost = 2\n".into(), prints: Vec::new() };
+
+        let saved = library.save_merge_with_scripts("common/buildings", "farm", "farm = {}", vec![], &[script]);
+
+        assert_eq!(saved.unwrap_err(), "The merged patch is moving…");
+        assert!(!root_of_patch.join("common/inline_scripts/MECR/lab_cost.txt").exists());
+        assert!(!library.merged("common/buildings", "farm"));
         library.set_moving_patch(false);
         std::fs::remove_dir_all(root).unwrap();
     }

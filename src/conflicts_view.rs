@@ -36,7 +36,6 @@ use iced::keyboard;
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, tooltip};
 use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector};
 
-use crate::behind_view;
 use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use folding::Folding;
@@ -253,6 +252,33 @@ struct IgnoreSheet {
     picked: usize,
 }
 
+/// The inline script sheet's editable right-hand side.
+struct InlineEdit {
+    editor: code_editor::Content,
+    /// The script name to save under; saving writes
+    /// `common/inline_scripts/<name>.txt` in the patch.
+    name: String,
+    /// The last result of a merge or a save, and whether it failed.
+    banner: Option<(String, bool)>,
+    /// Set while an AI merge of the shown script runs.
+    running: Option<ai::CancelToken>,
+}
+
+fn search_id() -> iced::widget::Id {
+    iced::widget::Id::new("conflicts-search")
+}
+
+/// The name an inline script comparison is saved under by default: the
+/// version's own, unless the left side is the base game's.
+fn inline_default_name(c: &InlineScriptComparison) -> String {
+    if c.left.source_label.eq_ignore_ascii_case("Vanilla") { c.right.name.clone() } else { c.left.name.clone() }
+}
+
+fn inline_print(file: &inline_scripts::InlineScriptFile) -> Print {
+    let id = if file.source_label.eq_ignore_ascii_case("Vanilla") { patch::VANILLA } else { &file.source_label };
+    Print::new(id, &file.source_label, &file.path, &file.text)
+}
+
 /// An AI merge running or finished for the selected object.
 #[derive(Debug, Clone)]
 enum Ai {
@@ -261,7 +287,7 @@ enum Ai {
     Notes(String),
     /// Validation rejected the answer; the draft is kept for review and
     /// goes into the editable merge only after the player confirms it.
-    Rejected { script: String, notes: String, rejection: Rejection },
+    Rejected { script: String, notes: String, scripts: Vec<ai::MergedScript>, rejection: Rejection },
     /// The player chose to use a rejected draft anyway.
     Overridden { problem: String },
     Failed(String),
@@ -502,6 +528,8 @@ enum MenuKind {
 pub struct AiDraft {
     pub script: String,
     pub notes: String,
+    /// Merged inline scripts that replace base game ones, saved with the object.
+    pub scripts: Vec<ai::MergedScript>,
     pub problem: Option<Rejection>,
 }
 
@@ -923,6 +951,13 @@ pub struct State {
     tool_running: bool,
     ignore: Option<IgnoreSheet>,
     ai: Option<Ai>,
+    /// The inline scripts the last AI merge brought, once it is in the
+    /// merge: saved with the object, which records them. `None` leaves what
+    /// the patch records for the object as it is.
+    ai_scripts: Option<Vec<ai::MergedScript>>,
+    /// What `ai_scripts` was before each change, with the undo depth right
+    /// after it, so Undo brings back the scripts that went with the text.
+    script_history: Vec<(usize, Option<Vec<ai::MergedScript>>)>,
     /// The reasoning streamed by the current (or last) AI run.
     ai_progress: AiProgress,
     /// Whether a rejected draft's full problem list is open.
@@ -946,6 +981,12 @@ pub struct State {
     /// The inline script sheet: the version it compares with the merge, and
     /// the script shown.
     inline_open: Option<(usize, usize)>,
+    /// What the sheet is editing: the shown script's version, the name to
+    /// save it under, and any AI merge running on it.
+    inline_edit: Option<InlineEdit>,
+    /// Bumped whenever the sheet's script changes, so an AI answer for a
+    /// script no longer shown is dropped.
+    inline_run: u64,
     /// The copies of an overridden image, and which one the first is
     /// compared with.
     images: Option<Arc<images::Copies>>,
@@ -998,6 +1039,16 @@ pub enum Message {
     ToggleIgnoreSpacing,
     /// Open the inline scripts a version differs on from the merge.
     OpenInline(usize),
+    InlineSelect(usize),
+    InlineClose,
+    /// The name to save the shown inline script under.
+    InlineName(String),
+    InlineAction(text_editor::Action),
+    InlineMerge,
+    InlineStop,
+    /// The AI's answer for the inline script of that run.
+    InlineMerged(u64, Result<String, String>),
+    InlineSave,
     /// The copies of the selected overridden image, read.
     ImagesLoaded(Arc<images::Copies>),
     /// Compare the copy before this one with it (by index into the copies).
@@ -1140,6 +1191,8 @@ impl State {
             tool_running: false,
             ignore: None,
             ai: None,
+            ai_scripts: None,
+            script_history: Vec::new(),
             ai_progress: AiProgress::default(),
             rejection_details: false,
             editing: false,
@@ -1150,6 +1203,8 @@ impl State {
             opened_folds: HashSet::new(),
             foldings: Vec::new(),
             inline_open: None,
+            inline_edit: None,
+            inline_run: 0,
             images: None,
             image_right: 0,
             last_pane: None,
@@ -1279,7 +1334,7 @@ impl State {
                     self.source_editors = versions.sources.iter().map(|s| code_editor::Content::with_text(&s.text)).collect();
                     self.foldings.clear();
                     self.opened_folds.clear();
-                    self.inline_open = None;
+                    self.close_inline();
                     self.versions = Some(versions);
                     self.editing = true;
                     self.merge_editor = code_editor::Content::with_text(&self.merge_lines().join("\n"));
@@ -1311,7 +1366,7 @@ impl State {
             }
             Message::OpenInline(n) => {
                 if self.versions.as_ref().is_some_and(|v| v.inline.get(n).is_some_and(|scripts| !scripts.is_empty())) {
-                    self.inline_open = Some((n, 0));
+                    self.show_inline(n, 0);
                 }
                 Task::none()
             }
@@ -1328,16 +1383,73 @@ impl State {
                 }
                 Task::none()
             }
-            Message::Behind(behind_view::Message::SelectInline(at)) if self.inline_open.is_some() => {
+            Message::InlineSelect(at) => {
                 if let (Some((n, _)), Some(v)) = (self.inline_open, &self.versions)
                     && at < v.inline.get(n).map_or(0, Vec::len)
                 {
-                    self.inline_open = Some((n, at));
+                    self.show_inline(n, at);
                 }
                 Task::none()
             }
-            Message::Behind(behind_view::Message::CloseInline) if self.inline_open.is_some() => {
-                self.inline_open = None;
+            Message::InlineClose => {
+                self.close_inline();
+                Task::none()
+            }
+            Message::InlineName(name) => {
+                if let Some(edit) = &mut self.inline_edit {
+                    edit.name = name;
+                }
+                Task::none()
+            }
+            Message::InlineAction(action) => {
+                if let Some(edit) = &mut self.inline_edit {
+                    edit.editor.perform(action);
+                }
+                Task::none()
+            }
+            Message::InlineMerge => self.merge_inline(library),
+            Message::InlineStop => {
+                if self.inline_edit.as_ref().is_some_and(|edit| edit.running.is_some()) {
+                    self.stop_inline();
+                    if let Some(edit) = &mut self.inline_edit {
+                        edit.banner = Some((t!("The merge was stopped"), true));
+                    }
+                }
+                Task::none()
+            }
+            Message::InlineMerged(run, result) => {
+                if run == self.inline_run
+                    && let Some(edit) = &mut self.inline_edit
+                {
+                    edit.running = None;
+                    edit.banner = Some(match result {
+                        Ok(script) => {
+                            edit.editor = code_editor::Content::with_text(&script);
+                            (t!("Merged with AI. Edit the result, then save it."), false)
+                        }
+                        Err(e) => (e, true),
+                    });
+                }
+                Task::none()
+            }
+            Message::InlineSave => {
+                let Some(edit) = &mut self.inline_edit else { return (Task::none(), None) };
+                if edit.running.is_some() {
+                    return (Task::none(), None);
+                }
+                let (Some((n, at)), Some(versions)) = (self.inline_open, &self.versions) else { return (Task::none(), None) };
+                let Some(c) = versions.inline.get(n).and_then(|scripts| scripts.get(at)) else { return (Task::none(), None) };
+                let name = edit.name.trim().to_owned();
+                let prints = vec![inline_print(&c.left), inline_print(&c.right)];
+                let saved = drukhal_core::merge::file_merge::validate("common/inline_scripts", &edit.editor.text()).and_then(|()| library.save_inline_script(&name, &edit.editor.text(), prints));
+                match saved {
+                    Ok(_) => {
+                        let message = tf!("Saved {name} to the merged patch", name = name.as_str());
+                        edit.banner = Some((message.clone(), false));
+                        notice = Some((message, false));
+                    }
+                    Err(e) => edit.banner = Some((e, true)),
+                }
                 Task::none()
             }
             Message::OpenMenuAt(n, line) => {
@@ -1493,6 +1605,13 @@ impl State {
             Message::Undo => {
                 if let Some(before) = self.undo.pop() {
                     self.merged = before;
+                    while let Some((at, _)) = self.script_history.last()
+                        && *at > self.undo.len()
+                    {
+                        if let Some((_, before)) = self.script_history.pop() {
+                            self.ai_scripts = before;
+                        }
+                    }
                     self.refocus();
                     self.sync_editor();
                 }
@@ -1500,6 +1619,7 @@ impl State {
             }
             Message::Reset => {
                 self.undo.push(self.merged.take());
+                self.set_ai_scripts(None);
                 self.refocus();
                 self.sync_editor();
                 Task::none()
@@ -1515,7 +1635,10 @@ impl State {
                 let saved = match item {
                     Item::Object(i) => {
                         let c = &analysis.report.objects[i];
-                        drukhal_core::merge_dialog::validate(&c.category, &c.key, &text).and_then(|script| library.save_merge(&c.category, &c.key, &script, versions.prints.clone()))
+                        drukhal_core::merge_dialog::validate(&c.category, &c.key, &text).and_then(|script| match &self.ai_scripts {
+                            Some(scripts) => library.save_merge_with_scripts(&c.category, &c.key, &script, versions.prints.clone(), scripts),
+                            None => library.save_merge(&c.category, &c.key, &script, versions.prints.clone()),
+                        })
                     }
                     Item::File(i) => {
                         let path = &analysis.report.files[i].path;
@@ -1597,13 +1720,14 @@ impl State {
                             Ok(draft) => match draft.problem {
                                 None => {
                                     self.set_merged(&draft.script, true);
+                                    self.set_ai_scripts(Some(draft.scripts));
                                     self.ai = Some(Ai::Notes(draft.notes));
                                 }
                                 // Don't put a rejected answer in the
                                 // editor: it needs an explicit choice.
                                 Some(rejection) => {
                                     self.rejection_details = false;
-                                    self.ai = Some(Ai::Rejected { script: draft.script, notes: draft.notes, rejection });
+                                    self.ai = Some(Ai::Rejected { script: draft.script, notes: draft.notes, scripts: draft.scripts, rejection });
                                 }
                             },
                             Err(e) => self.ai = Some(Ai::Failed(if e == "Cancelled" { t!("AI merge stopped") } else { e })),
@@ -1645,8 +1769,9 @@ impl State {
                 Task::none()
             }
             Message::UseAiAnyway => {
-                if let Some(Ai::Rejected { script, rejection, .. }) = self.ai.clone() {
+                if let Some(Ai::Rejected { script, scripts, rejection, .. }) = self.ai.clone() {
                     self.set_merged(&script, true);
+                    self.set_ai_scripts(Some(scripts));
                     self.ai = Some(Ai::Overridden { problem: rejection.reason() });
                 }
                 Task::none()
@@ -1654,9 +1779,10 @@ impl State {
             Message::EditByHand => {
                 // A rejected draft isn't in the merge yet; load it so the
                 // player can fix it where it is and then save normally.
-                if let Some(Ai::Rejected { script, notes, .. }) = self.ai.clone() {
+                if let Some(Ai::Rejected { script, notes, scripts, .. }) = self.ai.clone() {
                     self.undo.push(self.merged.clone());
                     self.merged = Some(edited_merge_lines(&script));
+                    self.set_ai_scripts(Some(scripts));
                     self.ai = Some(Ai::Notes(notes));
                     notice = Some((t!("The rejected draft is in the editor. Fix it, then save it."), false));
                 }
@@ -1843,7 +1969,7 @@ impl State {
                 task.map(Message::Script)
             }
             Message::CloseSheet => {
-                self.inline_open = None;
+                self.close_inline();
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();
                 self.behind.close_sheet();
@@ -2226,12 +2352,14 @@ impl State {
         self.versions = None;
         self.merged = None;
         self.undo.clear();
+        self.script_history.clear();
         self.menu = None;
         self.focus = None;
         self.scroll.reset();
         self.change = None;
         self.tool_running = false;
         self.ai = None;
+        self.ai_scripts = None;
         // An in-flight stream belongs to the old conflict: stop listening.
         let run = self.ai_progress.run.wrapping_add(1);
         self.ai_progress = AiProgress { run, ..AiProgress::default() };
@@ -2240,7 +2368,7 @@ impl State {
         self.source_editors.clear();
         self.foldings.clear();
         self.opened_folds.clear();
-        self.inline_open = None;
+        self.close_inline();
         self.images = None;
         self.image_right = 0;
         let Some(a) = self.analysis.clone() else { return Task::none() };
@@ -2384,12 +2512,164 @@ impl State {
         }
     }
 
-    /// The inline scripts one version and the merge differ on, side by side
-    /// in the sheet the game update view uses.
+    /// Sets the scripts saved with the object, right after the undo step
+    /// of the change that brought them. No scripts leaves what the patch
+    /// records for the object alone.
+    fn set_ai_scripts(&mut self, scripts: Option<Vec<ai::MergedScript>>) {
+        let old = std::mem::replace(&mut self.ai_scripts, scripts.filter(|s| !s.is_empty()));
+        self.script_history.push((self.undo.len(), old));
+    }
+
+    /// Shows script `at` of the scripts version `n` differs on, its right
+    /// side ready to edit.
+    fn show_inline(&mut self, n: usize, at: usize) {
+        let Some(c) = self.versions.as_ref().and_then(|v| v.inline.get(n)).and_then(|scripts| scripts.get(at)) else { return };
+        let edit = InlineEdit { editor: code_editor::Content::with_text(&c.right.text), name: inline_default_name(c), banner: None, running: None };
+        self.stop_inline();
+        self.inline_open = Some((n, at));
+        self.inline_edit = Some(edit);
+    }
+
+    fn close_inline(&mut self) {
+        self.stop_inline();
+        self.inline_open = None;
+        self.inline_edit = None;
+    }
+
+    /// Cancels a running merge of the shown script and drops its answer.
+    fn stop_inline(&mut self) {
+        if let Some(cancel) = self.inline_edit.as_mut().and_then(|edit| edit.running.take()) {
+            cancel.cancel();
+        }
+        self.inline_run = self.inline_run.wrapping_add(1);
+    }
+
+    /// Merges the shown script's two versions with the AI, off the UI
+    /// thread; the answer replaces the editable side.
+    fn merge_inline(&mut self, library: &Library) -> Task<Message> {
+        let (Some((n, at)), Some(versions), Some(edit)) = (self.inline_open, &self.versions, &mut self.inline_edit) else { return Task::none() };
+        let Some(c) = versions.inline.get(n).and_then(|scripts| scripts.get(at)) else { return Task::none() };
+        if edit.running.is_some() {
+            return Task::none();
+        }
+        let name = edit.name.trim().to_owned();
+        let Some(path) = inline_scripts::file_path(&name) else {
+            edit.banner = Some((t!("That script name is not a safe path"), true));
+            return Task::none();
+        };
+        edit.banner = None;
+        let cancel = ai::CancelToken::new();
+        edit.running = Some(cancel.clone());
+        self.inline_run = self.inline_run.wrapping_add(1);
+        let run = self.inline_run;
+        let sources = vec![
+            Source { label: c.left.source_label.clone(), file: c.left.path.clone(), text: c.left.text.clone() },
+            Source { label: c.right.source_label.clone(), file: c.right.path.clone(), text: c.right.text.clone() },
+        ];
+        let ctx = ai::MergeContext { category: "common/inline_scripts".into(), key: name, prints: vec![inline_print(&c.left), inline_print(&c.right)], ..Default::default() };
+        let settings = library.settings.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    // The key lives in the system keyring; reading it can block.
+                    let settings = settings.with_keyring().settings;
+                    let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
+                    ai::set_instructions(&settings.ai_instructions);
+                    let checked = ai::merge_file_checked_cancellable(&provider, &ctx, &path, None, &sources, None, Some(&cancel), &mut |_| {})?;
+                    checked.script.map_err(|e| tf!("The merge was rejected: {error}", error = e.as_str()))
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            move |result| Message::InlineMerged(run, result),
+        )
+    }
+
+    /// The scripts one version and the merge differ on, side by side, with
+    /// the version's side editable: merge it with AI, then save it under a
+    /// script name.
     fn inline_sheet<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
         let (n, at) = self.inline_open?;
         let scripts = self.versions.as_ref()?.inline.get(n)?;
-        Some(behind_view::inline_sheet(p, scripts, at).map(Message::Behind))
+        let edit = self.inline_edit.as_ref()?;
+        let comparison = scripts.get(at)?;
+        let picks = row(scripts.iter().enumerate().map(|(i, s)| {
+            button(text(s.left.name.as_str()).font(MONO).size(12))
+                .padding([6, 12])
+                .on_press(Message::InlineSelect(i))
+                .style(move |_, st| if i == at { pill(p.secondary, p.on_window, st) } else { ghost(p.on_window, st) })
+                .into()
+        }))
+        .spacing(6);
+        let left = crate::tool_ui::code_pane(p, comparison.left.source_label.clone(), comparison.left.path.clone(), &comparison.left.text, Fill);
+        let running = edit.running.is_some();
+        let editor = code_editor(&edit.editor)
+            .on_action(Message::InlineAction)
+            .key_binding(move |press| {
+                let key = normalized(&press.key, press.physical_key, press.modifiers);
+                match (key.as_ref(), press.modifiers) {
+                    (keyboard::Key::Character(ch), m) if m.alt() && !m.command() && ch.eq_ignore_ascii_case("m") => Some(text_editor::Binding::Custom(Message::InlineMerge)),
+                    (keyboard::Key::Character(ch), m) if m.command() && !m.alt() && !running && ch.eq_ignore_ascii_case("s") => Some(text_editor::Binding::Custom(Message::InlineSave)),
+                    _ => text_editor::Binding::from_key_press(press),
+                }
+            })
+            .font(MONO)
+            .size(12.5)
+            .wrapping(text::Wrapping::None)
+            .padding(10)
+            .height(Fill)
+            .style(move |_, _| text_editor::Style {
+                background: Background::Color(c(p.window)),
+                border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                placeholder: c(p.muted),
+                value: c(p.on_window),
+                selection: c(p.secondary),
+            });
+        let right = column![
+            column![text(comparison.right.source_label.as_str()).size(14), text(comparison.right.path.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2),
+            container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+        ]
+        .spacing(10);
+        let panes = row![container(left).width(Length::FillPortion(1)), container(right).width(Length::FillPortion(1))].spacing(12).height(Fill);
+        let merge = if running {
+            button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::InlineStop).style(move |_, s| pill(p.container, p.on_window, s))
+        } else {
+            button(row![icon(icons::AI, 18, p.on_accent), text(t!("Merge with AI")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
+                .padding([10, 18])
+                .on_press(Message::InlineMerge)
+                .style(move |_, s| pill(p.accent, p.on_accent, s))
+        };
+        let save = button(text(t!("Save to Patch")).size(14)).padding([10, 18]).on_press_maybe((!running).then_some(Message::InlineSave)).style(move |_, s| pill(p.container, p.on_window, s));
+        let name = text_input(&t!("Save as script name"), &edit.name).on_input(Message::InlineName).padding([8, 14]).style(move |_, _| field(p, 999.0, false));
+        let banner: Element<'a, Message> = match &edit.banner {
+            Some((message, failed)) => text(message.as_str()).size(12).color(c(if *failed { p.error } else { p.muted })).into(),
+            None if running => text(t!("Merging…")).size(12).color(c(p.muted)).into(),
+            None => space().into(),
+        };
+        let controls = row![name, merge, save].spacing(8).align_y(iced::Center);
+        let close = button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::InlineClose).style(move |_, s| pill(p.container, p.on_window, s));
+        let title = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = scripts.len());
+        let card = container(
+            column![
+                text(title).size(22),
+                scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())),
+                panes,
+                controls,
+                row![banner, space().width(Fill), close].align_y(iced::Center),
+            ]
+            .spacing(12),
+        )
+        .padding(22)
+        .width(1000)
+        .height(700)
+        .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 24.0) });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::InlineClose);
+        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    }
+
+    /// Focuses the search field of the queue, with its text selected.
+    pub fn focus_search(&self) -> Task<Message> {
+        iced::widget::operation::focus(search_id()).chain(iced::widget::operation::select_all(search_id()))
     }
 
     /// The right-hand pane is the merge draft, whichever version wins in game.
@@ -2919,6 +3199,7 @@ impl State {
         self.ai = Some(Ai::Running);
         let settings = library.settings.clone();
         let game_version = library.game_version().map(str::to_owned);
+        let game_dir = library.game_dir();
         // The blocking job sends each piece of reasoning down a plain
         // channel; the stream drains it onto the UI without blocking a frame.
         let (tx, rx) = std::sync::mpsc::channel::<ai::Progress>();
@@ -2935,6 +3216,15 @@ impl State {
                         (drukhal_core::merge::file_merge::category(&path), path.rsplit('/').next().unwrap_or(&path).to_owned(), Some(path))
                     }
                 };
+                let inline = match &path {
+                    Some(_) => Vec::new(),
+                    None => {
+                        let texts: Vec<(String, String)> = versions.sources.iter().map(|s| (s.label.clone(), s.text.clone())).collect();
+                        let roots: Vec<inline_scripts::ScriptRoot> =
+                            a.roots.iter().enumerate().filter_map(|(position, root)| Some(inline_scripts::ScriptRoot { id: a.ids.get(position)?.clone(), label: a.name(position).to_owned(), root: root.clone()? })).collect();
+                        inline_scripts::replacement_groups(versions.vanilla.as_ref().map(|v| v.text.as_str()), &texts, &roots, game_dir.as_deref())
+                    }
+                };
                 let ctx = ai::MergeContext {
                     is_fios: conflicts::is_fios(&category),
                     category,
@@ -2943,6 +3233,7 @@ impl State {
                     winner: versions.winner.map(|(w, reason)| (versions.positions[w], versions.sources[w].label.clone(), reason)),
                     load_positions: versions.positions.clone(),
                     prints: versions.prints.clone(),
+                    inline,
                     ..Default::default()
                 };
                 let checked = match &path {
@@ -3223,7 +3514,7 @@ impl State {
                 text(tf!("{done} done · {left} to go", done = done, left = total - done)).size(11).color(c(p.muted)),
                 errors,
                 self.outdated_banner(library, p),
-                text_input(&t!("Search objects and files"), &self.search).on_input(Message::Search).padding([8, 14]).style(move |_, _| field(p, 999.0, false)),
+                text_input(&t!("Search objects and files"), &self.search).id(search_id()).on_input(Message::Search).padding([8, 14]).style(move |_, _| field(p, 999.0, false)),
                 self.mod_picker_view(p),
                 filters,
                 scrollable(list).height(Fill),
@@ -4431,7 +4722,7 @@ fn ai_draft(checked: ai::Checked) -> AiDraft {
         Err(summary) => Some(Rejection::from_checked(&checked, summary)),
     };
     let script = checked.script.unwrap_or(checked.merged.script);
-    AiDraft { script, notes: checked.merged.notes, problem }
+    AiDraft { script, notes: checked.merged.notes, scripts: checked.scripts, problem }
 }
 
 /// The base game's version, for reference: read-only and narrower.
@@ -5889,6 +6180,97 @@ mod tests {
         let mut state = State::new();
         state.analysis = Some(Arc::new(analysis_in_folders(&[("events", "e1", &[0, 1]), ("events", "e2", &[0, 1]), ("common/buildings", "lab", &[0, 1])], &[])));
         state
+    }
+
+    /// A library whose merged patch is open in a fresh folder, and already
+    /// in the load order, so saving writes nothing outside that folder.
+    fn library_with_open_patch(name: &str) -> (PathBuf, Library) {
+        let root = std::env::temp_dir().join(format!("drukhal-conflicts-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("user").join("mod")).unwrap();
+        let mut library = library_without_disk();
+        library.user_dir = root.join("user");
+        library.backup_dir = root.join("backups");
+        let (target, _) = library.collections.patch_target(false, |_| false);
+        library.patch = Some(patch::Patch::open(&library.user_dir, &target).unwrap());
+        let patch_mod = drukhal_core::mods::Mod {
+            id: target.id(),
+            descriptor: Default::default(),
+            content: Some(target.root(&library.user_dir)),
+            source: drukhal_core::mods::Source::Local,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        };
+        library.state = drukhal_core::load_order_state::State::new(vec![patch_mod]);
+        library.state.set_enabled(0, true);
+        (root, library)
+    }
+
+    #[test]
+    fn saving_an_ai_merge_writes_and_records_the_inline_scripts_it_brought() {
+        let (root, mut library) = library_with_open_patch("ai-scripts");
+        let mut state = queue_state(analysis_in_folders(&[("common/buildings", "lab", &[0, 1])], &[]));
+        state.selected = Some(Item::Object(0));
+        state.versions = Some(Arc::new(sample_versions()));
+        let script = ai::MergedScript { name: "MECR/lab_cost".into(), script: "cost = 2\n".into(), prints: Vec::new() };
+        let draft = AiDraft { script: "lab = { cost = 2 }".into(), notes: "combined".into(), scripts: vec![script], problem: None };
+        let _ = state.update(&mut library, Message::AiDone(Item::Object(0), 0, Ok(draft)));
+
+        let (_, notice) = state.update(&mut library, Message::SaveMerge);
+
+        let patch = library.patch.as_ref().unwrap();
+        assert!(matches!(notice, Some((_, false))), "saved without an error: {notice:?}");
+        assert_eq!(patch.read_file("common/inline_scripts/MECR/lab_cost.txt").unwrap(), "cost = 2\n");
+        assert_eq!(patch.get("common/buildings", "lab").unwrap().scripts, vec!["MECR/lab_cost".to_owned()]);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn lab_state() -> State {
+        let mut state = queue_state(analysis_in_folders(&[("common/buildings", "lab", &[0, 1])], &[]));
+        state.selected = Some(Item::Object(0));
+        state.versions = Some(Arc::new(sample_versions()));
+        state
+    }
+
+    fn lab_script(name: &str) -> ai::MergedScript {
+        ai::MergedScript { name: name.into(), script: "cost = 2\n".into(), prints: Vec::new() }
+    }
+
+    #[test]
+    fn undoing_an_ai_merge_takes_its_inline_scripts_back_out_of_the_save() {
+        let (root, mut library) = library_with_open_patch("undo-scripts");
+        let mut state = lab_state();
+        state.merged = Some(vec!["lab = { cost = 1 }".to_owned()]);
+        let draft = AiDraft { script: "lab = { cost = 2 }".into(), notes: String::new(), scripts: vec![lab_script("MECR/lab_cost")], problem: None };
+        let _ = state.update(&mut library, Message::AiDone(Item::Object(0), 0, Ok(draft)));
+        let _ = state.update(&mut library, Message::Undo);
+
+        let _ = state.update(&mut library, Message::SaveMerge);
+
+        let patch = library.patch.as_ref().unwrap();
+        assert!(patch.read_file("common/inline_scripts/MECR/lab_cost.txt").is_err(), "the script the text no longer calls is not written");
+        assert_eq!(patch.get("common/buildings", "lab").unwrap().scripts, Vec::<String>::new());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn using_a_rejected_draft_without_scripts_keeps_the_scripts_an_earlier_merge_recorded() {
+        let (root, mut library) = library_with_open_patch("rejected-scripts");
+        library.save_merge_with_scripts("common/buildings", "lab", "lab = { cost = 1 }", Vec::new(), &[lab_script("MECR/earlier")]).unwrap();
+        let mut state = lab_state();
+        let mut answer = checked(Err("Missing additions from Mod B".into()));
+        answer.merged.script = "lab = { cost = 2 }".into();
+        let _ = state.update(&mut library, Message::AiDone(Item::Object(0), 0, Ok(ai_draft(answer))));
+        let _ = state.update(&mut library, Message::UseAiAnyway);
+
+        let (_, notice) = state.update(&mut library, Message::SaveMerge);
+
+        assert!(matches!(notice, Some((_, false))), "saved without an error: {notice:?}");
+        let patch = library.patch.as_ref().unwrap();
+        assert_eq!(patch.get("common/buildings", "lab").unwrap().scripts, vec!["MECR/earlier".to_owned()]);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

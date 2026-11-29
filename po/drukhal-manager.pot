@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 13:31+0000\n"
+"POT-Creation-Date: 2026-11-29 17:42+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -718,7 +718,7 @@ msgstr ""
 msgid "The mod's copy couldn't be read, so it can't be updated here."
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/fix_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Set up an AI provider in the settings first"
 msgstr ""
 
@@ -860,7 +860,7 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
 msgid "Stop"
 msgstr ""
 
@@ -942,7 +942,7 @@ msgstr ""
 msgid "Copy the highlighted difference from the mod's version into the editable result"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs
 msgid "Inline Script ({count})"
 msgid_plural "Inline Scripts ({count})"
 msgstr[0] ""
@@ -1016,7 +1016,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -1060,11 +1060,11 @@ msgstr ""
 msgid "The updated inline script `{name}` has an unsafe path"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/library.rs src/merge_all_view.rs src/merge_all_view.rs
+#: src/behind_view.rs src/conflicts_view.rs src/library.rs
 msgid "The merged patch couldn't be opened"
 msgstr ""
 
-#: src/behind_view.rs src/library.rs src/library.rs src/library.rs src/merge_all_view.rs src/merge_all_view.rs
+#: src/behind_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
 msgid "Could not change the merged patch: {error}"
 msgstr ""
 
@@ -2119,6 +2119,18 @@ msgid "All Mods"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "The merge was stopped"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Merged with AI. Edit the result, then save it."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Saved {name} to the merged patch"
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "Your draft has unsaved edits — save or reset them first, or use the button"
 msgstr ""
 
@@ -2162,6 +2174,30 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Select text, or put the cursor in a difference, in a version on the left first"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "That script name is not a safe path"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The merge was rejected: {error}"
+msgstr ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs src/preferences_view.rs src/main.rs
+msgid "Merge with AI"
+msgstr ""
+
+#: src/conflicts_view.rs src/fix_view.rs src/preferences_view.rs src/preferences_view.rs
+msgid "Save to Patch"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Save as script name"
+msgstr ""
+
+#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
+msgid "Merging…"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2248,10 +2284,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Scanned in {seconds} s"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Merging…"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2578,10 +2610,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Keep {name}"
-msgstr ""
-
-#: src/conflicts_view.rs src/preferences_view.rs src/main.rs
-msgid "Merge with AI"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -3043,10 +3071,6 @@ msgstr ""
 
 #: src/fix_view.rs
 msgid "The game keeps reading after a missing or extra }, but everything after it gets nested inside the broken object and stops working. Fix… repairs the braces, and the fixed copy is saved through the merged patch, so the mod itself is never modified."
-msgstr ""
-
-#: src/fix_view.rs src/preferences_view.rs src/preferences_view.rs
-msgid "Save to Patch"
 msgstr ""
 
 #: src/fix_view.rs
@@ -3808,6 +3832,10 @@ msgid "Could not save the merged patch: {error}"
 msgstr ""
 
 #: src/library.rs
+msgid "Unsafe inline script path: {name}"
+msgstr ""
+
+#: src/library.rs
 msgid "Saved to {name}"
 msgstr ""
 
@@ -4341,10 +4369,6 @@ msgstr ""
 
 #: src/merge_all_view.rs
 msgid "rejected, even after a correction: {error}"
-msgstr ""
-
-#: src/merge_all_view.rs
-msgid "Unsafe inline script path: {name}"
 msgstr ""
 
 #: src/merge_all_view.rs
