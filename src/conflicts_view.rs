@@ -288,7 +288,7 @@ impl State {
     }
 
     pub fn has_sheet(&self) -> bool {
-        self.ignore.is_some()
+        self.ignore.is_some() || self.behind.has_sheet()
     }
 
     /// Whether the current view has a field the keyboard is typing in, so
@@ -590,6 +590,7 @@ impl State {
             }
             Message::CloseSheet => {
                 self.script.close_sheet();
+                self.behind.close_sheet();
                 Task::none()
             }
             Message::SimpleReady(resolved) => {
@@ -1066,7 +1067,10 @@ impl State {
     /// What the app draws over everything: the context menu, the ignore
     /// sheet, or a tool's own sheet.
     pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
-        self.ignore_sheet(p).or_else(|| self.menu(p)).or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
+        self.ignore_sheet(p)
+            .or_else(|| self.menu(p))
+            .or_else(|| self.behind.overlay(p).map(|element| element.map(Message::Behind)))
+            .or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
     }
 
     pub fn place_menu(&mut self, at: Point) {
