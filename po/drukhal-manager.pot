@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.4\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 01:47+0000\n"
+"POT-Creation-Date: 2026-11-29 02:14+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -920,7 +920,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/mods_view.rs src/script_check_view.rs
 msgid "Close"
 msgstr ""
 
@@ -3554,6 +3554,54 @@ msgid "Could not open the folder: {error}"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "Sort Disabled Mods"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Sort Collection"
+msgstr ""
+
+#: src/mods_view.rs src/preferences_view.rs
+msgid "By name"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Order mods not in the load order by name or alias"
+msgstr ""
+
+#: src/mods_view.rs src/preferences_view.rs
+msgid "Recently updated"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Newest Workshop update first; mods without an update last"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Smart sort"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Group mods into sections and choose where each one belongs"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "A–Z"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Sort by name, keeping dependencies in order"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Dependencies"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Move each mod after the mods it depends on"
+msgstr ""
+
+#: src/mods_view.rs
 msgid "Open details"
 msgstr ""
 
@@ -3654,35 +3702,15 @@ msgid "Unsaved changes · Ctrl+S"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "Sort Collection…"
+msgstr ""
+
+#: src/mods_view.rs
 msgid "Select All Shown"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Sort into sections…"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "A–Z"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Dependencies"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Disabled: by name"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Order mods not in the load order by name or alias"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Disabled: recently updated"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Newest Workshop update first; mods without an update last"
+msgid "Sort Disabled…"
 msgstr ""
 
 #: src/mods_view.rs
@@ -3967,14 +3995,6 @@ msgstr ""
 
 #: src/preferences_view.rs
 msgid "How the mods you turned off are ordered"
-msgstr ""
-
-#: src/preferences_view.rs
-msgid "By name"
-msgstr ""
-
-#: src/preferences_view.rs
-msgid "Recently updated"
 msgstr ""
 
 #: src/preferences_view.rs

@@ -76,6 +76,13 @@ struct Drag {
     over: Option<(usize, bool)>,
 }
 
+/// Which sort sheet is open over the load order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SortMenu {
+    Disabled,
+    Collection,
+}
+
 /// About how tall a load order row is, to tell its top half from its bottom.
 const ROW_HEIGHT: f32 = 58.0;
 
@@ -108,6 +115,8 @@ pub struct State {
     below_key: Option<(u64, usize)>,
     /// The Smart Sort sheet, while open.
     sort: Option<smart_sort_view::Draft>,
+    /// The sort choices sheet, while open.
+    sort_menu: Option<SortMenu>,
     /// The name being typed for the selected mod, and its note.
     alias: String,
     note: text_editor::Content,
@@ -133,6 +142,9 @@ pub enum Message {
     Filter(filter::View),
     /// Open the Smart Sort sheet.
     OpenSort,
+    /// Open the sheet of sort choices for the load order or disabled mods.
+    OpenSortMenu(SortMenu),
+    CloseSortMenu,
     /// Sort by name, keeping dependencies in order.
     SortAlphabetical,
     /// Move each mod after the mods it depends on.
@@ -201,6 +213,7 @@ impl State {
             below: HashMap::new(),
             below_key: None,
             sort: None,
+            sort_menu: None,
             alias: String::new(),
             note: text_editor::Content::new(),
             checksummed: HashMap::new(),
@@ -402,7 +415,16 @@ impl State {
                 self.filter = view;
                 None
             }
+            Message::OpenSortMenu(which) => {
+                self.sort_menu = Some(which);
+                None
+            }
+            Message::CloseSortMenu => {
+                self.sort_menu = None;
+                None
+            }
             Message::OpenSort => {
+                self.sort_menu = None;
                 if library.state.enabled.is_empty() {
                     return (Task::none(), Some((t!("No mods are enabled"), true)));
                 }
@@ -421,6 +443,7 @@ impl State {
                 None
             }
             Message::SortAlphabetical => {
+                self.sort_menu = None;
                 if library.state.sort_alphabetically() {
                     Some((t!("Sorted mods alphabetically, after their dependencies"), false))
                 } else {
@@ -428,6 +451,7 @@ impl State {
                 }
             }
             Message::SortDependencies => {
+                self.sort_menu = None;
                 if library.state.sort_by_dependencies() {
                     Some((t!("Sorted mods after their dependencies"), false))
                 } else {
@@ -435,6 +459,7 @@ impl State {
                 }
             }
             Message::DisabledOrder(order) => {
+                self.sort_menu = None;
                 if library.settings.disabled_order == order {
                     return (Task::none(), Some((t!("The disabled list is already in that order"), false)));
                 }
@@ -563,7 +588,7 @@ impl State {
             Message::Escape => {
                 // A sheet takes Escape first, then the row menu, then the
                 // bar's menu, then clearing a multi-selection and a drag.
-                if self.menu.take().is_some() {
+                if self.sort_menu.take().is_some() || self.menu.take().is_some() {
                     return (Task::none(), None);
                 }
                 if !self.collections.escape() && !self.housekeeping.escape() {
@@ -585,7 +610,8 @@ impl State {
 
     /// The open sheet of the view that has one, drawn over the whole window.
     pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
-        self.row_menu(library, p)
+        self.sort_menu_overlay(library, p)
+            .or_else(|| self.row_menu(library, p))
             .or_else(|| self.sort_overlay(library, p))
             .or_else(|| self.collections.overlay(library, p).map(|sheet| sheet.map(Message::Collections)))
             .or_else(|| self.housekeeping.overlay(library, p).map(|sheet| sheet.map(Message::Housekeeping)))
@@ -598,7 +624,74 @@ impl State {
         }
     }
 
-    /// A row's menu, with the same actions as the details pane. Selection
+    /// The sort choices sheet over the load order or the disabled list.
+    fn sort_menu_overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let menu = self.sort_menu?;
+        let title = match menu {
+            SortMenu::Disabled => t!("Sort Disabled Mods"),
+            SortMenu::Collection => t!("Sort Collection"),
+        };
+        let current = match menu {
+            SortMenu::Disabled => Some(library.settings.disabled_order),
+            SortMenu::Collection => None,
+        };
+        let choices: Vec<(String, String, Message)> = match menu {
+            SortMenu::Disabled => vec![
+                (t!("By name"), t!("Order mods not in the load order by name or alias"), Message::DisabledOrder(DisabledOrder::Name)),
+                (t!("Recently updated"), t!("Newest Workshop update first; mods without an update last"), Message::DisabledOrder(DisabledOrder::RecentlyUpdated)),
+            ],
+            SortMenu::Collection => vec![
+                (t!("Smart sort"), t!("Group mods into sections and choose where each one belongs"), Message::OpenSort),
+                (t!("A–Z"), t!("Sort by name, keeping dependencies in order"), Message::SortAlphabetical),
+                (t!("Dependencies"), t!("Move each mod after the mods it depends on"), Message::SortDependencies),
+            ],
+        };
+        let options = choices
+            .into_iter()
+            .map(|(label, tip, message)| {
+                let on = match (&message, current) {
+                    (Message::DisabledOrder(order), Some(chosen)) => *order == chosen,
+                    _ => false,
+                };
+                button(
+                    row![
+                        text(label).size(14).color(c(if on { p.on_window } else { p.muted })),
+                        space().width(Fill),
+                        text(tip).size(11).color(c(p.muted)),
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                )
+                .width(Fill)
+                .padding([10, 14])
+                .on_press(message)
+                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                .into()
+            })
+            .collect::<Vec<Element<'a, Message>>>();
+        let card = container(
+            column![
+                row![
+                    text(title).size(20).width(Fill),
+                    button(text(t!("Close")).size(13)).padding([6, 12]).on_press(Message::CloseSortMenu).style(move |_, s| ghost(p.on_window, s)),
+                ]
+                .align_y(iced::Center),
+                column(options).spacing(6),
+            ]
+            .spacing(16),
+        )
+        .padding(22)
+        .width(460)
+        .max_height(560)
+        .style(move |_| container::Style {
+            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+            ..surface(p.container_high, p.on_window, 24.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::CloseSortMenu);
+        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    }
+
+    /// A mod's row menu, with the same actions as the details pane. Selection
     /// and the bulk bar are left alone until an action is chosen.
     fn row_menu<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
         let (i, at) = self.menu?;
@@ -909,27 +1002,18 @@ impl State {
         let sort = |label: String, message: Message, primary: bool| {
             button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| if primary { pill(p.container_high, p.on_window, s) } else { ghost(p.muted, s) })
         };
-        // The disabled list has no load positions, so sorting it only changes
-        // how it's shown. The choice is the one in Preferences, kept in sync.
-        let disabled_sort = |label: String, tip: String, which: DisabledOrder| -> Element<'a, Message> {
-            let on = library.settings.disabled_order == which;
-            hint(button(text(label).size(12)).padding([6, 12]).on_press(Message::DisabledOrder(which)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.muted, s) }).into(), tip, p)
-        };
         let head = column![
             row![
                 text(t!("Load order")).size(20),
                 space().width(Fill),
                 text(if library.state.dirty { t!("Unsaved changes · Ctrl+S") } else { String::new() }).size(12).color(c(p.warning)),
-                (self.filter != filter::View::All || !self.search.trim().is_empty()).then(|| sort(t!("Select All Shown"), Message::Bulk(bulk_view::Message::SelectShown), false)),
             ]
             .spacing(8)
             .align_y(iced::Center),
             row![
-                sort(t!("Sort into sections…"), Message::OpenSort, true),
-                sort(t!("A–Z"), Message::SortAlphabetical, false),
-                sort(t!("Dependencies"), Message::SortDependencies, false),
-                disabled_sort(t!("Disabled: by name"), t!("Order mods not in the load order by name or alias"), DisabledOrder::Name),
-                disabled_sort(t!("Disabled: recently updated"), t!("Newest Workshop update first; mods without an update last"), DisabledOrder::RecentlyUpdated),
+                sort(t!("Sort Collection…"), Message::OpenSortMenu(SortMenu::Collection), true),
+                (self.filter != filter::View::All || !self.search.trim().is_empty()).then(|| sort(t!("Select All Shown"), Message::Bulk(bulk_view::Message::SelectShown), false)),
+                sort(t!("Sort Disabled…"), Message::OpenSortMenu(SortMenu::Disabled), false),
             ]
             .spacing(6)
             .wrap(),
