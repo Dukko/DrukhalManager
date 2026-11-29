@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-beta.4" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>The desktop palette is read from imported GTK stylesheets too, so matugen and DankMaterialShell colours apply</li>
+          <li>Disabled mods can be sorted by when Steam last updated them, as well as by name</li>
+          <li>The two versions in the conflict editor scroll together vertically</li>
+          <li>A rejected AI merge no longer blocks the conflict: its draft can be reviewed and explicitly used anyway</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-beta.3" date="2026-11-29" type="development">
       <description>
         <p>A third 3.0 test version. It brings back the remaining 2.7 features in the iced interface (the health strip is intentionally not ported).</p>
