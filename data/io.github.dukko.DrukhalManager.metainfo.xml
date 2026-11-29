@@ -36,6 +36,13 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-beta.6" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>The game's version in the conflict editor is editable as soon as a conflict opens, without an Edit by hand step</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-beta.5" date="2026-11-29" type="development">
       <description>
         <ul>
