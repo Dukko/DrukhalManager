@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.3\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 01:02+0000\n"
+"POT-Creation-Date: 2026-11-29 01:35+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3534,6 +3534,18 @@ msgid "Already in dependency order"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "The disabled list is already in that order"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Sorted disabled mods by name"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Sorted disabled mods by last Workshop update"
+msgstr ""
+
+#: src/mods_view.rs
 msgid "Sorted the load order into sections"
 msgstr ""
 
@@ -3655,6 +3667,22 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Dependencies"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Disabled: by name"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Order mods not in the load order by name or alias"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Disabled: recently updated"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Newest Workshop update first; mods without an update last"
 msgstr ""
 
 #: src/mods_view.rs

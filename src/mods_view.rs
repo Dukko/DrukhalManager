@@ -11,6 +11,7 @@ use drukhal_core::mods::checks::Severity;
 use drukhal_core::mods::filter::{self, Facts, Query};
 use drukhal_core::mods::smart_sort::{self, Category, Placement, Profile, Run};
 use drukhal_core::mods::{self, Source};
+use drukhal_core::settings::DisabledOrder;
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
 use iced::{Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard, mouse};
 
@@ -136,6 +137,8 @@ pub enum Message {
     SortAlphabetical,
     /// Move each mod after the mods it depends on.
     SortDependencies,
+    /// Order the mods not in the load order, and save that choice.
+    DisabledOrder(DisabledOrder),
     /// Close it without touching the load order.
     SortClose,
     /// Take the order the Smart Sort sheet previews.
@@ -430,6 +433,19 @@ impl State {
                 } else {
                     Some((t!("Already in dependency order"), false))
                 }
+            }
+            Message::DisabledOrder(order) => {
+                if library.settings.disabled_order == order {
+                    return (Task::none(), Some((t!("The disabled list is already in that order"), false)));
+                }
+                library.settings.disabled_order = order;
+                let notice = done(library.save_settings().map(|()| match order {
+                    DisabledOrder::Name => t!("Sorted disabled mods by name"),
+                    DisabledOrder::RecentlyUpdated => t!("Sorted disabled mods by last Workshop update"),
+                }));
+                // The shown order feeds Select All Shown and range selection.
+                self.refresh(library);
+                return (Task::none(), notice);
             }
             Message::SortClose => {
                 self.sort = None;
@@ -893,18 +909,30 @@ impl State {
         let sort = |label: String, message: Message, primary: bool| {
             button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| if primary { pill(p.container_high, p.on_window, s) } else { ghost(p.muted, s) })
         };
+        // The disabled list has no load positions, so sorting it only changes
+        // how it's shown. The choice is the one in Preferences, kept in sync.
+        let disabled_sort = |label: String, tip: String, which: DisabledOrder| -> Element<'a, Message> {
+            let on = library.settings.disabled_order == which;
+            hint(button(text(label).size(12)).padding([6, 12]).on_press(Message::DisabledOrder(which)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.muted, s) }).into(), tip, p)
+        };
         let head = column![
             row![
                 text(t!("Load order")).size(20),
                 space().width(Fill),
                 text(if library.state.dirty { t!("Unsaved changes · Ctrl+S") } else { String::new() }).size(12).color(c(p.warning)),
                 (self.filter != filter::View::All || !self.search.trim().is_empty()).then(|| sort(t!("Select All Shown"), Message::Bulk(bulk_view::Message::SelectShown), false)),
-                sort(t!("Sort into sections…"), Message::OpenSort, true),
-                sort(t!("A–Z"), Message::SortAlphabetical, false),
-                sort(t!("Dependencies"), Message::SortDependencies, false),
             ]
             .spacing(8)
             .align_y(iced::Center),
+            row![
+                sort(t!("Sort into sections…"), Message::OpenSort, true),
+                sort(t!("A–Z"), Message::SortAlphabetical, false),
+                sort(t!("Dependencies"), Message::SortDependencies, false),
+                disabled_sort(t!("Disabled: by name"), t!("Order mods not in the load order by name or alias"), DisabledOrder::Name),
+                disabled_sort(t!("Disabled: recently updated"), t!("Newest Workshop update first; mods without an update last"), DisabledOrder::RecentlyUpdated),
+            ]
+            .spacing(6)
+            .wrap(),
             filters,
         ]
         .spacing(6)
