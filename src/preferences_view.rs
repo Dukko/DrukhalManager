@@ -844,7 +844,7 @@ impl Draft {
                         .into(),
                     );
                     if flatpak && !release.prerelease {
-                        rows.push(text(t!("Flatpak installs new versions of DrukhalManager with “flatpak update”.")).size(12).color(c(p.muted)).into());
+                        rows.push(text(t!("To install it, open the Updates page and press Update.")).size(12).color(c(p.muted)).into());
                     }
                 }
                 Ok(_) => rows.push(text(t!("DrukhalManager is up to date")).size(13).color(c(p.success)).into()),

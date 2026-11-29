@@ -4,6 +4,7 @@
 //! merged patch; errors known to be harmless follow, explained. Also where a
 //! crash hunt can start.
 
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -64,7 +65,20 @@ struct Fix {
     error: Option<String>,
     /// The player explicitly accepted a result that failed validation.
     accepted: bool,
+    /// Started from the mod's own copy, without the AI.
+    by_hand: bool,
+    /// Which request opened this fix; an AI answer for another one is stale.
+    run: u64,
 }
+
+/// Whether an AI answer for request `run` belongs to the fix that is open.
+fn is_current(fix: Option<&Fix>, run: u64) -> bool {
+    fix.is_some_and(|fix| fix.run == run)
+}
+
+/// The merge (category, key) each shown problem entry (group, entry) points
+/// at, once looked up.
+type Fixable = HashMap<(usize, usize), Option<(String, String)>>;
 
 /// The text of a suggestion, shown before it goes to GitHub.
 struct Suggestion {
@@ -85,7 +99,13 @@ pub struct State {
     answers: HashMap<String, Answer>,
     /// The error an answer is being fetched for.
     explaining: Option<String>,
+    /// The merge (category, key) each problem entry (group, entry) points
+    /// at, found when the entry is first shown. Parsing the mod files is too
+    /// slow to do for every entry on each refresh.
+    fixable: RefCell<Fixable>,
+    files: Files,
     fix: Option<Fix>,
+    fix_runs: u64,
     /// The in-flight Fix This Error request, stopped by the Stop button.
     fix_cancel: Option<CancelToken>,
     suggestion: Option<Suggestion>,
@@ -99,7 +119,8 @@ pub enum Message {
     Explain(usize, usize),
     Explained(String, Result<String, String>),
     FixStart(usize, usize),
-    FixReady(Box<Result<Draft, String>>),
+    FixByHand(usize, usize),
+    FixReady(u64, Box<Result<Draft, String>>),
     FixStop,
     FixUseAnyway,
     FixEdit(text_editor::Action),
@@ -124,7 +145,10 @@ impl State {
             open_groups: HashSet::new(),
             answers: HashMap::new(),
             explaining: None,
+            fixable: RefCell::default(),
+            files: Files::default(),
             fix: None,
+            fix_runs: 0,
             fix_cancel: None,
             suggestion: None,
         };
@@ -136,6 +160,8 @@ impl State {
     pub fn refresh(&mut self, library: &Library) {
         self.report = library.error_report();
         self.modified = std::fs::metadata(&self.log).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        self.fixable.borrow_mut().clear();
+        self.files = Files::default();
         // The first problem group is unfolded already.
         if let Some(g) = self.first_problem_group()
             && self.open_groups.is_empty()
@@ -198,16 +224,43 @@ impl State {
                 };
                 let cancel = CancelToken::new();
                 let job_cancel = cancel.clone();
-                self.fix = Some(Fix { target: target.clone(), editor: text_editor::Content::with_text(""), notes: String::new(), rejected: None, working: true, error: None, accepted: false });
+                self.fix_runs += 1;
+                let run = self.fix_runs;
+                self.fix = Some(Fix { target: target.clone(), editor: text_editor::Content::with_text(""), notes: String::new(), rejected: None, working: true, error: None, accepted: false, by_hand: false, run });
                 self.fix_cancel = Some(cancel);
-                Task::perform(async move { tokio::task::spawn_blocking(move || fix_with_ai(&provider, &target, &message, &job_cancel)).await }, |result| {
-                    Message::FixReady(Box::new(match result {
-                        Ok(result) => result,
-                        Err(_) => Err(t!("The request failed unexpectedly").to_owned()),
-                    }))
+                Task::perform(async move { tokio::task::spawn_blocking(move || fix_with_ai(&provider, &target, &message, &job_cancel)).await }, move |result| {
+                    Message::FixReady(
+                        run,
+                        Box::new(match result {
+                            Ok(result) => result,
+                            Err(_) => Err(t!("The request failed unexpectedly").to_owned()),
+                        }),
+                    )
                 })
             }
-            Message::FixReady(result) => {
+            Message::FixByHand(group, entry) => {
+                let Some(target) = self.target(library, group, entry) else {
+                    notice = Some((t!("This error doesn't point at an object that can be fixed"), true));
+                    return (Task::none(), notice);
+                };
+                self.fix_runs += 1;
+                self.fix = Some(Fix {
+                    run: self.fix_runs,
+                    editor: text_editor::Content::with_text(&target.mod_text),
+                    target,
+                    notes: t!("Change the copy below, then save it to the merged patch. Rescan to see what's left."),
+                    rejected: None,
+                    working: false,
+                    error: None,
+                    accepted: false,
+                    by_hand: true,
+                });
+                Task::none()
+            }
+            Message::FixReady(run, result) => {
+                if !is_current(self.fix.as_ref(), run) {
+                    return (Task::none(), notice);
+                }
                 let cancelled = self.fix_cancel.as_ref().is_some_and(CancelToken::is_cancelled);
                 self.fix_cancel = None;
                 if cancelled {
@@ -219,7 +272,7 @@ impl State {
                 }
                 match *result {
                     Ok(draft) => {
-                        let mut fix = Fix { target: draft.target, editor: text_editor::Content::with_text(&draft.script), notes: draft.notes, rejected: draft.rejected, working: false, error: None, accepted: false };
+                        let mut fix = Fix { target: draft.target, editor: text_editor::Content::with_text(&draft.script), notes: draft.notes, rejected: draft.rejected, working: false, error: None, accepted: false, by_hand: false, run };
                         if fix.rejected.is_some() {
                             // A rejected answer is a draft to correct, not the fix.
                             fix.error = None;
@@ -262,30 +315,22 @@ impl State {
                         fix.error = Some(t!("This result failed validation. Use It Anyway to save it, or fix it by hand."));
                         return (Task::none(), notice);
                     }
-                    let text = fix.editor.text();
-                    match merge_dialog::validate(&fix.target.category, &fix.target.key, &text) {
-                        Ok(script) => {
-                            let mut prints = Vec::new();
-                            if let Some(game) = &fix.target.game {
-                                prints.push(Print::new(patch::VANILLA, "Vanilla", &game.file, &game.text));
+                    match prepare_save(&fix.target, &fix.editor.text()) {
+                        Ok((script, prints)) => match library.save_merge(&fix.target.category, &fix.target.key, &script, prints) {
+                            Ok(saved) => {
+                                notice = Some((saved, false));
+                                self.fix = None;
+                                self.refresh(library);
                             }
-                            prints.push(Print::new(&fix.target.mod_id, &fix.target.mod_name, &fix.target.mod_file, &fix.target.mod_text));
-                            match library.save_merge(&fix.target.category, &fix.target.key, &script, prints) {
-                                Ok(saved) => {
-                                    notice = Some((saved, false));
-                                    self.fix = None;
-                                    self.refresh(library);
-                                }
-                                Err(e) => fix.error = Some(e),
-                            }
-                        }
+                            Err(e) => fix.error = Some(e),
+                        },
                         Err(e) => fix.error = Some(e),
                     }
                 }
                 Task::none()
             }
             Message::FixClose => {
-                self.fix = None;
+                self.close_fix();
                 Task::none()
             }
             Message::OpenFile(group, entry) => {
@@ -331,11 +376,37 @@ impl State {
 
     /// Closes a sheet if Escape should. Returns whether it did.
     pub fn escape(&mut self) -> bool {
-        self.fix.take().is_some() || self.suggestion.take().is_some()
+        if self.fix.is_some() {
+            self.close_fix();
+            return true;
+        }
+        self.suggestion.take().is_some()
     }
 
-    /// The object a problem points into, if it points into one.
+    /// Drops the open fix and stops the AI request still working on it.
+    fn close_fix(&mut self) {
+        if let Some(cancel) = self.fix_cancel.take() {
+            cancel.cancel();
+        }
+        self.fix = None;
+    }
+
+    /// The merge (category, key) a problem entry points at, if it points at
+    /// an object.
+    fn merge_of(&self, library: &Library, group: usize, entry: usize) -> Option<(String, String)> {
+        self.fixable.borrow_mut().entry((group, entry)).or_insert_with(|| self.locate(library, &self.files, group, entry).map(|t| (t.category, t.key))).clone()
+    }
+
+    /// The object a problem points into, with the game's version of it.
     fn target(&self, library: &Library, group: usize, entry: usize) -> Option<Target> {
+        let mut target = self.locate(library, &self.files, group, entry)?;
+        target.game = library.game_dir().and_then(|dir| source::vanilla_many(&dir, &target.category, std::slice::from_ref(&target.key)).get(&target.key).cloned());
+        Some(target)
+    }
+
+    /// The object a problem points into, if it points into one, without the
+    /// game's version of it.
+    fn locate(&self, library: &Library, files: &Files, group: usize, entry: usize) -> Option<Target> {
         let group = self.report.groups.get(group)?;
         let entry = group.entries.get(entry)?;
         // The patch's own errors are best fixed by changing the merge.
@@ -354,10 +425,8 @@ impl State {
         let modulus = library.state.mods.iter().find(|m| m.id == id)?;
         let root = archive::cached(modulus.content.as_deref()?)?;
         let line = error_log::find_line(&entry.message, &file)?;
-        let files = Files::default();
         let (key, mod_text) = files.object_at(&root, &file, &category, line)?;
-        let game = library.game_dir().and_then(|dir| source::vanilla_many(&dir, &category, std::slice::from_ref(&key)).get(&key).cloned());
-        Some(Target { category, key, mod_id: id, mod_name: group.label.clone(), mod_file: file, mod_text, game })
+        Some(Target { category, key, mod_id: id, mod_name: group.label.clone(), mod_file: file, mod_text, game: None })
     }
 
     /// Asks the AI what an error means, sending the file around it.
@@ -557,8 +626,16 @@ impl State {
         if !ask {
             actions = actions.push(quiet(p, explain_label, icons::AI, Message::Explain(g, e)));
         }
-        if can_fix && !group.is_patch && group.mod_id.is_some() && entry.file.is_some() {
-            actions = actions.push(quiet(p, t!("Fix This Error"), icons::SWAP, Message::FixStart(g, e)));
+        if can_fix
+            && !group.is_patch
+            && let Some((category, key)) = self.merge_of(library, g, e)
+        {
+            if library.merged(&category, &key) {
+                actions = actions.push(text(t!("Fixed in the merged patch")).size(12).color(c(p.success)));
+            } else {
+                actions = actions.push(quiet(p, t!("Fix This Error"), icons::SWAP, Message::FixStart(g, e)));
+            }
+            actions = actions.push(quiet(p, t!("Edit by Hand"), icons::SWAP, Message::FixByHand(g, e)));
         }
         if let Some(file) = &entry.file {
             let root = group.mod_id.as_deref().and_then(|id| {
@@ -646,6 +723,18 @@ fn open_group_file(library: &Library, group: &Group, entry: &Entry) -> (String, 
     }
 }
 
+/// The checked script and the fingerprints of both sources, so the patch
+/// flags the copy as outdated when the game or the mod changes again.
+fn prepare_save(target: &Target, text: &str) -> Result<(String, Vec<Print>), String> {
+    let script = merge_dialog::validate(&target.category, &target.key, text)?;
+    let mut prints = Vec::new();
+    if let Some(game) = &target.game {
+        prints.push(Print::new(patch::VANILLA, "Vanilla", &game.file, &game.text));
+    }
+    prints.push(Print::new(&target.mod_id, &target.mod_name, &target.mod_file, &target.mod_text));
+    Ok((script, prints))
+}
+
 /// The fix as the AI left it, to correct and save.
 fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
     let intro = if fix.target.game.is_some() {
@@ -653,11 +742,19 @@ fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
     } else {
         tf!("{name} defines {key} itself, so the game has no version to compare it with. The fix changes only what the error is about.", name = &fix.target.mod_name, key = &fix.target.key)
     };
-    let mut body = column![
-        text(if fix.working { t!("Fix This Error") } else if fix.rejected.is_some() { t!("Rejected Draft") } else { t!("Fixed Copy") }).size(20),
-        text(intro).size(12).color(c(p.muted)),
-    ]
-    .spacing(8);
+    let title = if fix.by_hand {
+        t!("Edit by Hand")
+    } else if fix.working {
+        t!("Fix This Error")
+    } else if fix.rejected.is_some() {
+        t!("Rejected Draft")
+    } else {
+        t!("Fixed Copy")
+    };
+    let mut body = column![text(title).size(20)].spacing(8);
+    if !fix.by_hand {
+        body = body.push(text(intro).size(12).color(c(p.muted)));
+    }
     if fix.working {
         body = body.push(text(t!("Asking the AI for a corrected copy…")).size(13).color(c(p.muted)));
     } else {
@@ -741,5 +838,67 @@ pub fn age(at: u64) -> String {
         14..=59 => tnf!("{count} week ago", "{count} weeks ago", count = days / 7),
         60..=729 => tnf!("{count} month ago", "{count} months ago", count = days / 30),
         _ => tnf!("{count} year ago", "{count} years ago", count = days / 365),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn target(game: Option<Source>) -> Target {
+        Target {
+            category: "common/buildings".into(),
+            key: "building_lab".into(),
+            mod_id: "mod/ugc_1.mod".into(),
+            mod_name: "Better Labs".into(),
+            mod_file: "common/buildings/labs.txt".into(),
+            mod_text: "building_lab = { cost = { a = 1 } }".into(),
+            game,
+        }
+    }
+
+    #[test]
+    fn hand_edit_is_saved_with_the_mods_fingerprint() {
+        let (script, prints) = prepare_save(&target(None), "building_lab = { cost = { a = 2 } }").unwrap();
+
+        assert!(script.contains("a = 2"), "{script}");
+        assert_eq!(prints.len(), 1);
+        assert_eq!(prints[0].mod_id, "mod/ugc_1.mod");
+        assert_eq!(prints[0].file, "common/buildings/labs.txt");
+    }
+
+    #[test]
+    fn hand_edit_over_a_game_object_also_fingerprints_the_game() {
+        let game = Source { label: "Vanilla".into(), file: "common/buildings/00_buildings.txt".into(), text: "building_lab = { cost = { a = 0 } }".into() };
+
+        let (_, prints) = prepare_save(&target(Some(game)), "building_lab = { cost = { a = 2 } }").unwrap();
+
+        assert_eq!(prints.iter().map(|p| p.mod_id.as_str()).collect::<Vec<_>>(), vec![patch::VANILLA, "mod/ugc_1.mod"]);
+    }
+
+    #[test]
+    fn a_late_ai_answer_does_not_replace_a_hand_edit_opened_after_it() {
+        let by_hand = Fix {
+            target: target(None),
+            editor: text_editor::Content::with_text("building_lab = { cost = { a = 2 } }"),
+            notes: String::new(),
+            rejected: None,
+            working: false,
+            error: None,
+            accepted: false,
+            by_hand: true,
+            run: 2,
+        };
+
+        assert!(!is_current(Some(&by_hand), 1));
+        assert!(is_current(Some(&by_hand), 2));
+        assert!(!is_current(None, 2));
+    }
+
+    #[test]
+    fn hand_edit_that_breaks_the_object_is_refused() {
+        let err = prepare_save(&target(None), "building_lab = { cost = { a = 1 } cost = { a = 2 } }").unwrap_err();
+
+        assert!(err.contains("`cost`"), "{err}");
     }
 }

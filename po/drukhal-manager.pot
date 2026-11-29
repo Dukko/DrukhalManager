@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 17:42+0000\n"
+"POT-Creation-Date: 2026-11-29 17:52+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4051,7 +4051,7 @@ msgstr ""
 msgid "Add an AI provider in Settings to have errors fixed"
 msgstr ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/logs_view.rs
 msgid "This error doesn't point at an object that can be fixed"
 msgstr ""
 
@@ -4061,6 +4061,10 @@ msgstr ""
 
 #: src/logs_view.rs
 msgid "The request failed unexpectedly"
+msgstr ""
+
+#: src/logs_view.rs
+msgid "Change the copy below, then save it to the merged patch. Rescan to see what's left."
 msgstr ""
 
 #: src/logs_view.rs src/script_check_view.rs
@@ -4163,8 +4167,16 @@ msgstr ""
 msgid "Explain"
 msgstr ""
 
+#: src/logs_view.rs src/script_check_view.rs
+msgid "Fixed in the merged patch"
+msgstr ""
+
 #: src/logs_view.rs src/logs_view.rs
 msgid "Fix This Error"
+msgstr ""
+
+#: src/logs_view.rs src/logs_view.rs src/script_check_view.rs
+msgid "Edit by Hand"
 msgstr ""
 
 #: src/logs_view.rs
@@ -5542,7 +5554,7 @@ msgid "Ignore this version"
 msgstr ""
 
 #: src/preferences_view.rs
-msgid "Flatpak installs new versions of DrukhalManager with “flatpak update”."
+msgid "To install it, open the Updates page and press Update."
 msgstr ""
 
 #: src/preferences_view.rs src/updates_view.rs
@@ -5881,10 +5893,6 @@ msgid "Each row lists the problems in one object or file. Fixing one saves your 
 msgstr ""
 
 #: src/script_check_view.rs
-msgid "Fixed in the merged patch"
-msgstr ""
-
-#: src/script_check_view.rs
 msgid "Back"
 msgstr ""
 
@@ -5898,10 +5906,6 @@ msgstr ""
 
 #: src/script_check_view.rs
 msgid "The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it and try again."
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Edit by Hand"
 msgstr ""
 
 #: src/script_check_view.rs
@@ -6086,6 +6090,14 @@ msgstr ""
 msgid "Could not check the Workshop: {error}"
 msgstr ""
 
+#: src/updates_view.rs src/updates_view.rs
+msgid "DrukhalManager was updated. Restart to use the new version."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not restart: {error}. Close DrukhalManager and open it again."
+msgstr ""
+
 #: src/updates_view.rs
 msgid "Test version {version} of DrukhalManager is available"
 msgstr ""
@@ -6139,15 +6151,31 @@ msgid "No release notes."
 msgstr ""
 
 #: src/updates_view.rs
+msgid "Restart"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Update"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Skip this version"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Updating DrukhalManager… {percent}%"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "No update to install yet. A new release can take a few minutes to reach Flatpak."
+msgstr ""
+
+#: src/updates_view.rs
 msgid "Test version {version}"
 msgstr ""
 
 #: src/updates_view.rs
 msgid "Test version"
-msgstr ""
-
-#: src/updates_view.rs
-msgid "Skip this version"
 msgstr ""
 
 #: src/updates_view.rs
@@ -6255,10 +6283,28 @@ msgid "Betas and release candidates, as they're published."
 msgstr ""
 
 #: src/updates_view.rs
+msgid "This update needs a new permission, which only you can approve. Run “flatpak update io.github.dukko.DrukhalManager” in a terminal, or update from your software centre"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Flatpak could not ask whether DrukhalManager may update itself. Run “flatpak update io.github.dukko.DrukhalManager” instead"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not update: {error}"
+msgstr ""
+
+#. The progress stream ended without a final status: the update
+#. didn't finish, so say so instead of hanging at a percentage.
+#: src/updates_view.rs
+msgid "The update ended without saying whether it worked"
+msgstr ""
+
+#: src/updates_view.rs
 msgid "Change notes"
 msgstr ""
 
-#: src/main.rs src/main.rs
+#: src/main.rs src/main.rs src/main.rs src/main.rs
 msgid "Wait for Merge All to finish or stop it first"
 msgstr ""
 

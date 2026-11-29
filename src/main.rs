@@ -237,6 +237,8 @@ fn touches_patch(message: &Message) -> bool {
         Message::Fix(fix_view::Message::Save) => true,
         // Keeps a collection and rewrites the load order.
         Message::GameUpdate(game_update_view::Message::Disable) => true,
+        // Installing the update replaces the app; restarting quits it.
+        Message::Updates(updates_view::Message::Restart | updates_view::Message::InstallUpdate) => true,
         // Saving new folders reads the library again, forgetting the move.
         Message::Settings(preferences_view::Message::Save) => true,
         _ => false,
@@ -424,6 +426,7 @@ impl App {
             Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_) if self.fix.is_some() || self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) => {}
             Message::Mods(m) if self.merge_all.is_some() && swaps_patch(&m) => self.say(t!("Wait for Merge All to finish or stop it first"), true),
             Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) | Message::GameUpdate(game_update_view::Message::Disable) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
+            Message::Updates(updates_view::Message::InstallUpdate | updates_view::Message::Restart) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
             Message::RunCommand(cmd) if self.library.moving_patch() && touches_patch(&cmd.run) => self.say(t!("Wait for the merged patch to finish moving"), true),
             m if self.library.moving_patch() && touches_patch(&m) => self.say(t!("Wait for the merged patch to finish moving"), true),
             Message::Mode(m) => {
@@ -572,6 +575,14 @@ impl App {
                 }
             }
             Message::Updates(m) => {
+                // A finished restart still waits for Merge All: quitting now
+                // would leave its half-written merges behind.
+                if matches!(m, updates_view::Message::Restarted(Ok(())))
+                    && self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible)
+                {
+                    self.say(t!("Wait for Merge All to finish or stop it first"), true);
+                    return Task::none();
+                }
                 let (task, notice) = self.updates.update(&mut self.library, m);
                 self.tell(notice);
                 return task.map(Message::Updates);
