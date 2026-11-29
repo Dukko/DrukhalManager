@@ -277,7 +277,7 @@ fn tokens(text: &str) -> u64 {
 
 /// A rough guess at what merging one object will use.
 pub fn estimate(ctx: &MergeContext, vanilla: Option<&Source>, sources: &[Source]) -> Estimate {
-    let sys = with_notes(SYSTEM);
+    let sys = merge_system(SYSTEM, modern_for(ctx.game_version.as_deref(), &[vanilla]));
     let input = tokens(&sys) + tokens(&prompt_with_nonce(ctx, vanilla, sources, "00000000"));
     let largest = sources
         .iter()
@@ -324,7 +324,7 @@ pub fn estimate_file(
     vanilla: Option<&Source>,
     sources: &[Source],
 ) -> Estimate {
-    let sys = with_notes(FILE_SYSTEM);
+    let sys = merge_system(FILE_SYSTEM, modern_for(ctx.game_version.as_deref(), &[vanilla]));
     let input = tokens(&sys)
         + tokens(&file_prompt_with_nonce(
             ctx, path, vanilla, sources, "00000000",
@@ -582,7 +582,8 @@ pub fn merge_checked_cancellable(
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
-    let sys = with_notes(SYSTEM);
+    let modern = modern_for(ctx.game_version.as_deref(), &[vanilla]);
+    let sys = merge_system(SYSTEM, modern);
     let mut all_sources = sources.to_vec();
     if let Some(w) = &ctx.working_result {
         all_sources.push(w.clone());
@@ -600,7 +601,7 @@ pub fn merge_checked_cancellable(
         } else {
             super::inline_scripts::rewrite_calls(text, &inline_names)
         };
-        super::validate::validate_object_since(
+        super::validate::validate_object_gated(
             &ctx.category,
             &ctx.key,
             &text,
@@ -608,6 +609,7 @@ pub fn merge_checked_cancellable(
             &ctx.previous_game,
             &all_sources,
             script_ctx,
+            Some(modern),
         )
     };
 
@@ -627,8 +629,25 @@ pub fn merge_checked_cancellable(
             &ctx.prints,
         );
         if let Some(hit) = super::ai_cache::get_in(&super::ai_cache::dir(), &key) {
+            let mut hit = Merged {
+                script: hit.script,
+                notes: hit.notes,
+                usage: None,
+            };
+            let cached_script = hit.script.clone();
+            modernize_merged(&mut hit, modern);
             let val = check(&hit.script);
             if val.is_ok() {
+                if hit.script != cached_script {
+                    super::ai_cache::put_in(
+                        &super::ai_cache::dir(),
+                        &key,
+                        &super::ai_cache::CachedMerge {
+                            script: hit.script.clone(),
+                            notes: hit.notes.clone(),
+                        },
+                    );
+                }
                 crate::diagnostics::log!(
                     "ai",
                     "model={} hash={} in=0 out=0 took=0.0s outcome=cached",
@@ -636,11 +655,7 @@ pub fn merge_checked_cancellable(
                     &key[..12]
                 );
                 return Ok(Checked {
-                    merged: Merged {
-                        script: hit.script,
-                        notes: hit.notes,
-                        usage: None,
-                    },
+                    merged: hit,
                     script: Ok(val.normalized),
                     problems: val.problems,
                     retried: false,
@@ -674,6 +689,7 @@ pub fn merge_checked_cancellable(
         &target,
         &retry_context,
         attempts,
+        modern,
         &check,
         cancel,
         on,
@@ -769,9 +785,10 @@ pub fn merge_file_checked_cancellable(
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
-    let sys = with_notes(FILE_SYSTEM);
+    let modern = modern_for(ctx.game_version.as_deref(), &[vanilla]);
+    let sys = merge_system(FILE_SYSTEM, modern);
     let check =
-        |text: &str| super::validate::validate_file(path, text, vanilla, sources, script_ctx);
+        |text: &str| super::validate::validate_file_gated(path, text, vanilla, sources, script_ctx, Some(modern));
     let cache_key = if !ctx.prints.is_empty() {
         let canonical = file_prompt_with_nonce(ctx, path, vanilla, sources, "cache");
         let pid = match provider {
@@ -787,8 +804,25 @@ pub fn merge_file_checked_cancellable(
             &ctx.prints,
         );
         if let Some(hit) = super::ai_cache::get_in(&super::ai_cache::dir(), &key) {
+            let mut hit = Merged {
+                script: hit.script,
+                notes: hit.notes,
+                usage: None,
+            };
+            let cached_script = hit.script.clone();
+            modernize_merged(&mut hit, modern);
             let val = check(&hit.script);
             if val.is_ok() {
+                if hit.script != cached_script {
+                    super::ai_cache::put_in(
+                        &super::ai_cache::dir(),
+                        &key,
+                        &super::ai_cache::CachedMerge {
+                            script: hit.script.clone(),
+                            notes: hit.notes.clone(),
+                        },
+                    );
+                }
                 crate::diagnostics::log!(
                     "ai",
                     "model={} hash={} in=0 out=0 took=0.0s outcome=cached",
@@ -796,11 +830,7 @@ pub fn merge_file_checked_cancellable(
                     &key[..12]
                 );
                 return Ok(Checked {
-                    merged: Merged {
-                        script: hit.script,
-                        notes: hit.notes,
-                        usage: None,
-                    },
+                    merged: hit,
                     script: Ok(val.normalized),
                     problems: val.problems,
                     retried: false,
@@ -830,6 +860,7 @@ pub fn merge_file_checked_cancellable(
         &target,
         &retry_context,
         attempts,
+        modern,
         &check,
         cancel,
         on,
@@ -892,6 +923,7 @@ pub fn update_checked_cancellable(
             versions.mod_copy,
             &request_nonce(),
         ),
+        modern_for(None, &[Some(versions.after)]),
         check,
         cancel,
         on,
@@ -913,6 +945,7 @@ pub fn update_file_checked(
         provider,
         &with_notes(UPDATE_SYSTEM),
         &update_prompt(category, key, versions.before, versions.after, versions.mod_copy, &request_nonce()),
+        modern_for(None, &[Some(versions.after)]),
         check,
         on,
     )
@@ -951,6 +984,7 @@ pub fn repair_checked_cancellable(
         provider,
         &with_notes(REPAIR_SYSTEM),
         &repair_prompt(category, key, game, mod_copy, error, &request_nonce()),
+        modern_for(None, &[Some(game)]),
         check,
         cancel,
         on,
@@ -991,6 +1025,7 @@ pub fn repair_own_checked_cancellable(
         provider,
         &with_notes(REPAIR_OWN_SYSTEM),
         &repair_own_prompt(category, key, mod_copy, error, reference, &request_nonce()),
+        modern_for(None, &[]),
         check,
         cancel,
         on,
@@ -1033,10 +1068,40 @@ pub fn fix_script_checked_cancellable(
         provider,
         &with_notes(FIX_SCRIPT_SYSTEM),
         &fix_script_prompt(category, key, mod_copy, game, problems, reference, &request_nonce()),
+        modern_for(None, &[game]),
         check,
         cancel,
         on,
     )
+}
+
+/// Whether answers should use the current game's optional scopes, given the
+/// merge's game version and the base game's own text.
+fn modern_for(version: Option<&str>, base: &[Option<&Source>]) -> bool {
+    let texts: Vec<&str> = base.iter().flatten().map(|s| s.text.as_str()).collect();
+    super::modernize::enabled(version, &texts)
+}
+
+/// Rewrites old-style `exists = scope` checks in the answer into `scope?`,
+/// whatever the model wrote, and says so in the notes.
+fn modernize_merged(merged: &mut Merged, modern: bool) {
+    if !modern {
+        return;
+    }
+    let (script, count) = super::modernize::modernize(&merged.script);
+    if count == 0 {
+        return;
+    }
+    merged.script = script;
+    let note = tf!(
+        "Converted {count} old-style `exists = scope` checks to the current `scope?` form.",
+        count = count
+    );
+    if merged.notes.trim().is_empty() {
+        merged.notes = note;
+    } else {
+        merged.notes = format!("{} {note}", merged.notes.trim_end());
+    }
 }
 
 /// Sends `request`, checks the answer, and asks for a correction up to `max_attempts`.
@@ -1048,11 +1113,13 @@ fn checked_validated(
     target: &str,
     retry_context: &RetryContext<'_>,
     max_attempts: usize,
+    modern: bool,
     check: &dyn Fn(&str) -> super::validate::Validation,
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
     let mut current = complete_cancellable(provider, system, request, cancel, on)?;
+    modernize_merged(&mut current, modern);
     let mut total_usage = current.usage;
     let mut retried = false;
 
@@ -1097,7 +1164,8 @@ fn checked_validated(
             &request_nonce(),
         );
         match complete_cancellable(provider, system, &retry, cancel, on) {
-            Ok(next) => {
+            Ok(mut next) => {
+                modernize_merged(&mut next, modern);
                 total_usage = match (total_usage, next.usage) {
                     (Some(mut a), Some(b)) => {
                         a += b;
@@ -1127,10 +1195,11 @@ fn checked(
     provider: &Provider,
     system: &str,
     request: &str,
+    modern: bool,
     check: &dyn Fn(&str) -> Result<String, String>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
-    checked_cancellable(provider, system, request, check, None, on)
+    checked_cancellable(provider, system, request, modern, check, None, on)
 }
 
 /// Like [`checked`], stopping cooperatively when `cancel` is set, including
@@ -1139,24 +1208,28 @@ fn checked_cancellable(
     provider: &Provider,
     system: &str,
     request: &str,
+    modern: bool,
     check: &dyn Fn(&str) -> Result<String, String>,
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
-    checked_cancellable_as(provider, Reply::Merge, system, request, check, cancel, on)
+    checked_cancellable_as(provider, Reply::Merge, system, request, modern, check, cancel, on)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn checked_cancellable_as(
     provider: &Provider,
     reply: Reply,
     system: &str,
     request: &str,
+    modern: bool,
     check: &dyn Fn(&str) -> Result<String, String>,
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Checked, String> {
     let cancelled = || cancel.is_some_and(CancelToken::is_cancelled);
-    let first = complete_as(provider, reply, system, request, cancel, on)?;
+    let mut first = complete_as(provider, reply, system, request, cancel, on)?;
+    modernize_merged(&mut first, modern);
     let problem = match check(&first.script) {
         Ok(script) => {
             return Ok(Checked {
@@ -1176,7 +1249,7 @@ fn checked_cancellable_as(
         "\n\nThe result was rejected: {problem}. Asking the model to correct it.\n\n"
     )));
     let retry = format!("{request}\n{}", correction(&first.script, &problem));
-    let mut second = match complete_as(provider, reply, system, &retry, cancel, on) {
+    let second = match complete_as(provider, reply, system, &retry, cancel, on) {
         Ok(second) => second,
         Err(e) => {
             if cancelled() {
@@ -1194,6 +1267,8 @@ fn checked_cancellable_as(
     if cancelled() {
         return Err("Cancelled".into());
     }
+    let mut second = second;
+    modernize_merged(&mut second, modern);
     second.usage = match (first.usage, second.usage) {
         (Some(mut a), Some(b)) => {
             a += b;
@@ -1410,6 +1485,20 @@ pub fn has_note(keyword: &str) -> bool {
 }
 
 /// `system` followed by the shipped notes on game changes.
+/// Added to the merge prompts when the game has optional scopes.
+const OPTIONAL_SCOPE_RULE: &str = "HARD RULE, optional scopes: write `owner? = { ... }` and never the older two-step form. Whenever a scope link (`owner`, `controller`, `space_owner`, `planet`, `capital_scope` and so on) is guarded by `exists = <scope>` followed by `<scope> = { ... }` in the same block, output only `<scope>? = { ... }`, and drop the `exists = <scope>` line. Old: `exists = owner` then `owner = { has_x = yes }`. New: `owner? = { has_x = yes }`. This holds even when every mod you were given uses the old form; the output is checked and old-style pairs are rewritten automatically. Do NOT apply it inside `NOT`, `NOR`, `NAND`, `OR` or `calc_true_if` blocks, where it would change the meaning: keep `NOT = { exists = owner owner = { has_x = yes } }` as it is.";
+
+/// The merge system prompt with the game's known changes, and the optional
+/// scope rule when `modern`.
+fn merge_system(base: &str, modern: bool) -> String {
+    let system = with_notes(base);
+    if modern {
+        format!("{system}\n\n{OPTIONAL_SCOPE_RULE}")
+    } else {
+        system
+    }
+}
+
 fn with_notes(system: &str) -> String {
     format!(
         "{system}\n\nKnown changes in recent Stellaris versions, checked against the game's files. Use them when a mod's script uses an old name:\n{NOTES}"
@@ -1613,7 +1702,7 @@ pub fn fix_checked(
         accepted.replace(Some(outcome));
         Ok(String::new())
     };
-    let checked = checked_cancellable_as(provider, Reply::Fix, FIX_SYSTEM, &prompt, &check, cancel, on)?;
+    let checked = checked_cancellable_as(provider, Reply::Fix, FIX_SYSTEM, &prompt, false, &check, cancel, on)?;
     match checked.script {
         Ok(_) => accepted
             .take()
@@ -3233,6 +3322,53 @@ mod tests {
             assert!(system.contains("current game code takes priority"));
             assert!(system.contains("don't drop vanilla content that no mod removed"));
         }
+    }
+
+    #[test]
+    fn the_optional_scope_rule_is_in_the_prompt_only_when_the_game_has_them() {
+        for base in [SYSTEM, FILE_SYSTEM] {
+            let on = merge_system(base, true);
+            assert!(on.contains("HARD RULE, optional scopes"));
+            assert!(on.contains("Do NOT apply it inside `NOT`, `NOR`, `NAND`"));
+            assert!(!merge_system(base, false).contains("HARD RULE, optional scopes"));
+        }
+    }
+
+    #[test]
+    fn old_style_scope_checks_in_an_answer_become_optional_scopes() {
+        let old = "building_lab = {\n\tpotential = {\n\t\texists = owner\n\t\towner = { has_x = yes }\n\t}\n}";
+        let (url, _prompts) = fake_server(vec![(
+            200,
+            json!({"script": old, "notes": "Merged both."}).to_string(),
+        )]);
+        let provider = Provider::OpenAiCompatible {
+            base_url: url,
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        let source = |label: &str| Source {
+            label: label.into(),
+            file: "a.txt".into(),
+            text: old.into(),
+        };
+        let ctx = MergeContext {
+            category: "common/buildings".into(),
+            key: "building_lab".into(),
+            game_version: Some("4.6.0".into()),
+            ..Default::default()
+        };
+
+        let checked = merge_checked_cancellable(&provider, &ctx, None, &[source("A"), source("B")], None, None, &mut |_| {}).unwrap();
+
+        assert_eq!(
+            checked.script.as_deref(),
+            Ok("building_lab = {\n\tpotential = {\n\t\towner? = { has_x = yes }\n\t}\n}")
+        );
+        assert!(
+            checked.merged.notes.starts_with("Merged both. Converted 1 old-style"),
+            "{}",
+            checked.merged.notes
+        );
     }
 
     #[test]

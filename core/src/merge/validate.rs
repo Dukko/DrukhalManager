@@ -108,6 +108,23 @@ pub fn validate_object_since(
     sources: &[Source],
     script_ctx: Option<(&ScriptContext, &Known)>,
 ) -> Validation {
+    validate_object_gated(category, key, text, vanilla, previous, sources, script_ctx, None)
+}
+
+/// As [`validate_object_since`]. `modern` says whether the game has optional
+/// scopes (see [`super::modernize::enabled`]); `None` decides from the base
+/// text and the installed game's version.
+#[allow(clippy::too_many_arguments)]
+pub fn validate_object_gated(
+    category: &str,
+    key: &str,
+    text: &str,
+    vanilla: Option<&Source>,
+    previous: &[Source],
+    sources: &[Source],
+    script_ctx: Option<(&ScriptContext, &Known)>,
+    modern: Option<bool>,
+) -> Validation {
     let mut problems = Vec::new();
     if category == "localisation" {
         let lines: Vec<&str> = text
@@ -190,7 +207,7 @@ pub fn validate_object_since(
     check_duplicate_single_valued_keys(category, &entries, &mut problems);
     check_duplicate_named_blocks(&entries, &mut problems);
     if !sources.is_empty() && objects == 1 {
-        check_source_coverage(&entries, vanilla, previous, sources, &mut problems);
+        check_source_coverage(&entries, vanilla, previous, sources, modern, &mut problems);
     }
     if let Some((ctx, known)) = script_ctx {
         check_unknown_script_names(ctx, known, category, text, vanilla, sources, &mut problems);
@@ -210,6 +227,18 @@ pub fn validate_file(
     vanilla: Option<&Source>,
     sources: &[Source],
     script_ctx: Option<(&ScriptContext, &Known)>,
+) -> Validation {
+    validate_file_gated(path, text, vanilla, sources, script_ctx, None)
+}
+
+/// As [`validate_file`], with `modern` as in [`validate_object_gated`].
+pub fn validate_file_gated(
+    path: &str,
+    text: &str,
+    vanilla: Option<&Source>,
+    sources: &[Source],
+    script_ctx: Option<(&ScriptContext, &Known)>,
+    modern: Option<bool>,
 ) -> Validation {
     let mut problems = Vec::new();
     let trimmed = text.trim();
@@ -248,7 +277,7 @@ pub fn validate_file(
         };
     }
 
-    check_script_text(&category, text, vanilla, sources, script_ctx, &mut problems);
+    check_script_text(&category, text, vanilla, sources, script_ctx, modern, &mut problems);
 
     Validation {
         normalized: trimmed.to_owned(),
@@ -261,7 +290,7 @@ pub fn validate_file(
 /// does not look at what any mod added.
 pub fn script_file_problems(category: &str, text: &str) -> Vec<Problem> {
     let mut problems = Vec::new();
-    check_script_text(category, text, None, &[], None, &mut problems);
+    check_script_text(category, text, None, &[], None, None, &mut problems);
     problems
 }
 
@@ -271,6 +300,7 @@ fn check_script_text(
     vanilla: Option<&Source>,
     sources: &[Source],
     script_ctx: Option<(&ScriptContext, &Known)>,
+    modern: Option<bool>,
     problems: &mut Vec<Problem>,
 ) {
     let mut depth: i32 = 0;
@@ -332,7 +362,7 @@ fn check_script_text(
             check_duplicate_single_valued_keys(category, &entries, problems);
             check_duplicate_named_blocks(&entries, problems);
             if !sources.is_empty() {
-                check_source_coverage(&entries, vanilla, &[], sources, problems);
+                check_source_coverage(&entries, vanilla, &[], sources, modern, problems);
             }
             if let Some((ctx, known)) = script_ctx {
                 check_unknown_script_names(ctx, known, category, text, vanilla, sources, problems);
@@ -663,7 +693,7 @@ fn leaves_at(prefix: &str, entries: &[Entry], out: &mut Vec<String>) {
     for entry in entries {
         match entry {
             Entry::Assign { key, value, .. } => {
-                let lk = key.to_ascii_lowercase();
+                let lk = key.trim_end_matches('?').to_ascii_lowercase();
                 let path = join_path(prefix, &lk);
                 match value {
                     Value::Scalar(v) => out.push(format!("{path}={}", normalized_scalar(v))),
@@ -700,8 +730,13 @@ fn values_by_path(leaves: &[String], out: &mut HashMap<String, HashSet<String>>)
     }
 }
 
-fn leaves_of(text: &str) -> Option<Vec<String>> {
-    let entries = script::parse(text).ok()?;
+/// Signatures of `text` with old-style `exists = scope` checks folded into
+/// optional scopes, so a candidate written as `scope? = { .. }` covers a
+/// source that used the older pair. Only done when the game has optional
+/// scopes; before that the `exists` guard is a real part of the source.
+fn leaves_of(text: &str, modern: bool) -> Option<Vec<String>> {
+    let text = if modern { super::modernize::modernize(text).0 } else { text.to_owned() };
+    let entries = script::parse(&text).ok()?;
     let mut leaves = Vec::new();
     leaf_signatures(&entries, &mut leaves);
     Some(leaves)
@@ -787,8 +822,11 @@ fn check_source_coverage(
     vanilla: Option<&Source>,
     previous: &[Source],
     sources: &[Source],
+    modern: Option<bool>,
     problems: &mut Vec<Problem>,
 ) {
+    let base = vanilla.map(|v| v.text.as_str());
+    let modern = modern.unwrap_or_else(|| super::modernize::enabled(None, base.as_slice()));
     let mut result_leaves = Vec::new();
     leaf_signatures(result_entries, &mut result_leaves);
     normalize_ethics(&mut result_leaves);
@@ -797,14 +835,14 @@ fn check_source_coverage(
     let mut result_values: HashMap<String, HashSet<String>> = HashMap::new();
     values_by_path(&result_leaves, &mut result_values);
 
-    let mut vanilla_leaves = vanilla.and_then(|v| leaves_of(&v.text)).unwrap_or_default();
+    let mut vanilla_leaves = vanilla.and_then(|v| leaves_of(&v.text, modern)).unwrap_or_default();
     normalize_ethics(&mut vanilla_leaves);
     normalize_negations(&mut vanilla_leaves);
     let vanilla_set: HashSet<String> = vanilla_leaves.iter().cloned().collect();
     let mut vanilla_values: HashMap<String, HashSet<String>> = HashMap::new();
     values_by_path(&vanilla_leaves, &mut vanilla_values);
 
-    let mut previous_leaves: Vec<String> = previous.iter().flat_map(|p| leaves_of(&p.text).unwrap_or_default()).collect();
+    let mut previous_leaves: Vec<String> = previous.iter().flat_map(|p| leaves_of(&p.text, modern).unwrap_or_default()).collect();
     normalize_ethics(&mut previous_leaves);
     normalize_negations(&mut previous_leaves);
     let previous_set: HashSet<String> = previous_leaves.into_iter().collect();
@@ -814,7 +852,7 @@ fn check_source_coverage(
     let mut changed_values: HashMap<String, HashSet<String>> = HashMap::new();
     let mut by_source: Vec<Vec<String>> = Vec::new();
     for s in sources {
-        let mut leaves = leaves_of(&s.text).unwrap_or_default();
+        let mut leaves = leaves_of(&s.text, modern).unwrap_or_default();
         normalize_ethics(&mut leaves);
         normalize_negations(&mut leaves);
         for leaf in &leaves {
@@ -988,6 +1026,39 @@ mod tests {
             None,
         );
         assert!(ok.is_ok(), "{:?}", ok.problems);
+    }
+
+    #[test]
+    fn optional_scope_covers_the_old_exists_pair_but_not_a_dropped_leaf() {
+        let vanilla = src("Vanilla", "building_lab = {\n\tpotential = {\n\t\towner? = { is_ai = no }\n\t}\n}");
+        let old = "building_lab = {\n\tpotential = {\n\t\towner? = { is_ai = no }\n\t\texists = planet\n\t\tplanet = { has_x = yes has_y = yes }\n\t}\n}";
+        let a = src("Mod A", old);
+        let modern = "building_lab = {\n\tpotential = {\n\t\towner? = { is_ai = no }\n\t\tplanet? = { has_x = yes has_y = yes }\n\t}\n}";
+        let ok = validate_object("common/buildings", "building_lab", modern, Some(&vanilla), std::slice::from_ref(&a), None);
+        assert!(ok.is_ok(), "{:?}", ok.problems);
+
+        let dropped = "building_lab = {\n\tpotential = {\n\t\towner? = { is_ai = no }\n\t\tplanet? = { has_x = yes }\n\t}\n}";
+        let bad = validate_object("common/buildings", "building_lab", dropped, Some(&vanilla), &[a], None);
+        assert!(
+            bad.problems.iter().any(|p| p.kind == ProblemKind::DroppedAddition
+                && p.message.contains("has_y")),
+            "{:?}",
+            bad.problems
+        );
+    }
+
+    #[test]
+    fn without_optional_scopes_the_exists_guard_must_survive() {
+        let vanilla = src("Vanilla", "building_lab = {\n\tpotential = {\n\t\tis_ai = no\n\t}\n}");
+        let a = src("Mod A", "building_lab = {\n\tpotential = {\n\t\tis_ai = no\n\t\texists = planet\n\t\tplanet = { has_x = yes }\n\t}\n}");
+        let modern = "building_lab = {\n\tpotential = {\n\t\tis_ai = no\n\t\tplanet? = { has_x = yes }\n\t}\n}";
+        let res = validate_object("common/buildings", "building_lab", modern, Some(&vanilla), &[a], None);
+        assert!(
+            res.problems.iter().any(|p| p.kind == ProblemKind::DroppedAddition
+                && p.message.contains("exists=planet")),
+            "{:?}",
+            res.problems
+        );
     }
 
     #[test]

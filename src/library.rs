@@ -94,6 +94,7 @@ impl Library {
     /// Works the mods' problems out again, after the load order changed.
     pub fn recheck(&mut self) {
         let version = self.game.as_ref().and_then(|g| g.version.as_deref());
+        drukhal_core::merge::modernize::set_game_version(version);
         self.issues = checks::check(&self.state.mods, &self.state.enabled, version);
     }
 
