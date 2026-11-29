@@ -11,6 +11,8 @@ use drukhal_core::mods::checks::Severity;
 use drukhal_core::mods::filter::{self, Facts, Query};
 use drukhal_core::mods::smart_sort::{self, Category, Placement, Profile, Run};
 use drukhal_core::mods::{self, Source};
+use drukhal_core::paradox::steam::ItemState;
+use drukhal_core::paradox::workshop;
 use drukhal_core::settings::DisabledOrder;
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
 use iced::{Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard, mouse};
@@ -127,6 +129,8 @@ pub struct State {
     housekeeping: housekeeping_view::State,
     /// A mod's row menu, and where the right click happened.
     menu: Option<(usize, Point)>,
+    /// What's typed in the row menu's load position field.
+    position_input: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -175,6 +179,20 @@ pub enum Message {
     FindPatches,
     OpenFolder(usize),
     OpenWorkshop(u64),
+    /// From the row menu: open the Workshop item in Steam.
+    OpenInSteam(u64),
+    CopyWorkshopLink(u64),
+    /// From the row menu: open the Workshop page, and say to unsubscribe there.
+    UnsubscribeInSteam(usize),
+    /// From the row menu: enable the required mods that are installed and
+    /// open the Workshop pages of those that aren't.
+    GetRequirements(usize),
+    /// From the row menu: select the mod; the app routes this to the Conflicts page.
+    ShowConflicts(usize),
+    /// The row menu's load position field was edited.
+    PositionInput(String),
+    /// The row menu's load position field was submitted for this position.
+    MoveToTyped(usize),
     Collections(collections_view::Message),
     Housekeeping(housekeeping_view::Message),
     /// Escape, to close an open sheet before it cancels a drag.
@@ -207,6 +225,7 @@ impl State {
             drag: None,
             facts: Vec::new(),
             conflict_counts: Vec::new(),
+            position_input: None,
             categories: Vec::new(),
             runs: Vec::new(),
             profiles: HashMap::new(),
@@ -546,7 +565,69 @@ impl State {
                     None => Some((t!("This mod's files weren't found"), true)),
                 }
             }
-            Message::OpenWorkshop(id) => done(drukhal_core::platform::open(&format!("https://steamcommunity.com/sharedfiles/filedetails/?id={id}")).map(|_| String::new()).map_err(|e| tf!("Could not open the Workshop page: {error}", error = e))),
+            Message::OpenWorkshop(id) => done(drukhal_core::platform::open(&workshop::page_url(id)).map(|_| String::new()).map_err(|e| tf!("Could not open the Workshop page: {error}", error = e))),
+            Message::OpenInSteam(id) => {
+                self.menu = None;
+                done(open_in_steam(id).map(|()| String::new()))
+            }
+            Message::CopyWorkshopLink(id) => {
+                self.menu = None;
+                task = iced::clipboard::write(workshop::page_url(id));
+                Some((t!("Copied the Workshop link"), false))
+            }
+            Message::UnsubscribeInSteam(i) => {
+                self.menu = None;
+                let m = library.mod_at(i);
+                match (m.descriptor.remote_file_id, name(library, i).to_owned()) {
+                    (Some(id), name) => match open_in_steam(id) {
+                        Ok(()) => Some((tf!("Click Unsubscribe on {name}'s page in Steam, then reload the mods (F5)", name = name), false)),
+                        Err(e) => Some((e, true)),
+                    },
+                    (None, _) => None,
+                }
+            }
+            Message::GetRequirements(i) => {
+                self.menu = None;
+                let (to_enable, missing) = requirements_to_get(&library.state.mods, &library.state.enabled, i);
+                let mut parts: Vec<String> = Vec::new();
+                let mut is_error = false;
+                if !to_enable.is_empty() {
+                    let mut order = library.state.enabled.clone();
+                    order.extend(&to_enable);
+                    let sorted = mods::checks::sort_by_dependencies(&library.state.mods, &order);
+                    library.state.reorder(sorted);
+                    parts.push(tnf!("Enabled {count} mod this mod requires", "Enabled {count} mods this mod requires", count = to_enable.len()));
+                }
+                if !missing.is_empty() {
+                    let errors: Vec<String> = missing.iter().filter_map(|&id| open_in_steam(id).err()).collect();
+                    let opened = missing.len() - errors.len();
+                    if opened > 0 {
+                        parts.push(tnf!("Opened {count} Workshop page in Steam: subscribe there, then reload (F5)", "Opened {count} Workshop pages in Steam: subscribe there, then reload (F5)", count = opened));
+                    }
+                    if let Some(first) = errors.first() {
+                        is_error = true;
+                        parts.push(first.clone());
+                    }
+                }
+                (!parts.is_empty()).then(|| (parts.join("; "), is_error))
+            }
+            Message::ShowConflicts(i) => {
+                self.menu = None;
+                self.selected = Some(i);
+                self.sync_details(library);
+                None
+            }
+            Message::PositionInput(text) => {
+                self.position_input = Some(text);
+                None
+            }
+            Message::MoveToTyped(pos) => {
+                self.menu = None;
+                if let Some(to) = self.position_input.take().and_then(|typed| typed_position(&typed, library.state.enabled.len())) {
+                    library.state.move_to(pos, to);
+                }
+                None
+            }
             Message::Collections(m) => {
                 let (more, notice) = self.collections.update(library, m);
                 task = more.map(Message::Collections);
@@ -559,6 +640,7 @@ impl State {
             }
             Message::OpenMenu(i) => {
                 self.menu = Some((i, Point::ORIGIN));
+                self.position_input = None;
                 None
             }
             Message::CloseMenu => {
@@ -720,14 +802,36 @@ impl State {
         if m.content.is_some() {
             items = items.push(item(t!("Open Folder"), icons::FOLDER, Message::OpenFolder(i)));
         }
+        if pos.is_some() && requirements_to_get(&library.state.mods, &library.state.enabled, i) != (Vec::new(), Vec::new()) {
+            items = items.push(item(t!("Get Required Mods"), icons::ADD, Message::GetRequirements(i)));
+        }
+        if self.conflict_counts.get(i).copied().unwrap_or(0) > 0 {
+            items = items.push(item(t!("Show Conflicts"), icons::WARNING, Message::ShowConflicts(i)));
+        }
         if let Some(id) = m.descriptor.remote_file_id {
-            items = items.push(item(t!("Open Workshop Page"), icons::LINK, Message::OpenWorkshop(id)));
+            items = items.push(item(t!("Open in Steam"), icons::LINK, Message::OpenInSteam(id)));
+            items = items.push(item(t!("Open Workshop Page in Browser"), icons::LINK, Message::OpenWorkshop(id)));
+            items = items.push(item(t!("Copy Workshop Link"), icons::LINK, Message::CopyWorkshopLink(id)));
+            if m.steam != Some(ItemState::Unsubscribed) {
+                items = items.push(item(t!("Unsubscribe in Steam…"), icons::LINK, Message::UnsubscribeInSteam(i)));
+            }
         }
         if let Some(pos) = pos {
             items = items.push(item(t!("Disable"), icons::OK, Message::Toggle(i, false)));
             if !patch {
                 items = items.push(item(t!("Move to top"), icons::UP, Message::MoveBy(pos, -(pos as isize))));
                 items = items.push(item(t!("Move to bottom"), icons::DOWN_ARROW, Message::MoveBy(pos, library.state.enabled.len() as isize - pos as isize - 1)));
+                let live = (pos + 1).to_string();
+                let field = text_input("", self.position_input.as_deref().unwrap_or(&live))
+                    .on_input(Message::PositionInput)
+                    .on_submit(Message::MoveToTyped(pos))
+                    .size(13)
+                    .padding([6, 10])
+                    .width(70)
+                    .style(move |_, _| field(p, 10.0, false));
+                items = items.push(
+                    container(row![text(t!("Load position")).size(13).width(Fill), tooltip(field, container(text(t!("Load position: type a number to move this mod there")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom)].align_y(iced::Center)).padding([4, 12]),
+                );
                 if pos > 0 {
                     items = items.push(item(t!("Move up"), icons::UP, Message::MoveBy(pos, -1)));
                 }
@@ -1154,6 +1258,46 @@ impl State {
 }
 
 /// The name a mod goes by: the player's alias for it, else its own.
+fn open_in_steam(id: u64) -> Result<(), String> {
+    drukhal_core::platform::open(&steam_url(id))
+        .or_else(|_| drukhal_core::platform::open(&workshop::page_url(id)))
+        .map_err(|e| tf!("Could not open the Workshop page: {error}", error = e))
+}
+
+fn steam_url(id: u64) -> String {
+    format!("steam://url/CommunityFilePage/{id}")
+}
+
+/// The 0-based load position for what was typed, which counts from 1 and
+/// is held within the load order.
+fn typed_position(typed: &str, enabled: usize) -> Option<usize> {
+    let n: usize = typed.trim().parse().ok()?;
+    (n >= 1 && enabled > 0).then(|| n.min(enabled) - 1)
+}
+
+/// What mod `i` still needs: installed mods that are off,
+/// and Workshop ids that aren't installed at all.
+fn requirements_to_get(all: &[mods::Mod], enabled: &[usize], i: usize) -> (Vec<usize>, Vec<u64>) {
+    let mut to_enable = Vec::new();
+    let mut missing = Vec::new();
+    for r in all.get(i).map_or(&[][..], |m| &m.requires) {
+        match all.iter().position(|x| x.descriptor.remote_file_id == Some(r.steam_id)) {
+            Some(j) if !enabled.contains(&j) => {
+                if !to_enable.contains(&j) {
+                    to_enable.push(j);
+                }
+            }
+            Some(_) => {}
+            None => {
+                if !missing.contains(&r.steam_id) {
+                    missing.push(r.steam_id);
+                }
+            }
+        }
+    }
+    (to_enable, missing)
+}
+
 fn name(library: &Library, i: usize) -> &str {
     let m = library.mod_at(i);
     library.settings.aliases.get(&m.id).map_or_else(|| mods::display_name(m), String::as_str)
@@ -1248,4 +1392,56 @@ fn launch<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
     .height(Fill)
     .style(move |_| surface(p.container_low, p.on_window, 24.0))
     .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn typed_position_counts_from_one() {
+        assert_eq!(typed_position(" 3 ", 10), Some(2));
+    }
+
+    #[test]
+    fn typed_position_past_the_end_goes_last() {
+        assert_eq!(typed_position("99", 10), Some(9));
+    }
+
+    #[test]
+    fn typed_position_rejects_zero_and_text() {
+        assert_eq!((typed_position("0", 10), typed_position("abc", 10), typed_position("", 10)), (None, None, None));
+    }
+
+    #[test]
+    fn typed_position_in_an_empty_load_order_is_none() {
+        assert_eq!(typed_position("1", 0), None);
+    }
+
+    #[test]
+    fn steam_url_opens_the_community_file_page() {
+        assert_eq!(steam_url(2271472534), "steam://url/CommunityFilePage/2271472534");
+    }
+
+    fn workshop_mod(id: &str, remote: u64, requires: &[u64]) -> mods::Mod {
+        mods::Mod {
+            id: id.to_owned(),
+            descriptor: mods::Descriptor { remote_file_id: Some(remote), ..Default::default() },
+            content: None,
+            source: Source::Workshop,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: requires.iter().map(|&steam_id| mods::Required { steam_id, name: String::new() }).collect(),
+        }
+    }
+
+    #[test]
+    fn requirements_to_get_lists_each_disabled_or_missing_one_once() {
+        let all = vec![workshop_mod("a", 1, &[2, 2, 3, 3, 4]), workshop_mod("b", 2, &[]), workshop_mod("c", 3, &[])];
+
+        let got = requirements_to_get(&all, &[0, 2], 0);
+
+        assert_eq!(got, (vec![1], vec![4]));
+    }
 }
