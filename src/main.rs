@@ -371,7 +371,7 @@ impl App {
                 if self.command.is_none() && self.settings.is_none() && modifiers.command() && key.as_ref() == keyboard::Key::Character(",") {
                     return self.update(Message::OpenSettings);
                 }
-                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && !self.conflicts.has_sheet() && !self.conflicts.takes_text_input() {
+                if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && !self.conflicts.has_sheet() && (!self.conflicts.takes_text_input() || self.conflicts.editing_merge()) {
                     use conflicts_view::{Message as M, Op};
                     let message = match key.as_ref() {
                         keyboard::Key::Character("z") if modifiers.command() => Some(M::Undo),
@@ -382,6 +382,9 @@ impl App {
                         keyboard::Key::Named(keyboard::key::Named::ArrowUp) if modifiers.alt() => Some(M::StepChange(-1)),
                         keyboard::Key::Named(keyboard::key::Named::ArrowDown) if modifiers.alt() => Some(M::StepChange(1)),
                         _ if modifiers.command() || modifiers.alt() => None,
+                        // While typing in the merge editor, plain letters
+                        // must reach the editor, not the block shortcuts.
+                        _ if self.conflicts.takes_text_input() => None,
                         keyboard::Key::Character("]") => Some(M::StepBlock(1)),
                         keyboard::Key::Character("[") => Some(M::StepBlock(-1)),
                         keyboard::Key::Character("a") => Some(M::ApplyFocused(Op::Above)),

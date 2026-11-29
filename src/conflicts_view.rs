@@ -9,10 +9,12 @@
 //! (`[` `]` between blocks, then `A`, `B` or `R`). Comparing with the base
 //! game shows what each mod changed from vanilla instead.
 
-use std::collections::BTreeSet;
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::Duration;
 
 use drukhal_core::diff::{self, Diff};
 use drukhal_core::merge::conflicts::{self, FileConflict, ObjectConflict};
@@ -22,7 +24,8 @@ use drukhal_core::merge::scan::{self, Analysis, Ignores};
 use drukhal_core::merge::source::Source;
 use drukhal_core::merge::ai;
 use drukhal_core::merge_dialog::load as merge_dialog_load;
-use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_input};
+use iced::futures::SinkExt;
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input};
 use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector, mouse};
 
 use crate::library::Library;
@@ -68,7 +71,7 @@ impl Filter {
 
 /// A conflict in the queue: an object or a file override, by index into
 /// the scan's report.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Item {
     Object(usize),
     File(usize),
@@ -84,7 +87,7 @@ enum Status {
 }
 
 /// What the versions are compared with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Compare {
     /// The merge being built: what each version would add to it.
     Merge,
@@ -110,7 +113,7 @@ pub enum Op {
 
 /// A block: a version (by index into the sources) and one of its hunks
 /// against the merge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Block {
     pub version: usize,
     pub hunk: usize,
@@ -118,7 +121,7 @@ pub struct Block {
 
 /// A changed hunk found by the line diff, for **Take Change**. `hunk` indexes
 /// [`Diff::hunks`] of that version against the merge.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct Change {
     version: usize,
     hunk: usize,
@@ -175,10 +178,68 @@ enum Ai {
     Notes(String),
     /// Validation rejected the answer; the draft is kept for review and
     /// goes into the editable merge only after the player confirms it.
-    Rejected { script: String, problem: String },
+    Rejected { script: String, notes: String, problem: String },
     /// The player chose to use a rejected draft anyway.
     Overridden { problem: String },
     Failed(String),
+}
+
+/// What a run has streamed back so far, and how to stop it. Kept apart
+/// from [`Ai`] so the reasoning stays readable after the answer arrives.
+#[derive(Debug, Clone, Default)]
+struct AiProgress {
+    thinking: String,
+    output: String,
+    expanded: bool,
+    cancel: Option<ai::CancelToken>,
+    stopping: bool,
+    /// Bumped when a selection or a new run makes an in-flight stream stale.
+    run: u64,
+}
+
+impl AiProgress {
+    fn words(&self) -> usize {
+        self.thinking.split_whitespace().count()
+    }
+
+    /// The latest non-empty line, for the collapsed header.
+    fn latest(&self) -> String {
+        self.thinking
+            .lines()
+            .rev()
+            .map(str::trim)
+            .find(|line| !line.is_empty())
+            .unwrap_or_default()
+            .to_owned()
+    }
+}
+
+/// How many lines a read-only pane draws at once. Bigger files grow the
+/// window on demand, so a redraw never builds a widget for every line.
+const LINE_WINDOW: usize = 400;
+
+/// One key into the pane's cached diff data. The merge text is part of the
+/// key: editing it invalidates every pane's highlighting and block menu.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+struct PaneKey {
+    item: Item,
+    version: usize,
+    merge: String,
+    compare: Compare,
+    change: Option<Change>,
+}
+
+/// Everything a version pane needs to draw, computed once per key.
+#[derive(Debug, Clone, Default)]
+struct PaneData {
+    lines: Vec<String>,
+    block: Vec<Option<Block>>,
+    differs: Vec<bool>,
+    from_base: Vec<bool>,
+    shared: Vec<bool>,
+    change_lines: Vec<bool>,
+    width: f32,
+    diff: Diff,
 }
 
 /// The model's answer, with the problem that made validation reject it.
@@ -228,6 +289,10 @@ fn pane_id(index: usize) -> iced::widget::Id {
     iced::widget::Id::from(format!("conflicts-pane-{index}"))
 }
 
+fn reasoning_id() -> iced::widget::Id {
+    iced::widget::Id::from("conflicts-ai-reasoning")
+}
+
 pub struct State {
     analysis: Option<Arc<Analysis>>,
     scanning: bool,
@@ -256,6 +321,15 @@ pub struct State {
     tool_running: bool,
     ignore: Option<IgnoreSheet>,
     ai: Option<Ai>,
+    /// The reasoning streamed by the current (or last) AI run.
+    ai_progress: AiProgress,
+    /// Whether the merge pane is being edited in place.
+    editing: bool,
+    merge_editor: text_editor::Content,
+    /// Diff and highlight data, cached by what it was computed from.
+    panes: RefCell<HashMap<PaneKey, Arc<PaneData>>>,
+    /// Lines drawn per read-only pane; grown when the player asks for more.
+    line_limit: usize,
     merging_simple: bool,
     lookup: String,
     ignore_rules: crate::ignore_rules_view::State,
@@ -299,9 +373,24 @@ pub enum Message {
     /// Save one mod's copy of an overridden file (by scanned position).
     KeepFile(usize),
     MergeAi,
-    AiDone(Item, Result<AiDraft, String>),
+    AiDone(Item, u64, Result<AiDraft, String>),
+    /// A piece of the model's reasoning or answer, as it arrives.
+    AiStream(Item, u64, ai::Progress),
+    /// Stop the in-flight AI request.
+    AiStop,
+    /// Show or hide the model's reasoning.
+    ToggleAiReasoning,
     /// Put a rejected AI draft into the merge, with the player's consent.
     UseAiAnyway,
+    /// Load a rejected draft into the editor so it can be fixed in place.
+    EditByHand,
+    /// The merge editor changed: feed its text back into the merge review.
+    EditMerge(text_editor::Action),
+    /// Leave the merge editor, keeping its text.
+    EndEdit,
+    /// Draw more lines in the read-only panes of a large file.
+    ShowMoreLines,
+    ShowAllLines,
     /// Throw away a rejected draft and go back to the plain view.
     DiscardAiDraft,
     OpenIgnore,
@@ -363,6 +452,11 @@ impl State {
             tool_running: false,
             ignore: None,
             ai: None,
+            ai_progress: AiProgress::default(),
+            editing: false,
+            merge_editor: text_editor::Content::new(),
+            panes: RefCell::new(HashMap::new()),
+            line_limit: LINE_WINDOW,
             merging_simple: false,
             lookup: String::new(),
             ignore_rules: crate::ignore_rules_view::State::new(),
@@ -384,7 +478,13 @@ impl State {
     /// Whether the current view has a field the keyboard is typing in, so
     /// the app's shortcuts stay out of the way.
     pub fn takes_text_input(&self) -> bool {
-        matches!(self.view, View::Behind | View::Script) || self.ignore_rules.takes_text_input()
+        self.editing || matches!(self.view, View::Behind | View::Script) || self.ignore_rules.takes_text_input()
+    }
+
+    /// While editing the merge, the single-letter block shortcuts must stay
+    /// out of the text editor's way, but Ctrl+S/Z/Y still work.
+    pub fn editing_merge(&self) -> bool {
+        self.editing
     }
 
     /// Starts reading what a tool needs, once per scan. Nothing happens
@@ -472,12 +572,14 @@ impl State {
                 self.compare = c;
                 // Panes may come and go (the base game's), so their indices change.
                 self.scroll.reset();
+                self.line_limit = LINE_WINDOW;
                 Task::none()
             }
             Message::OpenMenu(block) => {
                 self.menu = Some((block, Point::ORIGIN));
                 self.focus = Some(block);
                 self.change = self.change_from_block(block);
+                self.ensure_block_visible(block);
                 Task::none()
             }
             Message::CloseMenu => {
@@ -508,6 +610,9 @@ impl State {
                     }])
                 };
                 self.change = self.focus.and_then(|f| self.change_from_block(f));
+                if let Some(block) = self.focus {
+                    self.ensure_block_visible(block);
+                }
                 Task::none()
             }
             Message::ApplyFocused(op) => {
@@ -530,6 +635,10 @@ impl State {
                 };
                 // Keep Add Above/Below/Replace pointed at the same difference.
                 self.focus = self.change.and_then(|c| self.block_from_change(c));
+                if let Some(change) = self.change {
+                    let end = self.pane_data_for(change.version).diff.hunks.get(change.hunk).map_or(0, |h| h.right.end);
+                    self.ensure_lines(end);
+                }
                 Task::none()
             }
             Message::TakeChange => {
@@ -538,9 +647,7 @@ impl State {
                     if let Some(source) = v.sources.get(change.version)
                         && let Some(taken) = take_change(&merge, &source.text, change.hunk)
                     {
-                        self.undo.push(self.merged.clone());
-                        self.merged = Some(taken.lines().map(str::to_owned).collect());
-                        self.refocus();
+                        self.set_merged(&taken, true);
                     }
                 }
                 Task::none()
@@ -556,9 +663,7 @@ impl State {
                     match result {
                         Ok(Some(merged)) => match self.validate_tool_result(item, &merged) {
                             Ok(text) => {
-                                self.undo.push(self.merged.clone());
-                                self.merged = Some(text.lines().map(str::to_owned).collect());
-                                self.refocus();
+                                self.set_merged(&text, true);
                                 notice = Some((t!("The merge tool's result is ready to review; save it to keep it"), false));
                             }
                             Err(e) => notice = Some((e, true)),
@@ -573,12 +678,14 @@ impl State {
                 if let Some(before) = self.undo.pop() {
                     self.merged = before;
                     self.refocus();
+                    self.sync_editor();
                 }
                 Task::none()
             }
             Message::Reset => {
                 self.undo.push(self.merged.take());
                 self.refocus();
+                self.sync_editor();
                 Task::none()
             }
             Message::SaveMerge => {
@@ -663,32 +770,97 @@ impl State {
                 }
             }
             Message::MergeAi => self.merge_ai(library),
-            Message::AiDone(item, result) => {
-                if Some(item) == self.selected {
-                    match result {
-                        Ok(draft) => match draft.problem {
-                            None => {
-                                self.undo.push(self.merged.clone());
-                                self.merged = Some(draft.script.lines().map(str::to_owned).collect());
-                                self.refocus();
-                                self.ai = Some(Ai::Notes(draft.notes));
-                            }
-                            // Don't put a rejected answer in the editor: it
-                            // needs an explicit "Use It Anyway" first.
-                            Some(problem) => self.ai = Some(Ai::Rejected { script: draft.script, problem }),
-                        },
-                        Err(e) => self.ai = Some(Ai::Failed(e)),
+            Message::AiDone(item, run, result) => {
+                if run == self.ai_progress.run && Some(item) == self.selected {
+                    self.ai_progress.cancel = None;
+                    if !self.ai_progress.stopping {
+                        match result {
+                            Ok(draft) => match draft.problem {
+                                None => {
+                                    self.set_merged(&draft.script, true);
+                                    self.ai = Some(Ai::Notes(draft.notes));
+                                }
+                                // Don't put a rejected answer in the
+                                // editor: it needs an explicit choice.
+                                Some(problem) => self.ai = Some(Ai::Rejected { script: draft.script, notes: draft.notes, problem }),
+                            },
+                            Err(e) => self.ai = Some(Ai::Failed(if e == "Cancelled" { t!("AI merge stopped") } else { e })),
+                        }
                     }
                 }
                 Task::none()
             }
+            Message::AiStream(item, run, progress) => {
+                if run == self.ai_progress.run && Some(item) == self.selected {
+                    match progress {
+                        ai::Progress::Thinking(text) => self.ai_progress.thinking.push_str(&text),
+                        ai::Progress::Output(text) => self.ai_progress.output.push_str(&text),
+                    }
+                    if self.ai_progress.thinking.len() > 200_000 {
+                        let mut text = std::mem::take(&mut self.ai_progress.thinking);
+                        let from = text.len() - 100_000;
+                        let at = (from..).find(|&i| text.is_char_boundary(i)).unwrap_or(from);
+                        self.ai_progress.thinking = text.split_off(at);
+                    }
+                }
+                Task::none()
+            }
+            Message::AiStop => {
+                if let Some(cancel) = self.ai_progress.cancel.take() {
+                    cancel.cancel();
+                    self.ai_progress.stopping = true;
+                    self.ai = Some(Ai::Failed(t!("AI merge stopped")));
+                }
+                Task::none()
+            }
+            Message::ToggleAiReasoning => {
+                self.ai_progress.expanded = !self.ai_progress.expanded;
+                if self.ai_progress.expanded {
+                    iced::widget::operation::scroll_to(reasoning_id(), iced::widget::operation::AbsoluteOffset { x: None, y: Some(f32::MAX) })
+                } else {
+                    Task::none()
+                }
+            }
             Message::UseAiAnyway => {
-                if let Some(Ai::Rejected { script, problem }) = self.ai.clone() {
-                    self.undo.push(self.merged.clone());
-                    self.merged = Some(script.lines().map(str::to_owned).collect());
-                    self.refocus();
+                if let Some(Ai::Rejected { script, problem, .. }) = self.ai.clone() {
+                    self.set_merged(&script, true);
                     self.ai = Some(Ai::Overridden { problem });
                 }
+                Task::none()
+            }
+            Message::EditByHand => {
+                // A rejected draft isn't in the merge yet; load it so the
+                // player can fix it where it is and then save normally.
+                if let Some(Ai::Rejected { script, notes, .. }) = self.ai.clone() {
+                    self.undo.push(self.merged.clone());
+                    self.merged = Some(edited_merge_lines(&script));
+                    self.ai = Some(Ai::Notes(notes));
+                    notice = Some((t!("The rejected draft is in the editor. Fix it, then save it."), false));
+                }
+                self.editing = true;
+                self.merge_editor = text_editor::Content::with_text(&self.merge_lines().join("\n"));
+                self.refocus();
+                Task::none()
+            }
+            Message::EditMerge(action) => {
+                if self.editing {
+                    self.merge_editor.perform(action);
+                    let text = self.merge_editor.text();
+                    self.merged = Some(edited_merge_lines(&text));
+                    self.refocus();
+                }
+                Task::none()
+            }
+            Message::EndEdit => {
+                self.editing = false;
+                Task::none()
+            }
+            Message::ShowMoreLines => {
+                self.line_limit = self.line_limit.saturating_add(LINE_WINDOW);
+                Task::none()
+            }
+            Message::ShowAllLines => {
+                self.line_limit = usize::MAX;
                 Task::none()
             }
             Message::DiscardAiDraft => {
@@ -800,6 +972,7 @@ impl State {
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();
                 self.behind.close_sheet();
+                self.editing = false;
                 Task::none()
             }
             Message::SimpleReady(resolved) => {
@@ -1001,6 +1174,12 @@ impl State {
         self.change = None;
         self.tool_running = false;
         self.ai = None;
+        // An in-flight stream belongs to the old conflict: stop listening.
+        let run = self.ai_progress.run.wrapping_add(1);
+        self.ai_progress = AiProgress { run, ..AiProgress::default() };
+        self.editing = false;
+        self.merge_editor = text_editor::Content::new();
+        self.line_limit = LINE_WINDOW;
         let Some(a) = self.analysis.clone() else { return Task::none() };
         if let Item::File(i) = item
             && !drukhal_core::merge::file_merge::mergeable(&a.report.files[i].path)
@@ -1026,6 +1205,24 @@ impl State {
         )
     }
 
+    /// Replaces the merge with new text, remembering one undo step for a
+    /// discrete action (a block apply, an AI answer, a pasted draft).
+    fn set_merged(&mut self, text: &str, remember: bool) {
+        if remember {
+            self.undo.push(self.merged.clone());
+        }
+        self.merged = Some(edited_merge_lines(text));
+        self.refocus();
+        self.sync_editor();
+    }
+
+    /// Keeps the editor's buffer in step with changes made outside it.
+    fn sync_editor(&mut self) {
+        if self.editing {
+            self.merge_editor = text_editor::Content::with_text(&self.merge_lines().join("\n"));
+        }
+    }
+
     /// The selected object's merge so far.
     fn merge_lines(&self) -> Vec<String> {
         if let Some(m) = &self.merged {
@@ -1041,17 +1238,69 @@ impl State {
         self.versions.as_ref()?.winner.map(|(w, _)| w)
     }
 
+    /// Cached diff/highlight data for one pane. The key includes the merge
+    /// text and the current change, so an edit or a selection can't show
+    /// stale blocks, and a redraw of a large file doesn't recompute hunks.
+    fn pane_data_for(&self, n: usize) -> Arc<PaneData> {
+        let (Some(v), Some(item)) = (self.versions.as_ref(), self.selected) else {
+            return Arc::new(PaneData::default());
+        };
+        let key = PaneKey {
+            item,
+            version: n,
+            merge: self.merge_lines().join("\n"),
+            compare: self.compare,
+            change: self.change,
+        };
+        if let Some(data) = self.panes.borrow().get(&key) {
+            return data.clone();
+        }
+        let data = Arc::new(compute_pane_data(v, n, &key.merge, key.compare, key.change));
+        let mut panes = self.panes.borrow_mut();
+        // Bound the memory held for long editing sessions.
+        if panes.len() >= 48 {
+            panes.clear();
+        }
+        panes.insert(key, data.clone());
+        data
+    }
+
+    /// Grows the line window so `needed` lines can be drawn, and keeps the
+    /// window aligned with the other panes for scroll sync.
+    fn ensure_lines(&mut self, needed: usize) {
+        if needed >= self.line_limit {
+            self.line_limit = (needed / LINE_WINDOW + 1).saturating_mul(LINE_WINDOW);
+        }
+    }
+
+    fn ensure_block_visible(&mut self, block: Block) {
+        let data = self.pane_data_for(block.version);
+        let end = data
+            .block
+            .iter()
+            .enumerate()
+            .filter(|(_, b)| b.map(|b| b.hunk) == Some(block.hunk))
+            .map(|(line, _)| line + 1)
+            .max()
+            .unwrap_or(0);
+        self.ensure_lines(end);
+    }
+
     /// Every block of the other versions that the merge lacks, in reading
     /// order (version by version).
     fn blocks(&self) -> Vec<Block> {
         let Some(v) = &self.versions else { return Vec::new() };
         let winner = self.winner();
-        let merge = self.merge_lines();
         (0..v.sources.len())
             .filter(|&n| Some(n) != winner)
             .flat_map(|n| {
-                let lines: Vec<&str> = v.sources[n].text.lines().collect();
-                hunks(&lines, &merge).into_iter().enumerate().filter(|(_, h)| !h.src.is_empty()).map(move |(hunk, _)| Block { version: n, hunk })
+                let mut seen = Vec::new();
+                for block in self.pane_data_for(n).block.iter().flatten() {
+                    if !seen.contains(block) {
+                        seen.push(*block);
+                    }
+                }
+                seen
             })
             .collect()
     }
@@ -1081,7 +1330,7 @@ impl State {
         (0..v.sources.len())
             .filter(|&n| Some(n) != winner)
             .flat_map(|n| {
-                let count = self.version_diff(n).hunks.len();
+                let count = self.pane_data_for(n).diff.hunks.len();
                 (0..count).map(move |hunk| Change { version: n, hunk })
             })
             .collect()
@@ -1279,46 +1528,70 @@ impl State {
         if matches!(self.ai, Some(Ai::Running)) {
             return Task::none();
         }
+        let run = self.ai_progress.run.wrapping_add(1);
+        let cancel = ai::CancelToken::new();
+        self.ai_progress = AiProgress { run, cancel: Some(cancel.clone()), ..AiProgress::default() };
         self.ai = Some(Ai::Running);
         let settings = library.settings.clone();
         let game_version = library.game_version().map(str::to_owned);
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
-                    // The key lives in the system keyring; reading it can block.
-                    let settings = settings.with_keyring().settings;
-                    let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
-                    ai::set_instructions(&settings.ai_instructions);
-                    let (category, key, path) = match item {
-                        Item::Object(i) => (a.report.objects[i].category.clone(), a.report.objects[i].key.clone(), None),
-                        Item::File(i) => {
-                            let path = a.report.files[i].path.clone();
-                            (drukhal_core::merge::file_merge::category(&path), path.rsplit('/').next().unwrap_or(&path).to_owned(), Some(path))
-                        }
-                    };
-                    let ctx = ai::MergeContext {
-                        is_fios: conflicts::is_fios(&category),
-                        category,
-                        key,
-                        game_version,
-                        winner: versions.winner.map(|(w, reason)| (versions.positions[w], versions.sources[w].label.clone(), reason)),
-                        load_positions: versions.positions.clone(),
-                        prints: versions.prints.clone(),
-                        ..Default::default()
-                    };
-                    let checked = match &path {
-                        Some(path) => ai::merge_file_checked_cancellable(&provider, &ctx, path, versions.vanilla.as_ref(), &versions.sources, None, None, &mut |_| {})?,
-                        None => ai::merge_checked_cancellable(&provider, &ctx, versions.vanilla.as_ref(), &versions.sources, None, None, &mut |_| {})?,
-                    };
-                    // `Checked` keeps the model's last answer even when the
-                    // validator rejects it, so it can be reviewed and used.
-                    Ok(ai_draft(checked))
-                })
-                .await
-                .unwrap_or_else(|_| Err(t!("The merge failed")))
-            },
-            move |result| Message::AiDone(item, result),
-        )
+        // The blocking job sends each piece of reasoning down a plain
+        // channel; the stream drains it onto the UI without blocking a frame.
+        let (tx, rx) = std::sync::mpsc::channel::<ai::Progress>();
+        Task::stream(iced::stream::channel(32, move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+            let job = tokio::task::spawn_blocking(move || {
+                // The key lives in the system keyring; reading it can block.
+                let settings = settings.with_keyring().settings;
+                let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
+                ai::set_instructions(&settings.ai_instructions);
+                let (category, key, path) = match item {
+                    Item::Object(i) => (a.report.objects[i].category.clone(), a.report.objects[i].key.clone(), None),
+                    Item::File(i) => {
+                        let path = a.report.files[i].path.clone();
+                        (drukhal_core::merge::file_merge::category(&path), path.rsplit('/').next().unwrap_or(&path).to_owned(), Some(path))
+                    }
+                };
+                let ctx = ai::MergeContext {
+                    is_fios: conflicts::is_fios(&category),
+                    category,
+                    key,
+                    game_version,
+                    winner: versions.winner.map(|(w, reason)| (versions.positions[w], versions.sources[w].label.clone(), reason)),
+                    load_positions: versions.positions.clone(),
+                    prints: versions.prints.clone(),
+                    ..Default::default()
+                };
+                let checked = match &path {
+                    Some(path) => ai::merge_file_checked_cancellable(&provider, &ctx, path, versions.vanilla.as_ref(), &versions.sources, None, Some(&cancel), &mut |p| {
+                        let _ = tx.send(p);
+                    })?,
+                    None => ai::merge_checked_cancellable(&provider, &ctx, versions.vanilla.as_ref(), &versions.sources, None, Some(&cancel), &mut |p| {
+                        let _ = tx.send(p);
+                    })?,
+                };
+                // `Checked` keeps the model's last answer even when the
+                // validator rejects it, so it can be reviewed and used.
+                Ok(ai_draft(checked))
+            });
+            loop {
+                match rx.try_recv() {
+                    Ok(progress) => {
+                        let _ = out.send(Message::AiStream(item, run, progress)).await;
+                        continue;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Empty) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                }
+                if job.is_finished() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(25)).await;
+            }
+            // Drain anything emitted just as the job ended.
+            while let Ok(progress) = rx.try_recv() {
+                let _ = out.send(Message::AiStream(item, run, progress)).await;
+            }
+            let result = job.await.unwrap_or_else(|_| Err(t!("The merge failed")));
+            let _ = out.send(Message::AiDone(item, run, result)).await;
+        }))
     }
 
     fn open_ignore(&mut self, library: &Library) {
@@ -1651,6 +1924,53 @@ impl State {
     }
 
     /// An object's, or a text file's, versions and the merge being built.
+    /// The collapsible reasoning panel. Collapsed it previews the latest
+    /// thought; expanded it follows the stream as it arrives.
+    fn reasoning_pane<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let progress = &self.ai_progress;
+        if self.ai.is_none() && progress.thinking.is_empty() && progress.output.is_empty() {
+            return None;
+        }
+        let running = matches!(self.ai, Some(Ai::Running));
+        let latest = progress.latest();
+        let title = if running {
+            if progress.thinking.is_empty() { t!("Waiting for the model…") } else { tf!("Thinking: {thought}", thought = latest.as_str()) }
+        } else if progress.output.is_empty() {
+            tnf!("Reasoning ({count} word)", "Reasoning ({count} words)", count = progress.words())
+        } else {
+            t!("AI merge finished")
+        };
+        let caret = if progress.expanded { icons::DOWN_ARROW } else { icons::NEXT };
+        let mut head = row![
+            button(row![icon(caret, 14, p.muted), text(title).size(12).width(Fill)].spacing(8).align_y(iced::Center)).padding([8, 10]).on_press(Message::ToggleAiReasoning).style(move |_, s| ghost(p.on_window, s)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        if running {
+            head = head.push(button(text(t!("Stop")).size(12)).padding([6, 12]).on_press(Message::AiStop).style(move |_, s| pill(p.warning, p.on_window, s)));
+        }
+        let mut body = column![head].spacing(6);
+        if progress.expanded {
+            let mut view = column![text(progress.thinking.as_str()).size(12).color(c(p.muted))].spacing(8);
+            if !progress.output.is_empty() {
+                view = view.push(column![text(t!("The model's answer")).size(12), text(progress.output.as_str()).size(12).font(MONO)].spacing(4));
+            }
+            body = body.push(container(
+                scrollable(view)
+                    .id(reasoning_id())
+                    .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
+                    .height(180)
+                    .width(Fill),
+            )
+            .padding([8, 10])
+            .width(Fill)
+            .style(move |_| surface(p.window, p.on_window, 12.0)));
+        } else if running && progress.thinking.is_empty() {
+            body = body.push(text(t!("What the model is thinking will appear here.")).size(11).color(c(p.muted)));
+        }
+        Some(container(body).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 16.0)).into())
+    }
+
     fn object_detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, item: Item) -> Element<'a, Message> {
         let (place, title) = match item {
             Item::Object(i) => (a.report.objects[i].category.clone(), a.report.objects[i].key.clone()),
@@ -1724,7 +2044,14 @@ impl State {
         }
         let merge = self.merge_lines();
         for n in 0..v.sources.len() {
-            panes = panes.push(self.code_pane(p, v, n, &merge, n + usize::from(has_base)));
+            // The merge pane is the text editor while editing; it needs no
+            // block/hunk computation. The other panes use the cached diff.
+            let data = if self.editing && Some(n) == self.winner() {
+                Arc::new(PaneData { lines: merge.clone(), ..PaneData::default() })
+            } else {
+                self.pane_data_for(n)
+            };
+            panes = panes.push(self.code_pane(p, v, n, &merge, n + usize::from(has_base), data));
         }
         if v.sources.is_empty() {
             panes = panes.push(placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", "))));
@@ -1746,6 +2073,10 @@ impl State {
                 self.merge_tool_button(p),
                 button(text(t!("Undo")).size(13)).padding([10, 16]).on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo)).style(move |_, s| pill(p.container, p.on_window, s)),
                 button(text(t!("Start over")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::Reset).style(move |_, s| ghost(p.on_window, s)),
+                button(text(if self.editing { t!("Done editing") } else { t!("Edit by hand") }).size(13))
+                    .padding([10, 16])
+                    .on_press(if self.editing { Message::EndEdit } else { Message::EditByHand })
+                    .style(move |_, s| pill(p.container, p.on_window, s)),
                 rule_button(p),
             ]
         } else {
@@ -1759,6 +2090,14 @@ impl State {
                     .padding([10, 18])
                     .on_press_maybe((!running && ai_ready && v.sources.len() + usize::from(v.vanilla.is_some()) >= 2).then_some(Message::MergeAi))
                     .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                {
+                    let stop: Element<'a, Message> = if running {
+                        button(text(t!("Stop")).size(13)).padding([10, 16]).on_press(Message::AiStop).style(move |_, s| pill(p.warning, p.on_window, s)).into()
+                    } else {
+                        space().into()
+                    };
+                    stop
+                },
                 text(if ai_ready { String::new() } else { t!("Set up AI in the settings") }).size(12).color(c(p.muted)),
                 space().width(Fill),
                 keep,
@@ -1770,6 +2109,7 @@ impl State {
         if matches!(self.ai, Some(Ai::Rejected { .. })) {
             actions = actions
                 .push(button(text(t!("Use It Anyway")).size(13)).padding([10, 16]).on_press(Message::UseAiAnyway).style(move |_, s| pill(p.warning, p.on_window, s)))
+                .push(button(text(t!("Edit by hand")).size(13)).padding([10, 16]).on_press(Message::EditByHand).style(move |_, s| pill(p.container, p.on_window, s)))
                 .push(button(text(t!("Discard")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::DiscardAiDraft).style(move |_, s| ghost(p.on_window, s)));
         }
         let actions = container(actions.spacing(10).align_y(iced::Center)).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
@@ -1777,16 +2117,19 @@ impl State {
         if let Some(message) = warning {
             banners = banners.push(warning_banner(p, message));
         }
+        if let Some(reasoning) = self.reasoning_pane(p) {
+            banners = banners.push(reasoning);
+        }
         column![head, banners, panes, actions].spacing(12).width(Fill).into()
     }
 
     /// A compact diff bar above a version's lines: where its changed hunks
     /// are, and Take Change for the selected one.
-    fn change_bar<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String]) -> Option<Element<'a, Message>> {
+    fn change_bar<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String], data: &PaneData) -> Option<Element<'a, Message>> {
         if Some(n) == self.winner() {
             return None;
         }
-        let d = self.version_diff(n);
+        let d = &data.diff;
         let total = d.hunks.len();
         if total == 0 {
             return None;
@@ -1835,83 +2178,36 @@ impl State {
     /// mark the blocks it lacks, which a right-click or the keyboard adds.
     /// Compared with the base game, the colours show what each mod changed
     /// from vanilla instead.
-    fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String], pane: usize) -> Element<'a, Message> {
+    fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String], pane: usize, data: Arc<PaneData>) -> Element<'a, Message> {
         let source = &v.sources[n];
         let wins = Some(n) == self.winner();
-        let lines: Vec<String> = if wins { merge.to_vec() } else { source.text.lines().map(str::to_owned).collect() };
-        let as_str: Vec<&str> = lines.iter().map(String::as_str).collect();
-        let mut block = vec![None; lines.len()];
-        let mut differs = vec![false; lines.len()];
-        if wins {
-            for other in v.sources.iter().enumerate().filter(|(m, _)| *m != n).map(|(_, o)| o) {
-                let theirs: Vec<&str> = other.text.lines().collect();
-                for h in hunks(&theirs, merge) {
-                    h.dst.for_each(|l| differs[l] = true);
-                }
-            }
-        } else {
-            for (k, h) in hunks(&as_str, merge).iter().enumerate() {
-                for line in h.src.clone() {
-                    block[line] = Some(Block { version: n, hunk: k });
-                    differs[line] = true;
-                }
-            }
-        }
-        let mut from_base = vec![false; lines.len()];
-        let mut shared = vec![false; lines.len()];
+        let editing_pane = wins && self.editing;
+        let lines = &data.lines;
         let base_mode = self.compare == Compare::Base && v.vanilla.is_some();
-        if base_mode && let Some(vanilla) = &v.vanilla {
-            let base: Vec<String> = vanilla.text.lines().map(str::to_owned).collect();
-            for h in hunks(&as_str, &base) {
-                h.src.for_each(|l| from_base[l] = true);
-            }
-            // Same change: every version changed a line from the base game
-            // into this one. A lone brace says nothing, so it never counts.
-            let changes: Vec<Vec<String>> = v
-                .sources
-                .iter()
-                .map(|o| {
-                    let theirs: Vec<&str> = o.text.lines().collect();
-                    hunks(&theirs, &base).into_iter().flat_map(|h| theirs[h.src].iter().map(|x| x.trim_end().to_owned()).collect::<Vec<_>>()).collect()
-                })
-                .collect();
-            for (l, line) in lines.iter().enumerate().filter(|(l, _)| from_base[*l]) {
-                let content = line.trim().trim_matches(['{', '}']).trim();
-                shared[l] = !content.is_empty() && changes.iter().all(|c| c.iter().any(|x| x == line.trim_end()));
-            }
-        }
-        // Highlight the selected diff hunk on both sides: its new lines here,
-        // or the lines it would replace in the merge pane.
-        let mut change_lines = vec![false; lines.len()];
-        if let Some(change) = self.change
-            && let Some(h) = self.version_diff(change.version).hunks.get(change.hunk)
-        {
-            let range = if wins { h.left.clone() } else { h.right.clone() };
-            for line in range {
-                if line < change_lines.len() {
-                    change_lines[line] = true;
-                }
-            }
-        }
         let mark = if wins { p.success } else { p.error };
         let focus = self.focus.filter(|f| f.version == n).map(|f| f.hunk);
         let open = self.menu.filter(|(b, _)| b.version == n).map(|(b, _)| b.hunk);
         // Lines don't wrap; the pane scrolls sideways instead. The rows get a
         // fixed width so their highlight spans the longest line.
-        let longest = lines.iter().map(|l| l.replace('\t', "    ").chars().count()).max().unwrap_or(0);
-        let width = (longest as f32 * 7.6 + 70.0).max(360.0);
-        let rows = column(lines.iter().enumerate().map(|(k, line)| {
-            let b = block[k];
+        let width = data.width;
+        let shown = if editing_pane { lines.len() } else { lines.len().min(self.line_limit) };
+        // A closure: the editor branch must not build hundreds of row widgets.
+        let rows = || column(lines.iter().take(shown).enumerate().map(|(k, line)| {
+            let b = data.block.get(k).copied().flatten();
             let active = b.is_some() && (b.map(|b| b.hunk) == focus || b.map(|b| b.hunk) == open);
-            let (tint, bar) = if change_lines[k] {
+            let changed = data.change_lines.get(k).copied().unwrap_or(false);
+            let (tint, bar) = if changed {
                 (Some(p.accent), Some(p.accent))
             } else if base_mode {
-                let tint = if !from_base[k] { None } else if shared[k] { Some(p.success) } else { Some(p.accent) };
+                let from_base = data.from_base.get(k).copied().unwrap_or(false);
+                let shared = data.shared.get(k).copied().unwrap_or(false);
+                let tint = if !from_base { None } else if shared { Some(p.success) } else { Some(p.accent) };
                 (tint, b.map(|_| if active { p.accent } else { p.outline }))
             } else {
-                (differs[k].then_some(mark), differs[k].then_some(if active { p.accent } else { mark }))
+                let differs = data.differs.get(k).copied().unwrap_or(false);
+                (differs.then_some(mark), differs.then_some(if active { p.accent } else { mark }))
             };
-            let strength = if active || change_lines[k] { 0.34 } else { 0.16 };
+            let strength = if active || changed { 0.34 } else { 0.16 };
             let row_el = container(
                 row![
                     container(space()).width(if active { 5 } else { 3 }).height(20).style(move |_| match bar {
@@ -1935,12 +2231,19 @@ impl State {
             }
         }));
         let edited = self.merged.is_some();
-        let badge: Element<'a, Message> = match (wins, edited) {
-            (true, true) => filled_chip(t!("In game · your merge"), p.accent, p.on_accent),
-            (true, false) => filled_chip(t!("In game"), p.accent, p.on_accent),
+        let badge: Element<'a, Message> = match (wins, edited, editing_pane) {
+            (_, _, true) => filled_chip(t!("Editing"), p.accent, p.on_accent),
+            (true, true, false) => filled_chip(t!("In game · your merge"), p.accent, p.on_accent),
+            (true, false, false) => filled_chip(t!("In game"), p.accent, p.on_accent),
             _ => text(t!("right-click a block")).size(11).color(c(p.muted)).into(),
         };
-        let keys: Element<'a, Message> = if wins { space().into() } else { text(t!("[ ]  blocks   A above   B below   R replace   T take change")).font(MONO).size(11).color(c(p.muted)).into() };
+        let keys: Element<'a, Message> = if editing_pane {
+            text(t!("Type to edit the merge · Esc to finish")).size(11).color(c(p.muted)).into()
+        } else if wins {
+            space().into()
+        } else {
+            text(t!("[ ]  blocks   A above   B below   R replace   T take change")).font(MONO).size(11).color(c(p.muted)).into()
+        };
         let mut body = column![
             row![
                 container(text(format!("#{}", v.positions[n] + 1)).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)),
@@ -1950,22 +2253,58 @@ impl State {
             .spacing(10)
             .align_y(iced::Center),
         ];
-        if let Some(bar) = self.change_bar(p, v, n, merge) {
+        if !editing_pane && let Some(bar) = self.change_bar(p, v, n, merge, &data) {
             body = body.push(bar);
         }
-        body = body
-            .push(container(
-                scrollable(container(rows).padding([8, 0]))
-                    .id(pane_id(pane))
-                    .on_scroll(move |viewport| Message::Scrolled(pane, viewport.absolute_offset().y))
-                    .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
-                    .width(Fill)
-                    .height(Fill),
-            )
+        let area: Element<'a, Message> = if editing_pane {
+            text_editor(&self.merge_editor)
+                .id(pane_id(pane))
+                .on_action(Message::EditMerge)
+                .font(MONO)
+                .size(12.5)
+                .wrapping(text::Wrapping::None)
+                .padding(10)
+                .height(Fill)
+                .style(move |_, _| text_editor::Style {
+                    background: iced::Background::Color(c(p.window)),
+                    border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                    placeholder: c(p.muted),
+                    value: c(p.on_window),
+                    selection: c(p.secondary),
+                })
+                .into()
+        } else {
+            scrollable(container(rows()).padding([8, 0]))
+                .id(pane_id(pane))
+                .on_scroll(move |viewport| Message::Scrolled(pane, viewport.absolute_offset().y))
+                .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
                 .width(Fill)
                 .height(Fill)
-                .style(move |_| surface(p.window, p.on_window, 12.0)))
-            .push(keys);
+                .into()
+        };
+        body = body.push(container(area).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
+        if !editing_pane && shown < lines.len() {
+            let remaining = lines.len() - shown;
+            let more: Element<'a, Message> = button(text(t!("Show all")).size(12)).padding([5, 10]).on_press(Message::ShowAllLines).style(move |_, s| ghost(p.on_window, s)).into();
+            body = body.push(
+                container(
+                    row![
+                        text(tf!("Showing {shown} of {total} lines", shown = shown, total = lines.len())).size(11).color(c(p.muted)),
+                        button(text(tnf!("Show {count} more", "Show {count} more", count = remaining.min(LINE_WINDOW))).size(12))
+                            .padding([5, 10])
+                            .on_press(Message::ShowMoreLines)
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        more,
+                    ]
+                    .spacing(6)
+                    .align_y(iced::Center),
+                )
+                .padding([6, 8])
+                .width(Fill)
+                .style(move |_| surface(p.container, p.on_window, 12.0)),
+            );
+        }
+        body = body.push(keys);
         container(body.spacing(10))
         .padding(16)
         .width(Length::FillPortion(2))
@@ -2320,6 +2659,86 @@ fn warning_banner<'a>(p: &'a Palette, message: String) -> Element<'a, Message> {
         .into()
 }
 
+/// The editor's text as merge lines: only the final newline is dropped,
+/// blank lines in the middle stay part of the resolution.
+fn edited_merge_lines(text: &str) -> Vec<String> {
+    text.lines().map(str::to_owned).collect()
+}
+
+/// Computes one pane's diff, blocks and highlights. Called once per key by
+/// [`State::pane_data_for`], not on every redraw: `hunks` is quadratic in
+/// the number of lines and a large file has hundreds of them.
+fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, change: Option<Change>) -> PaneData {
+    let source = &v.sources[n];
+    let merge = edited_merge_lines(merge);
+    let wins = Some(n) == v.winner.map(|(w, _)| w);
+    let lines: Vec<String> = if wins { merge.clone() } else { source.text.lines().map(str::to_owned).collect() };
+    let as_str: Vec<&str> = lines.iter().map(String::as_str).collect();
+    let mut block = vec![None; lines.len()];
+    let mut differs = vec![false; lines.len()];
+    if wins {
+        for other in v.sources.iter().enumerate().filter(|(m, _)| *m != n).map(|(_, o)| o) {
+            let theirs: Vec<&str> = other.text.lines().collect();
+            for h in hunks(&theirs, &merge) {
+                h.dst.for_each(|l| differs[l] = true);
+            }
+        }
+    } else {
+        for (k, h) in hunks(&as_str, &merge).iter().enumerate() {
+            for line in h.src.clone() {
+                block[line] = Some(Block { version: n, hunk: k });
+                differs[line] = true;
+            }
+        }
+    }
+    let mut from_base = vec![false; lines.len()];
+    let mut shared = vec![false; lines.len()];
+    let base_mode = compare == Compare::Base && v.vanilla.is_some();
+    if base_mode && let Some(vanilla) = &v.vanilla {
+        let base: Vec<String> = vanilla.text.lines().map(str::to_owned).collect();
+        for h in hunks(&as_str, &base) {
+            h.src.for_each(|l| from_base[l] = true);
+        }
+        // Same change: every version changed a line from the base game into
+        // this one. A lone brace says nothing, so it never counts.
+        let changes: Vec<Vec<String>> = v
+            .sources
+            .iter()
+            .map(|o| {
+                let theirs: Vec<&str> = o.text.lines().collect();
+                hunks(&theirs, &base).into_iter().flat_map(|h| theirs[h.src].iter().map(|x| x.trim_end().to_owned()).collect::<Vec<_>>()).collect()
+            })
+            .collect();
+        for (l, line) in lines.iter().enumerate().filter(|(l, _)| from_base[*l]) {
+            let content = line.trim().trim_matches(['{', '}']).trim();
+            shared[l] = !content.is_empty() && changes.iter().all(|c| c.iter().any(|x| x == line.trim_end()));
+        }
+    }
+    // Highlight the selected diff hunk on both sides: its new lines here, or
+    // the lines it would replace in the merge pane.
+    let mut change_lines = vec![false; lines.len()];
+    let diff = diff::lines(&merge.join("\n"), &source.text, true);
+    if let Some(h) = change.and_then(|c| diff.hunks.get(c.hunk)) {
+        let range = if wins { h.left.clone() } else { h.right.clone() };
+        for line in range {
+            if line < change_lines.len() {
+                change_lines[line] = true;
+            }
+        }
+    }
+    let longest = lines.iter().map(|l| l.replace('\t', "    ").chars().count()).max().unwrap_or(0);
+    PaneData {
+        lines,
+        block,
+        differs,
+        from_base,
+        shared,
+        change_lines,
+        width: (longest as f32 * 7.6 + 70.0).max(360.0),
+        diff,
+    }
+}
+
 /// Keeps the model's answer when validation rejected it, so the player can
 /// review it or use it deliberately. The structured problems are added
 /// when the summary doesn't already say them.
@@ -2577,5 +2996,55 @@ mod tests {
         assert_eq!(draft.script, "clean = 1");
         assert_eq!(draft.notes, "combined");
         assert_eq!(draft.problem, None);
+    }
+
+    #[test]
+    fn editing_keeps_blank_lines_and_drops_only_the_last_newline() {
+        assert_eq!(edited_merge_lines("a\n\nb\n"), vec!["a", "", "b"]);
+        assert_eq!(edited_merge_lines("a\n\nb"), vec!["a", "", "b"]);
+        assert!(edited_merge_lines("").is_empty());
+    }
+
+    #[test]
+    fn large_panes_grow_their_line_window_only_when_needed() {
+        let mut state = State::new();
+        assert_eq!(state.line_limit, LINE_WINDOW);
+        state.ensure_lines(LINE_WINDOW - 1);
+        assert_eq!(state.line_limit, LINE_WINDOW);
+        state.ensure_lines(LINE_WINDOW);
+        assert_eq!(state.line_limit, 2 * LINE_WINDOW);
+        state.ensure_lines(2 * LINE_WINDOW + 1);
+        assert_eq!(state.line_limit, 3 * LINE_WINDOW);
+    }
+
+    fn sample_versions() -> Versions {
+        let source = |label: &str, text: &str| Source { label: label.into(), file: "f.txt".into(), text: text.into() };
+        Versions {
+            item: Item::Object(0),
+            vanilla: None,
+            sources: vec![source("A", "a\nb\n"), source("B", "a\nx\n")],
+            positions: vec![0, 1],
+            prints: Vec::new(),
+            missing: Vec::new(),
+            winner: Some((0, conflicts::Reason::LastFile)),
+        }
+    }
+
+    #[test]
+    fn pane_data_finds_blocks_and_is_cached_until_the_merge_changes() {
+        let versions = sample_versions();
+        let merge = "a\nb";
+        let data = compute_pane_data(&versions, 1, merge, Compare::Merge, None);
+        assert!(data.block.iter().flatten().any(|b| *b == Block { version: 1, hunk: 0 }));
+        assert!(data.differs[1], "the added line is highlighted");
+        assert!(!data.differs[0], "a shared line is not");
+
+        let mut state = State::new();
+        state.selected = Some(Item::Object(0));
+        state.versions = Some(Arc::new(versions));
+        let first = state.pane_data_for(1);
+        assert!(Arc::ptr_eq(&first, &state.pane_data_for(1)), "a redraw reuses the cached diff");
+        state.change = Some(Change { version: 1, hunk: 0 });
+        assert!(!Arc::ptr_eq(&first, &state.pane_data_for(1)), "a new selection needs new highlights");
     }
 }
