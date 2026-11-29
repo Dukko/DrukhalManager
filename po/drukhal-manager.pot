@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 03:42+0000\n"
+"POT-Creation-Date: 2026-11-29 04:50+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -36,6 +36,10 @@ msgstr ""
 
 #: core/src/merge/ai.rs
 msgid "The replaced inline script `{name}` could not be merged: {error}"
+msgstr ""
+
+#: core/src/merge/ai.rs
+msgid "Converted {count} old-style `exists = scope` checks to the current `scope?` form."
 msgstr ""
 
 #: core/src/merge/ai.rs
@@ -890,7 +894,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -940,7 +944,7 @@ msgstr ""
 msgid "The updated inline script `{name}` has an unsafe path"
 msgstr ""
 
-#: src/behind_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
+#: src/behind_view.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs src/library.rs
 msgid "The merged patch couldn't be opened"
 msgstr ""
 
@@ -1520,7 +1524,7 @@ msgstr ""
 msgid "Multiplayer Check"
 msgstr ""
 
-#: src/collections_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/mods_view.rs src/preferences_view.rs
+#: src/collections_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/mods_view.rs src/preferences_view.rs src/main.rs
 msgid "Save"
 msgstr ""
 
@@ -1744,7 +1748,7 @@ msgstr ""
 msgid "Opened the Workshop page in your browser"
 msgstr ""
 
-#: src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/mods_view.rs
+#: src/compat_patch_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/mods_view.rs src/mods_view.rs
 msgid "Could not open the Workshop page: {error}"
 msgstr ""
 
@@ -1854,11 +1858,11 @@ msgstr ""
 msgid "not updated within this time"
 msgstr ""
 
-#: src/compat_patch_view.rs src/main.rs
+#: src/compat_patch_view.rs src/main.rs src/main.rs
 msgid "Dismiss"
 msgstr ""
 
-#: src/compat_patch_view.rs src/mods_view.rs
+#: src/compat_patch_view.rs
 msgid "Open Workshop Page"
 msgstr ""
 
@@ -1919,6 +1923,34 @@ msgid "Files"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "Left out: changes from {mods}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{count} change from {name}"
+msgid_plural "{count} changes from {name}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs
+msgid "it left out {changes}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Missing from {name}, under {prefix}/:"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Missing from {name}:"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "  and {count} more"
+msgid_plural "  and {count} more"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs
 msgid "The merge tool's result is ready to review; save it to keep it"
 msgstr ""
 
@@ -1946,6 +1978,18 @@ msgstr ""
 
 #: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
 msgid "Its mods don't conflict over it any more. Remove it from the patch, or enable them and rescan."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "No brace problems found"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The braces couldn't be fixed automatically"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Check the nesting inside: {objects}"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2153,6 +2197,14 @@ msgid "Merge Tool…"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "Hide details"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Details"
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "Waiting for the model…"
 msgstr ""
 
@@ -2235,6 +2287,10 @@ msgid "In game now: {name}'s version, because {reason}."
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "The AI's merge left out {changes}. Its draft is kept; fix it by hand, use it anyway, or discard it."
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it."
 msgstr ""
 
@@ -2278,7 +2334,7 @@ msgstr ""
 msgid "Edit by hand"
 msgstr ""
 
-#: src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs
+#: src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs src/main.rs
 msgid "Discard"
 msgstr ""
 
@@ -2356,6 +2412,26 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "{lines} of the merge"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Cut"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Copy"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Paste"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Select all"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Lint this"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -3180,6 +3256,10 @@ msgid "Check the game launch options in Preferences: {error}"
 msgstr ""
 
 #: src/library.rs
+msgid "Could not back up the merged patch first, so nothing was changed: {error}"
+msgstr ""
+
+#: src/library.rs
 msgid "Removed {what} from the merged patch"
 msgstr ""
 
@@ -3596,6 +3676,26 @@ msgid "Could not open the folder: {error}"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "Copied the Workshop link"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Click Unsubscribe on {name}'s page in Steam, then reload the mods (F5)"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Enabled {count} mod this mod requires"
+msgid_plural "Enabled {count} mods this mod requires"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mods_view.rs
+msgid "Opened {count} Workshop page in Steam: subscribe there, then reload (F5)"
+msgid_plural "Opened {count} Workshop pages in Steam: subscribe there, then reload (F5)"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mods_view.rs
 msgid "Sort Disabled Mods"
 msgstr ""
 
@@ -3664,11 +3764,43 @@ msgid "Open Folder"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "Get Required Mods"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Show Conflicts"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Open in Steam"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Open Workshop Page in Browser"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Copy Workshop Link"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Unsubscribe in Steam…"
+msgstr ""
+
+#: src/mods_view.rs
 msgid "Move to top"
 msgstr ""
 
 #: src/mods_view.rs
 msgid "Move to bottom"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Load position"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Load position: type a number to move this mod there"
 msgstr ""
 
 #: src/mods_view.rs
@@ -4917,6 +5049,30 @@ msgid ", {count} from the merged patch"
 msgid_plural ", {count} from the merged patch"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/main.rs
+msgid "The game's load order doesn't match the collection “{collection}”. Something else changed it, like the Paradox Launcher."
+msgstr ""
+
+#: src/main.rs
+msgid "Restore"
+msgstr ""
+
+#: src/main.rs
+msgid "The load order has unsaved changes. Unsaved changes will be lost if you close."
+msgstr ""
+
+#: src/main.rs
+msgid "“{collection}” will replace the load order, which has unsaved changes. Save them first?"
+msgstr ""
+
+#: src/main.rs
+msgid "“{current}” has unsaved changes. Save them before switching to “{next}”?"
+msgstr ""
+
+#: src/main.rs
+msgid "Save Changes?"
+msgstr ""
 
 #: src/main.rs
 msgid "Conflicts"

@@ -22,13 +22,14 @@ use drukhal_core::merge::ignore_rules::Rules;
 use drukhal_core::merge::patch::{self, Print};
 use drukhal_core::merge::scan::{self, Analysis, Ignores};
 use drukhal_core::merge::source::Source;
+use drukhal_core::merge::validate::Validation;
 use drukhal_core::merge::ai;
 use drukhal_core::merge_dialog::load as merge_dialog_load;
-use iced::advanced::text::highlighter::{self, Highlighter};
 use iced::futures::SinkExt;
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input};
 use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector};
 
+use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use crate::palette::{Palette, Rgb};
 use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
@@ -179,7 +180,7 @@ enum Ai {
     Notes(String),
     /// Validation rejected the answer; the draft is kept for review and
     /// goes into the editable merge only after the player confirms it.
-    Rejected { script: String, notes: String, problem: String },
+    Rejected { script: String, notes: String, rejection: Rejection },
     /// The player chose to use a rejected draft anyway.
     Overridden { problem: String },
     Failed(String),
@@ -198,7 +199,62 @@ struct AiProgress {
     run: u64,
 }
 
+/// Longest thought the collapsed header previews.
+const HEADER_CHARS: usize = 160;
+
+/// Cut `text` to at most `max` characters, ending in an ellipsis when cut.
+fn truncate_chars(text: &str, max: usize) -> String {
+    match text.char_indices().nth(max) {
+        Some((at, _)) => format!("{}…", text[..at].trim_end()),
+        None => text.to_owned(),
+    }
+}
+
+/// The model's JSON answer with its string escapes shown as they read. Only
+/// for display: a trailing lone backslash (an escape cut mid-stream) and
+/// unknown escapes are kept as they are.
+fn readable_answer(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut chars = raw.chars();
+    while let Some(ch) = chars.next() {
+        if ch != '\\' {
+            out.push(ch);
+            continue;
+        }
+        match chars.clone().next() {
+            Some('n') => out.push('\n'),
+            Some('t') => out.push('\t'),
+            Some('"') => out.push('"'),
+            Some('\\') => out.push('\\'),
+            Some(_) => {
+                out.push('\\');
+                continue;
+            }
+            None => {
+                out.push('\\');
+                continue;
+            }
+        }
+        chars.next();
+    }
+    out
+}
+
 impl AiProgress {
+    /// Fold a streamed piece in. Thinking after an answer means the model
+    /// was asked to retry, so the rejected answer is dropped.
+    fn push(&mut self, progress: ai::Progress) {
+        match progress {
+            ai::Progress::Thinking(text) => {
+                if !self.output.is_empty() {
+                    self.output.clear();
+                }
+                self.thinking.push_str(&text);
+            }
+            ai::Progress::Output(text) => self.output.push_str(&text),
+        }
+    }
+
     fn words(&self) -> usize {
         self.thinking.split_whitespace().count()
     }
@@ -210,20 +266,20 @@ impl AiProgress {
             .rev()
             .map(str::trim)
             .find(|line| !line.is_empty())
+            .map(|line| truncate_chars(line, HEADER_CHARS))
             .unwrap_or_default()
-            .to_owned()
     }
 }
 
 /// One key into the pane's cached diff data. The merge text is part of the
-/// key: editing it invalidates every pane's highlighting and block menu.
+/// key: editing it invalidates every pane's highlighting and block menu. The
+/// selected difference is not: moving it only changes which lines are lit.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct PaneKey {
     item: Item,
     version: usize,
     merge: String,
     compare: Compare,
-    change: Option<Change>,
 }
 
 /// Everything a version pane needs to draw, computed once per key.
@@ -234,13 +290,11 @@ struct PaneData {
     differs: Vec<bool>,
     from_base: Vec<bool>,
     shared: Vec<bool>,
-    change_lines: Vec<bool>,
     diff: Diff,
 }
 
-/// Why one line of a version pane is tinted. iced's `Highlighter` can only
-/// change a line's colour (not its background), so the cached diff flags
-/// above are turned into a text colour for each line.
+/// Why one line of a version pane is tinted. The cached diff flags above
+/// are turned into a translucent background for each line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LineTint {
     Plain,
@@ -259,20 +313,21 @@ impl LineTint {
     fn color(self, p: &Palette) -> Option<Color> {
         match self {
             Self::Plain => None,
-            Self::Differs => Some(c(p.error)),
-            Self::Shared => Some(c(p.success)),
-            Self::FromBase => Some(c(p.accent)),
-            Self::Change => Some(c(p.warning)),
+            Self::Differs => Some(alpha(p.error, 0.22)),
+            Self::Shared => Some(alpha(p.success, 0.22)),
+            Self::FromBase => Some(alpha(p.accent, 0.18)),
+            Self::Change => Some(alpha(p.warning, 0.34)),
         }
     }
 }
 
 /// Turns a pane's cached diff data into one tint per line. Kept separate so
-/// the colouring can be tested without a renderer.
-fn line_tints(data: &PaneData, base_mode: bool) -> Vec<LineTint> {
+/// the tinting can be tested without a renderer.
+fn line_tints(data: &PaneData, base_mode: bool, change: Option<Change>, editable: bool) -> Vec<LineTint> {
+    let lit = change.and_then(|c| data.diff.hunks.get(c.hunk)).map(|h| if editable { h.left.clone() } else { h.right.clone() }).unwrap_or(0..0);
     (0..data.lines.len())
         .map(|k| {
-            if data.change_lines.get(k).copied().unwrap_or(false) {
+            if lit.contains(&k) {
                 LineTint::Change
             } else if base_mode {
                 if data.shared.get(k).copied().unwrap_or(false) {
@@ -291,56 +346,13 @@ fn line_tints(data: &PaneData, base_mode: bool) -> Vec<LineTint> {
         .collect()
 }
 
-/// The settings iced passes to [`PaneHighlighter`] whenever the diff (or
-/// the selection) changes. Colours are resolved from the palette at view
-/// time, so a theme change tints the same lines afresh.
-#[derive(Debug, Clone, PartialEq)]
-struct PaneHighlight {
-    colors: Vec<Option<Color>>,
-}
-
-/// A sequential highlighter that colours whole lines from [`PaneHighlight`].
-/// One span per line is enough: the diff flags in `PaneData` are per line.
-#[derive(Debug, Clone)]
-struct PaneHighlighter {
-    colors: Vec<Option<Color>>,
-    line: usize,
-}
-
-impl Highlighter for PaneHighlighter {
-    type Settings = PaneHighlight;
-    type Highlight = Color;
-    type Iterator<'a> = std::option::IntoIter<(Range<usize>, Color)>;
-
-    fn new(settings: &Self::Settings) -> Self {
-        Self { colors: settings.colors.clone(), line: 0 }
-    }
-
-    fn update(&mut self, new_settings: &Self::Settings) {
-        self.colors = new_settings.colors.clone();
-        // The merge (and so the diff) changed: colour every line again.
-        self.line = 0;
-    }
-
-    fn change_line(&mut self, line: usize) {
-        self.line = line;
-    }
-
-    fn highlight_line(&mut self, line: &str) -> Self::Iterator<'_> {
-        let color = self.colors.get(self.line).copied().flatten();
-        self.line += 1;
-        color.map(|color| (0..line.len(), color)).into_iter()
-    }
-
-    fn current_line(&self) -> usize {
-        self.line
-    }
-}
-
-/// Turns a highlight (a colour) into iced's line format. iced only changes
-/// the text colour here, not the line's background.
-fn pane_highlight_format(color: &Color, _theme: &iced::Theme) -> highlighter::Format<iced::Font> {
-    highlighter::Format { color: Some(*color), font: None }
+/// One line of the change preview: normal text on a tinted background.
+fn preview_row<'a>(line: String, p: &'a Palette, tint: Color) -> Element<'a, Message> {
+    container(text(line.replace('\t', "    ")).font(MONO).size(11).color(c(p.on_window)))
+        .padding([1, 4])
+        .width(Fill)
+        .style(move |_| container::Style { background: Some(Background::Color(tint)), ..Default::default() })
+        .into()
 }
 
 /// The version whose pane is the live merge draft. It is always the right
@@ -349,9 +361,8 @@ fn editable_version(v: &Versions) -> usize {
     v.sources.len().saturating_sub(1)
 }
 
-/// The block under (or nearest to) a line of a read-only pane. A `Content`
-/// only reports its cursor, so a right-click can't carry the row it hit;
-/// the click or drag that placed the cursor gives us the closest block.
+/// The block under (or nearest to) a line of a read-only pane. A right-click
+/// can land on a line outside any block; that falls back to the closest one.
 fn block_at_line(data: &PaneData, line: usize) -> Option<Block> {
     if let Some(block) = data.block.get(line).copied().flatten() {
         return Some(block);
@@ -364,12 +375,164 @@ fn block_at_line(data: &PaneData, line: usize) -> Option<Block> {
         .map(|(_, block)| block)
 }
 
+/// A hand-edited file merge may leave a mod's changes out on purpose, so
+/// dropped additions don't block saving; every other error does. Returns the
+/// note naming the mods whose changes were left out.
+fn manual_file_check(checked: &Validation) -> Result<Option<String>, String> {
+    use drukhal_core::merge::validate::{ProblemKind, Severity};
+    let blocking: Vec<&str> = checked.problems.iter().filter(|p| p.severity == Severity::Error && p.kind != ProblemKind::DroppedAddition).map(|p| p.message.as_str()).collect();
+    if !blocking.is_empty() {
+        return Err(blocking.join("; "));
+    }
+    let mut mods: Vec<&str> = checked.problems.iter().filter(|p| p.kind == ProblemKind::DroppedAddition).filter_map(|p| p.source_label.as_deref()).collect();
+    mods.dedup();
+    Ok((!mods.is_empty()).then(|| tf!("Left out: changes from {mods}", mods = mods.join(", "))))
+}
+
+fn is_script_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    [".txt", ".gui", ".gfx"].iter().any(|ext| lower.ends_with(ext))
+}
+
+/// What a right-click menu was opened for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum MenuKind {
+    /// A block of a read-only version pane, with the text actions.
+    Block(Block),
+    /// A pane's text actions alone: a read-only pane away from any block, or
+    /// (for the editable pane) the merge draft's edit menu.
+    Text(usize),
+}
+
 /// The model's answer, with the problem that made validation reject it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AiDraft {
     pub script: String,
     pub notes: String,
-    pub problem: Option<String>,
+    pub problem: Option<Rejection>,
+}
+
+/// Why validation rejected a draft: a one-line summary for the banner and
+/// the full list for the collapsible details.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Rejection {
+    /// Additions dropped from each mod, as (mod, count).
+    dropped: Vec<(String, usize)>,
+    /// The first problem as one short line; the summary when `dropped` is empty.
+    first: String,
+    details: String,
+}
+
+impl Rejection {
+    fn from_checked(checked: &ai::Checked, summary: &str) -> Self {
+        use drukhal_core::merge::validate::{ProblemKind, Severity};
+        let mut dropped: Vec<(String, usize)> = Vec::new();
+        let mut details: Vec<String> = Vec::new();
+        let mut first = None;
+        for problem in &checked.problems {
+            let missing = match (&problem.kind, &problem.source_label) {
+                (ProblemKind::DroppedAddition, Some(label)) => parse_missing(&problem.message, label),
+                _ => None,
+            };
+            match missing {
+                Some((items, count)) => {
+                    match dropped.iter_mut().find(|(name, _)| *name == problem.source_label.clone().unwrap_or_default()) {
+                        Some((_, total)) => *total += count,
+                        None => dropped.push((problem.source_label.clone().unwrap_or_default(), count)),
+                    }
+                    details.push(missing_details(problem.source_label.as_deref().unwrap_or_default(), &items, count));
+                }
+                None => {
+                    if first.is_none() && problem.severity == Severity::Error {
+                        first = Some(problem.message.clone());
+                    }
+                    details.push(problem.message.clone());
+                }
+            }
+        }
+        if details.is_empty() {
+            details.push(summary.to_owned());
+        }
+        let first = first.unwrap_or_else(|| summary.to_owned());
+        let first = first.lines().next().unwrap_or_default().to_owned();
+        Self { dropped, first: truncate_chars(&first, HEADER_CHARS), details: details.join("\n\n") }
+    }
+
+    /// "12 changes from A, 1 change from B", when additions were dropped.
+    fn dropped_text(&self) -> Option<String> {
+        if self.dropped.is_empty() {
+            return None;
+        }
+        let parts: Vec<String> = self
+            .dropped
+            .iter()
+            .map(|(name, count)| tnf!("{count} change from {name}", "{count} changes from {name}", count = *count, name = name.as_str()))
+            .collect();
+        Some(parts.join(", "))
+    }
+
+    /// What the player is told when they use the draft anyway.
+    fn reason(&self) -> String {
+        match self.dropped_text() {
+            Some(text) => tf!("it left out {changes}", changes = text.as_str()),
+            None => self.first.clone(),
+        }
+    }
+}
+
+/// The sampled items and the total count from a "Missing additions from
+/// {name}: a, b (+N more)" message.
+fn parse_missing(message: &str, name: &str) -> Option<(Vec<String>, usize)> {
+    let marker = format!("{name}: ");
+    let rest = &message[message.find(&marker)? + marker.len()..];
+    let (list, more) = match rest.rfind(" (+") {
+        Some(at) => {
+            let tail = &rest[at + 3..];
+            let digits: String = tail.chars().take_while(char::is_ascii_digit).collect();
+            (&rest[..at], digits.parse::<usize>().ok()?)
+        }
+        None => (rest, 0),
+    };
+    let items: Vec<String> = list.split(", ").filter(|item| !item.is_empty()).map(str::to_owned).collect();
+    if items.is_empty() {
+        return None;
+    }
+    let count = items.len() + more;
+    Some((items, count))
+}
+
+/// One mod's dropped additions, one per line, without the leading object
+/// folder they all share.
+fn missing_details(name: &str, items: &[String], count: usize) -> String {
+    let first = items[0].split_once('/').map(|(head, _)| head);
+    let shared = first.filter(|head| items.iter().all(|item| item.strip_prefix(head).is_some_and(|rest| rest.starts_with('/'))));
+    let mut lines = Vec::new();
+    lines.push(match shared {
+        Some(head) => tf!("Missing from {name}, under {prefix}/:", name = name, prefix = head),
+        None => tf!("Missing from {name}:", name = name),
+    });
+    for item in items {
+        let item = shared.and_then(|head| item.strip_prefix(head)).map_or(item.as_str(), |rest| &rest[1..]);
+        lines.push(format!("  {item}"));
+    }
+    if count > items.len() {
+        lines.push(tnf!("  and {count} more", "  and {count} more", count = count - items.len()));
+    }
+    lines.join("\n")
+}
+
+/// Height of one line in the base game's reference pane.
+const BASE_ROW_HEIGHT: f32 = 20.0;
+
+/// The line on the other side of an aligned diff that sits beside `line`:
+/// the left side's when `from_left`, else the right's. A line with no
+/// partner (inside an added or removed run) maps to the next line the other
+/// side has, so the other pane waits at the start of the block.
+fn counterpart(rows: &[diff::Row], from_left: bool, line: usize) -> Option<usize> {
+    let mine = |r: &diff::Row| if from_left { r.left } else { r.right };
+    let theirs = |r: &diff::Row| if from_left { r.right } else { r.left };
+    let at = rows.iter().position(|r| mine(r) == Some(line))?;
+    rows[at..].iter().find_map(theirs).or_else(|| rows[..at].iter().rev().find_map(theirs).map(|last| last + 1))
 }
 
 /// Tracks the last scroll we passed on so the panes' own `on_scroll`
@@ -411,9 +574,6 @@ fn pane_id(index: usize) -> iced::widget::Id {
     iced::widget::Id::from(format!("conflicts-pane-{index}"))
 }
 
-fn reasoning_id() -> iced::widget::Id {
-    iced::widget::Id::from("conflicts-ai-reasoning")
-}
 
 pub struct State {
     analysis: Option<Arc<Analysis>>,
@@ -433,7 +593,7 @@ pub struct State {
     merged: Option<Vec<String>>,
     undo: Vec<Option<Vec<String>>>,
     compare: Compare,
-    menu: Option<(Block, Point)>,
+    menu: Option<(MenuKind, Point)>,
     focus: Option<Block>,
     /// Keeps the version panes' vertical scroll in step.
     scroll: ScrollSync,
@@ -445,13 +605,15 @@ pub struct State {
     ai: Option<Ai>,
     /// The reasoning streamed by the current (or last) AI run.
     ai_progress: AiProgress,
+    /// Whether a rejected draft's full problem list is open.
+    rejection_details: bool,
     /// Whether the merge pane is being edited in place.
     editing: bool,
     /// The right-hand pane's live merge draft.
-    merge_editor: text_editor::Content,
+    merge_editor: code_editor::Content,
     /// The read-only versions' buffers: `TextEditor` needs a `Content` to
     /// hold the selection, even when no edits are allowed.
-    source_editors: Vec<text_editor::Content>,
+    source_editors: Vec<code_editor::Content>,
     /// Diff and highlight data, cached by what it was computed from.
     panes: RefCell<HashMap<PaneKey, Arc<PaneData>>>,
     merging_simple: bool,
@@ -468,7 +630,17 @@ pub enum Message {
     Filter(Filter),
     Search(String),
     /// Right-clicked a read-only version pane, by source index.
-    OpenMenuAt(usize),
+    OpenMenuAt(usize, usize),
+    /// Right-clicked the editable merge pane, by source index.
+    OpenEditMenu(usize),
+    /// A text action chosen from a pane's right-click menu.
+    MenuCopy(usize),
+    MenuCut,
+    MenuPaste,
+    /// What the clipboard held when Paste was chosen.
+    MenuPasted(Option<String>),
+    MenuSelectAll(usize),
+    MenuLint,
     /// Open or close the Done section at the bottom of the queue.
     ToggleDone,
     Scan,
@@ -517,6 +689,7 @@ pub enum Message {
     PaneAction(usize, text_editor::Action),
     /// Throw away a rejected draft and go back to the plain view.
     DiscardAiDraft,
+    ToggleRejectionDetails,
     OpenIgnore,
     PickScope(usize),
     ConfirmIgnore,
@@ -577,8 +750,9 @@ impl State {
             ignore: None,
             ai: None,
             ai_progress: AiProgress::default(),
+            rejection_details: false,
             editing: false,
-            merge_editor: text_editor::Content::new(),
+            merge_editor: code_editor::Content::new(),
             source_editors: Vec::new(),
             panes: RefCell::new(HashMap::new()),
             merging_simple: false,
@@ -690,10 +864,10 @@ impl State {
                     // The right-hand pane is editable as soon as it opens:
                     // start from the game's copy or the saved merge. The
                     // left one keeps the version the game actually uses.
-                    self.source_editors = versions.sources.iter().map(|s| text_editor::Content::with_text(&s.text)).collect();
+                    self.source_editors = versions.sources.iter().map(|s| code_editor::Content::with_text(&s.text)).collect();
                     self.versions = Some(versions);
                     self.editing = true;
-                    self.merge_editor = text_editor::Content::with_text(&self.merge_lines().join("\n"));
+                    self.merge_editor = code_editor::Content::with_text(&self.merge_lines().join("\n"));
                     self.refocus();
                 }
                 Task::none()
@@ -704,16 +878,51 @@ impl State {
                 self.scroll.reset();
                 Task::none()
             }
-            Message::OpenMenuAt(n) => {
-                // The TextEditor only tells us where its cursor is, so use
-                // the block at (or nearest to) that line.
-                let block = self.source_editors.get(n).and_then(|editor| {
-                    let line = editor.cursor().position.line;
-                    block_at_line(&self.pane_data_for(n), line)
-                });
-                if let Some(block) = block {
-                    return (self.open_block_menu(block), None);
+            Message::OpenMenuAt(n, line) => {
+                // The block at (or nearest to) the right-clicked line.
+                return match block_at_line(&self.pane_data_for(n), line) {
+                    Some(block) => (self.open_block_menu(block), None),
+                    None => {
+                        self.menu = Some((MenuKind::Text(n), Point::ORIGIN));
+                        (Task::none(), None)
+                    }
+                };
+            }
+            Message::OpenEditMenu(n) => {
+                self.menu = Some((MenuKind::Text(n), Point::ORIGIN));
+                Task::none()
+            }
+            Message::MenuCopy(n) => {
+                self.menu = None;
+                match self.editor_ref(n).and_then(code_editor::Content::selection) {
+                    Some(selection) => iced::clipboard::write(selection),
+                    None => Task::none(),
                 }
+            }
+            Message::MenuCut => {
+                self.menu = None;
+                self.cut_selection()
+            }
+            Message::MenuPaste => {
+                self.menu = None;
+                iced::clipboard::read().map(Message::MenuPasted)
+            }
+            Message::MenuPasted(text) => {
+                self.paste_text(text);
+                Task::none()
+            }
+            Message::MenuSelectAll(n) => {
+                self.menu = None;
+                if n == self.editable_pane() {
+                    self.merge_editor.perform(text_editor::Action::SelectAll);
+                } else if let Some(editor) = self.source_editors.get_mut(n) {
+                    editor.perform(text_editor::Action::SelectAll);
+                }
+                Task::none()
+            }
+            Message::MenuLint => {
+                self.menu = None;
+                notice = self.lint_merge();
                 Task::none()
             }
             Message::CloseMenu => {
@@ -836,9 +1045,12 @@ impl State {
                         // the player chose it. Still check syntax and shape.
                         let sources: &[Source] = if matches!(self.ai, Some(Ai::Overridden { .. })) { &[] } else { &versions.sources };
                         let checked = drukhal_core::merge::validate::validate_file(path, &text, versions.vanilla.as_ref(), sources, None);
-                        match checked.error_summary() {
-                            Some(problems) => Err(problems),
-                            None => library.save_file_merge(path, format!("{}\n", text.trim_end()).as_bytes(), versions.prints.clone()),
+                        match manual_file_check(&checked) {
+                            Err(problems) => Err(problems),
+                            Ok(left_out) => library.save_file_merge(path, format!("{}\n", text.trim_end()).as_bytes(), versions.prints.clone()).map(|message| match left_out {
+                                Some(note) => format!("{message}. {note}"),
+                                None => message,
+                            }),
                         }
                     }
                 };
@@ -911,7 +1123,10 @@ impl State {
                                 }
                                 // Don't put a rejected answer in the
                                 // editor: it needs an explicit choice.
-                                Some(problem) => self.ai = Some(Ai::Rejected { script: draft.script, notes: draft.notes, problem }),
+                                Some(rejection) => {
+                                    self.rejection_details = false;
+                                    self.ai = Some(Ai::Rejected { script: draft.script, notes: draft.notes, rejection });
+                                }
                             },
                             Err(e) => self.ai = Some(Ai::Failed(if e == "Cancelled" { t!("AI merge stopped") } else { e })),
                         }
@@ -921,10 +1136,7 @@ impl State {
             }
             Message::AiStream(item, run, progress) => {
                 if run == self.ai_progress.run && Some(item) == self.selected {
-                    match progress {
-                        ai::Progress::Thinking(text) => self.ai_progress.thinking.push_str(&text),
-                        ai::Progress::Output(text) => self.ai_progress.output.push_str(&text),
-                    }
+                    self.ai_progress.push(progress);
                     if self.ai_progress.thinking.len() > 200_000 {
                         let mut text = std::mem::take(&mut self.ai_progress.thinking);
                         let from = text.len() - 100_000;
@@ -944,16 +1156,12 @@ impl State {
             }
             Message::ToggleAiReasoning => {
                 self.ai_progress.expanded = !self.ai_progress.expanded;
-                if self.ai_progress.expanded {
-                    iced::widget::operation::scroll_to(reasoning_id(), iced::widget::operation::AbsoluteOffset { x: None, y: Some(f32::MAX) })
-                } else {
-                    Task::none()
-                }
+                Task::none()
             }
             Message::UseAiAnyway => {
-                if let Some(Ai::Rejected { script, problem, .. }) = self.ai.clone() {
+                if let Some(Ai::Rejected { script, rejection, .. }) = self.ai.clone() {
                     self.set_merged(&script, true);
-                    self.ai = Some(Ai::Overridden { problem });
+                    self.ai = Some(Ai::Overridden { problem: rejection.reason() });
                 }
                 Task::none()
             }
@@ -967,25 +1175,12 @@ impl State {
                     notice = Some((t!("The rejected draft is in the editor. Fix it, then save it."), false));
                 }
                 self.editing = true;
-                self.merge_editor = text_editor::Content::with_text(&self.merge_lines().join("\n"));
+                self.merge_editor = code_editor::Content::with_text(&self.merge_lines().join("\n"));
                 self.refocus();
                 Task::none()
             }
             Message::MergeAction(action) => {
-                if self.editing {
-                    let lines = match action {
-                        text_editor::Action::Scroll { lines } => Some(lines),
-                        _ => None,
-                    };
-                    self.merge_editor.perform(action);
-                    let text = self.merge_editor.text();
-                    self.merged = Some(edited_merge_lines(&text));
-                    self.refocus();
-                    if let Some(lines) = lines {
-                        self.scroll_editors(self.editable_pane(), lines);
-                    }
-                }
-                Task::none()
+                if self.perform_merge(action) { self.scroll_editors(self.editable_pane()) } else { Task::none() }
             }
             Message::PaneAction(n, action) => {
                 // Copy, select and move are fine; edits are not. iced's
@@ -995,16 +1190,14 @@ impl State {
                 if action.is_edit() || n == self.editable_pane() {
                     return (Task::none(), None);
                 }
-                let lines = match action {
-                    text_editor::Action::Scroll { lines } => Some(lines),
-                    _ => None,
-                };
+                let scrolls = matches!(action, text_editor::Action::Scroll { .. });
                 if let Some(editor) = self.source_editors.get_mut(n) {
                     editor.perform(action);
                 }
-                if let Some(lines) = lines {
-                    self.scroll_editors(n, lines);
-                }
+                if scrolls { self.scroll_editors(n) } else { Task::none() }
+            }
+            Message::ToggleRejectionDetails => {
+                self.rejection_details = !self.rejection_details;
                 Task::none()
             }
             Message::DiscardAiDraft => {
@@ -1321,7 +1514,7 @@ impl State {
         let run = self.ai_progress.run.wrapping_add(1);
         self.ai_progress = AiProgress { run, ..AiProgress::default() };
         self.editing = false;
-        self.merge_editor = text_editor::Content::new();
+        self.merge_editor = code_editor::Content::new();
         self.source_editors.clear();
         let Some(a) = self.analysis.clone() else { return Task::none() };
         if let Item::File(i) = item
@@ -1362,7 +1555,7 @@ impl State {
     /// Keeps the editor's buffer in step with changes made outside it.
     fn sync_editor(&mut self) {
         if self.editing {
-            self.merge_editor = text_editor::Content::with_text(&self.merge_lines().join("\n"));
+            self.merge_editor = code_editor::Content::with_text(&self.merge_lines().join("\n"));
         }
     }
 
@@ -1387,30 +1580,137 @@ impl State {
     }
 
     /// The text buffer behind one version pane.
-    fn editor_mut(&mut self, n: usize) -> &mut text_editor::Content {
+    fn editor_mut(&mut self, n: usize) -> &mut code_editor::Content {
         if n == self.editable_pane() { &mut self.merge_editor } else { &mut self.source_editors[n] }
     }
 
-    /// Scroll the other text panes by the same number of lines. Applying the
-    /// action to their buffers doesn't produce another scroll action, so
-    /// there is no echo to guard against.
-    fn scroll_editors(&mut self, from: usize, lines: i32) {
-        let panes = self.versions.as_ref().map_or(0, |v| v.sources.len());
-        for n in (0..panes).filter(|&n| n != from) {
-            self.editor_mut(n).perform(text_editor::Action::Scroll { lines });
+    /// Scroll the other text panes to the lines that sit beside the line at
+    /// the top of pane `from`, following the diff between the versions so a
+    /// block only one of them has doesn't push the rest out of step.
+    /// Scrolling their buffers doesn't produce another scroll action, so
+    /// there is no echo to guard against. The base game's reference pane,
+    /// when shown, follows the merge.
+    fn scroll_editors(&mut self, from: usize) -> Task<Message> {
+        let Some(v) = self.versions.clone() else { return Task::none() };
+        let Some(top) = self.editor_ref(from).and_then(code_editor::Content::scroll_top) else { return Task::none() };
+        let top = top.round().max(0.0) as usize;
+        let editable = self.editable_pane();
+        let rows = |n: usize| (n != editable).then(|| self.pane_data_for(n).diff.rows.clone());
+        let in_merge = match rows(from) {
+            Some(rows) => counterpart(&rows, false, top),
+            None => Some(top),
+        };
+        let Some(in_merge) = in_merge else { return Task::none() };
+        let targets: Vec<(usize, usize)> = (0..v.sources.len())
+            .filter(|&n| n != from)
+            .filter_map(|n| match rows(n) {
+                Some(rows) => counterpart(&rows, true, in_merge).map(|line| (n, line)),
+                None => Some((n, in_merge)),
+            })
+            .collect();
+        for (n, line) in targets {
+            self.editor_mut(n).scroll_to_line(line);
+        }
+        match &v.vanilla {
+            Some(vanilla) if self.compare == Compare::Base => {
+                let diff = diff::lines(&self.merge_lines().join("\n"), &vanilla.text, true);
+                let line = counterpart(&diff.rows, true, in_merge).unwrap_or(0);
+                iced::widget::operation::scroll_to(pane_id(0), iced::widget::operation::AbsoluteOffset { x: None, y: Some(line as f32 * BASE_ROW_HEIGHT) })
+            }
+            _ => Task::none(),
         }
     }
 
+    /// Applies an editor action to the merge draft and mirrors the result
+    /// into the merge being built. Returns whether the action scrolled the
+    /// draft, so the other panes should follow.
+    fn perform_merge(&mut self, action: text_editor::Action) -> bool {
+        if !self.editing {
+            return false;
+        }
+        let scrolls = matches!(action, text_editor::Action::Scroll { .. });
+        let edits = action.is_edit();
+        self.merge_editor.perform(action);
+        if edits {
+            let text = self.merge_editor.text();
+            self.merged = Some(edited_merge_lines(&text));
+            self.refocus();
+        }
+        scrolls
+    }
+
+    /// Deletes the merge draft's selection, handing it to the clipboard.
+    fn cut_selection(&mut self) -> Task<Message> {
+        let Some(selection) = self.merge_editor.selection() else { return Task::none() };
+        self.perform_merge(text_editor::Action::Edit(text_editor::Edit::Delete));
+        iced::clipboard::write(selection)
+    }
+
+    /// Inserts what the clipboard held; nothing happens when it held none.
+    fn paste_text(&mut self, text: Option<String>) {
+        if let Some(text) = text {
+            self.perform_merge(text_editor::Action::Edit(text_editor::Edit::Paste(Arc::new(text))));
+        }
+    }
+
+    /// The text buffer behind one version pane, for reading.
+    fn editor_ref(&self, n: usize) -> Option<&code_editor::Content> {
+        if n == self.editable_pane() { Some(&self.merge_editor) } else { self.source_editors.get(n) }
+    }
+
+    /// Whether the open conflict is Paradox script (not localisation).
+    fn can_lint(&self) -> bool {
+        match (self.selected, &self.analysis) {
+            (Some(Item::Object(_)), _) => true,
+            (Some(Item::File(i)), Some(a)) => a.report.files.get(i).is_some_and(|f| is_script_path(&f.path)),
+            _ => false,
+        }
+    }
+
+    /// Repairs misplaced braces in the merge draft. The fix is one undo step.
+    fn lint_merge(&mut self) -> Notice {
+        let category = match (self.selected, &self.analysis) {
+            (Some(Item::Object(i)), Some(a)) => a.report.objects.get(i).map(|c| c.category.clone()),
+            (Some(Item::File(i)), Some(a)) => a.report.files.get(i).map(|f| f.path.clone()),
+            _ => None,
+        }
+        .unwrap_or_default();
+        let text = self.merge_editor.text();
+        let Some(repair) = drukhal_core::merge::lint::repair_nesting(&category, &text) else {
+            return Some(if drukhal_core::paradox::script::parse(&text).is_ok() {
+                (t!("No brace problems found"), false)
+            } else {
+                (t!("The braces couldn't be fixed automatically"), true)
+            });
+        };
+        self.undo.push(self.merged.clone());
+        let cursor = self.merge_editor.cursor();
+        self.merged = Some(edited_merge_lines(&repair.text));
+        self.merge_editor = code_editor::Content::with_text(&repair.text);
+        let last = self.merge_editor.line_count().saturating_sub(1);
+        let line = cursor.position.line.min(last);
+        let column = self.merge_editor.line(line).map_or(0, |l| l.text.chars().count().min(cursor.position.column));
+        self.merge_editor.move_to(text_editor::Cursor { position: text_editor::Position { line, column }, selection: None });
+        self.refocus();
+        let mut message = repair.fixes.join("; ");
+        if !repair.damaged.is_empty() {
+            let keys: Vec<&str> = repair.damaged.iter().map(|d| d.key.as_str()).collect();
+            message.push_str(". ");
+            message.push_str(&tf!("Check the nesting inside: {objects}", objects = keys.join(", ")));
+        }
+        Some((message, !repair.damaged.is_empty()))
+    }
+
     fn open_block_menu(&mut self, block: Block) -> Task<Message> {
-        self.menu = Some((block, Point::ORIGIN));
+        self.menu = Some((MenuKind::Block(block), Point::ORIGIN));
         self.focus = Some(block);
         self.change = self.change_from_block(block);
         Task::none()
     }
 
     /// Cached diff/highlight data for one pane. The key includes the merge
-    /// text and the current change, so an edit or a selection can't show
-    /// stale blocks, and a redraw of a large file doesn't recompute hunks.
+    /// text, so an edit can't show stale blocks, and a redraw or a move to
+    /// another difference of a large file doesn't recompute hunks.
     fn pane_data_for(&self, n: usize) -> Arc<PaneData> {
         let (Some(v), Some(item)) = (self.versions.as_ref(), self.selected) else {
             return Arc::new(PaneData::default());
@@ -1420,12 +1720,11 @@ impl State {
             version: n,
             merge: self.merge_lines().join("\n"),
             compare: self.compare,
-            change: self.change,
         };
         if let Some(data) = self.panes.borrow().get(&key) {
             return data.clone();
         }
-        let data = Arc::new(compute_pane_data(v, n, &key.merge, key.compare, key.change));
+        let data = Arc::new(compute_pane_data(v, n, &key.merge, key.compare));
         let mut panes = self.panes.borrow_mut();
         // Bound the memory held for long editing sessions.
         if panes.len() >= 48 {
@@ -2074,6 +2373,19 @@ impl State {
     }
 
     /// An object's, or a text file's, versions and the merge being built.
+    fn rejection_details_view<'a>(&'a self, p: &'a Palette, rejection: &'a Rejection) -> Element<'a, Message> {
+        let label = if self.rejection_details { t!("Hide details") } else { t!("Details") };
+        let caret = if self.rejection_details { icons::DOWN_ARROW } else { icons::NEXT };
+        let mut body = column![
+            button(row![icon(caret, 14, p.muted), text(label).size(12)].spacing(8).align_y(iced::Center)).padding([6, 10]).on_press(Message::ToggleRejectionDetails).style(move |_, s| ghost(p.on_window, s)),
+        ]
+        .spacing(6);
+        if self.rejection_details {
+            body = body.push(container(scrollable(text(rejection.details.as_str()).size(12).font(MONO).color(c(p.muted)).width(Fill)).height(Length::Shrink).width(Fill)).max_height(180).padding([8, 10]).width(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
+        }
+        container(body).padding([4, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 16.0)).into()
+    }
+
     /// The collapsible reasoning panel. Collapsed it previews the latest
     /// thought; expanded it follows the stream as it arrives.
     fn reasoning_pane<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
@@ -2092,7 +2404,7 @@ impl State {
         };
         let caret = if progress.expanded { icons::DOWN_ARROW } else { icons::NEXT };
         let mut head = row![
-            button(row![icon(caret, 14, p.muted), text(title).size(12).width(Fill)].spacing(8).align_y(iced::Center)).padding([8, 10]).on_press(Message::ToggleAiReasoning).style(move |_, s| ghost(p.on_window, s)),
+            button(row![icon(caret, 14, p.muted), text(title).size(12).width(Fill).wrapping(iced::widget::text::Wrapping::None)].spacing(8).align_y(iced::Center)).padding([8, 10]).on_press(Message::ToggleAiReasoning).style(move |_, s| ghost(p.on_window, s)),
         ]
         .spacing(8)
         .align_y(iced::Center);
@@ -2103,12 +2415,11 @@ impl State {
         if progress.expanded {
             let mut view = column![text(progress.thinking.as_str()).size(12).color(c(p.muted))].spacing(8);
             if !progress.output.is_empty() {
-                view = view.push(column![text(t!("The model's answer")).size(12), text(progress.output.as_str()).size(12).font(MONO)].spacing(4));
+                view = view.push(column![text(t!("The model's answer")).size(12), text(readable_answer(&progress.output)).size(12).font(MONO)].spacing(4));
             }
             body = body.push(container(
                 scrollable(view)
-                    .id(reasoning_id())
-                    .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
+                    .anchor_bottom()
                     .height(180)
                     .width(Fill),
             )
@@ -2181,7 +2492,10 @@ impl State {
             },
         };
         let warning = match &self.ai {
-            Some(Ai::Rejected { problem, .. }) => Some(tf!("The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it.", problem = problem.as_str())),
+            Some(Ai::Rejected { rejection, .. }) => Some(match rejection.dropped_text() {
+                Some(changes) => tf!("The AI's merge left out {changes}. Its draft is kept; fix it by hand, use it anyway, or discard it.", changes = changes.as_str()),
+                None => tf!("The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it.", problem = rejection.first.as_str()),
+            }),
             Some(Ai::Overridden { problem }) => Some(tf!("You chose to use a result that failed validation: {problem}. Check it before saving.", problem = problem.as_str())),
             _ => None,
         };
@@ -2193,16 +2507,29 @@ impl State {
             panes = panes.push(base_pane(p, vanilla, library.game_version(), 0));
         }
         let merge = self.merge_lines();
+        // The change bars sit in a row above every pane, so the editors
+        // below start at the same height whichever pane has a bar.
+        let mut bars = row![].spacing(12);
+        let mut any_bar = false;
+        if has_base {
+            bars = bars.push(space().width(Length::FillPortion(1)));
+        }
+        for n in 0..v.sources.len() {
+            let bar = self.change_bar(p, v, n, &merge, &self.pane_data_for(n));
+            any_bar |= bar.is_some();
+            bars = bars.push(container(bar.unwrap_or_else(|| space().into())).width(Length::FillPortion(2)));
+        }
         for n in 0..v.sources.len() {
             // Every pane is a TextEditor now: the right one holds the live
             // merge draft, the others show their version read-only. All of
             // them use the cached diff for the bar and line highlighting.
             let data = self.pane_data_for(n);
-            panes = panes.push(self.code_pane(p, v, n, &merge, n + usize::from(has_base), data));
+            panes = panes.push(self.code_pane(p, v, n, n + usize::from(has_base), data));
         }
         if v.sources.is_empty() {
             panes = panes.push(placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", "))));
         }
+        let panes: Element<'a, Message> = if any_bar { column![bars, panes].spacing(12).height(Fill).into() } else { panes.into() };
         let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
         let rule = self.folder_and_winner().map(|(folder, position)| Message::OpenRuleBuilder { folder: Some(folder), position: Some(position) });
         let rule_button = |p: &'a Palette| -> Element<'a, Message> {
@@ -2259,6 +2586,9 @@ impl State {
         let mut banners = if warning.is_some() && why.is_empty() { column![] } else { column![banner(p, why)] };
         if let Some(message) = warning {
             banners = banners.push(warning_banner(p, message));
+            if let Some(Ai::Rejected { rejection, .. }) = &self.ai {
+                banners = banners.push(self.rejection_details_view(p, rejection));
+            }
         }
         if let Some(reasoning) = self.reasoning_pane(p) {
             banners = banners.push(reasoning);
@@ -2302,12 +2632,12 @@ impl State {
             let mut preview = false;
             let from = merge.iter().skip(h.left.start).take(h.left.end.saturating_sub(h.left.start)).take(6);
             for line in from {
-                rows = rows.push(text(format!("− {line}")).font(MONO).size(11).color(c(p.error)));
+                rows = rows.push(preview_row(format!("− {line}"), p, alpha(p.error, 0.22)));
                 preview = true;
             }
             let to = source.text.lines().skip(h.right.start).take(h.right.end.saturating_sub(h.right.start)).take(6);
             for line in to {
-                rows = rows.push(text(format!("+ {line}")).font(MONO).size(11).color(c(p.success)));
+                rows = rows.push(preview_row(format!("+ {line}"), p, alpha(p.success, 0.22)));
                 preview = true;
             }
             if preview {
@@ -2317,11 +2647,11 @@ impl State {
         Some(container(body.spacing(4)).padding([6, 8]).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0)).into())
     }
 
-    /// One version. Both panes are `TextEditor`s, so either can select and
+    /// One version. Both panes are code editors, so either can select and
     /// copy text with the mouse and Ctrl+C. The right one is the live merge
     /// draft; the others have their editing actions dropped. Cached diff
-    /// data drives the bar above the pane and colours the changed lines.
-    fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String], pane: usize, data: Arc<PaneData>) -> Element<'a, Message> {
+    /// data tints the changed lines.
+    fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, pane: usize, data: Arc<PaneData>) -> Element<'a, Message> {
         let source = &v.sources[n];
         let wins = Some(n) == self.winner();
         let editable = n == self.editable_pane();
@@ -2352,11 +2682,8 @@ impl State {
             .spacing(10)
             .align_y(iced::Center),
         ];
-        if let Some(bar) = self.change_bar(p, v, n, merge, &data) {
-            body = body.push(bar);
-        }
-        let colors = line_tints(&data, base_mode).into_iter().map(|tint| tint.color(p)).collect();
-        let editor = text_editor(if editable { &self.merge_editor } else { &self.source_editors[n] })
+        let colors = line_tints(&data, base_mode, self.change, editable).into_iter().map(|tint| tint.color(p)).collect();
+        let editor = code_editor(if editable { &self.merge_editor } else { &self.source_editors[n] })
             .id(pane_id(pane))
             .on_action(move |action| if editable { Message::MergeAction(action) } else { Message::PaneAction(n, action) })
             .font(MONO)
@@ -2371,15 +2698,9 @@ impl State {
                 value: c(p.on_window),
                 selection: c(p.secondary),
             })
-            .highlight_with::<PaneHighlighter>(PaneHighlight { colors }, pane_highlight_format);
-        // The read-only pane still needs a right-click menu: a MouseArea
-        // forwards left clicks and drags to the TextEditor for selection.
-        let area: Element<'a, Message> = if editable {
-            editor.into()
-        } else {
-            mouse_area(editor).on_right_press(Message::OpenMenuAt(n)).into()
-        };
-        body = body.push(container(area).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
+            .line_backgrounds(colors);
+        let editor = if editable { editor.on_right_click(move |_| Message::OpenEditMenu(n)) } else { editor.on_right_click(move |line| Message::OpenMenuAt(n, line)) };
+        body = body.push(container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
         body = body.push(keys);
         container(body.spacing(10))
         .padding(16)
@@ -2390,19 +2711,8 @@ impl State {
     }
 
     fn menu<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
-        let (block, at) = self.menu?;
+        let (kind, at) = self.menu?;
         let v = self.versions.as_ref()?;
-        let source: Vec<&str> = v.sources[block.version].text.lines().collect();
-        let merge = self.merge_lines();
-        let h = hunks(&source, &merge).get(block.hunk)?.clone();
-        let into = short(&v.sources[self.winner()?].label);
-        let what = tnf!("{count} line", "{count} lines", count = h.src.len());
-        let lines = |r: &Range<usize>| if r.len() == 1 { tf!("line {n}", n = r.start + 1) } else { tf!("lines {from}–{to}", from = r.start + 1, to = r.end) };
-        let (above, below) = if h.dst.is_empty() {
-            (tf!("Before line {n}", n = h.dst.start + 1), tf!("Before line {n}", n = h.dst.start + 1))
-        } else {
-            (tf!("Before line {n}", n = h.dst.start + 1), tf!("After line {n}", n = h.dst.end))
-        };
         let item = |glyph: &'static [u8], label: String, key: &'static str, hint: String, msg: Message| {
             button(row![icon(glyph, 18, p.on_window), text(label).size(14).width(Fill), text(hint).size(12).color(c(p.muted)), text(key).size(11).font(MONO).color(c(p.muted)).width(14)].spacing(12).align_y(iced::Center))
                 .width(Fill)
@@ -2414,17 +2724,59 @@ impl State {
                     st
                 })
         };
-        let mut items = column![
-            container(text(tf!("{what} from {from} into {into}'s version", what = what, from = short(&v.sources[block.version].label), into = into)).size(12).color(c(p.muted))).padding([6, 12]),
-            item(icons::OK, t!("Take change"), "T", t!("Copy this difference into the merge"), Message::TakeChange),
-            item(icons::UP, t!("Add above"), "A", above, Message::Apply(Op::Above, block)),
-            item(icons::DOWN_ARROW, t!("Add below"), "B", below, Message::Apply(Op::Below, block)),
-        ]
-        .spacing(2);
-        if !h.dst.is_empty() {
-            items = items.push(item(icons::SWAP, t!("Replace"), "R", tf!("{lines} of the merge", lines = lines(&h.dst)), Message::Apply(Op::Replace, block)));
+        let plain = |label: String, msg: Message| {
+            button(text(label).size(14).width(Fill))
+                .width(Fill)
+                .padding([9, 12])
+                .on_press(msg)
+                .style(move |_, s| {
+                    let mut st = ghost(p.on_window, s);
+                    st.border.radius = 10.0.into();
+                    st
+                })
+        };
+        let mut items = column![].spacing(2);
+        let pane = match kind {
+            MenuKind::Block(block) => {
+                let source: Vec<&str> = v.sources[block.version].text.lines().collect();
+                let merge = self.merge_lines();
+                let h = hunks(&source, &merge).get(block.hunk)?.clone();
+                let into = short(&v.sources[self.winner()?].label);
+                let what = tnf!("{count} line", "{count} lines", count = h.src.len());
+                let lines = |r: &Range<usize>| if r.len() == 1 { tf!("line {n}", n = r.start + 1) } else { tf!("lines {from}–{to}", from = r.start + 1, to = r.end) };
+                let (above, below) = if h.dst.is_empty() {
+                    (tf!("Before line {n}", n = h.dst.start + 1), tf!("Before line {n}", n = h.dst.start + 1))
+                } else {
+                    (tf!("Before line {n}", n = h.dst.start + 1), tf!("After line {n}", n = h.dst.end))
+                };
+                items = items
+                    .push(container(text(tf!("{what} from {from} into {into}'s version", what = what, from = short(&v.sources[block.version].label), into = into)).size(12).color(c(p.muted))).padding([6, 12]))
+                    .push(item(icons::OK, t!("Take change"), "T", t!("Copy this difference into the merge"), Message::TakeChange))
+                    .push(item(icons::UP, t!("Add above"), "A", above, Message::Apply(Op::Above, block)))
+                    .push(item(icons::DOWN_ARROW, t!("Add below"), "B", below, Message::Apply(Op::Below, block)));
+                if !h.dst.is_empty() {
+                    items = items.push(item(icons::SWAP, t!("Replace"), "R", tf!("{lines} of the merge", lines = lines(&h.dst)), Message::Apply(Op::Replace, block)));
+                }
+                block.version
+            }
+            MenuKind::Text(n) => n,
+        };
+        let has_selection = self.editor_ref(pane).is_some_and(|e| e.selection().is_some());
+        let editable = pane == self.editable_pane();
+        if editable && has_selection {
+            items = items.push(plain(t!("Cut"), Message::MenuCut));
         }
-        let card = container(items).padding(6).width(380).style(move |_| container::Style {
+        if has_selection {
+            items = items.push(plain(t!("Copy"), Message::MenuCopy(pane)));
+        }
+        if editable {
+            items = items.push(plain(t!("Paste"), Message::MenuPaste));
+        }
+        items = items.push(plain(t!("Select all"), Message::MenuSelectAll(pane)));
+        if editable && self.can_lint() {
+            items = items.push(plain(t!("Lint this"), Message::MenuLint));
+        }
+        let card = container(items).padding(6).width(if matches!(kind, MenuKind::Block(_)) { 380 } else { 260 }).style(move |_| container::Style {
             shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
             ..surface(p.container_high, p.on_window, 16.0)
         });
@@ -2744,7 +3096,7 @@ fn edited_merge_lines(text: &str) -> Vec<String> {
 /// Computes one pane's diff, blocks and highlights. Called once per key by
 /// [`State::pane_data_for`], not on every redraw: `hunks` is quadratic in
 /// the number of lines and a large file has hundreds of them.
-fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, change: Option<Change>) -> PaneData {
+fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare) -> PaneData {
     let source = &v.sources[n];
     let merge = edited_merge_lines(merge);
     // The right-hand pane is the merge draft, not necessarily the version
@@ -2793,25 +3145,13 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, chan
             shared[l] = !content.is_empty() && changes.iter().all(|c| c.iter().any(|x| x == line.trim_end()));
         }
     }
-    // Highlight the selected diff hunk on both sides: its new lines here, or
-    // the lines it would replace in the merge pane.
-    let mut change_lines = vec![false; lines.len()];
     let diff = diff::lines(&merge.join("\n"), &source.text, true);
-    if let Some(h) = change.and_then(|c| diff.hunks.get(c.hunk)) {
-        let range = if editable { h.left.clone() } else { h.right.clone() };
-        for line in range {
-            if line < change_lines.len() {
-                change_lines[line] = true;
-            }
-        }
-    }
     PaneData {
         lines,
         block,
         differs,
         from_base,
         shared,
-        change_lines,
         diff,
     }
 }
@@ -2822,16 +3162,7 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, chan
 fn ai_draft(checked: ai::Checked) -> AiDraft {
     let problem = match &checked.script {
         Ok(_) => None,
-        Err(summary) => {
-            let mut reason = summary.clone();
-            for problem in &checked.problems {
-                if !reason.contains(&problem.message) {
-                    reason.push_str("; ");
-                    reason.push_str(&problem.message);
-                }
-            }
-            Some(reason)
-        }
+        Err(summary) => Some(Rejection::from_checked(&checked, summary)),
     };
     let script = checked.script.unwrap_or(checked.merged.script);
     AiDraft { script, notes: checked.merged.notes, problem }
@@ -2883,12 +3214,18 @@ fn take_change(merge: &str, other: &str, hunk: usize) -> Option<String> {
 /// a nested `}` would match the object's closing one.
 pub fn hunks<S: AsRef<str>>(src: &[&str], dst: &[S]) -> Vec<Hunk> {
     let (n, m) = (src.len(), dst.len());
-    let same = |i: usize, j: usize| src[i].trim_end() == dst[j].as_ref().trim_end();
-    // lcs[i][j]: the longest common run of src[i..] and dst[j..].
-    let mut lcs = vec![vec![0u32; m + 1]; n + 1];
+    // Lines are compared as small ids, so the quadratic table below does
+    // integer compares instead of string compares.
+    let mut ids: HashMap<&str, u32> = HashMap::new();
+    let src_ids: Vec<u32> = src.iter().map(|l| { let next = ids.len() as u32; *ids.entry(l.trim_end()).or_insert(next) }).collect();
+    let dst_ids: Vec<u32> = dst.iter().map(|l| { let next = ids.len() as u32; *ids.entry(l.as_ref().trim_end()).or_insert(next) }).collect();
+    let same = |i: usize, j: usize| src_ids[i] == dst_ids[j];
+    // lcs[i * (m + 1) + j]: the longest common run of src[i..] and dst[j..].
+    let w = m + 1;
+    let mut lcs = vec![0u32; (n + 1) * w];
     for i in (0..n).rev() {
         for j in (0..m).rev() {
-            lcs[i][j] = if same(i, j) { lcs[i + 1][j + 1] + 1 } else { lcs[i + 1][j].max(lcs[i][j + 1]) };
+            lcs[i * w + j] = if same(i, j) { lcs[(i + 1) * w + j + 1] + 1 } else { lcs[(i + 1) * w + j].max(lcs[i * w + j + 1]) };
         }
     }
     let (mut i, mut j) = (0, 0);
@@ -2904,7 +3241,7 @@ pub fn hunks<S: AsRef<str>>(src: &[&str], dst: &[S]) -> Vec<Hunk> {
             continue;
         }
         open.get_or_insert((i, j));
-        if j < m && (i == n || lcs[i][j + 1] >= lcs[i + 1][j]) {
+        if j < m && (i == n || lcs[i * w + j + 1] >= lcs[(i + 1) * w + j]) {
             j += 1;
         } else {
             i += 1;
@@ -2979,6 +3316,33 @@ fn short(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_attempt_replaces_the_rejected_answer() {
+        let mut progress = AiProgress::default();
+        progress.push(ai::Progress::Thinking("first".into()));
+        progress.push(ai::Progress::Output("{\"bad\":1}".into()));
+        progress.push(ai::Progress::Thinking("\n\nrejected\n\n".into()));
+        progress.push(ai::Progress::Output("{\"ok\":2}".into()));
+        assert_eq!(progress.output, "{\"ok\":2}");
+        assert_eq!(progress.thinking, "first\n\nrejected\n\n");
+    }
+
+    #[test]
+    fn answer_escapes_read_naturally() {
+        assert_eq!(readable_answer(r#"{"notes": "a\nb\t\"c\" \\d"}"#), "{\"notes\": \"a\nb\t\"c\" \\d\"}");
+        assert_eq!(readable_answer(r"\\n"), "\\n", "an escaped backslash is not a newline");
+        assert_eq!(readable_answer(r"cut\"), "cut\\", "a half-streamed escape is left alone");
+        assert_eq!(readable_answer(r"\u00e9"), "\\u00e9");
+    }
+
+    #[test]
+    fn header_preview_is_one_short_line() {
+        assert_eq!(truncate_chars("short", 160), "short");
+        assert_eq!(truncate_chars("héllo wörld", 5), "héllo…");
+        let progress = AiProgress { thinking: format!("first\n{}\n", "é".repeat(500)), ..AiProgress::default() };
+        assert_eq!(progress.latest().chars().count(), HEADER_CHARS + 1);
+    }
 
     #[test]
     fn finds_changed_added_and_removed_blocks() {
@@ -3062,9 +3426,44 @@ mod tests {
         let draft = ai_draft(answer);
         assert_eq!(draft.script, "kept = 1", "the rejected answer is still available");
         assert_eq!(draft.notes, "combined");
-        let problem = draft.problem.unwrap();
-        assert!(problem.contains("Missing additions from Mod B"), "{problem}");
-        assert!(problem.contains("Missing additions from Mod B: x"), "{problem}");
+        let rejection = draft.problem.unwrap();
+        assert_eq!(rejection.dropped, vec![("Mod B".to_owned(), 1)]);
+        assert!(rejection.details.contains("Mod B"), "{}", rejection.details);
+    }
+
+    fn dropped(label: &str, message: &str) -> drukhal_core::merge::validate::Problem {
+        use drukhal_core::merge::validate::{Problem, ProblemKind, Severity};
+        Problem { severity: Severity::Error, kind: ProblemKind::DroppedAddition, message: message.into(), source_label: Some(label.into()) }
+    }
+
+    #[test]
+    fn rejection_counts_dropped_additions_per_mod() {
+        let mut answer = checked(Err("Missing additions from A: long summary".into()));
+        answer.problems.push(dropped("A", "Missing additions from A: t/x/a=yes, t/x/b=yes, t/y/c=yes, t/y/d=yes (+8 more)"));
+        answer.problems.push(dropped("B", "Missing additions from B: other/z=1"));
+        let rejection = ai_draft(answer).problem.unwrap();
+        assert_eq!(rejection.dropped, vec![("A".to_owned(), 12), ("B".to_owned(), 1)]);
+        assert_eq!(rejection.dropped_text().unwrap(), "12 changes from A, 1 change from B");
+        assert_eq!(
+            rejection.details,
+            "Missing from A, under t/:\n  x/a=yes\n  x/b=yes\n  y/c=yes\n  y/d=yes\n  and 8 more\n\nMissing from B, under other/:\n  z=1"
+        );
+    }
+
+    #[test]
+    fn rejection_without_dropped_additions_shows_one_truncated_line() {
+        let long = format!("Bad token {}\nsecond line", "x".repeat(400));
+        let mut answer = checked(Err("summary".into()));
+        answer.problems.push(drukhal_core::merge::validate::Problem {
+            severity: drukhal_core::merge::validate::Severity::Error,
+            kind: drukhal_core::merge::validate::ProblemKind::DroppedAddition,
+            message: long,
+            source_label: None,
+        });
+        let rejection = ai_draft(answer).problem.unwrap();
+        assert!(rejection.dropped.is_empty());
+        assert_eq!(rejection.first.chars().count(), HEADER_CHARS + 1);
+        assert!(!rejection.first.contains('\n'));
     }
 
     #[test]
@@ -3089,35 +3488,15 @@ mod tests {
             differs: vec![false, true, false, false],
             from_base: vec![false, false, true, true],
             shared: vec![false, false, false, true],
-            change_lines: vec![false, false, false, true],
+            diff: Diff { rows: Vec::new(), hunks: vec![diff::Hunk { rows: 0..1, left: 0..0, right: 3..4 }] },
             ..PaneData::default()
         };
-        assert_eq!(line_tints(&data, false), vec![LineTint::Plain, LineTint::Differs, LineTint::Plain, LineTint::Change]);
-        assert_eq!(line_tints(&data, true), vec![LineTint::Plain, LineTint::Plain, LineTint::FromBase, LineTint::Change]);
-        let mut base = data.clone();
-        base.change_lines = vec![false; 4];
-        assert_eq!(line_tints(&base, true), vec![LineTint::Plain, LineTint::Plain, LineTint::FromBase, LineTint::Shared]);
-        assert_eq!(line_tints(&base, false)[1], LineTint::Differs);
-    }
-
-    #[test]
-    fn pane_highlighter_colours_each_line_in_order() {
-        let red = Color::from_rgb(1.0, 0.0, 0.0);
-        let blue = Color::from_rgb(0.0, 0.0, 1.0);
-        let settings = PaneHighlight { colors: vec![None, Some(red), Some(blue)] };
-        let mut highlighter = PaneHighlighter::new(&settings);
-        assert_eq!(highlighter.highlight_line("a").next(), None);
-        assert_eq!(highlighter.highlight_line("bb").collect::<Vec<_>>(), vec![(0..2, red)]);
-        assert_eq!(highlighter.current_line(), 2);
-        assert_eq!(highlighter.highlight_line("ccc").collect::<Vec<_>>(), vec![(0..3, blue)]);
-        // A change further up re-feeds the lines from there.
-        highlighter.change_line(1);
-        assert_eq!(highlighter.current_line(), 1);
-        assert_eq!(highlighter.highlight_line("bb").collect::<Vec<_>>(), vec![(0..2, red)]);
-        // New diff settings make every line be coloured again.
-        highlighter.update(&PaneHighlight { colors: vec![Some(blue), None, None] });
-        assert_eq!(highlighter.current_line(), 0);
-        assert_eq!(highlighter.highlight_line("a").collect::<Vec<_>>(), vec![(0..1, blue)]);
+        let on = Some(Change { version: 0, hunk: 0 });
+        assert_eq!(line_tints(&data, false, on, false), vec![LineTint::Plain, LineTint::Differs, LineTint::Plain, LineTint::Change]);
+        assert_eq!(line_tints(&data, true, on, false), vec![LineTint::Plain, LineTint::Plain, LineTint::FromBase, LineTint::Change]);
+        let base = data.clone();
+        assert_eq!(line_tints(&base, true, None, false), vec![LineTint::Plain, LineTint::Plain, LineTint::FromBase, LineTint::Shared]);
+        assert_eq!(line_tints(&base, false, None, false)[1], LineTint::Differs);
     }
 
     #[test]
@@ -3151,20 +3530,311 @@ mod tests {
         let versions = sample_versions(); // A (the winner) is on the left
         let merge = "a\nx";
         assert_eq!(editable_version(&versions), 1, "the right pane is the draft");
-        let read_only = compute_pane_data(&versions, 0, merge, Compare::Merge, None);
+        let read_only = compute_pane_data(&versions, 0, merge, Compare::Merge);
         assert_eq!(read_only.lines, vec!["a", "b"], "the left pane shows the game's version");
         assert!(read_only.block.iter().flatten().any(|b| *b == Block { version: 0, hunk: 0 }));
         assert!(read_only.differs[1], "the changed line is highlighted");
-        let draft = compute_pane_data(&versions, 1, merge, Compare::Merge, None);
+        let draft = compute_pane_data(&versions, 1, merge, Compare::Merge);
         assert_eq!(draft.lines, vec!["a", "x"], "the right pane edits the merge");
         assert!(draft.block.iter().all(Option::is_none), "it has no blocks of its own");
+    }
+
+    #[test]
+    fn scroll_lines_map_across_inserted_and_removed_blocks() {
+        // The right text has two extra lines after "b"; the left one drops "d".
+        let left = "a\nb\nc\nd\ne";
+        let right = "a\nb\nx\ny\nc\ne";
+        let rows = diff::lines(left, right, true).rows;
+        assert_eq!(counterpart(&rows, true, 0), Some(0));
+        assert_eq!(counterpart(&rows, true, 2), Some(4), "'c' sits two lines lower on the right");
+        assert_eq!(counterpart(&rows, true, 4), Some(5), "lines after the blocks keep their offset");
+        assert_eq!(counterpart(&rows, false, 4), Some(2), "and the other way round");
+        assert_eq!(counterpart(&rows, false, 2), Some(2), "inside an added run it waits at the block start");
+        assert_eq!(counterpart(&rows, true, 3), Some(5), "a line the right lacks maps to the next one it has");
+        assert_eq!(counterpart(&rows, true, 9), None, "a line past the end has no partner");
+    }
+
+    #[test]
+    fn scroll_lines_map_past_a_trailing_block() {
+        let rows = diff::lines("a\nb", "a\nb\nc\nd", true).rows;
+        assert_eq!(counterpart(&rows, false, 3), Some(2), "added lines at the end map just past the last line");
+    }
+
+    #[test]
+    fn a_blank_line_only_one_version_has_is_a_difference() {
+        let versions = two_versions("a = 1\n\nb = 2\n", "a = 1\nb = 2\n");
+        let merge = "a = 1\nb = 2\n";
+        let left = compute_pane_data(&versions, 0, merge, Compare::Merge);
+        assert_eq!(left.differs, vec![false, true, false], "the extra blank line is tinted");
+        assert_eq!(left.diff.hunks.len(), 1, "and counts as a difference");
+    }
+
+    /// A large Paradox-like file: `objects` blocks of ten lines each, with
+    /// every `every`th block edited so two versions differ in many places.
+    fn big_text(objects: usize, edit: impl Fn(usize) -> Option<&'static str>) -> String {
+        let mut out = String::new();
+        for k in 0..objects {
+            out.push_str(&format!("trait_{k} = {{\n\tcost = {k}\n\tpotential = {{\n\t\tNOT = {{ has_trait = x{k} }}\n\t}}\n"));
+            match edit(k) {
+                Some(extra) => out.push_str(extra),
+                None => out.push_str("\tweight = 1\n"),
+            }
+            out.push_str("\tmodifier = {\n\t\tpop_happiness = 0.1\n\t}\n}\n\n");
+        }
+        out
+    }
+
+    /// Timing of the work a redraw of a large conflict does. Run with
+    /// `cargo test --release timing_large_file -- --ignored --nocapture`.
+    #[test]
+    #[ignore = "timing probe, not a check"]
+    fn timing_large_file_view_work() {
+        use std::time::Instant;
+        let left = big_text(260, |k| (k % 4 == 0).then_some("\tweight = 2\n\textra = yes\n"));
+        let right = big_text(260, |k| (k % 5 == 0).then_some("\n\tweight = 3\n"));
+        let source = |label: &str, text: &str| Source { label: label.into(), file: "f.txt".into(), text: text.into() };
+        let versions = Versions {
+            item: Item::Object(0),
+            vanilla: None,
+            sources: vec![source("Left", &left), source("Right", &right)],
+            positions: vec![0, 1],
+            prints: Vec::new(),
+            missing: Vec::new(),
+            winner: Some((1, conflicts::Reason::LastFile)),
+        };
+        let mut state = State::new();
+        state.selected = Some(Item::Object(0));
+        state.versions = Some(Arc::new(versions));
+        let lines = state.merge_lines().len();
+        let time = |what: &str, mut f: Box<dyn FnMut() + '_>| {
+            let start = Instant::now();
+            for _ in 0..10 {
+                f();
+            }
+            println!("{what:<34} {:>9.3} ms", start.elapsed().as_secs_f64() * 100.0);
+        };
+        println!("lines: {lines}");
+        let start = Instant::now();
+        let first = state.pane_data_for(0);
+        state.pane_data_for(1);
+        println!("{:<34} {:>9.3} ms (hunks left {})", "cold pane data x2", start.elapsed().as_secs_f64() * 1000.0, first.diff.hunks.len());
+        time("merge_lines().join", Box::new(|| drop(state.merge_lines().join("\n"))));
+        time("pane_data_for warm", Box::new(|| drop(state.pane_data_for(0))));
+        time("blocks()", Box::new(|| drop(state.blocks())));
+        time("changes()", Box::new(|| drop(state.changes())));
+        let data = state.pane_data_for(0);
+        time("line_tints", Box::new(|| drop(line_tints(&data, false, None, false))));
+        let start = Instant::now();
+        state.change = Some(Change { version: 0, hunk: 3 });
+        state.pane_data_for(0);
+        state.pane_data_for(1);
+        println!("{:<34} {:>9.3} ms", "cold after step change x2", start.elapsed().as_secs_f64() * 1000.0);
+    }
+
+    const BLOCK_A: &str = "a = {\n\tx = 1\n}\n";
+    const BLOCK_B: &str = "b = {\n\ty = 2\n}\n";
+    const BLOCK_C: &str = "c = {\n\tif = {\n\t\tlimit = { z = 3 }\n\t}\n}\n";
+
+    fn two_versions(left: &str, right: &str) -> Versions {
+        let source = |label: &str, text: &str| Source { label: label.into(), file: "f.txt".into(), text: text.into() };
+        Versions {
+            item: Item::Object(0),
+            vanilla: None,
+            sources: vec![source("Left", left), source("Right", right)],
+            positions: vec![0, 1],
+            prints: Vec::new(),
+            missing: Vec::new(),
+            winner: Some((1, conflicts::Reason::LastFile)),
+        }
+    }
+
+    fn flagged(data: &PaneData) -> Vec<&str> {
+        data.lines.iter().zip(&data.differs).filter(|(_, d)| **d).map(|(l, _)| l.as_str()).collect()
+    }
+
+    #[test]
+    fn a_block_appended_verbatim_to_the_merge_is_flagged_on_neither_side() {
+        let left = format!("{BLOCK_A}{BLOCK_B}{BLOCK_C}");
+        let versions = two_versions(&left, &format!("{BLOCK_A}{BLOCK_B}"));
+        let merge = format!("{BLOCK_A}{BLOCK_B}{BLOCK_C}");
+
+        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge);
+        let merge_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge);
+
+        assert_eq!(flagged(&source_pane), Vec::<&str>::new(), "the copied block no longer differs on the left");
+        assert_eq!(flagged(&merge_pane), Vec::<&str>::new(), "nor does the pasted block on the right");
+        assert!(source_pane.block.iter().all(Option::is_none), "and nothing is left to add");
+    }
+
+    #[test]
+    fn a_crlf_source_matches_a_merge_edited_with_lf_endings() {
+        let left = format!("{BLOCK_A}{BLOCK_C}").replace('\n', "\r\n");
+        let versions = two_versions(&left, BLOCK_A);
+        let merge = format!("{BLOCK_A}{BLOCK_C}");
+
+        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge);
+
+        assert_eq!(flagged(&source_pane), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn a_block_pasted_before_the_previous_closing_brace_is_flagged_on_both_sides() {
+        let left = format!("{BLOCK_A}{BLOCK_B}{BLOCK_C}");
+        let versions = two_versions(&left, &format!("{BLOCK_A}{BLOCK_B}"));
+        let merge = format!("{BLOCK_A}b = {{\n\ty = 2\n{BLOCK_C}}}\n");
+
+        let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge);
+        let merge_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge);
+
+        assert!(flagged(&source_pane).contains(&"c = {"), "{:?}", flagged(&source_pane));
+        assert!(flagged(&merge_pane).contains(&"c = {"), "{:?}", flagged(&merge_pane));
+    }
+
+    #[test]
+    fn copying_from_the_editor_keeps_tabs_and_crlf_sources_become_the_same_lines() {
+        let source = "a = {\r\n\tx = 1\r\n\t\ty = 2\r\n}\r\n";
+        let mut content = code_editor::Content::<iced::Renderer>::with_text(source);
+        content.perform(text_editor::Action::SelectAll);
+
+        let copied = content.selection().unwrap();
+
+        assert_eq!(copied.lines().collect::<Vec<_>>(), source.lines().collect::<Vec<_>>());
+        assert!(copied.contains("\t\ty = 2"));
+        assert_eq!(edited_merge_lines(&content.text()), source.lines().collect::<Vec<_>>());
+    }
+
+    fn top_level_keys(text: &str) -> Vec<String> {
+        drukhal_core::paradox::script::parse(text)
+            .unwrap()
+            .iter()
+            .filter_map(|e| match e {
+                drukhal_core::paradox::script::Entry::Assign { key, .. } => Some(key.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn lint_puts_a_block_pasted_before_the_previous_closing_brace_back_at_top_level() {
+        let broken = format!("{BLOCK_A}b = {{\n\ty = 2\n{BLOCK_C}}}\n");
+        let mut state = State::new();
+        state.merge_editor = code_editor::Content::with_text(&broken);
+        state.merged = Some(edited_merge_lines(&broken));
+
+        let notice = state.lint_merge();
+
+        let fixed = state.merge_editor.text();
+        assert_eq!(top_level_keys(&fixed), vec!["a", "b", "c"], "{fixed}");
+        assert_eq!(state.undo.len(), 1, "the repair is one undo step");
+        assert_eq!(state.undo[0], Some(edited_merge_lines(&broken)));
+        assert_eq!(state.merged, Some(edited_merge_lines(&fixed)));
+        assert!(notice.is_some_and(|(message, _)| !message.is_empty()));
+    }
+
+    #[test]
+    fn lint_reports_when_there_is_nothing_to_fix() {
+        let mut state = State::new();
+        state.merge_editor = code_editor::Content::with_text(BLOCK_A);
+
+        assert_eq!(state.lint_merge(), Some(("No brace problems found".to_owned(), false)));
+        assert!(state.undo.is_empty());
+    }
+
+    fn editing_state(text: &str) -> State {
+        let mut state = State::new();
+        state.editing = true;
+        state.merge_editor = code_editor::Content::with_text(text);
+        state.merged = Some(edited_merge_lines(text));
+        state
+    }
+
+    #[test]
+    fn cutting_removes_the_selection_from_the_merge() {
+        let mut state = editing_state("one\ntwo");
+        state.merge_editor.perform(text_editor::Action::SelectAll);
+
+        let _clipboard = state.cut_selection();
+
+        assert_eq!(state.merge_editor.text(), "");
+        assert_eq!(state.merged, Some(Vec::<String>::new()));
+    }
+
+    #[test]
+    fn cutting_without_a_selection_changes_nothing() {
+        let mut state = editing_state("one\ntwo");
+
+        let _clipboard = state.cut_selection();
+
+        assert_eq!(state.merge_editor.text(), "one\ntwo");
+    }
+
+    #[test]
+    fn pasting_inserts_at_the_caret_and_updates_the_merge() {
+        let mut state = editing_state("ab");
+        state.merge_editor.move_to(text_editor::Cursor { position: text_editor::Position { line: 0, column: 1 }, selection: None });
+
+        state.paste_text(Some("X\n\tY".to_owned()));
+
+        assert_eq!(state.merge_editor.text(), "aX\n\tYb");
+        assert_eq!(state.merged, Some(vec!["aX".to_owned(), "\tYb".to_owned()]));
+    }
+
+    #[test]
+    fn pasting_an_empty_clipboard_changes_nothing() {
+        let mut state = editing_state("ab");
+
+        state.paste_text(None);
+
+        assert_eq!(state.merge_editor.text(), "ab");
+    }
+
+    #[test]
+    fn lint_says_so_when_the_braces_cannot_be_fixed() {
+        let mut state = editing_state("a = \"unterminated\n");
+
+        let notice = state.lint_merge();
+
+        assert_eq!(notice, Some(("The braces couldn't be fixed automatically".to_owned(), true)));
+        assert!(state.undo.is_empty());
+        assert_eq!(state.merge_editor.text(), "a = \"unterminated\n");
+    }
+
+    #[test]
+    fn only_script_files_can_be_linted() {
+        assert!(is_script_path("common/buildings/a.txt"));
+        assert!(is_script_path("interface/B.GUI"));
+        assert!(is_script_path("gfx/x.gfx"));
+        assert!(!is_script_path("localisation/english/a_l_english.yml"));
+    }
+
+    fn file_source(label: &str, text: &str) -> Source {
+        Source { label: label.into(), file: "common/buildings/a.txt".into(), text: text.into() }
+    }
+
+    #[test]
+    fn a_hand_merge_may_leave_a_mods_additions_out() {
+        let sources = [file_source("Mod A", "a = {\n\tx = 1\n}\n"), file_source("Mod B", "a = {\n\tx = 1\n}\nb = {\n\ty = 2\n}\n")];
+        let checked = drukhal_core::merge::validate::validate_file("common/buildings/a.txt", "a = {\n\tx = 1\n}\n", None, &sources, None);
+        assert!(checked.error_summary().is_some(), "the strict check refuses it");
+
+        let verdict = manual_file_check(&checked);
+
+        assert_eq!(verdict, Ok(Some("Left out: changes from Mod B".to_owned())));
+    }
+
+    #[test]
+    fn a_hand_merge_with_a_syntax_error_is_still_refused() {
+        let sources = [file_source("Mod B", "a = {\n\tx = 1\n}\nb = {\n\ty = 2\n}\n")];
+        let checked = drukhal_core::merge::validate::validate_file("common/buildings/a.txt", "a = {\n\tx = 1\n", None, &sources, None);
+
+        assert!(manual_file_check(&checked).is_err());
     }
 
     #[test]
     fn pane_data_finds_blocks_and_is_cached_until_the_merge_changes() {
         let versions = sample_versions();
         let merge = "a\nx";
-        let data = compute_pane_data(&versions, 0, merge, Compare::Merge, None);
+        let data = compute_pane_data(&versions, 0, merge, Compare::Merge);
         assert!(data.block.iter().flatten().any(|b| *b == Block { version: 0, hunk: 0 }));
         assert!(data.differs[1], "the changed line is highlighted");
         assert!(!data.differs[0], "a shared line is not");
@@ -3175,6 +3845,6 @@ mod tests {
         let first = state.pane_data_for(0);
         assert!(Arc::ptr_eq(&first, &state.pane_data_for(0)), "a redraw reuses the cached diff");
         state.change = Some(Change { version: 0, hunk: 0 });
-        assert!(!Arc::ptr_eq(&first, &state.pane_data_for(0)), "a new selection needs new highlights");
+        assert!(Arc::ptr_eq(&first, &state.pane_data_for(0)), "moving the selected difference reuses the diff");
     }
 }
