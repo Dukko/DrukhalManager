@@ -151,7 +151,7 @@ impl Palette {
     /// The desktop's palette: the first of the sources that has one.
     pub fn detect() -> Self {
         let css = config_dir().join("gtk-4.0/gtk.css");
-        if let Some(p) = std::fs::read_to_string(&css).ok().and_then(|s| Self::from_gtk_css(&s, Source::GtkCss(css.clone()))) {
+        if let Some(p) = css_with_imports(&css).and_then(|text| Self::from_gtk_css(&text, Source::GtkCss(css.clone()))) {
             return p;
         }
         omarchy_dirs().iter().find_map(|dir| Self::from_omarchy_dir(dir)).unwrap_or_default()
@@ -163,7 +163,11 @@ impl Palette {
         if path.is_dir() {
             return Self::from_omarchy_dir(path);
         }
-        let text = std::fs::read_to_string(path).ok()?;
+        let text = if path.extension().is_some_and(|e| e == "toml") {
+            std::fs::read_to_string(path).ok()?
+        } else {
+            css_with_imports(path)?
+        };
         if path.extension().is_some_and(|e| e == "toml") {
             let light = path.parent().is_some_and(|d| d.join("light.mode").exists());
             Self::from_omarchy(&text, light, Source::Omarchy(path.to_owned()))
@@ -214,6 +218,43 @@ impl Palette {
         };
         Some(Self::from_core(source, window, on_window, accent, get("color1"), get("color2"), get("color3"), light))
     }
+}
+
+/// Reads a stylesheet together with the local files it `@import`s. Matugen
+/// and DankMaterialShell put the actual `@define-color` lines in an imported
+/// file such as `dank-colors.css`, so reading only `gtk.css` sees no palette.
+fn css_with_imports(path: &Path) -> Option<String> {
+    fn walk(path: &Path, seen: &mut Vec<PathBuf>, out: &mut String) {
+        if seen.iter().any(|p| p == path) {
+            return;
+        }
+        seen.push(path.to_owned());
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        for statement in text.split(';') {
+            let Some((_, rest)) = statement.split_once("@import") else {
+                continue;
+            };
+            let name = rest
+                .trim()
+                .strip_prefix("url(")
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or(rest.trim())
+                .trim()
+                .trim_matches(['"', '\'']);
+            if name.is_empty() || name.starts_with("http:") || name.starts_with("https:") {
+                continue;
+            }
+            let imported = path.parent().unwrap_or_else(|| Path::new(".")).join(name);
+            walk(&imported, seen, out);
+        }
+        out.push_str(&text);
+        out.push('\n');
+    }
+    let mut out = String::new();
+    walk(path, &mut Vec::new(), &mut out);
+    (!out.is_empty()).then_some(out)
 }
 
 /// `@define-color name value;` lines, following `@other` references.
@@ -347,6 +388,26 @@ mod tests {
         assert_eq!(p.error, Rgb::new(0xff, 0xb4, 0xab));
         assert!(!p.light);
         assert!(Palette::from_gtk_css("@define-color accent_color #fff;", Source::Builtin).is_none());
+    }
+
+    #[test]
+    fn reads_imported_gtk_css() {
+        let dir = std::env::temp_dir().join(format!("drukhal-palette-import-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let main = dir.join("gtk.css");
+        std::fs::write(&main, "@import url('dank-colors.css');\n@import url('libadwaita.css');\n").unwrap();
+        std::fs::write(
+            dir.join("dank-colors.css"),
+            "@define-color window_bg_color #18120b;\n@define-color window_fg_color #f4bd6e;\n@define-color accent_bg_color #d0bcff;\n",
+        )
+        .unwrap();
+        std::fs::write(dir.join("libadwaita.css"), "window { color: red; }\n").unwrap();
+        let p = Palette::load(&main).unwrap();
+        assert_eq!(p.accent, Rgb::new(0xd0, 0xbc, 0xff));
+        assert_eq!(p.window, Rgb::new(0x18, 0x12, 0x0b));
+        assert_eq!(p.on_window, Rgb::new(0xf4, 0xbd, 0x6e));
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
