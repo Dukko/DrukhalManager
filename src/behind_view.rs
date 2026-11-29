@@ -24,14 +24,14 @@ use drukhal_core::merge::update_all;
 use drukhal_core::merge::{validate, vocabulary};
 use drukhal_core::{diagnostics, merge_dialog};
 use iced::futures::SinkExt;
-use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, tooltip};
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, tooltip};
 use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard};
 
 use crate::code_editor::{self, code_editor};
 use crate::conflicts_view::{clamp_top, counterpart, normalized, rebuilt};
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, alpha, c, chip, filled_chip, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
 use crate::tool_ui::{code_pane, note, placeholder};
 
 /// Everything the view needs from a scan, worked out off the UI thread.
@@ -74,6 +74,29 @@ struct ScriptUpdate {
     after: Source,
     mod_copy: Source,
     prints: Vec<Print>,
+}
+
+/// The editable right-hand side of the inline script sheet.
+struct InlineEdit {
+    editor: code_editor::Content,
+    /// The script name to save under; saving writes
+    /// `common/inline_scripts/<name>.txt` in the patch.
+    name: String,
+    /// The last result of a merge or a save, and whether it failed.
+    banner: Option<(String, bool)>,
+    /// Set while an AI merge of the shown script runs.
+    running: Option<ai::CancelToken>,
+}
+
+/// The name an inline script comparison is saved under by default: the
+/// version's own, unless the left side is the base game's.
+fn inline_default_name(c: &InlineScriptComparison) -> String {
+    if c.left.source_label.eq_ignore_ascii_case("Vanilla") { c.right.name.clone() } else { c.left.name.clone() }
+}
+
+fn inline_print(file: &inline_scripts::InlineScriptFile) -> Print {
+    let id = if file.source_label.eq_ignore_ascii_case("Vanilla") { VANILLA } else { &file.source_label };
+    Print::new(id, &file.source_label, &file.path, &file.text)
 }
 
 /// One object's update, with everything the request needs owned so it can
@@ -289,6 +312,12 @@ pub struct State {
     /// Inline scripts that differ between the mod's copy and the game's.
     inline: Vec<InlineScriptComparison>,
     inline_open: Option<usize>,
+    /// What the sheet is editing: the shown script's version, the name to
+    /// save it under, and any AI merge running on it.
+    inline_edit: Option<InlineEdit>,
+    /// Bumped whenever the sheet's script changes, so an AI answer for a
+    /// script no longer shown is dropped.
+    inline_run: u64,
     notes: String,
     warnings: Vec<String>,
     error: Option<String>,
@@ -363,6 +392,14 @@ pub enum Message {
     OpenInline,
     SelectInline(usize),
     CloseInline,
+    /// The name to save the shown inline script under.
+    InlineName(String),
+    InlineAction(text_editor::Action),
+    InlineMerge,
+    InlineStop,
+    /// The AI's answer for the inline script of that run.
+    InlineMerged(u64, Result<String, String>),
+    InlineSave,
     Save,
     /// Save the mod's copy unchanged as the resolution.
     KeepAsIs,
@@ -441,6 +478,8 @@ impl State {
             tool_running: false,
             inline: Vec::new(),
             inline_open: None,
+            inline_edit: None,
+            inline_run: 0,
             notes: String::new(),
             warnings: Vec::new(),
             error: None,
@@ -710,19 +749,72 @@ impl State {
                 None => Task::none(),
             },
             Message::OpenInline => {
-                if !self.inline.is_empty() {
-                    self.inline_open = Some(0);
-                }
+                self.show_inline(0);
                 Task::none()
             }
             Message::SelectInline(i) => {
-                if i < self.inline.len() && self.inline_open.is_some() {
-                    self.inline_open = Some(i);
-                }
+                self.show_inline(i);
                 Task::none()
             }
             Message::CloseInline => {
-                self.inline_open = None;
+                self.close_inline();
+                Task::none()
+            }
+            Message::InlineName(name) => {
+                if let Some(edit) = &mut self.inline_edit {
+                    edit.name = name;
+                }
+                Task::none()
+            }
+            Message::InlineAction(action) => {
+                if let Some(edit) = &mut self.inline_edit {
+                    edit.editor.perform(action);
+                }
+                Task::none()
+            }
+            Message::InlineMerge => self.merge_inline(library),
+            Message::InlineStop => {
+                if self.inline_edit.as_ref().is_some_and(|edit| edit.running.is_some()) {
+                    self.stop_inline();
+                    if let Some(edit) = &mut self.inline_edit {
+                        edit.banner = Some((t!("The merge was stopped"), true));
+                    }
+                }
+                Task::none()
+            }
+            Message::InlineMerged(run, result) => {
+                if run == self.inline_run
+                    && let Some(edit) = &mut self.inline_edit
+                {
+                    edit.running = None;
+                    edit.banner = Some(match result {
+                        Ok(script) => {
+                            edit.editor = code_editor::Content::with_text(&script);
+                            (t!("Merged with AI. Edit the result, then save it."), false)
+                        }
+                        Err(e) => (e, true),
+                    });
+                }
+                Task::none()
+            }
+            Message::InlineSave => {
+                let Some(edit) = &mut self.inline_edit else { return (Task::none(), None) };
+                if edit.running.is_some() {
+                    return (Task::none(), None);
+                }
+                let Some(at) = self.inline_open else { return (Task::none(), None) };
+                let Some(c) = self.inline.get(at) else { return (Task::none(), None) };
+                let name = edit.name.trim().to_owned();
+                let prints = vec![inline_print(&c.left), inline_print(&c.right)];
+                let saved = drukhal_core::merge::file_merge::validate("common/inline_scripts", &edit.editor.text()).and_then(|()| library.save_inline_script(&name, &edit.editor.text(), prints));
+                match saved {
+                    Ok(_) => {
+                        let message = tf!("Saved {name} to the merged patch", name = name.as_str());
+                        edit.banner = Some((message.clone(), false));
+                        notice = Some((message, false));
+                    }
+                    Err(e) => edit.banner = Some((e, true)),
+                }
                 Task::none()
             }
             Message::UpdateAi => self.update_ai(library),
@@ -1023,8 +1115,73 @@ impl State {
         self.game_diff = Diff::default();
         self.change = None;
         self.inline.clear();
-        self.inline_open = None;
+        self.close_inline();
         self.initial.clear();
+    }
+
+    /// Shows script `at` of the scripts the mod's copy differs on, its right
+    /// side ready to edit.
+    fn show_inline(&mut self, at: usize) {
+        let Some(c) = self.inline.get(at) else { return };
+        let edit = InlineEdit { editor: code_editor::Content::with_text(&c.right.text), name: inline_default_name(c), banner: None, running: None };
+        self.stop_inline();
+        self.inline_open = Some(at);
+        self.inline_edit = Some(edit);
+    }
+
+    fn close_inline(&mut self) {
+        self.stop_inline();
+        self.inline_open = None;
+        self.inline_edit = None;
+    }
+
+    /// Cancels a running merge of the shown script and drops its answer.
+    fn stop_inline(&mut self) {
+        if let Some(cancel) = self.inline_edit.as_mut().and_then(|edit| edit.running.take()) {
+            cancel.cancel();
+        }
+        self.inline_run = self.inline_run.wrapping_add(1);
+    }
+
+    /// Merges the shown script's two versions with the AI, off the UI
+    /// thread; the answer replaces the editable side.
+    fn merge_inline(&mut self, library: &Library) -> Task<Message> {
+        let (Some(at), Some(edit)) = (self.inline_open, &mut self.inline_edit) else { return Task::none() };
+        let Some(c) = self.inline.get(at) else { return Task::none() };
+        if edit.running.is_some() {
+            return Task::none();
+        }
+        let name = edit.name.trim().to_owned();
+        let Some(path) = inline_scripts::file_path(&name) else {
+            edit.banner = Some((t!("That script name is not a safe path"), true));
+            return Task::none();
+        };
+        edit.banner = None;
+        let cancel = ai::CancelToken::new();
+        edit.running = Some(cancel.clone());
+        self.inline_run = self.inline_run.wrapping_add(1);
+        let run = self.inline_run;
+        let sources = vec![
+            Source { label: c.left.source_label.clone(), file: c.left.path.clone(), text: c.left.text.clone() },
+            Source { label: c.right.source_label.clone(), file: c.right.path.clone(), text: c.right.text.clone() },
+        ];
+        let ctx = ai::MergeContext { category: "common/inline_scripts".into(), key: name, prints: vec![inline_print(&c.left), inline_print(&c.right)], ..Default::default() };
+        let settings = library.settings.clone();
+        Task::perform(
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    // The key lives in the system keyring; reading it can block.
+                    let settings = settings.with_keyring().settings;
+                    let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
+                    ai::set_instructions(&settings.ai_instructions);
+                    let checked = ai::merge_file_checked_cancellable(&provider, &ctx, &path, None, &sources, None, Some(&cancel), &mut |_| {})?;
+                    checked.script.map_err(|e| tf!("The merge was rejected: {error}", error = e.as_str()))
+                })
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()))
+            },
+            move |result| Message::InlineMerged(run, result),
+        )
     }
 
     /// Replaces the editor's text, clearing the selected difference. The
@@ -1727,37 +1884,76 @@ impl State {
         Some(stack![away, pin(card).x(at.x).y(at.y).width(Fill).height(Fill)].into())
     }
 
-    /// The inline scripts the mod and the game differ on, side by side.
+    /// The inline scripts the mod and the game differ on, with the shown
+    /// one's version editable: merge it with AI, then save it under a
+    /// script name.
     fn inline_overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
         let at = self.inline_open?;
-        self.inline.get(at)?;
-        Some(inline_sheet(p, &self.inline, at))
+        let edit = self.inline_edit.as_ref()?;
+        let comparison = self.inline.get(at)?;
+        let picks = row(self.inline.iter().enumerate().map(|(i, c)| {
+            button(text(c.left.name.as_str()).font(MONO).size(12))
+                .padding([6, 12])
+                .on_press(Message::SelectInline(i))
+                .style(move |_, s| if i == at { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                .into()
+        }))
+        .spacing(6);
+        let left = code_pane(p, comparison.left.source_label.clone(), comparison.left.path.clone(), &comparison.left.text, Fill);
+        let running = edit.running.is_some();
+        let editor = code_editor(&edit.editor)
+            .on_action(Message::InlineAction)
+            .key_binding(move |press| {
+                let key = normalized(&press.key, press.physical_key, press.modifiers);
+                match (key.as_ref(), press.modifiers) {
+                    (keyboard::Key::Character(ch), m) if m.alt() && !m.command() && ch.eq_ignore_ascii_case("m") => Some(text_editor::Binding::Custom(Message::InlineMerge)),
+                    (keyboard::Key::Character(ch), m) if m.command() && !m.alt() && !running && ch.eq_ignore_ascii_case("s") => Some(text_editor::Binding::Custom(Message::InlineSave)),
+                    _ => text_editor::Binding::from_key_press(press),
+                }
+            })
+            .font(MONO)
+            .size(12.5)
+            .wrapping(text::Wrapping::None)
+            .padding(10)
+            .height(Fill)
+            .style(move |_, _| text_editor::Style {
+                background: Background::Color(c(p.window)),
+                border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                placeholder: c(p.muted),
+                value: c(p.on_window),
+                selection: c(p.secondary),
+            });
+        let right = column![
+            column![text(comparison.right.source_label.as_str()).size(14), text(comparison.right.path.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2),
+            container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+        ]
+        .spacing(10);
+        let panes = row![container(left).width(Length::FillPortion(1)), container(right).width(Length::FillPortion(1))].spacing(12).height(Fill);
+        let merge = if running {
+            button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::InlineStop).style(move |_, s| pill(p.container, p.on_window, s))
+        } else {
+            button(row![icon(icons::AI, 18, p.on_accent), text(t!("Merge with AI")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
+                .padding([10, 18])
+                .on_press(Message::InlineMerge)
+                .style(move |_, s| pill(p.accent, p.on_accent, s))
+        };
+        let save = button(text(t!("Save to Patch")).size(14)).padding([10, 18]).on_press_maybe((!running).then_some(Message::InlineSave)).style(move |_, s| pill(p.container, p.on_window, s));
+        let name = text_input(&t!("Save as script name"), &edit.name).on_input(Message::InlineName).padding([8, 14]).style(move |_, _| field(p, 999.0, false));
+        let banner: Element<'a, Message> = match &edit.banner {
+            Some((message, failed)) => text(message.as_str()).size(12).color(c(if *failed { p.error } else { p.muted })).into(),
+            None if running => text(t!("Merging…")).size(12).color(c(p.muted)).into(),
+            None => space().into(),
+        };
+        let body = column![
+            scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())),
+            panes,
+            row![name, merge, save].spacing(8).align_y(iced::Center),
+            banner,
+        ]
+        .spacing(10);
+        let title = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = self.inline.len());
+        Some(sheet(p, title, body.into(), row![button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::CloseInline).style(move |_, s| pill(p.accent, p.on_accent, s))].into(), Message::CloseInline))
     }
-}
-
-/// The sheet comparing `scripts[at]`'s two versions side by side, with a
-/// button for each script. Picking one sends [`Message::SelectInline`];
-/// closing the sheet, [`Message::CloseInline`].
-pub(crate) fn inline_sheet<'a>(p: &'a Palette, scripts: &'a [InlineScriptComparison], at: usize) -> Element<'a, Message> {
-    let comparison = &scripts[at.min(scripts.len().saturating_sub(1))];
-    let picks = row(scripts.iter().enumerate().map(|(i, c)| {
-        button(text(c.left.name.as_str()).font(MONO).size(12))
-            .padding([6, 12])
-            .on_press(Message::SelectInline(i))
-            .style(move |_, s| if i == at { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
-            .into()
-    }))
-    .spacing(6);
-    let panes = row![
-        container(code_pane(p, comparison.left.source_label.clone(), comparison.left.path.clone(), &comparison.left.text, Fill)).width(Length::FillPortion(1)),
-        container(code_pane(p, comparison.right.source_label.clone(), comparison.right.path.clone(), &comparison.right.text, Fill)).width(Length::FillPortion(1)),
-    ]
-    .spacing(12)
-    .height(Fill);
-    let body = column![scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())), panes].spacing(10);
-    let close = button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::CloseInline).style(move |_, s| pill(p.accent, p.on_accent, s));
-    let title = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = scripts.len());
-    sheet(p, title, body.into(), row![close].into(), Message::CloseInline)
 }
 
 /// A sheet over the page: a card with a title, a body and its buttons, on a
@@ -2465,6 +2661,33 @@ mod tests {
         assert!(lint.is_none() && save.is_none());
         assert_eq!(state.editor.as_ref().unwrap().text(), "a = { b = { }");
         assert!(!state.busy);
+    }
+
+    #[test]
+    fn the_inline_sheet_saves_the_shown_script_to_the_patch() {
+        let root = std::env::temp_dir().join(format!("drukhal-behind-inline-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("user").join("mod")).unwrap();
+        let mut library = library_without_disk();
+        library.user_dir = root.join("user");
+        library.backup_dir = root.join("backups");
+        let (target, _) = library.collections.patch_target(false, |_| false);
+        library.patch = Some(drukhal_core::merge::patch::Patch::open(&library.user_dir, &target).unwrap());
+        let file = |name: &str, label: &str, text: &str| inline_scripts::InlineScriptFile {
+            name: name.into(),
+            path: format!("common/inline_scripts/{name}.txt"),
+            source_label: label.into(),
+            text: text.into(),
+        };
+        let mut state = State::new();
+        state.inline = vec![InlineScriptComparison { left: file("MECR/cost", "Vanilla", "cost = 1\n"), right: file("MECR/cost", "Mod", "cost = 2\n") }];
+
+        let _ = state.update(&mut library, Message::OpenInline);
+        let (_, notice) = state.update(&mut library, Message::InlineSave);
+
+        assert!(matches!(notice, Some((_, false))), "saved without an error: {notice:?}");
+        assert_eq!(library.patch.as_ref().unwrap().read_file("common/inline_scripts/MECR/cost.txt").unwrap(), "cost = 2\n");
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

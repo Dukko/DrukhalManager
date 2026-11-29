@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0-beta.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-29 18:05+0000\n"
+"POT-Creation-Date: 2026-11-29 18:22+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -686,12 +686,36 @@ msgstr ""
 msgid "Copied report for mod author to clipboard"
 msgstr ""
 
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "The merge was stopped"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Merged with AI. Edit the result, then save it."
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Saved {name} to the merged patch"
+msgstr ""
+
 #: src/behind_view.rs
 msgid "Update stopped"
 msgstr ""
 
 #: src/behind_view.rs
 msgid "Stopping the update…"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "That script name is not a safe path"
+msgstr ""
+
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "Set up an AI provider in the settings first"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "The merge was rejected: {error}"
 msgstr ""
 
 #: src/behind_view.rs src/conflicts_view.rs
@@ -716,10 +740,6 @@ msgstr ""
 
 #: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs
 msgid "The mod's copy couldn't be read, so it can't be updated here."
-msgstr ""
-
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/fix_view.rs src/script_check_view.rs src/script_check_view.rs
-msgid "Set up an AI provider in the settings first"
 msgstr ""
 
 #: src/behind_view.rs
@@ -860,7 +880,7 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
 msgid "Stop"
 msgstr ""
 
@@ -1054,6 +1074,22 @@ msgstr ""
 
 #: src/behind_view.rs src/conflicts_view.rs
 msgid "Lint this"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs src/preferences_view.rs src/main.rs
+msgid "Merge with AI"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/preferences_view.rs src/preferences_view.rs
+msgid "Save to Patch"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs
+msgid "Save as script name"
+msgstr ""
+
+#: src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs
+msgid "Merging…"
 msgstr ""
 
 #: src/behind_view.rs
@@ -2189,18 +2225,6 @@ msgid "All Mods"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "The merge was stopped"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Merged with AI. Edit the result, then save it."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Saved {name} to the merged patch"
-msgstr ""
-
-#: src/conflicts_view.rs
 msgid "Your draft has unsaved edits — save or reset them first, or use the button"
 msgstr ""
 
@@ -2244,30 +2268,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Select text, or put the cursor in a difference, in a version on the left first"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "That script name is not a safe path"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The merge was rejected: {error}"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs src/preferences_view.rs src/main.rs
-msgid "Merge with AI"
-msgstr ""
-
-#: src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/preferences_view.rs src/preferences_view.rs
-msgid "Save to Patch"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Save as script name"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs
-msgid "Merging…"
 msgstr ""
 
 #: src/conflicts_view.rs
