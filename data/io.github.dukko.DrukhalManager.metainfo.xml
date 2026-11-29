@@ -36,6 +36,14 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-beta.7" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>Both conflict version panes are selectable text: copy works in the read-only left pane, and the right pane is editable</li>
+          <li>Changed lines in the right pane are highlighted again, with the diff bar kept</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-beta.6" date="2026-11-29" type="development">
       <description>
         <ul>
