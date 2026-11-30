@@ -1397,6 +1397,7 @@ mod tests {
             user_dir: root.join("user"),
             backup_dir: root.join("backups"),
             collections_path: root.join("collections.json"),
+            settings_path: root.join("settings.json"),
             game: None,
             settings: Settings::default(),
             collections,

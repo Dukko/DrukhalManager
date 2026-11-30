@@ -26,6 +26,8 @@ pub struct Library {
     /// Where the collections are saved. Tests point this at a temp dir so
     /// they can't overwrite the user's real collections.
     pub collections_path: PathBuf,
+    /// Where the settings are saved, for the same reason.
+    pub settings_path: PathBuf,
     pub game: Option<game::GameInstall>,
     pub settings: Settings,
     pub collections: Collections,
@@ -110,6 +112,7 @@ impl Library {
             user_dir,
             backup_dir: platform::data_dir().join("backups"),
             collections_path: collections::path(),
+            settings_path: settings::path(),
             game,
             settings,
             collections,
@@ -724,7 +727,7 @@ impl Library {
     }
 
     pub fn save_settings(&self) -> Result<(), String> {
-        self.settings.save(&settings::path()).map_err(|e| tf!("Could not save settings: {error}", error = e))
+        self.settings.save(&self.settings_path).map_err(|e| tf!("Could not save settings: {error}", error = e))
     }
 
     /// Reads the installed mods again, after new descriptors appeared
@@ -1041,11 +1044,26 @@ mod tests {
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
+    #[test]
+    fn saving_settings_writes_to_the_librarys_own_settings_file() {
+        let root = std::env::temp_dir().join(format!("drukhal-library-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let mut library = library_in(&root);
+        library.settings.ignored.insert("file:a.txt".to_owned());
+
+        library.save_settings().unwrap();
+
+        assert_eq!(Settings::load(&root.join("settings.json")).ignored, ["file:a.txt".to_owned()].into());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
     fn library_in(root: &std::path::Path) -> Library {
         Library {
             user_dir: root.join("user"),
             backup_dir: root.join("backups"),
             collections_path: root.join("collections.json"),
+            settings_path: root.join("settings.json"),
             game: None,
             settings: Settings::default(),
             collections: Collections::starting_with(Vec::new()),

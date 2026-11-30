@@ -1722,6 +1722,7 @@ mod tests {
             user_dir: root.join("user"),
             backup_dir: root.join("backups"),
             collections_path: root.join("collections.json"),
+            settings_path: root.join("settings.json"),
             game: None,
             settings: drukhal_core::settings::Settings::default(),
             collections: drukhal_core::mods::collections::Collections::starting_with(Vec::new()),

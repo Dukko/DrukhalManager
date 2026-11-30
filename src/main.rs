@@ -842,7 +842,7 @@ impl App {
                 if let Some(problem) = problem {
                     self.say(problem, true);
                 }
-                if moved && let Err(e) = self.library.settings.save(&settings::path()) {
+                if moved && let Err(e) = self.library.settings.save(&self.library.settings_path) {
                     diagnostics::log!("app", "Could not save the settings after moving keys to the keyring: {e}");
                 }
             }
