@@ -425,11 +425,7 @@ fn reads(path: &str, languages: Option<&BTreeSet<String>>) -> bool {
 }
 
 /// Folders whose objects the game merges rather than overrides.
-const MERGED_FOLDERS: &[&str] = &[
-    "common/on_actions",
-    "common/random_names",
-    "common/start_screen_messages",
-];
+const MERGED_FOLDERS: &[&str] = &["common/on_actions", "common/random_names"];
 
 /// Folders whose objects the game keeps every copy of rather than overriding,
 /// so there is nothing to merge. Unlike [`MERGED_FOLDERS`], a same-named file
@@ -1724,7 +1720,10 @@ mod tests {
         );
         assert_eq!(object_category("common/on_actions/x.txt"), None);
         assert_eq!(object_category("common/random_names/x.txt"), None);
-        assert_eq!(object_category("common/start_screen_messages/x.txt"), None);
+        assert_eq!(
+            object_category("common/start_screen_messages/x.txt").as_deref(),
+            Some("common/start_screen_messages")
+        );
         assert_eq!(
             object_category("common/defines/x.txt").as_deref(),
             Some("common/defines")
@@ -2080,6 +2079,34 @@ mod tests {
             "MERGED_FOLDERS should not emit FileConflict: {:?}",
             report.files
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn start_screen_messages_conflict_per_message_key() {
+        let root = std::env::temp_dir().join(format!("dm-start-screen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write(
+            &root.join("m1"),
+            &[(
+                "common/start_screen_messages/a.txt",
+                "welcome = { text = 1 }\nonly_m1 = { text = 2 }\n",
+            )],
+        );
+        write(
+            &root.join("m2"),
+            &[(
+                "common/start_screen_messages/b.txt",
+                "welcome = { text = 3 }\nonly_m2 = { text = 4 }\n",
+            )],
+        );
+
+        let report = analyze(&[input(&root, "m1", &[]), input(&root, "m2", &[])], None);
+        assert!(report.files.is_empty(), "{:?}", report.files);
+        assert_eq!(report.objects.len(), 1, "{:?}", report.objects);
+        let c = &report.objects[0];
+        assert_eq!(c.key, "welcome");
+        assert_eq!(c.winner(), Some((0, Reason::FirstFile)));
         std::fs::remove_dir_all(root).unwrap();
     }
 
