@@ -1313,7 +1313,7 @@ impl App {
         let segment = |mode: Mode, label: String, glyph: &'static [u8]| {
             let on = self.mode == mode;
             let fg = if on { p.on_accent } else { p.on_window };
-            button(row![icon(glyph, 18, fg), text(label).size(14).color(c(fg))].spacing(8).align_y(iced::Center)).padding([0, 18]).height(40).on_press(Message::Mode(mode)).style(move |_, s| style::segment(p, on, false, s))
+            button(style::centered(row![icon(glyph, 18, fg), text(label).size(14).color(c(fg))].spacing(8).align_y(iced::Center), 40.0)).padding([0, 18]).on_press(Message::Mode(mode)).style(move |_, s| style::segment(p, on, false, s))
         };
         let switch = container(row![segment(Mode::Mods, t!("Mods"), icons::LIST), segment(Mode::Conflicts, t!("Conflicts"), icons::WARNING)].spacing(4)).padding(4).style(move |_| style::segment_track(p));
         let mut actions: Element<'_, Message> = match self.mode {
@@ -1335,7 +1335,7 @@ impl App {
             let stop = button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::MergeAll(merge_all_view::Message::Stop)).style(move |_, s| ghost(p.on_window, s));
             actions = row![row![reopen, stop].spacing(4).align_y(iced::Center), actions].spacing(12).align_y(iced::Center).into();
         }
-        let kbd = button(text("Ctrl K").size(12).font(MONO).color(c(p.muted))).padding([0, 12]).height(36).on_press(Message::OpenCommands).style(move |_, s| style::filter_chip(p, false, s));
+        let kbd = button(style::centered(text("Ctrl K").size(12).font(MONO).color(c(p.muted)), 36.0)).padding([0, 12]).on_press(Message::OpenCommands).style(move |_, s| style::filter_chip(p, false, s));
         let unseen = self.history.unseen();
         let bell_icon = icon(icons::BELL, 20, p.on_window);
         let bell_face: Element<'_, Message> = if unseen > 0 {
