@@ -3352,8 +3352,9 @@ impl State {
         (a.names.get(folder_and_position.1).is_some() && !folder_and_position.0.is_empty()).then_some(folder_and_position)
     }
 
-    pub fn header_actions<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
+    pub fn header_actions<'a>(&'a self, p: &'a Palette, tight: bool) -> Element<'a, Message> {
         let when = match (&self.analysis, self.scanning) {
+            _ if tight => String::new(),
             (_, true) => t!("Scanning…"),
             (Some(a), false) => tf!("Scanned in {seconds} s", seconds = format!("{:.1}", a.seconds)),
             (None, false) => String::new(),

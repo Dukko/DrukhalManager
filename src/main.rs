@@ -1307,7 +1307,18 @@ impl App {
     }
 
     fn header(&self) -> Element<'_, Message> {
+        iced::widget::responsive(move |size| self.header_bar(size.width)).height(iced::Length::Shrink).into()
+    }
+
+    /// One row while everything fits, with the page's actions on a second row
+    /// below `width` instead of running off the edge.
+    fn header_bar(&self, width: f32) -> Element<'_, Message> {
         let p = &self.palette;
+        let problems = (self.mode == Mode::Conflicts).then(|| self.library.analysis.as_deref().map(|a| fix_view::State::pending(a, &self.library)).filter(|&n| n > 0)).flatten();
+        let merging = self.merge_all.as_ref().filter(|m| m.is_running() && !m.is_visible()).and_then(|m| m.progress());
+        let crowded = if self.mode == Mode::Conflicts { 1150.0 } else { 1250.0 } + if problems.is_some() { 200.0 } else { 0.0 } + if merging.is_some() { 300.0 } else { 0.0 };
+        let stacked = width < crowded;
+        let tight = !stacked && width < 1500.0;
         // The switch between the two halves. No counts on it: someone who
         // only manages mods shouldn't be told about conflicts.
         let segment = |mode: Mode, label: String, glyph: &'static [u8]| {
@@ -1317,19 +1328,15 @@ impl App {
         };
         let switch = container(row![segment(Mode::Mods, t!("Mods"), icons::LIST), segment(Mode::Conflicts, t!("Conflicts"), icons::WARNING)].spacing(4)).padding(4).style(move |_| style::segment_track(p));
         let mut actions: Element<'_, Message> = match self.mode {
-            Mode::Mods => self.mods.header_actions(&self.library, p).map(Message::Mods),
-            Mode::Conflicts => self.conflicts.header_actions(p).map(Message::Conflicts),
+            Mode::Mods => self.mods.header_actions(&self.library, p, tight).map(Message::Mods),
+            Mode::Conflicts => self.conflicts.header_actions(p, tight).map(Message::Conflicts),
         };
-        if self.mode == Mode::Conflicts
-            && let Some(problems) = self.library.analysis.as_deref().map(|a| fix_view::State::pending(a, &self.library)).filter(|&n| n > 0)
-        {
+        if let Some(problems) = problems {
             let label = tnf!("{count} problem", "{count} problems", count = problems);
             let button = button(row![icon(icons::WARNING, 16, p.warning), text(label).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::OpenFix).style(move |_, s| pill(p.container_high, p.on_window, s));
             actions = row![button, actions].spacing(12).align_y(iced::Center).into();
         }
-        if let Some(merge_all) = self.merge_all.as_ref().filter(|m| m.is_running() && !m.is_visible())
-            && let Some((done, total)) = merge_all.progress()
-        {
+        if let Some((done, total)) = merging {
             let label = tf!("Merging {done} of {total}…", done = done, total = total);
             let reopen = button(row![icon(icons::AI, 16, p.accent), text(label).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::MergeAll(merge_all_view::Message::Reopen)).style(move |_, s| pill(p.container_high, p.on_window, s));
             let stop = button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::MergeAll(merge_all_view::Message::Stop)).style(move |_, s| ghost(p.on_window, s));
@@ -1346,7 +1353,12 @@ impl App {
         };
         let bell = button(container(bell_face).center(Fill)).padding([0, if unseen > 0 { 12 } else { 0 }]).width(if unseen > 0 { iced::Length::Shrink } else { iced::Length::Fixed(44.0) }).height(44).on_press(Message::ToggleHistory).style(move |_, s| ghost(p.on_window, s));
         let gear = button(container(icon(icons::SETTINGS, 20, p.on_window)).center(Fill)).padding(0).width(44).height(44).on_press(Message::OpenSettings).style(move |_, s| ghost(p.on_window, s));
-        row![text("Drukhal").font(DISPLAY).size(30), space().width(12), switch, space().width(Fill), actions, kbd, bell, gear].spacing(10).align_y(iced::Center).into()
+        let title = text("Drukhal").font(DISPLAY).size(30);
+        if stacked {
+            column![row![title, space().width(12), switch, space().width(Fill), kbd, bell, gear].spacing(10).align_y(iced::Center), row![space().width(Fill), actions].align_y(iced::Center)].spacing(8).into()
+        } else {
+            row![title, space().width(12), switch, space().width(Fill), actions, kbd, bell, gear].spacing(10).align_y(iced::Center).into()
+        }
     }
 
     /// The notices the status line has said, newest first, as a card under

@@ -1009,15 +1009,17 @@ impl State {
         Some(name(library, i))
     }
 
-    pub fn header_actions<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let collection = button(centered(row![text(t!("Collection")).size(13).color(c(p.muted)), text(&library.collections.active).size(14)].spacing(8).align_y(iced::Center), 44.0))
+    pub fn header_actions<'a>(&'a self, library: &'a Library, p: &'a Palette, tight: bool) -> Element<'a, Message> {
+        let caption: Element<'a, Message> = if tight { space().width(0).into() } else { text(t!("Collection")).size(13).color(c(p.muted)).into() };
+        let collection = button(centered(row![caption, text(&library.collections.active).size(14)].spacing(if tight { 0 } else { 8 }).align_y(iced::Center), 44.0))
             .padding([0, 16])
             .on_press(Message::View(View::Collections))
             .style(move |_, s| pill(p.container_high, p.on_window, s));
+        let search_width = if tight { 200 } else { 260 };
         let search: Element<'a, Message> = if self.view == View::LoadOrder {
-            text_input(&t!("Search mods"), &self.search).id(SEARCH_INPUT).on_input(Message::Search).padding([14, 20]).width(260).style(move |_, s| search_field(p, s)).into()
+            text_input(&t!("Search mods"), &self.search).id(SEARCH_INPUT).on_input(Message::Search).padding([14, 20]).width(search_width).style(move |_, s| search_field(p, s)).into()
         } else {
-            space().width(260).into()
+            space().width(search_width).into()
         };
         let save = button(centered(row![icon(icons::OK, 18, p.on_window), text(if library.state.dirty { t!("Save") } else { t!("Saved") }).size(14)].spacing(8).align_y(iced::Center), 44.0))
             .padding([0, 18])
@@ -1260,7 +1262,7 @@ impl State {
         ]
         .spacing(6)
         .padding([4, 8]);
-        container(column![head, scrollable(list).height(Fill)].spacing(8))
+        container(column![head, scrollable(list).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().spacing(6))).height(Fill)].spacing(8))
             .width(Length::FillPortion(3))
             .height(Fill)
             .padding(12)
@@ -1358,7 +1360,7 @@ impl State {
             handle,
             position,
             thumbnail,
-            column![text(name(library, i)).size(15).color(c(fg)), row![text(subtitle).size(12).color(c(p.muted)), version].spacing(8).align_y(iced::Center)].spacing(3).width(Fill),
+            column![text(name(library, i)).size(15).color(c(fg)), row![text(subtitle).size(12).color(c(p.muted)), version].spacing(8).align_y(iced::Center).wrap().vertical_spacing(4)].spacing(3).width(Fill),
             marks,
             flags,
             toggler(enabled).on_toggle(move |on| Message::Toggle(i, on)).size(24).style(move |_, status| toggle_style(p, status)),

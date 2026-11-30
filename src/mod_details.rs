@@ -227,10 +227,12 @@ pub fn inspector<'a>(
         quiet(t!("Down"), icons::DOWN_ARROW, pos.filter(|&p| p + 1 < library.state.enabled.len()).map(|_| Message::Down)),
         quiet(t!("Folder"), icons::FOLDER, m.content.is_some().then_some(Message::Folder)),
         quiet(t!("Workshop"), icons::LINK, m.descriptor.remote_file_id.map(|_| Message::Workshop)),
-        space().width(Fill),
         button(text(if alias_saved { t!("Save name") } else { t!("Use the mod's name") }).size(12)).padding([8, 12]).on_press(Message::SaveAlias).style(move |_, s| pill(p.secondary, p.on_window, s)),
     ]
-    .spacing(8);
+    .spacing(8)
+    .align_y(iced::Center)
+    .wrap()
+    .vertical_spacing(8);
 
     let needed = needs(&library.state.mods, &library.state.enabled, m);
     let needs_list: Element<'a, Message> = if needed.is_empty() {
