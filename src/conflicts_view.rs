@@ -1560,7 +1560,7 @@ impl State {
                 };
                 // Keep Add Above/Below/Replace pointed at the same difference.
                 self.focus = self.change.and_then(|c| self.block_from_change(c));
-                Task::none()
+                self.scroll_to_change()
             }
             Message::TakeChange => {
                 if let (Some(change), Some(v)) = (self.change, self.versions.as_ref()) {
@@ -2723,6 +2723,19 @@ impl State {
             return iced::widget::operation::scroll_to(pane_id(0), iced::widget::operation::AbsoluteOffset { x: None, y: Some(line as f32 * BASE_ROW_HEIGHT) });
         }
         Task::none()
+    }
+
+    /// Scrolls the panes to the first line of the selected difference's
+    /// hunk: the source pane holding it, and the draft along the alignment.
+    /// What moving to a difference scrolls to in the GTK app. Nothing
+    /// scrolls while there is no difference or its hunk is missing.
+    fn scroll_to_change(&mut self) -> Task<Message> {
+        let Some(change) = self.change else { return Task::none() };
+        let Some(hunk) = self.pane_data_for(change.version).diff.hunks.get(change.hunk).cloned() else { return Task::none() };
+        let editable = self.editable_pane();
+        let line = hunk.left.start.min(self.merge_lines().len().saturating_sub(1));
+        self.editor_mut(editable).scroll_to_line(line);
+        self.scroll_editors(editable)
     }
 
     /// Runs `act` on pane `n`'s editor and, when that moved its view (typing,
@@ -5989,6 +6002,28 @@ mod tests {
 
         let _ = state.act_on_pane(0, |s| s.source_editors[0].scroll_to_line(8));
         assert_eq!(state.merge_editor.scroll_top().unwrap().round() as usize, 54, "the last marker's line, 54, is the first it hides");
+    }
+
+    #[test]
+    fn stepping_to_a_difference_scrolls_the_hunk_first_into_view() {
+        let text: String = (0..300).map(|n| format!("line {n}\n")).collect();
+        let other = text.replace("line 250\n", "other 250\n");
+        let source = |label: &str, value: &str| Source { label: label.into(), file: "f.txt".into(), text: value.into() };
+        let mut state = editing_state(&text);
+        state.selected = Some(Item::Object(0));
+        state.source_editors = vec![code_editor::Content::with_text(&other), code_editor::Content::with_text(&text)];
+        state.versions = Some(Arc::new(Versions { item: Item::Object(0), vanilla: None, sources: vec![source("A", &other), source("B", &text)], positions: vec![0, 1], prints: Vec::new(), missing: Vec::new(), winner: Some((1, conflicts::Reason::LastFile)), inline: Vec::new() }));
+
+        state.source_editors[0].scroll_to_line(299);
+        state.source_editors[1].scroll_to_line(299);
+        state.merge_editor.scroll_to_line(299);
+        state.change = Some(Change { version: 0, hunk: 0 });
+
+        let _ = state.scroll_to_change();
+
+        assert_eq!(state.source_editors[0].scroll_top().unwrap().round() as usize, 250, "the pane with the difference scrolls to the hunk's first line");
+        assert_eq!(state.source_editors[1].scroll_top().unwrap().round() as usize, 250, "the aligned version pane follows");
+        assert_eq!(state.merge_editor.scroll_top().unwrap().round() as usize, 250, "the merge draft follows along");
     }
 
     #[test]
