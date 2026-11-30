@@ -37,6 +37,12 @@ use std::sync::Arc;
 type KeyBinding<'a, Message> =
     Box<dyn Fn(KeyPress) -> Option<Binding<Message>> + 'a>;
 
+/// Caret distance from a viewport edge that horizontal following keeps.
+const CARET_MARGIN: f32 = 16.0;
+
+/// Pixels a horizontal wheel notch scrolls.
+const WHEEL_COLUMN_PX: f32 = 40.0;
+
 /// A multi-line text editor that can paint a background behind logical
 /// lines and report which line was right-clicked.
 pub struct TextEditor<
@@ -336,6 +342,55 @@ where
         Some(Scrollbar { track, thumb, top, max_top })
     }
 
+    /// Largest horizontal offset that keeps the viewport over the text. Only
+    /// `Wrapping::None` text overflows horizontally.
+    fn max_horizontal(&self, content_width: f32, text_width: f32) -> f32 {
+        if self.wrapping == Wrapping::None {
+            (content_width - text_width).max(0.0)
+        } else {
+            0.0
+        }
+    }
+
+    /// Geometry of the horizontal scrollbar along the bottom of the text, if
+    /// the widest line overflows. `vertical` reserves the corner that the
+    /// vertical scrollbar occupies.
+    fn horizontal_scrollbar(
+        &self,
+        bounds: Rectangle,
+        vertical: bool,
+    ) -> Option<HScrollbar> {
+        let internal = self.content.0.borrow();
+        let text_bounds = bounds.shrink(self.padding);
+        let max_offset =
+            self.max_horizontal(internal.content_width, text_bounds.width);
+
+        if max_offset <= 0.0 {
+            return None;
+        }
+
+        let height = 8.0;
+        let corner = if vertical { 10.0 } else { 0.0 };
+        let track = Rectangle::new(
+            Point::new(text_bounds.x, bounds.y + bounds.height - height - 1.0),
+            Size::new((text_bounds.width - corner).max(0.0), height),
+        );
+        let thumb_width = (text_bounds.width / internal.content_width
+            * track.width)
+            .max(24.0)
+            .min(track.width);
+        let offset = internal.horizontal.clamp(0.0, max_offset);
+        let thumb = Rectangle::new(
+            Point::new(
+                track.x + offset / max_offset * (track.width - thumb_width),
+                track.y,
+            ),
+            Size::new(thumb_width, track.height),
+        );
+
+        Some(HScrollbar { track, thumb, max_offset })
+    }
+
     fn input_method<'b>(
         &self,
         state: &'b State<Highlighter>,
@@ -367,7 +422,7 @@ where
             self.text_size.unwrap_or_else(|| renderer.default_size()),
         );
 
-        let position = cursor + translation;
+        let position = cursor + translation - Vector::new(internal.horizontal, 0.0);
 
         InputMethod::Enabled {
             cursor: Rectangle::new(
@@ -390,6 +445,15 @@ where
     R: text::Renderer,
 {
     editor: R::Editor,
+    /// Pixel offset of the viewport from the text origin, kept within
+    /// `0..=content_width - text width`.
+    horizontal: f32,
+    /// Widest laid-out line seen so far. Shaping is lazy, so this only grows
+    /// until edits; keeping the maximum stops the thumb jumping on scroll.
+    content_width: f32,
+    /// Set by caret-moving actions so the next layout scrolls the caret into
+    /// view. Wheel and scrollbar scrolling leave it clear.
+    follow_caret: bool,
 }
 
 // Mirrors iced's `text_editor::Content`; not every method is used here.
@@ -407,6 +471,9 @@ where
     pub fn with_text(text: &str) -> Self {
         Self(RefCell::new(Internal {
             editor: R::Editor::with_text(text),
+            horizontal: 0.0,
+            content_width: 0.0,
+            follow_caret: false,
         }))
     }
 
@@ -414,6 +481,7 @@ where
     pub fn perform(&mut self, action: Action) {
         let internal = self.0.get_mut();
 
+        internal.follow_caret = !matches!(action, Action::Scroll { .. });
         internal.editor.perform(action);
     }
 
@@ -437,6 +505,7 @@ where
     pub fn move_to(&mut self, cursor: Cursor) {
         let internal = self.0.get_mut();
 
+        internal.follow_caret = true;
         internal.editor.move_to(cursor);
     }
 
@@ -545,6 +614,8 @@ struct State<Highlighter: text::Highlighter> {
     drag_click: Option<mouse::click::Kind>,
     partial_scroll: f32,
     scrollbar_drag: bool,
+    hscrollbar_drag: bool,
+    modifiers: keyboard::Modifiers,
     last_theme: RefCell<Option<String>>,
     highlighter: RefCell<Highlighter>,
     highlighter_settings: Highlighter::Settings,
@@ -612,6 +683,65 @@ impl Scrollbar {
             .clamp(0.0, 1.0)
             * self.max_top
     }
+}
+
+/// The editor's horizontal scrollbar. `max_offset` is in pixels.
+#[derive(Clone, Copy)]
+struct HScrollbar {
+    track: Rectangle,
+    thumb: Rectangle,
+    max_offset: f32,
+}
+
+impl HScrollbar {
+    /// Scroll offset that puts the thumb under a pointer at `x`.
+    fn offset_at(&self, x: f32) -> f32 {
+        let usable = (self.track.width - self.thumb.width).max(1.0);
+        ((x - self.track.x - self.thumb.width / 2.0) / usable).clamp(0.0, 1.0)
+            * self.max_offset
+    }
+}
+
+/// Horizontal offset that keeps `caret_x` inside the viewport, leaving
+/// `CARET_MARGIN` to spare at the edges where possible.
+fn follow_offset(offset: f32, caret_x: f32, visible_width: f32) -> f32 {
+    let margin = CARET_MARGIN.min(visible_width / 2.0);
+
+    if caret_x < offset + margin {
+        (caret_x - margin).max(0.0)
+    } else if caret_x > offset + visible_width - margin {
+        caret_x - visible_width + margin
+    } else {
+        offset
+    }
+}
+
+/// Caret x in text coordinates. A range is measured to its last rectangle's
+/// end, which is the caret for a forward selection.
+fn caret_x(selection: Selection) -> f32 {
+    match selection {
+        Selection::Caret(position) => position.x,
+        Selection::Range(ranges) => {
+            ranges.last().map_or(0.0, |range| range.x + range.width)
+        }
+    }
+}
+
+/// Widest laid-out line of the editor's buffer. Lines that were never shaped
+/// have no layout and are skipped.
+fn widest_line<E: Any>(editor: &E) -> Option<f32> {
+    let editor = (editor as &dyn Any).downcast_ref::<GraphicsEditor>()?;
+
+    Some(
+        editor
+            .buffer()
+            .lines
+            .iter()
+            .filter_map(|line| line.layout_opt())
+            .flatten()
+            .map(|layout| layout.w)
+            .fold(0.0, f32::max),
+    )
 }
 
 /// Scroll position and line metrics of the editor's buffer.
@@ -683,6 +813,8 @@ where
             drag_click: None,
             partial_scroll: 0.0,
             scrollbar_drag: false,
+            hscrollbar_drag: false,
+            modifiers: keyboard::Modifiers::default(),
             last_theme: RefCell::default(),
             highlighter: RefCell::new(Highlighter::new(
                 &self.highlighter_settings,
@@ -730,14 +862,31 @@ where
             .min_height(self.min_height)
             .max_height(self.max_height);
 
+        let text_area = limits.shrink(self.padding).max();
+
         internal.editor.update(
-            limits.shrink(self.padding).max(),
+            text_area,
             self.font.unwrap_or_else(|| renderer.default_font()),
             self.text_size.unwrap_or_else(|| renderer.default_size()),
             self.line_height,
             self.wrapping,
             state.highlighter.borrow_mut().deref_mut(),
         );
+
+        internal.content_width = internal
+            .content_width
+            .max(widest_line(&internal.editor).unwrap_or(0.0));
+
+        if std::mem::take(&mut internal.follow_caret) {
+            let caret = caret_x(internal.editor.selection());
+
+            internal.horizontal =
+                follow_offset(internal.horizontal, caret, text_area.width);
+        }
+
+        let max_offset =
+            self.max_horizontal(internal.content_width, text_area.width);
+        internal.horizontal = internal.horizontal.clamp(0.0, max_offset);
 
         match self.height {
             Length::Fill | Length::FillPortion(_) | Length::Fixed(_) => {
@@ -775,9 +924,10 @@ where
             && let Some(line) = self.line_at_point(layout.bounds(), point.y)
         {
             if let Some(on_edit) = self.on_edit.as_ref() {
+                let horizontal = self.content.0.borrow().horizontal;
                 let local = point
                     - Vector::new(
-                        layout.bounds().x + self.padding.left,
+                        layout.bounds().x + self.padding.left - horizontal,
                         layout.bounds().y + self.padding.top,
                     );
                 let inside = match self.content.0.borrow().editor.selection() {
@@ -804,11 +954,44 @@ where
 
         let state = tree.state.downcast_mut::<State<Highlighter>>();
 
-        // Dragging the scrollbar scrolls the editor without moving the caret.
+        if let Event::Keyboard(keyboard::Event::ModifiersChanged(modifiers)) = event {
+            state.modifiers = *modifiers;
+        }
+
+        // Dragging a scrollbar scrolls the editor without moving the caret.
         let bounds = layout.bounds();
         let bar = self.scrollbar(bounds);
         let on_bar = bar.filter(|bar| cursor.position().is_some_and(|p| bar.track.contains(p)));
+        let hbar = self.horizontal_scrollbar(bounds, bar.is_some());
+        let on_hbar = hbar.filter(|bar| cursor.position().is_some_and(|p| bar.track.contains(p)));
         match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if on_hbar.is_some() =>
+            {
+                let bar = on_hbar.unwrap();
+                state.hscrollbar_drag = true;
+                let x = cursor.position().unwrap().x;
+                self.content.0.borrow_mut().horizontal = bar.offset_at(x);
+                shell.request_redraw();
+                shell.capture_event();
+                return;
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.hscrollbar_drag => {
+                if let Some(bar) = hbar {
+                    let x = cursor.position().map_or(bar.track.x, |p| p.x);
+                    self.content.0.borrow_mut().horizontal = bar.offset_at(x);
+                    shell.request_redraw();
+                }
+                shell.capture_event();
+                return;
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.hscrollbar_drag =>
+            {
+                state.hscrollbar_drag = false;
+                shell.capture_event();
+                return;
+            }
             Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
                 if on_bar.is_some() =>
             {
@@ -879,11 +1062,14 @@ where
             _ => {}
         }
 
+        let horizontal = self.content.0.borrow().horizontal;
+
         if let Some(update) = Update::from_event(
             event,
             state,
             layout.bounds(),
             self.padding,
+            horizontal,
             cursor,
             self.key_binding.as_deref(),
         ) {
@@ -924,6 +1110,19 @@ where
                         lines: lines as i32,
                     }));
                     shell.capture_event();
+                }
+                Update::ScrollX(dx) => {
+                    let text_width = bounds.shrink(self.padding).width;
+                    let mut internal = self.content.0.borrow_mut();
+                    let max_offset =
+                        self.max_horizontal(internal.content_width, text_width);
+
+                    if max_offset > 0.0 {
+                        let next = (internal.horizontal + dx).clamp(0.0, max_offset);
+                        internal.horizontal = next;
+                        shell.request_redraw();
+                        shell.capture_event();
+                    }
                 }
                 Update::InputMethod(update) => match update {
                     Ime::Toggle(is_open) => {
@@ -1096,8 +1295,9 @@ where
         _viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
-        // Read the scrollbar before borrowing the editor mutably below.
+        // Read the scrollbars before borrowing the editor mutably below.
         let scrollbar = self.scrollbar(bounds);
+        let hscrollbar = self.horizontal_scrollbar(bounds, scrollbar.is_some());
 
         let mut internal = self.content.0.borrow_mut();
         let state = tree.state.downcast_ref::<State<Highlighter>>();
@@ -1204,13 +1404,14 @@ where
         } else {
             renderer.fill_editor(
                 &internal.editor,
-                text_bounds.position(),
+                text_bounds.position() - Vector::new(internal.horizontal, 0.0),
                 style.value,
                 text_bounds,
             );
         }
 
-        let translation = text_bounds.position() - Point::ORIGIN;
+        let translation = text_bounds.position() - Point::ORIGIN
+            - Vector::new(internal.horizontal, 0.0);
 
         if let Some(focus) = state.focus.as_ref() {
             match internal.editor.selection() {
@@ -1257,17 +1458,21 @@ where
             }
         }
 
-        if let Some(bar) = scrollbar {
-            let mut track = style.value;
-            track.a *= 0.12;
-            let mut thumb = style.selection;
-            thumb.a = 0.7;
-            for (rect, color) in [(bar.track, track), (bar.thumb, thumb)] {
+        let mut track = style.value;
+        track.a *= 0.12;
+        let mut thumb = style.selection;
+        thumb.a = 0.7;
+        let bars = [
+            scrollbar.map(|bar| (bar.track, bar.thumb)),
+            hscrollbar.map(|bar| (bar.track, bar.thumb)),
+        ];
+        for (track_rect, thumb_rect) in bars.into_iter().flatten() {
+            for (rect, color) in [(track_rect, track), (thumb_rect, thumb)] {
                 renderer.fill_quad(
                     renderer::Quad {
                         bounds: rect,
                         border: Border {
-                            radius: 4.0.into(),
+                            radius: (track_rect.width.min(track_rect.height) / 2.0).into(),
                             ..Border::default()
                         },
                         ..renderer::Quad::default()
@@ -1289,9 +1494,15 @@ where
         let is_disabled = self.on_edit.is_none();
 
         if cursor.is_over(layout.bounds()) {
-            if self
-                .scrollbar(layout.bounds())
-                .is_some_and(|bar| cursor.position().is_some_and(|p| bar.track.contains(p)))
+            let bounds = layout.bounds();
+            let on_track = |bar: Option<Rectangle>| {
+                bar.is_some_and(|track| cursor.position().is_some_and(|p| track.contains(p)))
+            };
+            let vertical = self.scrollbar(bounds);
+            let horizontal = self.horizontal_scrollbar(bounds, vertical.is_some());
+
+            if on_track(vertical.map(|bar| bar.track))
+                || on_track(horizontal.map(|bar| bar.track))
             {
                 mouse::Interaction::Grab
             } else if is_disabled {
@@ -1338,6 +1549,7 @@ enum Update<Message> {
     Drag(Point),
     Release,
     Scroll(f32),
+    ScrollX(f32),
     InputMethod(Ime),
     Binding(Binding<Message>),
 }
@@ -1357,6 +1569,7 @@ impl<Message> Update<Message> {
         state: &State<H>,
         bounds: Rectangle,
         padding: Padding,
+        horizontal: f32,
         cursor: mouse::Cursor,
         key_binding: Option<&dyn Fn(KeyPress) -> Option<Binding<Message>>>,
     ) -> Option<Self> {
@@ -1367,7 +1580,8 @@ impl<Message> Update<Message> {
                 mouse::Event::ButtonPressed(mouse::Button::Left) => {
                     if let Some(cursor_position) = cursor.position_in(bounds) {
                         let cursor_position = cursor_position
-                            - Vector::new(padding.left, padding.top);
+                            - Vector::new(padding.left, padding.top)
+                            + Vector::new(horizontal, 0.0);
 
                         let click = mouse::Click::new(
                             cursor_position,
@@ -1388,7 +1602,8 @@ impl<Message> Update<Message> {
                 mouse::Event::CursorMoved { .. } => match state.drag_click {
                     Some(mouse::click::Kind::Single) => {
                         let cursor_position = cursor.position_in(bounds)?
-                            - Vector::new(padding.left, padding.top);
+                            - Vector::new(padding.left, padding.top)
+                            + Vector::new(horizontal, 0.0);
 
                         Some(Update::Drag(cursor_position))
                     }
@@ -1397,6 +1612,19 @@ impl<Message> Update<Message> {
                 mouse::Event::WheelScrolled { delta }
                     if cursor.is_over(bounds) =>
                 {
+                    let (x, y) = match *delta {
+                        mouse::ScrollDelta::Lines { x, y } => {
+                            (x * WHEEL_COLUMN_PX, y * WHEEL_COLUMN_PX)
+                        }
+                        mouse::ScrollDelta::Pixels { x, y } => (x, y),
+                    };
+
+                    if x != 0.0 || (state.modifiers.shift() && y != 0.0) {
+                        let dx = if x != 0.0 { x } else { y };
+
+                        return Some(Update::ScrollX(-dx));
+                    }
+
                     Some(Update::Scroll(match delta {
                         mouse::ScrollDelta::Lines { y, .. } => {
                             if y.abs() > 0.0 {
@@ -1471,7 +1699,10 @@ impl<Message> Update<Message> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Scrollbar, line_at, line_top};
+    use super::{
+        HScrollbar, Scrollbar, caret_x, follow_offset, line_at, line_top,
+    };
+    use iced::widget::text_editor::Selection;
     use iced::{Point, Rectangle, Size};
 
     #[test]
@@ -1525,5 +1756,36 @@ mod tests {
         assert_eq!(bar.top_at(10.0), 0.0);
         assert_eq!(bar.top_at(50.0), 40.0);
         assert_eq!(bar.top_at(90.0), 80.0);
+    }
+
+    #[test]
+    fn horizontal_thumb_position_maps_to_offset() {
+        let bar = HScrollbar {
+            track: Rectangle::new(Point::new(0.0, 0.0), Size::new(100.0, 8.0)),
+            thumb: Rectangle::new(Point::new(0.0, 0.0), Size::new(20.0, 8.0)),
+            max_offset: 400.0,
+        };
+        assert_eq!(bar.offset_at(10.0), 0.0);
+        assert_eq!(bar.offset_at(50.0), 200.0);
+        assert_eq!(bar.offset_at(90.0), 400.0);
+        assert_eq!(bar.offset_at(-30.0), 0.0);
+    }
+
+    #[test]
+    fn follow_offset_keeps_caret_visible() {
+        assert_eq!(follow_offset(100.0, 150.0, 200.0), 100.0);
+        assert_eq!(follow_offset(0.0, 300.0, 200.0), 300.0 - 200.0 + 16.0);
+        assert_eq!(follow_offset(100.0, 105.0, 200.0), 89.0);
+        assert_eq!(follow_offset(50.0, 4.0, 200.0), 0.0);
+    }
+
+    #[test]
+    fn caret_x_of_range_is_its_last_rectangle_end() {
+        let range = Selection::Range(vec![
+            Rectangle::new(Point::new(5.0, 0.0), Size::new(10.0, 20.0)),
+            Rectangle::new(Point::new(0.0, 20.0), Size::new(30.0, 20.0)),
+        ]);
+        assert_eq!(caret_x(range), 30.0);
+        assert_eq!(caret_x(Selection::Caret(Point::new(7.0, 0.0))), 7.0);
     }
 }
