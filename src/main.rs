@@ -1312,15 +1312,10 @@ impl App {
         // only manages mods shouldn't be told about conflicts.
         let segment = |mode: Mode, label: String, glyph: &'static [u8]| {
             let on = self.mode == mode;
-            let fg = if on { p.on_window } else { p.muted };
-            button(row![icon(glyph, 18, fg), text(label).size(14).color(c(fg))].spacing(8).align_y(iced::Center))
-                .padding([8, 18])
-                .on_press(Message::Mode(mode))
-                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+            let fg = if on { p.on_accent } else { p.on_window };
+            button(row![icon(glyph, 18, fg), text(label).size(14).color(c(fg))].spacing(8).align_y(iced::Center)).padding([0, 18]).height(40).on_press(Message::Mode(mode)).style(move |_, s| style::segment(p, on, false, s))
         };
-        let switch = container(row![segment(Mode::Mods, t!("Mods"), icons::LIST), segment(Mode::Conflicts, t!("Conflicts"), icons::WARNING)].spacing(4))
-            .padding(4)
-            .style(move |_| surface(p.container_low, p.on_window, 999.0));
+        let switch = container(row![segment(Mode::Mods, t!("Mods"), icons::LIST), segment(Mode::Conflicts, t!("Conflicts"), icons::WARNING)].spacing(4)).padding(4).style(move |_| style::segment_track(p));
         let mut actions: Element<'_, Message> = match self.mode {
             Mode::Mods => self.mods.header_actions(&self.library, p).map(Message::Mods),
             Mode::Conflicts => self.conflicts.header_actions(p).map(Message::Conflicts),
@@ -1340,7 +1335,7 @@ impl App {
             let stop = button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::MergeAll(merge_all_view::Message::Stop)).style(move |_, s| ghost(p.on_window, s));
             actions = row![row![reopen, stop].spacing(4).align_y(iced::Center), actions].spacing(12).align_y(iced::Center).into();
         }
-        let kbd = button(text("Ctrl K").size(12).font(MONO).color(c(p.muted))).padding([4, 8]).on_press(Message::OpenCommands).style(move |_, s| ghost(p.muted, s));
+        let kbd = button(text("Ctrl K").size(12).font(MONO).color(c(p.muted))).padding([0, 12]).height(36).on_press(Message::OpenCommands).style(move |_, s| style::filter_chip(p, false, s));
         let unseen = self.history.unseen();
         let bell_icon = icon(icons::BELL, 20, p.on_window);
         let bell_face: Element<'_, Message> = if unseen > 0 {
@@ -1349,8 +1344,8 @@ impl App {
         } else {
             bell_icon
         };
-        let bell = button(bell_face).padding(10).on_press(Message::ToggleHistory).style(move |_, s| ghost(p.on_window, s));
-        let gear = button(icon(icons::SETTINGS, 20, p.on_window)).padding(10).on_press(Message::OpenSettings).style(move |_, s| ghost(p.on_window, s));
+        let bell = button(container(bell_face).center(Fill)).padding([0, if unseen > 0 { 12 } else { 0 }]).width(if unseen > 0 { iced::Length::Shrink } else { iced::Length::Fixed(44.0) }).height(44).on_press(Message::ToggleHistory).style(move |_, s| ghost(p.on_window, s));
+        let gear = button(container(icon(icons::SETTINGS, 20, p.on_window)).center(Fill)).padding(0).width(44).height(44).on_press(Message::OpenSettings).style(move |_, s| ghost(p.on_window, s));
         row![text("Drukhal").font(DISPLAY).size(30), space().width(12), switch, space().width(Fill), actions, kbd, bell, gear].spacing(10).align_y(iced::Center).into()
     }
 
