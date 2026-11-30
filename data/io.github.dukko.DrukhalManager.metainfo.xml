@@ -36,6 +36,13 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-rc.3" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>The saved AI key is read from the keyring at start-up, so AI merging stays set up across updates</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-rc.2" date="2026-11-29" type="development">
       <description>
         <ul>
