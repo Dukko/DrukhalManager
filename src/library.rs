@@ -16,7 +16,8 @@ use drukhal_core::mods::collections::{self, Collection, Collections};
 use drukhal_core::mods::last_session::{self, LastSession};
 use drukhal_core::mods::{self, Mod, archive, checks, saves};
 use drukhal_core::paradox::{error_log, game, launcher_db, session, steam};
-use drukhal_core::settings::{self, Settings};
+use drukhal_core::secrets;
+use drukhal_core::settings::{self, Keyring, Settings};
 use drukhal_core::{diagnostics, platform};
 
 pub struct Library {
@@ -354,6 +355,21 @@ impl Library {
             diagnostics::log!("session", "Could not remember the mods' versions: {e}");
         }
         self.last_session = Some(session);
+    }
+
+    /// Applies the keyring's answer from start-up: the AI key isn't in the
+    /// settings file, so the UI asks to set it up again until this fills it.
+    /// Keeps whatever the user changed in Preferences while it was answering.
+    pub fn apply_keyring(&mut self, found: Keyring) {
+        if found.settings.key_in_keyring && secrets::kind(&self.settings.provider) == secrets::kind(&found.settings.provider) {
+            self.settings.key_in_keyring = true;
+            if settings::api_key_mut(&mut self.settings.provider).is_empty() {
+                self.settings.provider = found.settings.provider;
+            }
+        }
+        if found.moved_steam_key.as_ref().is_some_and(|moved| self.settings.steam_key == *moved) {
+            self.settings.steam_key.clear();
+        }
     }
 
     /// Saves the collections as they are now.
@@ -939,6 +955,45 @@ fn load_collections(state: &State) -> Collections {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use drukhal_core::merge::ai::Provider;
+
+    fn answer(provider: Provider, key_in_keyring: bool) -> Keyring {
+        Keyring { settings: Settings { provider, key_in_keyring, ..Default::default() }, moved: false, moved_steam_key: None }
+    }
+
+    #[test]
+    fn a_saved_ai_key_is_applied_at_startup() {
+        let mut library = library_in(&std::env::temp_dir());
+        assert!(library.settings.ready_provider().is_none(), "settings.json has no key");
+        library.apply_keyring(answer(Provider::claude("from-keyring"), true));
+        assert!(library.settings.key_in_keyring);
+        assert_eq!(library.settings.ready_provider(), Some(Provider::claude("from-keyring")));
+    }
+
+    #[test]
+    fn a_late_keyring_answer_keeps_a_provider_chosen_in_preferences() {
+        let mut library = library_in(&std::env::temp_dir());
+        library.settings.provider = drukhal_core::settings::openrouter();
+        library.apply_keyring(answer(Provider::claude("old-key"), true));
+        assert_eq!(library.settings.provider, drukhal_core::settings::openrouter(), "the user's choice wins");
+    }
+
+    #[test]
+    fn a_moved_steam_key_is_cleared_only_if_still_unchanged() {
+        let mut library = library_in(&std::env::temp_dir());
+        library.settings.steam_key = "old".into();
+        let mut found = answer(Settings::default().provider, true);
+        found.moved_steam_key = Some("old".into());
+        library.apply_keyring(found);
+        assert!(library.settings.steam_key.is_empty());
+
+        let mut library = library_in(&std::env::temp_dir());
+        library.settings.steam_key = "new".into();
+        let mut found = answer(Settings::default().provider, true);
+        found.moved_steam_key = Some("old".into());
+        library.apply_keyring(found);
+        assert_eq!(library.settings.steam_key, "new");
+    }
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()

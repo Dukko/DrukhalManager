@@ -48,7 +48,7 @@ mod updates_view;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
-use drukhal_core::{diagnostics, platform, update};
+use drukhal_core::{diagnostics, platform, settings, update};
 use iced::widget::{button, column, container, mouse_area, opaque, row, space, stack, text, text_input};
 use iced::{Background, Color, Element, Fill, Shadow, Subscription, Task, Theme, Vector, keyboard, window};
 
@@ -340,6 +340,8 @@ enum Message {
     Key(keyboard::Key, keyboard::Modifiers),
     OpenSettings,
     Settings(preferences_view::Message),
+    /// The keyring answered at start-up, with the saved AI and Steam keys.
+    ApiKeyLoaded(Option<Box<settings::Keyring>>),
     OpenCommands,
     Command(String),
     RunCommand(Command),
@@ -377,6 +379,13 @@ impl App {
             Some(_) => Task::future(async { tokio::time::sleep(std::time::Duration::from_millis(1200)).await }).then(|_| window::latest()).and_then(window::screenshot).map(Message::Shot),
             None => Task::none(),
         };
+        // The AI key lives in the keyring, not in settings.json. Without
+        // this the app asks to set up AI merging again on every launch.
+        // The keyring may prompt, so read it off the UI thread.
+        let api_key = Task::perform(
+            async { tokio::task::spawn_blocking(|| settings::Settings::load(&settings::path()).with_keyring()).await.ok() },
+            |found| Message::ApiKeyLoaded(found.map(Box::new)),
+        );
         let library = Library::load();
         let mods = mods_view::State::new(&library);
         let logs = logs_view::State::new(&library);
@@ -408,7 +417,7 @@ impl App {
         // Zipped mods unpack in the background; what they hold shows once
         // the count comes back.
         let zips = app.mods.unpack_zips(&app.library).map(Message::Mods);
-        (app, Task::batch([shot, scan, check, previews, workshop, errors, zips]))
+        (app, Task::batch([shot, scan, check, previews, workshop, errors, zips, api_key]))
     }
 
     fn title(&self) -> String {
@@ -805,6 +814,14 @@ impl App {
                     if let Some(message) = message {
                         return self.update(Message::Mods(message));
                     }
+                }
+            }
+            Message::ApiKeyLoaded(found) => {
+                let Some(found) = found else { return Task::none() };
+                let moved = found.moved;
+                self.library.apply_keyring(*found);
+                if moved && let Err(e) = self.library.settings.save(&settings::path()) {
+                    diagnostics::log!("app", "Could not save the settings after moving keys to the keyring: {e}");
                 }
             }
             Message::OpenSettings => {
