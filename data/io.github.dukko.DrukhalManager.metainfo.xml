@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-rc.5" date="2026-11-30" type="development">
+      <description>
+        <ul>
+          <li>Mod file reads refuse paths that leave the mod, including through symlinks, so a malicious mod or patch manifest can't pull outside files into the patch</li>
+          <li>A settings file that can't be read is kept aside and reported at start-up instead of being silently replaced by defaults</li>
+          <li>Colon file names stay allowed: the game ships files that carry one</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-rc.4" date="2026-11-29" type="development">
       <description>
         <ul>
