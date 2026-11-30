@@ -474,10 +474,11 @@ fn preview_row<'a>(line: String, p: &'a Palette, tint: Color) -> Element<'a, Mes
         .into()
 }
 
-/// The version whose pane is the live merge draft. It is always the right
-/// one, even when the game currently uses a version on the left.
+/// The dedicated merge pane, just past the read-only source panes. Keeping
+/// it separate means every mod's actual version stays visible, including the
+/// one whose copy seeds the draft.
 fn editable_version(v: &Versions) -> usize {
-    v.sources.len().saturating_sub(1)
+    v.sources.len()
 }
 
 /// The block under (or nearest to) a line of a read-only pane. A right-click
@@ -964,7 +965,7 @@ pub struct State {
     rejection_details: bool,
     /// Whether the merge pane is being edited in place.
     editing: bool,
-    /// The right-hand pane's live merge draft.
+    /// The dedicated merge pane's live draft.
     merge_editor: code_editor::Content,
     /// The read-only versions' buffers: `TextEditor` needs a `Content` to
     /// hold the selection, even when no edits are allowed.
@@ -1015,7 +1016,7 @@ pub enum Message {
     PickMod(ModChoice),
     /// Right-clicked a read-only version pane, by source index.
     OpenMenuAt(usize, usize),
-    /// Right-clicked the editable merge pane, by source index.
+    /// Right-clicked the editable merge pane, by its dedicated pane index.
     OpenEditMenu(usize),
     /// A text action chosen from a pane's right-click menu.
     MenuCopy(usize),
@@ -1097,7 +1098,7 @@ pub enum Message {
     UseAiAnyway,
     /// Load a rejected draft into the editor so it can be fixed in place.
     EditByHand,
-    /// The right-hand merge editor changed: feed its text back into the
+    /// The dedicated merge editor changed: feed its text back into the
     /// merge review.
     MergeAction(text_editor::Action),
     /// A read-only pane's selection or scroll changed. Editing actions are
@@ -1330,9 +1331,8 @@ impl State {
                         }
                         _ => {}
                     }
-                    // The right-hand pane is editable as soon as it opens:
-                    // start from the game's copy or the saved merge. The
-                    // left one keeps the version the game actually uses.
+                    // Every source gets its own read-only pane. The separate
+                    // merge pane starts from the game's copy or the saved merge.
                     self.source_editors = versions.sources.iter().map(|s| code_editor::Content::with_text(&s.text)).collect();
                     self.foldings.clear();
                     self.opened_folds.clear();
@@ -1512,7 +1512,10 @@ impl State {
             Message::Scrolled(pane, offset) => {
                 // Only the base game's reference pane is still a
                 // `scrollable`; the version panes scroll their own buffers.
-                let panes = self.versions.as_ref().map_or(0, |v| v.sources.len() + usize::from(self.compare == Compare::Base && v.vanilla.is_some()));
+                let panes = self.versions.as_ref().map_or(0, |v| {
+                    let has_base = usize::from(self.compare == Compare::Base && v.vanilla.is_some());
+                    v.sources.len() + usize::from(!v.sources.is_empty()) + has_base
+                });
                 Task::batch(self.scroll.sync(pane, offset, panes).into_iter().map(|other| {
                     iced::widget::operation::scroll_to(pane_id(other), iced::widget::operation::AbsoluteOffset { x: None, y: Some(offset) })
                 }))
@@ -2676,12 +2679,12 @@ impl State {
         iced::widget::operation::focus(search_id()).chain(iced::widget::operation::select_all(search_id()))
     }
 
-    /// The right-hand pane is the merge draft, whichever version wins in game.
+    /// The dedicated merge pane, after every read-only source pane.
     fn editable_pane(&self) -> usize {
         self.versions.as_ref().map_or(0, |v| editable_version(v))
     }
 
-    /// The text buffer behind one version pane.
+    /// The text buffer behind one source pane or the dedicated merge pane.
     fn editor_mut(&mut self, n: usize) -> &mut code_editor::Content {
         if n == self.editable_pane() { &mut self.merge_editor } else { &mut self.source_editors[n] }
     }
@@ -2703,16 +2706,20 @@ impl State {
         let data: Vec<Arc<PaneData>> = (0..v.sources.len()).map(|n| self.pane_data_in(n, &merge)).collect();
         let in_merge = if from == editable { Some(top) } else { counterpart(&data[from].diff.rows, false, top) };
         let Some(in_merge) = in_merge else { return Task::none() };
-        let targets: Vec<(usize, usize)> = (0..v.sources.len())
+        let mut targets: Vec<(usize, usize)> = (0..v.sources.len())
             .filter(|&n| n != from)
-            .filter_map(|n| if n == editable { Some((n, in_merge)) } else { counterpart(&data[n].diff.rows, true, in_merge).map(|line| (n, line)) })
+            .filter_map(|n| counterpart(&data[n].diff.rows, true, in_merge).map(|line| (n, line)))
             .collect();
+        if from != editable {
+            targets.push((editable, in_merge));
+        }
         for (n, line) in targets {
             let line = if n == editable { line } else { self.shown_line(n, line) };
             self.editor_mut(n).scroll_to_line(line);
         }
         if v.vanilla.is_some() && self.compare == Compare::Base {
-            let line = counterpart(&data[editable].base_diff.rows, true, in_merge).unwrap_or(0);
+            let draft = self.pane_data_in(editable, &merge);
+            let line = counterpart(&draft.base_diff.rows, true, in_merge).unwrap_or(0);
             return iced::widget::operation::scroll_to(pane_id(0), iced::widget::operation::AbsoluteOffset { x: None, y: Some(line as f32 * BASE_ROW_HEIGHT) });
         }
         Task::none()
@@ -2842,9 +2849,9 @@ impl State {
         data
     }
 
-    /// Every block of the other versions that the merge lacks, in reading
-    /// order (version by version). The editable pane holds the merge, so it
-    /// has no blocks of its own to add.
+    /// Every block of the source versions that the merge lacks, in reading
+    /// order (version by version). The dedicated draft pane has no blocks of
+    /// its own to add.
     fn blocks(&self) -> Vec<Block> {
         let Some(v) = &self.versions else { return Vec::new() };
         let editable = self.editable_pane();
@@ -3711,7 +3718,7 @@ impl State {
         let last = f.mods.last().copied();
         let rows = column(f.mods.iter().map(|&m| {
             let wins = Some(m) == last;
-            let badge: Element<'a, Message> = if wins { filled_chip(t!("In game"), p.accent, p.on_accent) } else { space().into() };
+            let badge: Element<'a, Message> = if wins { filled_chip(t!("In game if ignored"), p.accent, p.on_accent) } else { space().into() };
             container(
                 row![
                     text(format!("#{}", m + 1)).font(MONO).size(12).color(c(p.muted)),
@@ -3764,7 +3771,7 @@ impl State {
         let card = |i: usize| -> Element<'a, Message> {
             let copy = &copies.copies[i];
             let wins = copy.position.is_some() && copy.position == winner;
-            let badge: Element<'a, Message> = if wins { filled_chip(t!("In game"), p.accent, p.on_accent) } else { space().into() };
+            let badge: Element<'a, Message> = if wins { filled_chip(t!("In game if ignored"), p.accent, p.on_accent) } else { space().into() };
             let shown: Element<'a, Message> = match &copy.picture {
                 Ok(picture) => column![
                     container(iced::widget::image(picture.handle.clone()).content_fit(iced::ContentFit::ScaleDown).width(Fill).height(Fill)).center(Fill),
@@ -3976,15 +3983,19 @@ impl State {
             any_bar |= bar.is_some();
             bars = bars.push(container(bar.unwrap_or_else(|| space().into())).width(Length::FillPortion(2)));
         }
+        // The merge draft has no change bar of its own, but needs the same
+        // width so every editor below starts at the same height.
+        bars = bars.push(space().width(Length::FillPortion(2)));
         for n in 0..v.sources.len() {
-            // Every pane is a TextEditor now: the right one holds the live
-            // merge draft, the others show their version read-only. All of
-            // them use the cached diff for the bar and line highlighting.
             let data = self.pane_data_for(n);
             panes = panes.push(self.code_pane(p, v, n, n + usize::from(has_base), data));
         }
         if v.sources.is_empty() {
             panes = panes.push(placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", "))));
+        } else {
+            let editable = self.editable_pane();
+            let data = self.pane_data_for(editable);
+            panes = panes.push(self.code_pane(p, v, editable, editable + usize::from(has_base), data));
         }
         let panes: Element<'a, Message> = if any_bar { column![bars, panes].spacing(12).height(Fill).into() } else { panes.into() };
         let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
@@ -4111,22 +4122,23 @@ impl State {
         Some(container(body.spacing(4)).padding([6, 8]).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0)).into())
     }
 
-    /// One version. Both panes are code editors, so either can select and
-    /// copy text with the mouse and Ctrl+C. The right one is the live merge
-    /// draft; the others have their editing actions dropped. Cached diff
-    /// data tints the changed lines.
+    /// One source version or the dedicated merge draft. Every pane is a code
+    /// editor, so text can be selected and copied with the mouse and Ctrl+C;
+    /// only the draft accepts edits. Cached diff data tints changed lines.
     fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, pane: usize, data: Arc<PaneData>) -> Element<'a, Message> {
-        let source = &v.sources[n];
-        let wins = Some(n) == self.winner();
         let editable = n == self.editable_pane();
+        let source = (!editable).then(|| &v.sources[n]);
+        let wins = !editable && Some(n) == self.winner();
         let base_mode = self.compare == Compare::Base && v.vanilla.is_some();
-        let edited = self.merged.is_some();
+        let file = if editable {
+            v.winner.and_then(|(w, _)| v.sources.get(w)).map_or_else(String::new, |s| s.file.clone())
+        } else {
+            source.unwrap().file.clone()
+        };
         let badge: Element<'a, Message> = if editable {
             filled_chip(t!("Editing"), p.accent, p.on_accent)
-        } else if wins && edited {
-            filled_chip(t!("In game · your merge"), p.accent, p.on_accent)
         } else if wins {
-            filled_chip(t!("In game"), p.accent, p.on_accent)
+            filled_chip(t!("In game if ignored"), p.accent, p.on_accent)
         } else {
             text(t!("right-click a block")).size(11).color(c(p.muted)).into()
         };
@@ -4145,10 +4157,22 @@ impl State {
             let open = button(text(label).size(12)).padding([5, 10]).on_press(Message::OpenInline(n)).style(move |_, s| pill(p.container_high, p.on_window, s));
             tooltip(open,container(text(t!("Compare the inline script files that differ or were replaced between this version and the merge")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom).into()
         };
+        let position: Element<'a, Message> = if editable {
+            container(text(t!("Draft")).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)).into()
+        } else {
+            container(text(format!("#{}", v.positions[n] + 1)).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)).into()
+        };
+        let heading = if editable {
+            column![text(t!("Merge draft")).size(15), text(file).font(MONO).size(11).color(c(p.muted))]
+        } else {
+            column![text(source.unwrap().label.as_str()).size(15), text(file).font(MONO).size(11).color(c(p.muted))]
+        }
+        .spacing(2)
+        .width(Fill);
         let mut body = column![
             row![
-                container(text(format!("#{}", v.positions[n] + 1)).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)),
-                column![text(source.label.as_str()).size(15), text(source.file.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill),
+                position,
+                heading,
                 inline,
                 badge,
             ]
@@ -4318,7 +4342,7 @@ impl State {
                     text(format!("#{}", d.mod_position + 1)).font(MONO).size(11).color(c(p.muted)),
                     text(a.names[d.mod_position].as_str()).size(13).width(Fill),
                     text(d.file.clone()).font(MONO).size(11).color(c(p.muted)),
-                    if wins { filled_chip(t!("In game"), p.accent, p.on_accent) } else { space().into() },
+                    if wins { filled_chip(t!("In game if ignored"), p.accent, p.on_accent) } else { space().into() },
                 ]
                 .spacing(10)
                 .align_y(iced::Center)
@@ -4648,18 +4672,16 @@ fn fold_marker(count: usize) -> String {
 /// [`State::pane_data_for`], not on every redraw: `hunks` is quadratic in
 /// the number of lines and a large file has hundreds of them.
 fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, ignore_spacing: bool) -> PaneData {
-    let source = &v.sources[n];
     let merge = edited_merge_lines(merge);
-    // The right-hand pane is the merge draft, not necessarily the version
-    // the game uses. When the winner is on the left, that pane stays a
-    // read-only copy of the game's version and the right one edits a copy.
+    // Source panes always show their own version. The dedicated pane after
+    // them shows the live draft, so no mod's definition is hidden by it.
     let editable = n == editable_version(v);
-    let lines: Vec<String> = if editable { merge.clone() } else { source.text.lines().map(str::to_owned).collect() };
+    let lines: Vec<String> = if editable { merge.clone() } else { v.sources[n].text.lines().map(str::to_owned).collect() };
     let as_str: Vec<&str> = lines.iter().map(String::as_str).collect();
     let mut block = vec![None; lines.len()];
     let mut differs = vec![false; lines.len()];
     if editable {
-        for other in v.sources.iter().enumerate().filter(|(m, _)| *m != n).map(|(_, o)| o) {
+        for other in &v.sources {
             let theirs: Vec<&str> = other.text.lines().collect();
             for h in hunks(&theirs, &merge, ignore_spacing) {
                 h.dst.for_each(|l| differs[l] = true);
@@ -4696,7 +4718,11 @@ fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Compare, igno
             shared[l] = !content.is_empty() && changes.iter().all(|c| c.iter().any(|x| x == line.trim_end()));
         }
     }
-    let diff = line_diff(&merge.join("\n"), &source.text, ignore_spacing);
+    let diff = if editable {
+        Diff::default()
+    } else {
+        line_diff(&merge.join("\n"), &v.sources[n].text, ignore_spacing)
+    };
     let base_diff = match &v.vanilla {
         Some(vanilla) if editable && base_mode => line_diff(&merge.join("\n"), &vanilla.text, ignore_spacing),
         _ => Diff::default(),
@@ -5258,16 +5284,22 @@ mod tests {
     }
 
     #[test]
-    fn a_winner_on_the_left_stays_read_only_while_the_right_edits_a_copy() {
+    fn every_source_stays_visible_and_the_merge_has_its_own_pane() {
         let versions = sample_versions(); // A (the winner) is on the left
         let merge = "a\nx";
-        assert_eq!(editable_version(&versions), 1, "the right pane is the draft");
-        let read_only = compute_pane_data(&versions, 0, merge, Compare::Merge, false);
-        assert_eq!(read_only.lines, vec!["a", "b"], "the left pane shows the game's version");
-        assert!(read_only.block.iter().flatten().any(|b| *b == Block { version: 0, hunk: 0 }));
-        assert!(read_only.differs[1], "the changed line is highlighted");
-        let draft = compute_pane_data(&versions, 1, merge, Compare::Merge, false);
-        assert_eq!(draft.lines, vec!["a", "x"], "the right pane edits the merge");
+        let draft_at = editable_version(&versions);
+        assert_eq!(draft_at, 2, "the draft follows both source panes");
+
+        let winner = compute_pane_data(&versions, 0, merge, Compare::Merge, false);
+        assert_eq!(winner.lines, vec!["a", "b"], "the winning mod keeps its own pane");
+        assert!(winner.block.iter().flatten().any(|b| *b == Block { version: 0, hunk: 0 }));
+        assert!(winner.differs[1], "the changed line is highlighted");
+
+        let other = compute_pane_data(&versions, 1, merge, Compare::Merge, false);
+        assert_eq!(other.lines, vec!["a", "x"], "the other mod's real definition is not replaced by the draft");
+
+        let draft = compute_pane_data(&versions, draft_at, merge, Compare::Merge, false);
+        assert_eq!(draft.lines, vec!["a", "x"], "the dedicated pane edits the merge");
         assert!(draft.block.iter().all(Option::is_none), "it has no blocks of its own");
     }
 
@@ -5350,7 +5382,8 @@ mod tests {
         let start = Instant::now();
         let first = state.pane_data_for(0);
         state.pane_data_for(1);
-        println!("{:<34} {:>9.3} ms (hunks left {})", "cold pane data x2", start.elapsed().as_secs_f64() * 1000.0, first.diff.hunks.len());
+        state.pane_data_for(2);
+        println!("{:<34} {:>9.3} ms (hunks left {})", "cold pane data x3", start.elapsed().as_secs_f64() * 1000.0, first.diff.hunks.len());
         time("merge_lines().join", Box::new(|| drop(state.merge_lines().join("\n"))));
         time("pane_data_for warm", Box::new(|| drop(state.pane_data_for(0))));
         time("blocks()", Box::new(|| drop(state.blocks())));
@@ -5361,7 +5394,8 @@ mod tests {
         state.change = Some(Change { version: 0, hunk: 3 });
         state.pane_data_for(0);
         state.pane_data_for(1);
-        println!("{:<34} {:>9.3} ms", "cold after step change x2", start.elapsed().as_secs_f64() * 1000.0);
+        state.pane_data_for(2);
+        println!("{:<34} {:>9.3} ms", "cold after step change x3", start.elapsed().as_secs_f64() * 1000.0);
     }
 
     const BLOCK_A: &str = "a = {\n\tx = 1\n}\n";
@@ -5387,17 +5421,19 @@ mod tests {
     }
 
     #[test]
-    fn a_block_appended_verbatim_to_the_merge_is_flagged_on_neither_side() {
+    fn a_block_appended_verbatim_to_the_merge_clears_its_source_difference() {
         let left = format!("{BLOCK_A}{BLOCK_B}{BLOCK_C}");
         let versions = two_versions(&left, &format!("{BLOCK_A}{BLOCK_B}"));
         let merge = format!("{BLOCK_A}{BLOCK_B}{BLOCK_C}");
 
         let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge, false);
-        let merge_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge, false);
+        let other_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge, false);
+        let merge_pane = compute_pane_data(&versions, editable_version(&versions), &merge, Compare::Merge, false);
 
-        assert_eq!(flagged(&source_pane), Vec::<&str>::new(), "the copied block no longer differs on the left");
-        assert_eq!(flagged(&merge_pane), Vec::<&str>::new(), "nor does the pasted block on the right");
-        assert!(source_pane.block.iter().all(Option::is_none), "and nothing is left to add");
+        assert_eq!(flagged(&source_pane), Vec::<&str>::new(), "the copied block no longer differs on its source pane");
+        assert!(source_pane.block.iter().all(Option::is_none), "and nothing is left to add from it");
+        assert_eq!(flagged(&other_pane), Vec::<&str>::new(), "the other source still shows its own text");
+        assert!(flagged(&merge_pane).contains(&"c = {"), "the draft remains different from the version that lacks the block");
     }
 
     #[test]
@@ -5418,7 +5454,7 @@ mod tests {
         let merge = format!("{BLOCK_A}b = {{\n\ty = 2\n{BLOCK_C}}}\n");
 
         let source_pane = compute_pane_data(&versions, 0, &merge, Compare::Merge, false);
-        let merge_pane = compute_pane_data(&versions, 1, &merge, Compare::Merge, false);
+        let merge_pane = compute_pane_data(&versions, editable_version(&versions), &merge, Compare::Merge, false);
 
         assert!(flagged(&source_pane).contains(&"c = {"), "{:?}", flagged(&source_pane));
         assert!(flagged(&merge_pane).contains(&"c = {"), "{:?}", flagged(&merge_pane));
@@ -5607,14 +5643,14 @@ mod tests {
 
         state.change = Some(Change { version: 0, hunk: 0 });
         assert_eq!((state.lit_lines(0), state.lit_lines(1)), (4..5, 0..0), "version B's own first difference is not the selected one");
-        assert_eq!(state.lit_lines(2), 4..5, "the draft shows the lines that version A's change would replace");
+        assert_eq!(state.lit_lines(3), 4..5, "the draft shows the lines that version A's change would replace");
 
         state.change = Some(Change { version: 1, hunk: 0 });
         assert_eq!((state.lit_lines(0), state.lit_lines(1)), (0..0, 1..2));
-        assert_eq!(state.lit_lines(2), 1..2);
+        assert_eq!(state.lit_lines(3), 1..2);
 
         state.change = None;
-        assert_eq!((state.lit_lines(0), state.lit_lines(2)), (0..0, 0..0));
+        assert_eq!((state.lit_lines(0), state.lit_lines(3)), (0..0, 0..0));
     }
 
     #[test]
@@ -5859,7 +5895,7 @@ mod tests {
         state.source_editors = vec![code_editor::Content::with_text(&text), code_editor::Content::with_text(&text)];
         state.versions = Some(Arc::new(Versions { item: Item::Object(0), vanilla: None, sources: vec![source("A"), source("B")], positions: vec![0, 1], prints: Vec::new(), missing: Vec::new(), winner: Some((1, conflicts::Reason::LastFile)), inline: Vec::new() }));
 
-        let _ = state.act_on_pane(1, |s| s.merge_editor.scroll_to_line(120));
+        let _ = state.act_on_pane(2, |s| s.merge_editor.scroll_to_line(120));
 
         assert!(state.merge_editor.scroll_top().unwrap() > 100.0, "the draft moved");
         assert!((state.source_editors[0].scroll_top().unwrap() - state.merge_editor.scroll_top().unwrap()).abs() <= 1.0, "the other pane kept up: {:?}", state.source_editors[0].scroll_top());
@@ -5868,7 +5904,7 @@ mod tests {
     const HUNDRED: usize = 100;
 
     /// Version A differs from the merge on line 50 only; B is the merge, and
-    /// the editable pane.
+    /// the dedicated draft pane follows both source panes.
     fn long_state() -> State {
         let long: String = (0..HUNDRED).map(|n| format!("line {n}\n")).collect();
         let other = long.replace("line 50\n", "other 50\n");
@@ -5948,7 +5984,7 @@ mod tests {
         state.fold = true;
         state.refresh_folds();
 
-        let _ = state.act_on_pane(1, |s| s.merge_editor.scroll_to_line(50));
+        let _ = state.act_on_pane(2, |s| s.merge_editor.scroll_to_line(50));
         assert_eq!(state.source_editors[0].scroll_top().unwrap().round() as usize, 4, "merge line 50 sits on the fifth shown line");
 
         let _ = state.act_on_pane(0, |s| s.source_editors[0].scroll_to_line(8));
@@ -6042,9 +6078,9 @@ mod tests {
         let mut versions = two_versions("a\nb\nc", "a\nx\nc");
         versions.vanilla = Some(Source { label: "Base game".into(), file: "f.txt".into(), text: "a\nb\nc".into() });
 
-        let draft = compute_pane_data(&versions, 1, "a\nx\nc", Compare::Base, false);
+        let draft = compute_pane_data(&versions, editable_version(&versions), "a\nx\nc", Compare::Base, false);
         let read_only = compute_pane_data(&versions, 0, "a\nx\nc", Compare::Base, false);
-        let merge_view = compute_pane_data(&versions, 1, "a\nx\nc", Compare::Merge, false);
+        let merge_view = compute_pane_data(&versions, editable_version(&versions), "a\nx\nc", Compare::Merge, false);
 
         assert_eq!(draft.base_diff.hunks.len(), 1, "the merge differs from the base game in one place");
         assert!(read_only.base_diff.rows.is_empty() && merge_view.base_diff.rows.is_empty(), "nothing is computed that no one scrolls by");

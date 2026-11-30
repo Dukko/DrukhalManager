@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-rc.4" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>Conflict comparisons keep every mod's real version visible beside a separate editable merge draft</li>
+          <li>Code editor panes have draggable scrollbars</li>
+          <li>Winner labels clarify when the shown version is only in game if the conflict is ignored</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-rc.3" date="2026-11-29" type="development">
       <description>
         <ul>

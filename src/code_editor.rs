@@ -22,7 +22,7 @@ use iced::widget::text_editor::{
     Selection, Status, Style, StyleFn,
 };
 use iced::{
-    Background, Color, Element, Event, Length, Padding, Pixels, Point,
+    Background, Border, Color, Element, Event, Length, Padding, Pixels, Point,
     Rectangle, Size, Vector, keyboard, window,
 };
 
@@ -302,6 +302,40 @@ where
         )
     }
 
+    /// Geometry of the vertical scrollbar, if the text doesn't fit. The
+    /// renderer's editor owns the scroll state, so this mirrors it.
+    fn scrollbar(&self, bounds: Rectangle) -> Option<Scrollbar> {
+        let internal = self.content.0.borrow();
+        let scroll = scroll_of(&internal.editor)?;
+        let line_count = internal.editor.line_count();
+        let text_bounds = bounds.shrink(self.padding);
+        let visible = (text_bounds.height / scroll.line_height).max(1.0);
+        let max_top = (line_count as f32 - visible).max(0.0);
+
+        if max_top <= 0.0 {
+            return None;
+        }
+
+        let width = 8.0;
+        let track = Rectangle::new(
+            Point::new(bounds.x + bounds.width - width - 2.0, text_bounds.y),
+            Size::new(width, text_bounds.height),
+        );
+        let thumb_height = (visible / line_count as f32 * track.height)
+            .max(24.0)
+            .min(track.height);
+        let top = scroll.line as f32 + scroll.vertical / scroll.line_height;
+        let thumb = Rectangle::new(
+            Point::new(
+                track.x,
+                track.y + top / max_top * (track.height - thumb_height),
+            ),
+            Size::new(track.width, thumb_height),
+        );
+
+        Some(Scrollbar { track, thumb, top, max_top })
+    }
+
     fn input_method<'b>(
         &self,
         state: &'b State<Highlighter>,
@@ -510,6 +544,7 @@ struct State<Highlighter: text::Highlighter> {
     last_click: Option<mouse::Click>,
     drag_click: Option<mouse::click::Kind>,
     partial_scroll: f32,
+    scrollbar_drag: bool,
     last_theme: RefCell<Option<String>>,
     highlighter: RefCell<Highlighter>,
     highlighter_settings: Highlighter::Settings,
@@ -557,6 +592,25 @@ impl<Highlighter: text::Highlighter> operation::Focusable
 
     fn unfocus(&mut self) {
         self.focus = None;
+    }
+}
+
+/// The editor's vertical scrollbar. `top` and `max_top` are in lines.
+#[derive(Clone, Copy)]
+struct Scrollbar {
+    track: Rectangle,
+    thumb: Rectangle,
+    top: f32,
+    max_top: f32,
+}
+
+impl Scrollbar {
+    /// Scroll top that puts the thumb under a pointer at `y`.
+    fn top_at(&self, y: f32) -> f32 {
+        let usable = (self.track.height - self.thumb.height).max(1.0);
+        ((y - self.track.y - self.thumb.height / 2.0) / usable)
+            .clamp(0.0, 1.0)
+            * self.max_top
     }
 }
 
@@ -628,6 +682,7 @@ where
             last_click: None,
             drag_click: None,
             partial_scroll: 0.0,
+            scrollbar_drag: false,
             last_theme: RefCell::default(),
             highlighter: RefCell::new(Highlighter::new(
                 &self.highlighter_settings,
@@ -748,6 +803,43 @@ where
         };
 
         let state = tree.state.downcast_mut::<State<Highlighter>>();
+
+        // Dragging the scrollbar scrolls the editor without moving the caret.
+        let bounds = layout.bounds();
+        let bar = self.scrollbar(bounds);
+        let on_bar = bar.filter(|bar| cursor.position().is_some_and(|p| bar.track.contains(p)));
+        match event {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
+                if on_bar.is_some() =>
+            {
+                let bar = on_bar.unwrap();
+                state.scrollbar_drag = true;
+                let lines = bar.top_at(cursor.position().unwrap().y) - bar.top;
+                state.partial_scroll = 0.0;
+                shell.publish(on_edit(Action::Scroll { lines: lines.round() as i32 }));
+                shell.capture_event();
+                return;
+            }
+            Event::Mouse(mouse::Event::CursorMoved { .. }) if state.scrollbar_drag => {
+                if let Some(bar) = bar {
+                    let y = cursor.position().map_or(bar.track.y, |p| p.y);
+                    let lines = bar.top_at(y) - bar.top + state.partial_scroll;
+                    state.partial_scroll = lines.fract();
+                    shell.publish(on_edit(Action::Scroll { lines: lines as i32 }));
+                }
+                shell.capture_event();
+                return;
+            }
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
+                if state.scrollbar_drag =>
+            {
+                state.scrollbar_drag = false;
+                shell.capture_event();
+                return;
+            }
+            _ => {}
+        }
+
         let is_redraw = matches!(
             event,
             Event::Window(window::Event::RedrawRequested(_now)),
@@ -1004,6 +1096,8 @@ where
         _viewport: &Rectangle,
     ) {
         let bounds = layout.bounds();
+        // Read the scrollbar before borrowing the editor mutably below.
+        let scrollbar = self.scrollbar(bounds);
 
         let mut internal = self.content.0.borrow_mut();
         let state = tree.state.downcast_ref::<State<Highlighter>>();
@@ -1162,6 +1256,26 @@ where
                 Selection::Caret(_) => {}
             }
         }
+
+        if let Some(bar) = scrollbar {
+            let mut track = style.value;
+            track.a *= 0.12;
+            let mut thumb = style.selection;
+            thumb.a = 0.7;
+            for (rect, color) in [(bar.track, track), (bar.thumb, thumb)] {
+                renderer.fill_quad(
+                    renderer::Quad {
+                        bounds: rect,
+                        border: Border {
+                            radius: 4.0.into(),
+                            ..Border::default()
+                        },
+                        ..renderer::Quad::default()
+                    },
+                    Background::Color(color),
+                );
+            }
+        }
     }
 
     fn mouse_interaction(
@@ -1175,7 +1289,12 @@ where
         let is_disabled = self.on_edit.is_none();
 
         if cursor.is_over(layout.bounds()) {
-            if is_disabled {
+            if self
+                .scrollbar(layout.bounds())
+                .is_some_and(|bar| cursor.position().is_some_and(|p| bar.track.contains(p)))
+            {
+                mouse::Interaction::Grab
+            } else if is_disabled {
                 mouse::Interaction::NotAllowed
             } else {
                 mouse::Interaction::Text
@@ -1352,7 +1471,8 @@ impl<Message> Update<Message> {
 
 #[cfg(test)]
 mod tests {
-    use super::{line_at, line_top};
+    use super::{Scrollbar, line_at, line_top};
+    use iced::{Point, Rectangle, Size};
 
     #[test]
     fn line_top_unscrolled() {
@@ -1392,5 +1512,18 @@ mod tests {
     fn line_at_above_text_returns_scroll_line() {
         assert_eq!(line_at(0.0, 10.0, 4, 0.0, 20.0, 10), Some(4));
         assert_eq!(line_at(-50.0, 10.0, 4, 3.0, 20.0, 10), Some(4));
+    }
+
+    #[test]
+    fn scrollbar_thumb_position_maps_to_scroll_top() {
+        let bar = Scrollbar {
+            track: Rectangle::new(Point::new(0.0, 0.0), Size::new(8.0, 100.0)),
+            thumb: Rectangle::new(Point::new(0.0, 0.0), Size::new(8.0, 20.0)),
+            top: 10.0,
+            max_top: 80.0,
+        };
+        assert_eq!(bar.top_at(10.0), 0.0);
+        assert_eq!(bar.top_at(50.0), 40.0);
+        assert_eq!(bar.top_at(90.0), 80.0);
     }
 }
