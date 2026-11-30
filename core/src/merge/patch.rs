@@ -68,9 +68,15 @@ pub fn test_target() -> Target {
     Target::new("drukhal_patch_main", "Main")
 }
 
+/// The folder a patch descriptor `id` names, if it is one of ours.
+pub fn folder_of(id: &str) -> Option<&str> {
+    let folder = id.strip_prefix("mod/")?.strip_suffix(".mod")?;
+    (folder == LEGACY_FOLDER || folder.starts_with(FOLDER_PREFIX)).then_some(folder)
+}
+
 /// Whether the mod `id` is one of DrukhalManager's merged patches.
 pub fn is_patch(id: &str) -> bool {
-    id.strip_prefix("mod/").and_then(|f| f.strip_suffix(".mod")).is_some_and(|f| f == LEGACY_FOLDER || f.starts_with(FOLDER_PREFIX))
+    folder_of(id).is_some()
 }
 
 /// A folder for a new patch of the collection `collection`, unlike any

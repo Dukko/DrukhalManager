@@ -22,6 +22,9 @@ use drukhal_core::{diagnostics, platform};
 pub struct Library {
     pub user_dir: PathBuf,
     pub backup_dir: PathBuf,
+    /// Where the collections are saved. Tests point this at a temp dir so
+    /// they can't overwrite the user's real collections.
+    pub collections_path: PathBuf,
     pub game: Option<game::GameInstall>,
     pub settings: Settings,
     pub collections: Collections,
@@ -101,6 +104,7 @@ impl Library {
         let mut library = Self {
             user_dir,
             backup_dir: platform::data_dir().join("backups"),
+            collections_path: collections::path(),
             game,
             settings,
             collections,
@@ -140,7 +144,7 @@ impl Library {
         if let Some(c) = self.collections.get_mut(&active) {
             c.update(ids, &self.state.mods);
         }
-        if let Err(e) = self.collections.save(&collections::path()) {
+        if let Err(e) = self.collections.save(&self.collections_path) {
             return Err(tf!("Could not save collections: {error}", error = e));
         }
         self.state.dirty = false;
@@ -354,7 +358,7 @@ impl Library {
 
     /// Saves the collections as they are now.
     pub fn save_collections(&self) -> Result<(), String> {
-        self.collections.save(&collections::path()).map_err(|e| tf!("Could not save collections: {error}", error = e))
+        self.collections.save(&self.collections_path).map_err(|e| tf!("Could not save collections: {error}", error = e))
     }
 
     pub fn game_dir(&self) -> Option<PathBuf> {
@@ -366,8 +370,8 @@ impl Library {
     pub fn patch_target(&mut self) -> Target {
         let user_dir = self.user_dir.clone();
         let legacy = Target::new(patch::LEGACY_FOLDER, "").root(&user_dir).is_dir();
-        let (target, given) = self.collections.patch_target(legacy, |folder| user_dir.join("mod").join(folder).exists());
-        if given && let Err(e) = self.collections.save(&collections::path()) {
+        let (target, given) = self.collections.patch_target(legacy, |target| target.root(&user_dir).is_dir());
+        if given && let Err(e) = self.collections.save(&self.collections_path) {
             diagnostics::log!("patch", "Could not save collections: {e}");
         }
         target
@@ -944,6 +948,7 @@ mod tests {
         Library {
             user_dir: root.join("user"),
             backup_dir: root.join("backups"),
+            collections_path: root.join("collections.json"),
             game: None,
             settings: Settings::default(),
             collections: Collections::starting_with(Vec::new()),

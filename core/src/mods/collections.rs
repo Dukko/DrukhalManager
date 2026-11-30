@@ -198,17 +198,43 @@ impl Collections {
         Some(to)
     }
 
-    /// The active collection's merged patch. A collection without one is
-    /// given a folder for it: the patch older versions shared between
-    /// collections if `legacy_exists` and no collection has it yet, or else
-    /// a new folder that no collection uses and `on_disk` says is free.
+    /// A patch already in `collection`'s load order that is still on disk and
+    /// isn't another collection's. Its folder can hold merges made before
+    /// the collection got a folder of its own, or before it was renamed.
+    fn adoptable_patch(&self, collection: &str, on_disk: &impl Fn(&Target) -> bool) -> Option<Target> {
+        let c = self.get(collection)?;
+        c.mods
+            .iter()
+            .rev()
+            .filter_map(|id| patch::folder_of(id))
+            .map(|folder| Target::new(folder, collection).in_dir(c.patch_dir.clone()))
+            .find(|target| on_disk(target) && !self.list.iter().any(|other| other.name != collection && other.patch.as_deref() == Some(&target.folder)))
+    }
+
+    /// The active collection's merged patch. A collection without one adopts
+    /// a patch mod already in its load order, if it has one; otherwise it is
+    /// given a folder: the patch older versions shared between collections if
+    /// `legacy_exists` and no collection has it yet, or else a new folder that
+    /// no collection uses and `on_disk` says is free. A recorded folder that
+    /// is gone is recovered the same way, so renaming a collection or
+    /// importing its load order doesn't hide its old merges.
     /// Returns whether a folder was given, so the collections need saving.
-    pub fn patch_target(&mut self, legacy_exists: bool, on_disk: impl Fn(&str) -> bool) -> (Target, bool) {
+    pub fn patch_target(&mut self, legacy_exists: bool, on_disk: impl Fn(&Target) -> bool) -> (Target, bool) {
         let active = self.active.clone();
-        if let Some(c) = self.get(&active)
-            && let Some(folder) = &c.patch
-        {
-            return (Target::new(folder, &active).in_dir(c.patch_dir.clone()), false);
+        if let Some(folder) = self.get(&active).and_then(|c| c.patch.clone()) {
+            let target = Target::new(&folder, &active).in_dir(self.get(&active).and_then(|c| c.patch_dir.clone()));
+            if on_disk(&target) {
+                return (target, false);
+            }
+            if let Some(adopted) = self.adoptable_patch(&active, &on_disk) {
+                self.get_mut(&active).unwrap().patch = Some(adopted.folder.clone());
+                return (adopted, true);
+            }
+            return (target, false);
+        }
+        if let Some(adopted) = self.adoptable_patch(&active, &on_disk) {
+            self.get_mut(&active).unwrap().patch = Some(adopted.folder.clone());
+            return (adopted, true);
         }
         let folder = if legacy_exists && !self.list.iter().any(|c| c.patch.as_deref() == Some(patch::LEGACY_FOLDER)) {
             // Its merges were made for this load order; others drop it.
@@ -218,7 +244,9 @@ impl Collections {
             }
             patch::LEGACY_FOLDER.to_owned()
         } else {
-            patch::folder_for(&active, |f| on_disk(f) || self.list.iter().any(|c| c.patch.as_deref() == Some(f)))
+            patch::folder_for(&active, |f| {
+                on_disk(&Target::new(f, &active)) || self.list.iter().any(|c| c.patch.as_deref() == Some(f))
+            })
         };
         if let Some(c) = self.get_mut(&active) {
             c.patch = Some(folder.clone());
@@ -575,10 +603,35 @@ mod tests {
         assert_eq!(c.patch_target(true, |_| false), (target.clone(), false), "kept");
         // Another collection gets a new folder, even with the old one there.
         c.active = "Other".into();
-        let (other, _) = c.patch_target(true, |f| f == "drukhal_patch_other");
+        let (other, _) = c.patch_target(true, |t| t.folder == "drukhal_patch_other");
         assert_eq!(other.folder, "drukhal_patch_other_2", "a deleted collection's leftover folder isn't reused");
         assert_eq!(c.get("Default").unwrap().patch.as_deref(), Some(patch::LEGACY_FOLDER));
     }
+
+    #[test]
+    fn adopts_a_patch_mod_already_in_the_load_order() {
+        // Importing the game's load order brings the patch mod into a
+        // collection that has no patch folder recorded yet. Its merges must
+        // stay reachable instead of getting a fresh, empty folder.
+        let mut c = Collections::starting_with(vec!["mod/1.mod".into(), "mod/drukhal_patch_test.mod".into()]);
+        let (target, given) = c.patch_target(false, |t| t.folder == "drukhal_patch_test");
+        assert!(given, "the adopted folder must be saved");
+        assert_eq!(target.folder, "drukhal_patch_test");
+        assert_eq!(c.active().patch.as_deref(), Some("drukhal_patch_test"));
+    }
+
+    #[test]
+    fn recovers_when_the_recorded_patch_folder_was_renamed() {
+        // The load order still names the old patch; the recorded folder is
+        // gone (e.g. the collection was renamed after the patch was made).
+        let mut c = Collections::starting_with(vec!["mod/1.mod".into(), "mod/drukhal_patch_test.mod".into()]);
+        c.get_mut("Default").unwrap().patch = Some("drukhal_patch_new_name".into());
+        let (target, given) = c.patch_target(false, |t| t.folder == "drukhal_patch_test");
+        assert!(given);
+        assert_eq!(target.folder, "drukhal_patch_test");
+        assert_eq!(c.active().patch.as_deref(), Some("drukhal_patch_test"));
+    }
+
     use crate::mods::{Descriptor, Source};
 
     fn m(id: &str, name: &str, steam: Option<u64>) -> Mod {

@@ -2613,6 +2613,7 @@ mod tests {
         Library {
             user_dir: PathBuf::from("user"),
             backup_dir: PathBuf::from("backups"),
+            collections_path: std::env::temp_dir().join(format!("drukhal-test-collections-{}.json", std::process::id())),
             game: None,
             settings: drukhal_core::settings::Settings::default(),
             collections: drukhal_core::mods::collections::Collections::starting_with(Vec::new()),

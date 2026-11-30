@@ -860,6 +860,7 @@ mod tests {
         let mut library = Library {
             user_dir: root.join("user"),
             backup_dir: root.join("backups"),
+            collections_path: root.join("collections.json"),
             game: None,
             settings: Settings::default(),
             collections,
