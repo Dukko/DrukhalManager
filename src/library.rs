@@ -4,7 +4,7 @@
 //! launching). UI-free; the views only read it and call these.
 
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
 use drukhal_core::load_order_state::State;
@@ -72,9 +72,13 @@ impl Library {
 
     /// Finds the game and the mods, and reads the load order and the
     /// collections. Blocking: a few hundred small files.
-    pub fn load() -> Self {
+    ///
+    /// Also gives the problem with the settings, if they couldn't be read:
+    /// the broken file was kept aside, so the next save can't replace it
+    /// with defaults, and the user is told what happened.
+    pub fn load() -> (Self, Option<String>) {
         let home = platform::home_dir();
-        let settings = Settings::load(&settings::path());
+        let (settings, settings_problem) = load_settings(&settings::path());
         let options = &settings.game;
         let user_dir = options.data_dir.clone().unwrap_or_else(steam::stellaris_user_dir);
         let workshop_dirs = steam::workshop_dirs(&home, steam::STELLARIS_APP_ID);
@@ -121,7 +125,7 @@ impl Library {
         };
         library.recheck();
         library.open_patch();
-        library
+        (library, settings_problem)
     }
 
     /// Works the mods' problems out again, after the load order changed.
@@ -931,6 +935,17 @@ fn reload_summary(added: &[String], updated: &[String], removed: &[String], rest
     if parts.is_empty() { t!("Mods reloaded, none added or removed") } else { parts.join(" · ") }
 }
 
+/// The settings, and the problem to show if they couldn't be read. A file
+/// that can't be read is kept aside, so the next save can't replace it
+/// with defaults.
+fn load_settings(path: &Path) -> (Settings, Option<String>) {
+    let (settings, problem) = Settings::load_checked(path);
+    if let Some(problem) = &problem {
+        diagnostics::log!("app", "{problem}");
+    }
+    (settings, problem)
+}
+
 /// The collections file, or a first collection holding the current load
 /// order. An unreadable file is set aside rather than overwritten.
 fn load_collections(state: &State) -> Collections {
@@ -997,6 +1012,33 @@ mod tests {
 
     fn ids(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn a_broken_settings_file_survives_the_next_save() {
+        let dir = std::env::temp_dir().join(format!("drukhal-library-broken-settings-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.json");
+        let broken = r#"{"provider":"a newer build's value"#;
+        std::fs::write(&path, broken).unwrap();
+
+        // What start-up does with the settings.
+        let (settings, problem) = load_settings(&path);
+        assert!(problem.is_some(), "the problem is reported to the user");
+
+        // An ordinary save, as changing any preference makes.
+        settings.save(&path).unwrap();
+
+        // The old file is still there, with what it held: the defaults
+        // never replaced it.
+        let kept = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("settings.json.unreadable-"))
+            .expect("the broken file was kept aside");
+        assert_eq!(std::fs::read_to_string(kept.path()).unwrap(), broken, "the old file's content survives");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     fn library_in(root: &std::path::Path) -> Library {

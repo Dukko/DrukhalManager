@@ -341,7 +341,8 @@ enum Message {
     OpenSettings,
     Settings(preferences_view::Message),
     /// The keyring answered at start-up, with the saved AI and Steam keys.
-    ApiKeyLoaded(Option<Box<settings::Keyring>>),
+    /// The settings problem, if the settings file couldn't be read there.
+    ApiKeyLoaded(Option<(Box<settings::Keyring>, Option<String>)>),
     OpenCommands,
     Command(String),
     RunCommand(Command),
@@ -381,12 +382,21 @@ impl App {
         };
         // The AI key lives in the keyring, not in settings.json. Without
         // this the app asks to set up AI merging again on every launch.
-        // The keyring may prompt, so read it off the UI thread.
+        // The keyring may prompt, so read it off the UI thread. The
+        // settings are read the safe way, so a file that can't be read is
+        // kept aside instead of being replaced by the defaults.
         let api_key = Task::perform(
-            async { tokio::task::spawn_blocking(|| settings::Settings::load(&settings::path()).with_keyring()).await.ok() },
-            |found| Message::ApiKeyLoaded(found.map(Box::new)),
+            async {
+                tokio::task::spawn_blocking(|| {
+                    let (settings, problem) = settings::Settings::load_checked(&settings::path());
+                    (settings.with_keyring(), problem)
+                })
+                .await
+                .ok()
+            },
+            |found| Message::ApiKeyLoaded(found.map(|(keyring, problem)| (Box::new(keyring), problem))),
         );
-        let library = Library::load();
+        let (library, settings_problem) = Library::load();
         let mods = mods_view::State::new(&library);
         let logs = logs_view::State::new(&library);
         let saves = saves_view::State::new(&library);
@@ -397,6 +407,11 @@ impl App {
         app.restore = app.library.drifted_from_collection();
         let noticed = app.game_update.startup(&mut app.library);
         app.tell(noticed);
+        // The settings couldn't be read: the file was kept aside, and the
+        // user is told, so the defaults aren't mistaken for their own.
+        if let Some(problem) = settings_problem {
+            app.say(problem, true);
+        }
         if app.library.game.is_none() && platform::is_flatpak() {
             app.steam_access.open(&platform::home_dir());
         }
@@ -817,9 +832,15 @@ impl App {
                 }
             }
             Message::ApiKeyLoaded(found) => {
-                let Some(found) = found else { return Task::none() };
+                let Some((found, problem)) = found else { return Task::none() };
                 let moved = found.moved;
                 self.library.apply_keyring(*found);
+                // The settings file couldn't be read here. The start-up
+                // load may have found it first and said so already; this
+                // is the other case.
+                if let Some(problem) = problem {
+                    self.say(problem, true);
+                }
                 if moved && let Err(e) = self.library.settings.save(&settings::path()) {
                     diagnostics::log!("app", "Could not save the settings after moving keys to the keyring: {e}");
                 }
@@ -842,11 +863,15 @@ impl App {
                         self.say(saved.notice, false);
                         if saved.reload {
                             // Other folders: read the game and the mods again.
-                            self.library = Library::load();
+                            let (library, problem) = Library::load();
+                            self.library = library;
                             self.restore = self.library.drifted_from_collection();
                             self.mods = mods_view::State::new(&self.library);
                             self.conflicts = conflicts_view::State::new();
                             self.script = script_profile_view::State::new(&self.library);
+                            if let Some(problem) = problem {
+                                self.say(problem, true);
+                            }
                         } else {
                             self.library.settings = saved.settings;
                             self.mods.settings_changed(&self.library);
