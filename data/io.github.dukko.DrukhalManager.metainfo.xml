@@ -36,6 +36,19 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0" date="2026-11-30">
+      <description>
+        <p>DrukhalManager 3.0 is a full rewrite of the desktop interface in iced. Every part of the app has moved to the new toolkit, with the mod manager, conflict resolver and AI merge tools carried over from 2.7.</p>
+        <ul>
+          <li>Load order, collections, saves and launching: drag reordering, undo and redo, the Paradox Launcher playset, Workshop previews and requirements, and continuing the last save</li>
+          <li>Conflicts: each mod's version beside an editable merge draft, with the game's winner explained, keyboard and right-click merge actions, ignore rules, an external merge tool and a folded Done section</li>
+          <li>Merge with AI for objects, whole files and replaced inline scripts, with streamed results, cancellation, retries and live-editable drafts; Merge Simple Ones and Merge All with AI</li>
+          <li>Game updates: Update All with AI, a changed-by-the-game section, mod author bug reports, and fixing game errors by hand or with AI</li>
+          <li>Preferences, Smart Sort, script performance, keyboard shortcuts, notification history, a command palette, self-update from the Updates page and desktop theme colours</li>
+          <li>Safer file handling: mod file reads refuse paths that leave the mod, unreadable settings are kept aside and reported, and zipped mods unpack at startup</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-rc.5" date="2026-11-30" type="development">
       <description>
         <ul>
