@@ -61,7 +61,6 @@ pub fn field(p: &Palette, radius: f32, focus_ring: bool) -> text_input::Style {
 }
 
 /// The pill-shaped tray a segmented control sits in; pad it by 4.
-#[allow(dead_code)]
 pub fn segment_track(p: &Palette) -> container::Style {
     surface(p.container_low, p.on_window, 999.0)
 }
@@ -76,13 +75,11 @@ pub fn segment(p: &Palette, selected: bool, quiet: bool, status: button::Status)
 }
 
 /// A list row as a pill: tonal at rest, `secondary` when selected.
-#[allow(dead_code)]
 pub fn tile(p: &Palette, selected: bool) -> container::Style {
     surface(if selected { p.secondary } else { p.container_low }, p.on_window, 999.0)
 }
 
 /// A filter chip button: `secondary` when on, otherwise transparent with an outline.
-#[allow(dead_code)]
 pub fn filter_chip(p: &Palette, selected: bool, status: button::Status) -> button::Style {
     if selected {
         return pill(p.secondary, p.on_window, status);
@@ -90,55 +87,42 @@ pub fn filter_chip(p: &Palette, selected: bool, status: button::Status) -> butto
     button::Style { border: Border { radius: 999.0.into(), width: 1.0, color: c(p.outline) }, ..ghost(p.on_window, status) }
 }
 
-#[allow(dead_code)]
 pub fn info_chip<'a, M: 'a>(label: impl text::IntoFragment<'a>, p: &Palette) -> Element<'a, M> {
     let (bg, fg) = (p.container_high, p.muted);
     container(text(label).size(12).color(c(fg))).padding([3, 10]).style(move |_| surface(bg, fg, 999.0)).into()
 }
 
-#[allow(dead_code)]
-pub fn tag_chip<'a, M: 'a>(label: impl text::IntoFragment<'a>, p: &Palette) -> Element<'a, M> {
-    let (fg, edge) = (p.muted, p.outline);
-    container(text(label).size(12).color(c(fg))).padding([3, 10]).style(move |_| outlined(edge, 999.0)).into()
-}
-
 /// A bar that floats over the content, such as the bulk-action bar.
-#[allow(dead_code)]
 pub fn floating_bar(p: &Palette) -> container::Style {
     container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 10.0), blur_radius: 30.0 }, ..surface(p.container_high, p.on_window, 999.0) }
 }
 
 /// A rounded pane.
-#[allow(dead_code)]
 pub fn card(p: &Palette) -> container::Style {
     surface(p.container_low, p.on_window, 28.0)
 }
 
+/// A rounded row or banner one tone above `card`.
+pub fn panel(p: &Palette) -> container::Style {
+    surface(p.container, p.on_window, 28.0)
+}
+
+/// A round badge, such as a load-order position.
+pub fn badge(p: &Palette) -> container::Style {
+    surface(p.container, p.muted, 999.0)
+}
+
 /// A pill search box; the accent ring only shows while it has focus.
-#[allow(dead_code)]
 pub fn search_field(p: &Palette, status: text_input::Status) -> text_input::Style {
     field(p, 999.0, matches!(status, text_input::Status::Focused { .. }))
 }
 
-/// The outer pill of a split button; fill it with `split_part` buttons around a `split_divider`.
-#[allow(dead_code)]
-pub fn split_container(p: &Palette) -> container::Style {
-    surface(p.accent, p.on_accent, 999.0)
-}
+/// The height of one line of 14px text, which `centered` pads around.
+const LINE: f32 = 18.0;
 
-#[allow(dead_code)]
-pub fn split_part(p: &Palette, status: button::Status) -> button::Style {
-    ghost(p.on_accent, status)
-}
-
-#[allow(dead_code)]
-pub fn split_divider(p: &Palette) -> container::Style {
-    surface_color(alpha(p.on_accent, 0.3))
-}
-
-#[allow(dead_code)]
-fn surface_color(color: Color) -> container::Style {
-    container::Style { background: Some(Background::Color(color)), ..container::Style::default() }
+/// Content centred vertically in a button of at least `height`: it pads rather than fixing the height, so wrapped or long translated labels grow the button instead of clipping.
+pub fn centered<'a, M: 'a>(content: impl Into<Element<'a, M>>, height: f32) -> Element<'a, M> {
+    container(content).padding([(height - LINE) / 2.0, 0.0]).into()
 }
 
 pub fn chip<'a, M: 'a>(label: impl text::IntoFragment<'a>, tone: Rgb) -> Element<'a, M> {

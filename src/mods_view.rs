@@ -26,7 +26,7 @@ use crate::mod_details;
 use crate::palette::Palette;
 use crate::script_profile_view;
 use crate::smart_sort_view;
-use crate::style::{MONO, alpha, c, chip, field, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, badge, c, card, centered, chip, field, filter_chip, ghost, icon, icons, info_chip, pill, search_field, surface, tile};
 use crate::thumbnails;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -86,8 +86,8 @@ pub(crate) enum SortMenu {
     Collection,
 }
 
-/// About how tall a load order row is, to tell its top half from its bottom.
-const ROW_HEIGHT: f32 = 58.0;
+/// How tall a load order row is with its gap, to tell its top half from its bottom.
+const ROW_HEIGHT: f32 = 72.0;
 
 pub struct State {
     /// The selected mod, by index into the library's mods.
@@ -897,7 +897,7 @@ impl State {
                     .size(13)
                     .padding([6, 10])
                     .width(70)
-                    .style(move |_, _| field(p, 10.0, false));
+                    .style(move |_, _| field(p, 999.0, false));
                 items = items.push(
                     container(row![text(t!("Load position")).size(13).width(Fill), tooltip(field, container(text(t!("Load position: type a number to move this mod there")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom)].align_y(iced::Center)).padding([4, 12]),
                 );
@@ -1010,21 +1010,21 @@ impl State {
     }
 
     pub fn header_actions<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let collection = button(row![text(t!("Collection")).size(13).color(c(p.muted)), text(&library.collections.active).size(14)].spacing(8).align_y(iced::Center))
-            .padding([8, 16])
+        let collection = button(centered(row![text(t!("Collection")).size(13).color(c(p.muted)), text(&library.collections.active).size(14)].spacing(8).align_y(iced::Center), 44.0))
+            .padding([0, 16])
             .on_press(Message::View(View::Collections))
             .style(move |_, s| pill(p.container_high, p.on_window, s));
         let search: Element<'a, Message> = if self.view == View::LoadOrder {
-            text_input(&t!("Search mods"), &self.search).id(SEARCH_INPUT).on_input(Message::Search).padding([10, 16]).width(260).style(move |_, _| field(p, 999.0, false)).into()
+            text_input(&t!("Search mods"), &self.search).id(SEARCH_INPUT).on_input(Message::Search).padding([14, 20]).width(260).style(move |_, s| search_field(p, s)).into()
         } else {
             space().width(260).into()
         };
-        let save = button(text(if library.state.dirty { t!("Save") } else { t!("Saved") }).size(14))
-            .padding([10, 18])
+        let save = button(centered(row![icon(icons::OK, 18, p.on_window), text(if library.state.dirty { t!("Save") } else { t!("Saved") }).size(14)].spacing(8).align_y(iced::Center), 44.0))
+            .padding([0, 18])
             .on_press_maybe(library.state.dirty.then_some(Message::Save))
-            .style(move |_, s| pill(p.secondary, p.on_window, s));
-        let launch = button(row![icon(icons::PLAY, 18, p.on_accent), text(t!("Launch Stellaris")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
-            .padding([10, 20])
+            .style(move |_, s| pill(p.container_high, p.on_window, s));
+        let launch = button(centered(row![icon(icons::PLAY, 18, p.on_accent), text(t!("Launch Stellaris")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center), 44.0))
+            .padding([0, 20])
             .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume: false }))
             .style(move |_, s| pill(p.accent, p.on_accent, s));
         row![collection, search, save, launch].spacing(10).align_y(iced::Center).into()
@@ -1105,9 +1105,9 @@ impl State {
             let fg = if selected { p.on_window } else { p.muted };
             let label = if v == View::ScriptProfile { profile.clone().unwrap_or_else(|| v.label()) } else { v.label() };
             let size = if v == View::ScriptProfile { 12 } else { 14 };
-            button(row![icon(v.icon(), 20, fg), text(label).size(size).color(c(fg))].spacing(12).align_y(iced::Center))
+            button(centered(row![icon(v.icon(), 20, fg), text(label).size(size).color(c(fg))].spacing(12).align_y(iced::Center), 44.0))
                 .width(Fill)
-                .padding([10, 14])
+                .padding([0, 16])
                 .on_press(Message::View(v))
                 .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
                 .into()
@@ -1127,7 +1127,7 @@ impl State {
         )
         .padding(14)
         .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 16.0));
+        .style(move |_| surface(p.container, p.on_window, 28.0));
         // Shown while the load order has no compatibility patches; the
         // Patches header in the list offers the same action.
         let find: Element<'a, Message> = if self.categories.contains(&Some(Category::Patches)) {
@@ -1143,7 +1143,7 @@ impl State {
             .width(220)
             .height(Fill)
             .padding(8)
-            .style(move |_| surface(p.container_low, p.on_window, 24.0))
+            .style(move |_| card(p))
             .into()
     }
 
@@ -1151,7 +1151,7 @@ impl State {
         let query = Query::parse(&self.search);
         let matches = |i: usize| self.facts.get(i).is_some_and(|facts| query.matches(facts) && self.filter.matches(facts));
         let headers = !library.settings.hide_category_headers && self.filter == filter::View::All && query.is_empty();
-        let mut list = column![].spacing(2);
+        let mut list = column![];
         let mut shown_any = false;
         if self.filter == filter::View::All {
             let shown = library.state.enabled.iter().filter(|&&i| matches(i)).count();
@@ -1211,33 +1211,36 @@ impl State {
         let filters = row(filter::View::ALL.into_iter().map(|view| {
             let on = self.filter == view;
             let fg = if on { p.on_window } else { p.muted };
-            button(row![icon(filter_icon(view), 14, fg), text(view.title()).size(12).color(c(fg))].spacing(6).align_y(iced::Center))
-                .padding([5, 11])
+            button(centered(row![icon(filter_icon(view), 14, fg), text(view.title()).size(13).color(c(fg))].spacing(6).align_y(iced::Center), 34.0))
+                .padding([0, 14])
                 .on_press(Message::Filter(view))
-                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.muted, s) })
+                .style(move |_, s| filter_chip(p, on, s))
                 .into()
         }))
-        .spacing(4)
+        .spacing(8)
         .wrap();
         let sort = |label: String, message: Message, primary: bool| {
-            button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| if primary { pill(p.container_high, p.on_window, s) } else { ghost(p.muted, s) })
+            button(centered(text(label).size(14), 40.0)).padding([0, 16]).on_press(message).style(move |_, s| if primary { pill(p.secondary, p.on_window, s) } else { filter_chip(p, false, s) })
         };
         let all_on = !library.state.mods.is_empty() && library.state.enabled.len() == library.state.mods.len();
         let outdated = library.state.enabled.iter().filter(|&&i| self.facts.get(i).is_some_and(|facts| facts.outdated)).count();
         let outdated_button = (outdated > 0).then(|| {
             let version = library.game_version().map_or_else(|| t!("this game"), |v| format!("v{}", drukhal_core::mods::game_update::major_minor(v)));
-            button(text(tnf!("{count} mod not updated for {version}…", "{count} mods not updated for {version}…", count = outdated, version = version)).size(12).color(c(p.warning)))
-                .padding([6, 12])
+            button(centered(text(tnf!("{count} mod not updated for {version}…", "{count} mods not updated for {version}…", count = outdated, version = version)).size(13).color(c(p.warning)), 40.0))
+                .padding([0, 16])
                 .on_press(Message::OutdatedMods)
                 .style(move |_, s| ghost(p.warning, s))
         });
+        let game = library.game_version().map_or_else(|| t!("Stellaris not found"), |v| tf!("Stellaris {version}", version = v));
         let head = column![
             row![
                 text(t!("Load order")).size(20),
+                text(game).size(14).color(c(p.muted)),
+                info_chip(tf!("{on} of {installed} enabled", on = library.state.enabled.len(), installed = library.state.mods.len()), p),
                 space().width(Fill),
-                text(if library.state.dirty { t!("Unsaved changes · Ctrl+S") } else { String::new() }).size(12).color(c(p.warning)),
+                library.state.dirty.then(|| chip(t!("Unsaved changes · Ctrl+S"), p.warning)),
             ]
-            .spacing(8)
+            .spacing(10)
             .align_y(iced::Center),
             row![
                 sort(t!("Sort Collection…"), Message::OpenSortMenu(SortMenu::Collection), true),
@@ -1261,7 +1264,6 @@ impl State {
             .width(Length::FillPortion(3))
             .height(Fill)
             .padding(12)
-            .style(move |_| surface(p.container_low, p.on_window, 24.0))
             .into()
     }
 
@@ -1299,7 +1301,7 @@ impl State {
         )
         .padding([10, 16])
         .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 10.0))
+        .style(move |_| surface(p.container, p.on_window, 999.0))
         .into()
     }
 
@@ -1318,10 +1320,8 @@ impl State {
         }
         // Made for another game version: worth a glance, not an alarm.
         let supported = m.descriptor.game_version();
-        if let Some(game) = library.game_version()
-            && !supported.is_empty()
-            && !drukhal_core::mods::checks::version_matches(supported, game)
-        {
+        let mismatched = library.game_version().is_some_and(|game| !supported.is_empty() && !drukhal_core::mods::checks::version_matches(supported, game));
+        if mismatched {
             flags = flags.push(chip(tf!("for {version}", version = supported), p.warning));
         }
         if m.error.is_some() || m.content.is_none() {
@@ -1331,12 +1331,15 @@ impl State {
         // Not while searching or filtering: hidden rows would make a drop
         // land unseen.
         let draggable = pos.is_some() && self.search.trim().is_empty() && self.filter == filter::View::All;
-        let thumbnail: Element<'a, Message> = self.thumbnails.borrow_mut().widget(m, 28, p);
+        let thumbnail: Element<'a, Message> = self.thumbnails.borrow_mut().widget(m, 48, p);
         let handle: Element<'a, Message> = match pos {
             Some(pos) if draggable => mouse_area(container(icon(icons::DRAG, 18, p.muted)).padding([8, 4])).on_press(Message::DragStart(pos)).interaction(mouse::Interaction::Grab).into(),
             _ => container(icon(icons::DRAG, 18, if enabled { p.outline } else { p.window })).padding([8, 4]).into(),
         };
-        let position = pos.map_or_else(|| "  ".to_owned(), |pos| format!("{:>3}", pos + 1));
+        let position: Element<'a, Message> = match pos {
+            Some(pos) => container(text((pos + 1).to_string()).font(MONO).size(13).color(c(p.muted))).center(34).style(move |_| badge(p)).into(),
+            None => space().width(34).height(34).into(),
+        };
         let subtitle = match (m.source, m.descriptor.remote_file_id) {
             (Source::Workshop, Some(id)) => tf!("Workshop · {id}", id = id),
             (Source::Workshop, None) => t!("Workshop"),
@@ -1344,37 +1347,36 @@ impl State {
         };
         let mut marks = row![].spacing(6).align_y(iced::Center);
         if let Some(note) = library.settings.notes.get(&m.id) {
-            marks = marks.push(hint(icon(icons::SWAP, 15, p.muted), note.clone(), p));
+            marks = marks.push(hint(container(icon(icons::SWAP, 14, p.on_window)).padding([6, 10]).style(move |_| tile(p, true)).into(), note.clone(), p));
         }
         let conflicts = self.conflict_counts.get(i).copied().unwrap_or(0);
         if conflicts > 0 {
             marks = marks.push(hint(chip(tnf!("{count} conflict", "{count} conflicts", count = conflicts), p.warning), t!("These are counted from the last conflict scan."), p));
         }
+        let version: Element<'a, Message> = if supported.is_empty() || mismatched { space().width(0).into() } else { info_chip(supported.to_owned(), p) };
         let content = row![
-            thumbnail,
             handle,
-            text(position).font(MONO).size(13).color(c(p.muted)),
-            column![text(name(library, i)).size(15).color(c(fg)), text(subtitle).size(12).color(c(p.muted))].width(Fill),
+            position,
+            thumbnail,
+            column![text(name(library, i)).size(15).color(c(fg)), row![text(subtitle).size(12).color(c(p.muted)), version].spacing(8).align_y(iced::Center)].spacing(3).width(Fill),
             marks,
             flags,
-            text(m.descriptor.game_version().to_owned()).font(MONO).size(12).color(c(p.muted)),
-            toggler(enabled).on_toggle(move |on| Message::Toggle(i, on)).size(20),
+            toggler(enabled).on_toggle(move |on| Message::Toggle(i, on)).size(24).style(move |_, status| toggle_style(p, status)),
         ]
         .spacing(12)
         .align_y(iced::Center);
         let dragged = self.drag.is_some_and(|d| Some(d.from) == pos);
-        let row_button = button(content).width(Fill).padding([10, 16]).on_press(Message::Bulk(bulk_view::Message::Row(i))).style(move |_, s| {
-            let mut st = if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
-            st.border.radius = 16.0.into();
+        let row_button = button(content).width(Fill).padding([8, 10]).on_press(Message::Bulk(bulk_view::Message::Row(i))).style(move |_, s| {
+            let mut st = ghost(fg, s);
             if dragged {
                 // Where it was: an outline, so the gap reads as its old place.
-                st.background = None;
                 st.text_color = alpha(p.on_window, 0.4);
-                st.border = iced::Border { radius: 16.0.into(), width: 1.5, color: c(p.outline) };
+                st.border = iced::Border { radius: 999.0.into(), width: 1.5, color: c(p.outline) };
             }
             st
         });
-        let row_area = mouse_area(row_button)
+        let tiled = container(row_button).width(Fill).style(move |_| if dragged { iced::widget::container::Style::default() } else { tile(p, selected) });
+        let row_area = mouse_area(container(tiled).padding([4, 0]))
             .on_right_press(Message::OpenMenu(i))
             .interaction(if self.drag.is_some() { mouse::Interaction::Grabbing } else { mouse::Interaction::ContextMenu });
         match pos {
@@ -1517,6 +1519,22 @@ fn requirements_to_get(all: &[mods::Mod], enabled: &[usize], i: usize) -> (Vec<u
 fn name(library: &Library, i: usize) -> &str {
     let m = library.mod_at(i);
     library.settings.aliases.get(&m.id).map_or_else(|| mods::display_name(m), String::as_str)
+}
+
+fn toggle_style(p: &Palette, status: iced::widget::toggler::Status) -> iced::widget::toggler::Style {
+    let on = matches!(status, iced::widget::toggler::Status::Active { is_toggled: true } | iced::widget::toggler::Status::Hovered { is_toggled: true } | iced::widget::toggler::Status::Disabled { is_toggled: true });
+    let (track, knob) = if on { (c(p.accent), c(p.on_accent)) } else { (c(p.container_high), c(p.muted)) };
+    iced::widget::toggler::Style {
+        background: iced::Background::Color(track),
+        background_border_width: if on { 0.0 } else { 2.0 },
+        background_border_color: c(p.outline),
+        foreground: iced::Background::Color(knob),
+        foreground_border_width: 0.0,
+        foreground_border_color: Color::TRANSPARENT,
+        text_color: None,
+        border_radius: None,
+        padding_ratio: 0.2,
+    }
 }
 
 fn section<'a>(p: &'a Palette, label: String) -> Element<'a, Message> {

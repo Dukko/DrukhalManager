@@ -40,7 +40,7 @@ use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use folding::Folding;
 use crate::palette::{Palette, Rgb};
-use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, c, card, centered, chip, filled_chip, filter_chip, floating_bar, ghost, icon, icons, info_chip, panel, pill, search_field, segment, segment_track, surface};
 
 /// The most queue rows drawn at once; search narrows the rest.
 const QUEUE_LIMIT: usize = 300;
@@ -2601,11 +2601,7 @@ impl State {
         let edit = self.inline_edit.as_ref()?;
         let comparison = scripts.get(at)?;
         let picks = row(scripts.iter().enumerate().map(|(i, s)| {
-            button(text(s.left.name.as_str()).font(MONO).size(12))
-                .padding([6, 12])
-                .on_press(Message::InlineSelect(i))
-                .style(move |_, st| if i == at { pill(p.secondary, p.on_window, st) } else { ghost(p.on_window, st) })
-                .into()
+            button(text(s.left.name.as_str()).font(MONO).size(12)).padding([9, 16]).on_press(Message::InlineSelect(i)).style(move |_, st| filter_chip(p, i == at, st)).into()
         }))
         .spacing(6);
         let left = crate::tool_ui::code_pane(p, comparison.left.source_label.clone(), comparison.left.path.clone(), &comparison.left.text, Fill);
@@ -2626,35 +2622,35 @@ impl State {
             .padding(10)
             .height(Fill)
             .style(move |_, _| text_editor::Style {
-                background: Background::Color(c(p.window)),
-                border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                background: Background::Color(c(p.container_low)),
+                border: Border { radius: 0.0.into(), width: 0.0, color: Color::TRANSPARENT },
                 placeholder: c(p.muted),
                 value: c(p.on_window),
                 selection: c(p.secondary),
             });
         let right = column![
             column![text(comparison.right.source_label.as_str()).size(14), text(comparison.right.path.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2),
-            container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+            container(editor).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)),
         ]
         .spacing(10);
         let panes = row![container(left).width(Length::FillPortion(1)), container(right).width(Length::FillPortion(1))].spacing(12).height(Fill);
         let merge = if running {
-            button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::InlineStop).style(move |_, s| pill(p.container, p.on_window, s))
+            button(centered(text(t!("Stop")).size(14), 44.0)).padding([0, 18]).on_press(Message::InlineStop).style(move |_, s| pill(p.secondary, p.on_window, s))
         } else {
-            button(row![icon(icons::AI, 18, p.on_accent), text(t!("Merge with AI")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
-                .padding([10, 18])
+            button(centered(row![icon(icons::AI, 18, p.on_accent), text(t!("Merge with AI")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center), 44.0))
+                .padding([0, 18])
                 .on_press(Message::InlineMerge)
                 .style(move |_, s| pill(p.accent, p.on_accent, s))
         };
-        let save = button(text(t!("Save to Patch")).size(14)).padding([10, 18]).on_press_maybe((!running).then_some(Message::InlineSave)).style(move |_, s| pill(p.container, p.on_window, s));
-        let name = text_input(&t!("Save as script name"), &edit.name).on_input(Message::InlineName).padding([8, 14]).style(move |_, _| field(p, 999.0, false));
+        let save = button(centered(text(t!("Save to Patch")).size(14), 44.0)).padding([0, 18]).on_press_maybe((!running).then_some(Message::InlineSave)).style(move |_, s| pill(p.secondary, p.on_window, s));
+        let name = text_input(&t!("Save as script name"), &edit.name).on_input(Message::InlineName).size(14).padding([13, 16]).style(move |_, s| search_field(p, s));
         let banner: Element<'a, Message> = match &edit.banner {
             Some((message, failed)) => text(message.as_str()).size(12).color(c(if *failed { p.error } else { p.muted })).into(),
             None if running => text(t!("Merging…")).size(12).color(c(p.muted)).into(),
             None => space().into(),
         };
         let controls = row![name, merge, save].spacing(8).align_y(iced::Center);
-        let close = button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::InlineClose).style(move |_, s| pill(p.container, p.on_window, s));
+        let close = button(centered(text(t!("Close")).size(14), 44.0)).padding([0, 18]).on_press(Message::InlineClose).style(move |_, s| pill(p.secondary, p.on_window, s));
         let title = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = scripts.len());
         let card = container(
             column![
@@ -2669,7 +2665,7 @@ impl State {
         .padding(22)
         .width(1000)
         .height(700)
-        .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 24.0) });
+        .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 28.0) });
         let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::InlineClose);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
@@ -3364,12 +3360,12 @@ impl State {
         };
         row![
             text(when).size(13).color(c(p.muted)),
-            button(text(if self.merging_simple { t!("Merging…") } else { t!("Merge simple ones") }).size(14))
-                .padding([10, 18])
+            button(centered(text(if self.merging_simple { t!("Merging…") } else { t!("Merge simple ones") }).size(14), 44.0))
+                .padding([0, 18])
                 .on_press_maybe((!self.scanning && !self.merging_simple && self.analysis.as_ref().is_some_and(|a| !a.simple.is_empty())).then_some(Message::MergeSimple))
-                .style(move |_, s| pill(p.secondary, p.on_window, s)),
-            button(row![icon(icons::REFRESH, 16, p.on_window), text(t!("Rescan")).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press_maybe((!self.scanning).then_some(Message::Scan)).style(move |_, s| pill(p.container_high, p.on_window, s)),
-            button(row![icon(icons::HIDE, 16, p.on_window), text(t!("Rules…")).size(14)].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+            button(centered(row![icon(icons::REFRESH, 16, p.on_window), text(t!("Rescan")).size(14)].spacing(8).align_y(iced::Center), 44.0)).padding([0, 18]).on_press_maybe((!self.scanning).then_some(Message::Scan)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+            button(centered(row![icon(icons::HIDE, 16, p.on_window), text(t!("Rules…")).size(14)].spacing(8).align_y(iced::Center), 44.0)).padding([0, 18]).on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules)).style(move |_, s| pill(p.container_high, p.on_window, s)),
         ]
         .spacing(12)
         .align_y(iced::Center)
@@ -3454,7 +3450,7 @@ impl State {
         .width(76)
         .height(Fill)
         .padding([14, 8])
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| card(p))
         .into()
     }
 
@@ -3467,17 +3463,7 @@ impl State {
         };
         let filters = row(Filter::ALL.iter().map(|&f| {
             let on = f == self.filter;
-            button(text(f.label()).size(12))
-                .padding([5, 10])
-                .on_press(Message::Filter(f))
-                .style(move |_, s| {
-                    let mut st = if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
-                    if !on {
-                        st.border = Border { radius: 999.0.into(), width: 1.0, color: alpha(p.outline, 0.5) };
-                    }
-                    st
-                })
-                .into()
+            button(text(f.label()).size(12)).padding([6, 12]).on_press(Message::Filter(f)).style(move |_, s| filter_chip(p, on, s)).into()
         }))
         .spacing(4)
         .wrap();
@@ -3538,7 +3524,7 @@ impl State {
                 text(tf!("{done} done · {left} to go", done = done, left = total - done)).size(11).color(c(p.muted)),
                 errors,
                 self.outdated_banner(library, p),
-                text_input(&t!("Search objects and files"), &self.search).id(search_id()).on_input(Message::Search).padding([8, 14]).style(move |_, _| field(p, 999.0, false)),
+                text_input(&t!("Search objects and files"), &self.search).id(search_id()).on_input(Message::Search).size(14).padding([13, 16]).style(move |_, s| search_field(p, s)),
                 self.mod_picker_view(p),
                 filters,
                 scrollable(list).height(Fill),
@@ -3549,7 +3535,7 @@ impl State {
         .width(360)
         .height(Fill)
         .padding(14)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| card(p))
         .into()
     }
 
@@ -3561,8 +3547,9 @@ impl State {
         }
         let selected = self.mod_filter.as_deref().and_then(|id| self.mod_picker.options().iter().find(|choice| choice.id.as_deref() == Some(id)));
         iced::widget::combo_box(&self.mod_picker, &t!("Filter by Mod"), selected, Message::PickMod)
-            .padding([8, 14])
-            .input_style(move |_, _| field(p, 999.0, false))
+            .size(14)
+            .padding([13, 16])
+            .input_style(move |_, s| search_field(p, s))
             .width(Fill)
             .into()
     }
@@ -3602,7 +3589,7 @@ impl State {
         ]
         .spacing(8)
         .align_y(iced::Center);
-        mouse_area(container(heading).padding([6, 8])).on_right_press(Message::FolderMenu(group.key.clone())).into()
+        mouse_area(container(heading).padding([10, 16])).on_right_press(Message::FolderMenu(group.key.clone())).into()
     }
 
     /// What a folder heading offers: ignoring the whole folder, or making a
@@ -3639,7 +3626,7 @@ impl State {
                     .style(move |_, s| pill(p.container_high, p.on_window, s)),
             );
         }
-        container(actions.wrap()).padding([2, 8]).into()
+        container(actions.wrap()).padding([2, 16]).into()
     }
 
     /// The queue's note about merges whose mods changed since, which leads
@@ -3671,7 +3658,7 @@ impl State {
 
     fn queue_row<'a>(&'a self, p: &'a Palette, item: Item, status: Status) -> Element<'a, Message> {
         let selected = self.selected == Some(item);
-        let (label, tone) = status_look(p, status);
+        let (label, _) = status_look(p, status);
         let edited = selected && self.merged.is_some();
         let analysis = self.analysis.as_deref();
         let title = match (item, analysis) {
@@ -3682,23 +3669,27 @@ impl State {
         let row_label = self.labels.get(&item);
         let subtitle = row_label.map_or_else(String::new, |l| subtitle(l, status, self.ignored.get(&item).copied()));
         let warn: Element<'a, Message> = if status == Status::Stale { icon(icons::WARNING, 16, p.warning) } else { space().into() };
+        let badge = if edited {
+            filled_chip(t!("Editing"), p.accent, p.on_accent)
+        } else {
+            match status {
+                Status::NeedsMerge | Status::Stale => filled_chip(label, p.warning, p.window),
+                Status::Done => filled_chip(label, p.container.mix(p.success, 0.25), p.success),
+                _ => filled_chip(label, p.container_high, p.muted),
+            }
+        };
         let content = row![
-            container(space()).width(4).height(40).style(move |_| surface(tone, tone, 2.0)),
-            column![text(title).font(MONO).size(13).wrapping(text::Wrapping::Glyph), text(subtitle).size(11).color(c(p.muted)).wrapping(text::Wrapping::Glyph)].spacing(4).width(Fill),
+            column![text(title).font(MONO).size(12.5).wrapping(text::Wrapping::Glyph), text(subtitle).size(11).color(c(p.muted)).wrapping(text::Wrapping::Glyph)].spacing(2).width(Fill),
             warn,
-            if edited { chip(t!("Editing"), p.accent) } else { chip(label, tone) },
+            badge,
         ]
-        .spacing(12)
+        .spacing(8)
         .align_y(iced::Center);
         let main = button(content)
             .width(Fill)
-            .padding([10, 12])
+            .padding(iced::Padding { top: 8.0, right: 12.0, bottom: 8.0, left: 16.0 })
             .on_press(Message::Select(item))
-            .style(move |_, s| {
-                let mut st = if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
-                st.border.radius = 16.0.into();
-                st
-            });
+            .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
         let main: Element<'a, Message> = match row_label {
             Some(l) => tooltip(main, container(text(l.hover.as_str()).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom).into(),
             None => main.into(),
@@ -3743,7 +3734,7 @@ impl State {
                 .align_y(iced::Center),
             )
             .padding([12, 16])
-            .style(move |_| container::Style { border: Border { radius: 16.0.into(), width: if wins { 2.0 } else { 0.0 }, color: c(p.accent) }, ..surface(p.container, p.on_window, 16.0) })
+            .style(move |_| container::Style { border: Border { radius: 28.0.into(), width: if wins { 2.0 } else { 0.0 }, color: c(p.accent) }, ..card(p) })
             .into()
         }))
         .spacing(8);
@@ -3754,11 +3745,18 @@ impl State {
             (None, true) => placeholder(p, t!("Reading the images…"), String::new()),
             _ => scrollable(rows).height(Fill).into(),
         };
+        let folder = scan::file_folder(&f.path);
+        let file_name = text(f.path.rsplit('/').next().unwrap_or(&f.path)).font(MONO).size(15).wrapping(text::Wrapping::Glyph).width(Fill);
+        let heading: Element<'a, Message> = if folder.is_empty() {
+            file_name.into()
+        } else {
+            column![text(folder).font(MONO).size(12).color(c(p.muted)).wrapping(text::Wrapping::Glyph).width(Fill), file_name].spacing(2).width(Fill).into()
+        };
         column![
-            column![text(scan::file_folder(&f.path).to_owned()).size(12).color(c(p.accent)), text(f.path.rsplit('/').next().unwrap_or(&f.path).to_owned()).font(MONO).size(24)].spacing(2).padding([0, 8]),
+            row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = f.mods.len()), p)].spacing(10).align_y(iced::Center).width(Fill).padding([0, 8]),
             banner(p, if done { t!("The merged patch ships its own copy of this file.") } else { t!("Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch.") }),
             copies,
-            container(row![space().width(Fill), self.ignore_button(p)]).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0)),
+            container(container(self.ignore_button(p)).padding(6).style(move |_| floating_bar(p))).center_x(Fill),
         ]
         .spacing(12)
         .width(Fill)
@@ -3774,11 +3772,7 @@ impl State {
         let winner = f.mods.last().copied();
         let picks = row(copies.copies.iter().enumerate().map(|(i, copy)| {
             let on = i == left || i == right;
-            button(text(copy.label.as_str()).size(12))
-                .padding([6, 12])
-                .on_press(Message::ImageRight(i.max(1)))
-                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
-                .into()
+            button(text(copy.label.as_str()).size(13)).padding([9, 16]).on_press(Message::ImageRight(i.max(1))).style(move |_, s| filter_chip(p, on, s)).into()
         }))
         .spacing(6);
         let card = |i: usize| -> Element<'a, Message> {
@@ -3803,7 +3797,7 @@ impl State {
             container(
                 column![
                     row![column![text(copy.label.as_str()).size(15), text(f.path.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill), badge].spacing(10).align_y(iced::Center),
-                    container(shown).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+                    container(shown).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)),
                     keep,
                 ]
                 .spacing(10)
@@ -3812,7 +3806,7 @@ impl State {
             .padding(16)
             .width(Length::FillPortion(1))
             .height(Fill)
-            .style(move |_| container::Style { border: Border { radius: 20.0.into(), width: if wins { 2.0 } else { 0.0 }, color: c(p.accent) }, ..surface(p.container, p.on_window, 20.0) })
+            .style(move |_| container::Style { border: Border { radius: 28.0.into(), width: if wins { 2.0 } else { 0.0 }, color: c(p.accent) }, ..card(p) })
             .into()
         };
         let mut body = column![scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))].spacing(10).height(Fill);
@@ -3825,10 +3819,10 @@ impl State {
     /// Opens the merge tool chosen in Preferences on two of these versions.
     fn merge_tool_button<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let label = if self.tool_running { t!("Waiting for merge tool…") } else { t!("Merge Tool…") };
-        button(row![icon(icons::TOOLS, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center))
-            .padding([10, 14])
+        button(centered(row![icon(icons::TOOLS, 16, p.on_window), text(label).size(14)].spacing(6).align_y(iced::Center), 40.0))
+            .padding([0, 14])
             .on_press_maybe((!self.tool_running && self.versions.is_some()).then_some(Message::MergeTool))
-            .style(move |_, s| pill(p.container, p.on_window, s))
+            .style(move |_, s| pill(p.secondary, p.on_window, s))
             .into()
     }
 
@@ -3843,7 +3837,7 @@ impl State {
         if self.rejection_details {
             body = body.push(container(scrollable(text(rejection.details.as_str()).size(12).font(MONO).color(c(p.muted)).width(Fill)).height(Length::Shrink).width(Fill)).max_height(180).padding([8, 10]).width(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
         }
-        container(body).padding([4, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 16.0)).into()
+        container(body).padding([4, 12]).width(Fill).style(move |_| card(p)).into()
     }
 
     /// The collapsible reasoning panel. Collapsed it previews the latest
@@ -3890,7 +3884,7 @@ impl State {
         } else if running && progress.thinking.is_empty() {
             body = body.push(text(t!("What the model is thinking will appear here.")).size(11).color(c(p.muted)));
         }
-        Some(container(body).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 16.0)).into())
+        Some(container(body).padding([8, 12]).width(Fill).style(move |_| card(p)).into())
     }
 
     fn object_detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, item: Item) -> Element<'a, Message> {
@@ -3906,22 +3900,25 @@ impl State {
             Item::File(i) => drukhal_core::merge::file_merge::category(&a.report.files[i].path),
         };
         let step = |label: String, glyph: &'static [u8], by: isize| {
-            button(row![icon(glyph, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center)).padding([8, 14]).on_press(Message::Step(by)).style(move |_, s| pill(p.container_high, p.on_window, s))
+            button(centered(row![icon(glyph, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center), 34.0)).padding([0, 14]).on_press(Message::Step(by)).style(move |_, s| pill(p.container_high, p.on_window, s))
         };
         let has_vanilla = self.versions.as_ref().is_some_and(|v| v.vanilla.is_some());
-        let segment = |label: String, mode: Compare| {
+        let mode_button = |label: String, mode: Compare| {
             let on = self.compare == mode;
             let enabled = mode == Compare::Merge || has_vanilla;
-            button(text(label).size(12).color(c(if enabled { if on { p.on_window } else { p.muted } } else { p.outline })))
-                .padding([6, 12])
+            button(centered(text(label).size(13).color(c(if enabled { p.on_window } else { p.outline })), 34.0))
+                .padding([0, 14])
                 .on_press_maybe(enabled.then_some(Message::Compare(mode)))
-                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                .style(move |_, s| segment(p, on, true, s))
         };
-        let compare = container(row![text(t!("Compare with")).size(12).color(c(p.muted)), segment(t!("the merge"), Compare::Merge), segment(t!("the base game"), Compare::Base)].spacing(4).align_y(iced::Center))
-            .padding([2, 4])
-            .style(move |_| container::Style { border: Border { radius: 999.0.into(), width: 1.0, color: alpha(p.outline, 0.5) }, ..Default::default() });
+        let compare = row![
+            text(t!("Compare with")).size(12).color(c(p.muted)),
+            container(row![mode_button(t!("the merge"), Compare::Merge), mode_button(t!("the base game"), Compare::Base)].spacing(4)).padding(4).style(move |_| segment_track(p)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
         let option = |label: String, tip: String, on: bool, message: Message| {
-            let toggle = button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+            let toggle = button(centered(text(label).size(13), 34.0)).padding([0, 14]).on_press(message).style(move |_, s| segment(p, on, true, s));
             tooltip(toggle, container(text(tip).size(12)).padding([6, 10]).max_width(320).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom)
         };
         let options = container(
@@ -3932,10 +3929,20 @@ impl State {
             .spacing(4)
             .align_y(iced::Center),
         )
-        .padding([2, 4])
-        .style(move |_| container::Style { border: Border { radius: 999.0.into(), width: 1.0, color: alpha(p.outline, 0.5) }, ..Default::default() });
+        .padding(4)
+        .style(move |_| segment_track(p));
+        let mod_count = match item {
+            Item::Object(i) => mods_of_object(&a.report.objects[i]).len(),
+            Item::File(i) => a.report.files[i].mods.len(),
+        };
+        let name = text(title).font(MONO).size(15).wrapping(text::Wrapping::Glyph).width(Fill);
+        let heading: Element<'a, Message> = match item {
+            Item::File(_) if !place.is_empty() => column![text(place).font(MONO).size(12).color(c(p.muted)).wrapping(text::Wrapping::Glyph).width(Fill), name].spacing(2).width(Fill).into(),
+            Item::File(_) => name.into(),
+            Item::Object(_) => row![name, info_chip(place, p)].spacing(10).align_y(iced::Center).width(Fill).into(),
+        };
         let head = row![
-            column![text(place).size(12).color(c(p.accent)), text(title).font(MONO).size(24)].spacing(2).width(Fill),
+            row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = mod_count), p)].spacing(10).align_y(iced::Center).width(Fill),
             compare,
             options,
             step(t!("Previous"), icons::PREVIOUS, -1),
@@ -4014,43 +4021,41 @@ impl State {
         let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
         let rule = self.folder_and_winner().map(|(folder, position)| Message::OpenRuleBuilder { folder: Some(folder), position: Some(position) });
         let rule_button = |p: &'a Palette| -> Element<'a, Message> {
-            button(row![icon(icons::HIDE, 16, p.muted), text(t!("Add Rule…")).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center))
-                .padding([10, 14])
+            button(centered(row![icon(icons::HIDE, 16, p.muted), text(t!("Add Rule…")).size(14).color(c(p.muted))].spacing(6).align_y(iced::Center), 40.0))
+                .padding([0, 14])
                 .on_press_maybe(rule.clone())
                 .style(move |_, s| ghost(p.on_window, s))
                 .into()
         };
         let mut actions = if self.merged.is_some() {
             row![
-                button(row![icon(icons::OK, 18, p.on_accent), text(t!("Save merge")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::SaveMerge).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                button(centered(row![icon(icons::OK, 18, p.on_accent), text(t!("Save merge")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center), 40.0)).padding([0, 18]).on_press(Message::SaveMerge).style(move |_, s| pill(p.accent, p.on_accent, s)),
                 text(tf!("{count} lines · Alt+S", count = merge.len())).size(12).color(c(p.muted)),
-                space().width(Fill),
                 self.merge_tool_button(p),
-                button(text(t!("Undo")).size(13)).padding([10, 16]).on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo)).style(move |_, s| pill(p.container, p.on_window, s)),
-                button(text(t!("Start over")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::Reset).style(move |_, s| ghost(p.on_window, s)),
+                button(centered(text(t!("Undo")).size(14), 40.0)).padding([0, 16]).on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo)).style(move |_, s| pill(p.secondary, p.on_window, s)),
+                button(centered(text(t!("Start over")).size(14).color(c(p.muted)), 40.0)).padding([0, 14]).on_press(Message::Reset).style(move |_, s| ghost(p.on_window, s)),
                 rule_button(p),
             ]
         } else {
             let mut keep = row![].spacing(8);
             for (n, s) in v.sources.iter().enumerate() {
-                keep = keep.push(button(text(tf!("Keep {name}", name = short(&s.label))).size(13)).padding([10, 16]).on_press(Message::Keep(n)).style(move |_, st| pill(p.container, p.on_window, st)));
+                keep = keep.push(button(centered(text(tf!("Keep {name}", name = short(&s.label))).size(14), 40.0)).padding([0, 16]).on_press(Message::Keep(n)).style(move |_, st| pill(p.secondary, p.on_window, st)));
             }
             let running = matches!(self.ai, Some(Ai::Running));
             row![
-                button(row![icon(icons::AI, 18, p.on_accent), text(if running { t!("Merging…") } else { t!("Merge with AI") }).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
-                    .padding([10, 18])
+                button(centered(row![icon(icons::AI, 18, p.on_accent), text(if running { t!("Merging…") } else { t!("Merge with AI") }).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center), 40.0))
+                    .padding([0, 18])
                     .on_press_maybe((!running && ai_ready && v.sources.len() + usize::from(v.vanilla.is_some()) >= 2).then_some(Message::MergeAi))
                     .style(move |_, s| pill(p.accent, p.on_accent, s)),
                 {
                     let stop: Element<'a, Message> = if running {
-                        button(text(t!("Stop")).size(13)).padding([10, 16]).on_press(Message::AiStop).style(move |_, s| pill(p.warning, p.on_window, s)).into()
+                        button(centered(text(t!("Stop")).size(14), 40.0)).padding([0, 16]).on_press(Message::AiStop).style(move |_, s| pill(p.warning, p.window, s)).into()
                     } else {
                         space().into()
                     };
                     stop
                 },
                 text(if ai_ready { String::new() } else { t!("Set up AI in the settings") }).size(12).color(c(p.muted)),
-                space().width(Fill),
                 keep,
                 self.merge_tool_button(p),
                 self.ignore_button(p),
@@ -4059,18 +4064,18 @@ impl State {
         };
         if matches!(self.ai, Some(Ai::Rejected { .. })) {
             actions = actions
-                .push(button(text(t!("Use It Anyway")).size(13)).padding([10, 16]).on_press(Message::UseAiAnyway).style(move |_, s| pill(p.warning, p.on_window, s)))
-                .push(button(text(t!("Edit by hand")).size(13)).padding([10, 16]).on_press(Message::EditByHand).style(move |_, s| pill(p.container, p.on_window, s)))
-                .push(button(text(t!("Discard")).size(13).color(c(p.muted))).padding([10, 14]).on_press(Message::DiscardAiDraft).style(move |_, s| ghost(p.on_window, s)));
+                .push(button(centered(text(t!("Use It Anyway")).size(14), 40.0)).padding([0, 16]).on_press(Message::UseAiAnyway).style(move |_, s| pill(p.warning, p.window, s)))
+                .push(button(centered(text(t!("Edit by hand")).size(14), 40.0)).padding([0, 16]).on_press(Message::EditByHand).style(move |_, s| pill(p.secondary, p.on_window, s)))
+                .push(button(centered(text(t!("Discard")).size(14).color(c(p.muted)), 40.0)).padding([0, 14]).on_press(Message::DiscardAiDraft).style(move |_, s| ghost(p.on_window, s)));
         }
         if let Item::File(i) = item
             && a.report.files.get(i).is_some_and(|f| drukhal_core::merge::file_merge::mergeable(&f.path))
         {
             // One file object by object with the AI, instead of the whole
             // folder at once; not while a bulk merge is running.
-            actions = actions.push(button(text(t!("Merge File…")).size(13)).padding([10, 16]).on_press_maybe((!self.merge_all_busy).then_some(Message::MergeFile(i))).style(move |_, s| pill(p.container, p.on_window, s)));
+            actions = actions.push(button(centered(text(t!("Merge File…")).size(14), 40.0)).padding([0, 16]).on_press_maybe((!self.merge_all_busy).then_some(Message::MergeFile(i))).style(move |_, s| pill(p.secondary, p.on_window, s)));
         }
-        let actions = container(actions.spacing(10).align_y(iced::Center)).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
+        let actions = container(container(actions.spacing(8).align_y(iced::Center).wrap()).padding(6).style(move |_| floating_bar(p))).center_x(Fill);
         let mut banners = if warning.is_some() && why.is_empty() { column![] } else { column![banner(p, why)] };
         if let Some(message) = warning {
             banners = banners.push(warning_banner(p, message));
@@ -4101,17 +4106,21 @@ impl State {
             _ => tnf!("{count} difference", "{count} differences", count = total),
         };
         let nav = |glyph: &'static [u8], by: isize| {
-            button(icon(glyph, 14, p.on_window)).padding([4, 8]).on_press(Message::StepChange(by)).style(move |_, s| ghost(p.on_window, s))
+            button(container(icon(glyph, 16, p.on_window)).center(40)).padding(0).on_press(Message::StepChange(by)).style(move |_, s| pill(p.secondary, p.on_window, s))
         };
-        let bar = row![
-            nav(icons::UP, -1),
-            nav(icons::DOWN_ARROW, 1),
-            text(count).size(12).color(c(p.muted)),
-            button(text(t!("Take change")).size(12)).padding([5, 10]).on_press_maybe(at.is_some().then_some(Message::TakeChange)).style(move |_, s| pill(p.container_high, p.on_window, s)),
-        ]
-        .spacing(6)
-        .align_y(iced::Center);
-        let mut body = column![bar];
+        let bar = container(
+            row![
+                nav(icons::UP, -1),
+                text(count).size(14).wrapping(text::Wrapping::None),
+                nav(icons::DOWN_ARROW, 1),
+                button(centered(text(t!("Take change")).size(14), 40.0)).padding([0, 16]).on_press_maybe(at.is_some().then_some(Message::TakeChange)).style(move |_, s| pill(p.secondary, p.on_window, s)),
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        )
+        .padding(6)
+        .style(move |_| floating_bar(p));
+        let mut body = column![container(bar).center_x(Fill)];
         // The changed lines themselves, in a small reviewable preview.
         if let (Some(i), Some(source)) = (at, v.sources.get(n))
             && let Some(h) = d.hunks.get(i)
@@ -4129,10 +4138,10 @@ impl State {
                 preview = true;
             }
             if preview {
-                body = body.push(container(rows).padding([6, 10]).width(Fill).style(move |_| surface(p.window, p.on_window, 10.0)));
+                body = body.push(container(rows).padding([8, 14]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)));
             }
         }
-        Some(container(body.spacing(4)).padding([6, 8]).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0)).into())
+        Some(container(body.spacing(6)).padding([0, 8]).width(Fill).into())
     }
 
     /// One source version or the dedicated merge draft. Every pane is a code
@@ -4171,9 +4180,9 @@ impl State {
             tooltip(open,container(text(t!("Compare the inline script files that differ or were replaced between this version and the merge")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom).into()
         };
         let position: Element<'a, Message> = if editable {
-            container(text(t!("Draft")).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)).into()
+            info_chip(t!("Draft"), p)
         } else {
-            container(text(format!("#{}", v.positions[n] + 1)).size(11).color(c(p.muted))).padding([5, 8]).style(move |_| surface(p.container_high, p.muted, 999.0)).into()
+            info_chip(format!("#{}", v.positions[n] + 1), p)
         };
         let heading = if editable {
             column![text(t!("Merge draft")).size(15), text(file).font(MONO).size(11).color(c(p.muted))]
@@ -4183,14 +4192,17 @@ impl State {
         .spacing(2)
         .width(Fill);
         let mut body = column![
-            row![
-                position,
-                heading,
-                inline,
-                badge,
-            ]
-            .spacing(10)
-            .align_y(iced::Center),
+            container(
+                row![
+                    position,
+                    heading,
+                    inline,
+                    badge,
+                ]
+                .spacing(10)
+                .align_y(iced::Center),
+            )
+            .padding(iced::Padding { top: 0.0, right: 14.0, bottom: 4.0, left: 20.0 }),
         ];
         let tints = line_tints(&data, base_mode, self.lit_lines(n));
         let tints = match self.foldings.get(n) {
@@ -4208,21 +4220,21 @@ impl State {
             .padding(10)
             .height(Fill)
             .style(move |_, _| text_editor::Style {
-                background: Background::Color(c(p.window)),
-                border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                background: Background::Color(c(p.container_low)),
+                border: Border { radius: 0.0.into(), width: 0.0, color: Color::TRANSPARENT },
                 placeholder: c(p.muted),
                 value: c(p.on_window),
                 selection: c(p.secondary),
             })
             .line_backgrounds(colors);
         let editor = if editable { editor.on_right_click(move |_| Message::OpenEditMenu(n)) } else { editor.on_right_click(move |line| Message::OpenMenuAt(n, line)) };
-        body = body.push(container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
-        body = body.push(keys);
-        container(body.spacing(10))
-        .padding(16)
+        body = body.push(container(editor).width(Fill).height(Fill));
+        body = body.push(container(keys).padding([0, 20]));
+        container(body.spacing(6))
+        .padding([12, 0])
         .width(Length::FillPortion(2))
         .height(Fill)
-        .style(move |_| container::Style { border: Border { radius: 20.0.into(), width: if wins { 2.0 } else { 0.0 }, color: c(p.accent) }, ..surface(p.container, p.on_window, 20.0) })
+        .style(move |_| container::Style { border: Border { radius: 28.0.into(), width: if wins { 2.0 } else { 0.0 }, color: c(p.accent) }, ..card(p) })
         .into()
     }
 
@@ -4236,7 +4248,7 @@ impl State {
                 .on_press(msg)
                 .style(move |_, s| {
                     let mut st = ghost(p.on_window, s);
-                    st.border.radius = 10.0.into();
+                    st.border.radius = 999.0.into();
                     st
                 })
         };
@@ -4247,7 +4259,7 @@ impl State {
                 .on_press(msg)
                 .style(move |_, s| {
                     let mut st = ghost(p.on_window, s);
-                    st.border.radius = 10.0.into();
+                    st.border.radius = 999.0.into();
                     st
                 })
         };
@@ -4294,7 +4306,7 @@ impl State {
         }
         let card = container(items).padding(6).width(if matches!(kind, MenuKind::Block(_)) { 380 } else { 260 }).style(move |_| container::Style {
             shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
-            ..surface(p.container_high, p.on_window, 16.0)
+            ..surface(p.container_high, p.on_window, 24.0)
         });
         let away = mouse_area(container(space()).width(Fill).height(Fill)).on_press(Message::CloseMenu).on_right_press(Message::CloseMenu);
         Some(stack![away, pin(card).x(at.x).y(at.y).width(Fill).height(Fill)].into())
@@ -4314,7 +4326,7 @@ impl State {
                 .on_press(Message::PickScope(i))
                 .style(move |_, s| {
                     let mut st = if picked { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
-                    st.border.radius = 14.0.into();
+                    st.border.radius = 28.0.into();
                     st
                 })
                 .into()
@@ -4327,8 +4339,8 @@ impl State {
                 options,
                 row![
                     space().width(Fill),
-                    button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::CloseIgnore).style(move |_, s| ghost(p.on_window, s)),
-                    button(row![icon(icons::HIDE, 16, p.on_accent), text(t!("Ignore")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press(Message::ConfirmIgnore).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    button(centered(text(t!("Cancel")).size(14), 44.0)).padding([0, 18]).on_press(Message::CloseIgnore).style(move |_, s| ghost(p.on_window, s)),
+                    button(centered(row![icon(icons::HIDE, 16, p.on_accent), text(t!("Ignore")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center), 44.0)).padding([0, 18]).on_press(Message::ConfirmIgnore).style(move |_, s| pill(p.accent, p.on_accent, s)),
                 ]
                 .spacing(8),
             ]
@@ -4370,7 +4382,7 @@ impl State {
             list = list.push(
                 container(column![row![column![text(object.key.clone()).font(MONO).size(14), text(object.category.clone()).size(11).color(c(p.muted))].spacing(2).width(Fill), open].align_y(iced::Center), defs].spacing(8))
                     .padding([12, 16])
-                    .style(move |_| surface(p.container, p.on_window, 16.0)),
+                    .style(move |_| panel(p)),
             );
         }
         let note = if self.lookup.trim().is_empty() {
@@ -4385,7 +4397,7 @@ impl State {
         container(
             column![
                 text(t!("Look up objects")).size(20),
-                text_input(&t!("building_research_lab_1, tech_lasers, l_english:…"), &self.lookup).on_input(Message::Lookup).padding([10, 16]).style(move |_, _| field(p, 999.0, false)),
+                text_input(&t!("building_research_lab_1, tech_lasers, l_english:…"), &self.lookup).on_input(Message::Lookup).size(14).padding([13, 16]).style(move |_, s| search_field(p, s)),
                 text(note).size(12).color(c(p.muted)),
                 scrollable(list).height(Fill),
             ]
@@ -4395,7 +4407,7 @@ impl State {
         .padding(20)
         .width(Fill)
         .height(Fill)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| card(p))
         .into()
     }
 
@@ -4423,7 +4435,7 @@ impl State {
             let mark: Element<'a, Message> = if stale.is_some() { chip(t!("changed since"), p.warning) } else { chip(t!("up to date"), p.success) };
             container(column![row![column![text(title).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))].spacing(3).width(Fill), mark, actions].spacing(12).align_y(iced::Center), reasons].spacing(6))
                 .padding([12, 16])
-                .style(move |_| surface(p.container, p.on_window, 16.0))
+                .style(move |_| panel(p))
                 .into()
         };
         let mut list = column![].spacing(8);
@@ -4451,7 +4463,7 @@ impl State {
         .padding(20)
         .width(Fill)
         .height(Fill)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| card(p))
         .into()
     }
 
@@ -4491,11 +4503,11 @@ impl State {
             Some(item) => (icons::REVEAL, t!("Stop ignoring"), Message::StopIgnoring(item)),
             None => (icons::HIDE, t!("Ignore…"), Message::OpenIgnore),
         };
-        button(row![icon(glyph, 16, p.muted), text(label).size(13).color(c(p.muted))].spacing(6).align_y(iced::Center)).padding([10, 14]).on_press(message).style(move |_, s| ghost(p.on_window, s)).into()
+        button(centered(row![icon(glyph, 16, p.muted), text(label).size(14).color(c(p.muted))].spacing(6).align_y(iced::Center), 40.0)).padding([0, 14]).on_press(message).style(move |_, s| ghost(p.on_window, s)).into()
     }
 
     fn ignored<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let card = |label: String, detail: String, msg: Message| -> Element<'a, Message> {
+        let entry = |label: String, detail: String, msg: Message| -> Element<'a, Message> {
             container(
                 row![
                     icon(icons::HIDE, 18, p.muted),
@@ -4506,7 +4518,7 @@ impl State {
                 .align_y(iced::Center),
             )
             .padding([12, 16])
-            .style(move |_| surface(p.container, p.on_window, 16.0))
+            .style(move |_| panel(p))
             .into()
         };
         let rule_card = |label: String| -> Element<'a, Message> {
@@ -4522,13 +4534,13 @@ impl State {
                 .align_y(iced::Center),
             )
             .padding([12, 16])
-            .style(move |_| surface(p.container, p.on_window, 16.0))
+            .style(move |_| panel(p))
             .into()
         };
         let mut list = column![].spacing(8);
         for key in &library.settings.ignored {
             let (label, detail) = describe_key(key);
-            list = list.push(card(label, detail, Message::UnignoreKey(key.clone())));
+            list = list.push(entry(label, detail, Message::UnignoreKey(key.clone())));
         }
         let rules = Rules::parse(&library.settings.ignore_rules);
         let lines: Vec<&str> = library.settings.ignore_rules.lines().collect();
@@ -4547,7 +4559,7 @@ impl State {
                 .collect();
             hidden.sort_by_key(|(_, line)| *line);
             for (label, line) in hidden {
-                list = list.push(card(label, tf!("Ignored by rule {line}", line = line + 1), Message::OpenRules));
+                list = list.push(entry(label, tf!("Ignored by rule {line}", line = line + 1), Message::OpenRules));
             }
         }
         if library.settings.ignored.is_empty() && rules.is_empty() {
@@ -4563,7 +4575,7 @@ impl State {
             .padding(20)
             .width(Fill)
             .height(Fill)
-            .style(move |_| surface(p.container_low, p.on_window, 24.0))
+            .style(move |_| card(p))
             .into()
     }
 }
@@ -4657,7 +4669,7 @@ fn banner<'a>(p: &'a Palette, message: String) -> Element<'a, Message> {
     container(row![icon(icons::INFO, 20, p.accent), text(message).size(13)].spacing(12).align_y(iced::Center))
         .padding([14, 16])
         .width(Fill)
-        .style(move |_| container::Style { background: Some(Background::Color(alpha(p.accent, 0.14))), ..surface(p.container, p.on_window, 16.0) })
+        .style(move |_| container::Style { background: Some(Background::Color(alpha(p.accent, 0.14))), ..panel(p) })
         .into()
 }
 
@@ -4666,7 +4678,7 @@ fn warning_banner<'a>(p: &'a Palette, message: String) -> Element<'a, Message> {
     container(row![icon(icons::WARNING, 20, p.warning), text(message).size(13).color(c(p.warning))].spacing(12).align_y(iced::Center))
         .padding([14, 16])
         .width(Fill)
-        .style(move |_| container::Style { background: Some(Background::Color(alpha(p.warning, 0.14))), ..surface(p.container, p.on_window, 16.0) })
+        .style(move |_| container::Style { background: Some(Background::Color(alpha(p.warning, 0.14))), ..panel(p) })
         .into()
 }
 
@@ -4782,12 +4794,15 @@ fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>, 
     }));
     container(
         column![
-            row![
-                container(icon(icons::GAMES, 14, p.muted)).padding([5, 7]).style(move |_| surface(p.container_high, p.muted, 999.0)),
-                column![text(t!("Base game")).size(15), text(version.map_or_else(|| vanilla.file.clone(), |v| format!("Stellaris {v}"))).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill),
-            ]
-            .spacing(10)
-            .align_y(iced::Center),
+            container(
+                row![
+                    container(icon(icons::GAMES, 14, p.muted)).padding([5, 7]).style(move |_| surface(p.container_high, p.muted, 999.0)),
+                    column![text(t!("Base game")).size(14), text(version.map_or_else(|| vanilla.file.clone(), |v| format!("Stellaris {v}"))).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill),
+                ]
+                .spacing(10)
+                .align_y(iced::Center),
+            )
+            .padding(iced::Padding { top: 0.0, right: 14.0, bottom: 4.0, left: 20.0 }),
             container(
                 scrollable(container(rows).padding([8, 12]))
                     .id(pane_id(pane))
@@ -4797,15 +4812,14 @@ fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>, 
                     .height(Fill),
             )
                 .width(Fill)
-                .height(Fill)
-                .style(move |_| surface(p.window, p.on_window, 12.0)),
+                .height(Fill),
         ]
-        .spacing(12),
+        .spacing(6),
     )
-    .padding(16)
+    .padding([12, 0])
     .width(Length::FillPortion(1))
     .height(Fill)
-    .style(move |_| surface(p.container_low, p.on_window, 20.0))
+    .style(move |_| card(p))
     .into()
 }
 
@@ -5009,7 +5023,7 @@ fn matches_search(a: &Analysis, item: Item, query: &str) -> bool {
 }
 
 fn placeholder<'a>(p: &'a Palette, title: String, about: String) -> Element<'a, Message> {
-    container(column![text(title).size(20), text(about).size(13).color(c(p.muted))].spacing(8).max_width(640)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 24.0)).into()
+    container(column![text(title).size(20), text(about).size(13).color(c(p.muted))].spacing(8).max_width(640)).padding(20).width(Fill).height(Fill).style(move |_| card(p)).into()
 }
 
 /// A mod's name short enough for a button.
