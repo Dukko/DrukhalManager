@@ -807,7 +807,7 @@ impl State {
             let fraction = if self.stage == Stage::Done { batch.total as f32 } else { batch.finished as f32 };
             lines = lines.push(progress_bar(0.0..=batch.total.max(1) as f32, fraction).girth(6));
         }
-        container(lines).padding([12, 16]).width(Fill).style(move |_| surface(p.container, p.on_window, 16.0)).into()
+        container(lines).padding([12, 16]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
     }
 
     fn estimate_lines(&self) -> (String, String) {
@@ -917,9 +917,9 @@ impl State {
         if row.shown
             && let Some(result) = &row.result
         {
-            card = card.push(container(scrollable(text(result.as_str()).font(MONO).size(12)).height(iced::Length::Shrink)).padding(10).max_height(360).width(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
+            card = card.push(container(scrollable(text(result.as_str()).font(MONO).size(12)).height(iced::Length::Shrink)).padding(10).max_height(360).width(Fill).style(move |_| surface(p.window, p.on_window, 20.0)));
         }
-        container(card).padding([10, 14]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 14.0)).into()
+        container(card).padding([10, 14]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 28.0)).into()
     }
 }
 

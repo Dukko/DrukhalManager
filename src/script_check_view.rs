@@ -774,11 +774,7 @@ impl State {
                 .width(Fill)
                 .padding([8, 10])
                 .on_press(Message::Open(gi, oi))
-                .style(move |_, s| {
-                    let mut st = if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
-                    st.border.radius = 12.0.into();
-                    st
-                });
+                .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
                 let row: Element<'a, Message> = if ignored {
                     row![open_button, ignore_button(t!("Show again"), key, true)].spacing(4).into()
                 } else {
@@ -879,7 +875,7 @@ impl State {
                     }
                 }
             }
-            list = list.push(container(column![rows].spacing(2)).padding(10).style(move |_| surface(p.container, p.on_window, 16.0)));
+            list = list.push(container(column![rows].spacing(2)).padding(10).style(move |_| surface(p.container, p.on_window, 28.0)));
         }
         if data.groups.iter().all(|g| g.empty()) {
             list = list.push(text(t!("Nothing found: the scripts use only names this game has.")).size(13).color(c(p.muted)));
@@ -894,7 +890,7 @@ impl State {
         .width(420)
         .height(Fill)
         .padding(14)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| surface(p.container_low, p.on_window, 28.0))
         .into()
     }
 
@@ -928,7 +924,7 @@ impl State {
                     .height(Fill)
                     .style(move |_, _| text_editor::Style {
                         background: Background::Color(c(p.window)),
-                        border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                        border: Border { radius: 20.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
                         placeholder: c(p.muted),
                         value: c(p.on_window),
                         selection: c(p.secondary),
@@ -979,7 +975,7 @@ impl State {
             .align_y(iced::Center)
             .into(),
         };
-        let actions = container(actions).padding(12).width(Fill).style(move |_| surface(p.container_high, p.on_window, 20.0));
+        let actions = container(actions).padding(12).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0));
         column![head, described, body, notes, actions].spacing(12).width(Fill).into()
     }
 
@@ -997,7 +993,7 @@ impl State {
                 .padding(12)
                 .width(Fill)
                 .height(Fill)
-                .style(move |_| surface(p.window, p.on_window, 12.0))
+                .style(move |_| surface(p.window, p.on_window, 20.0))
                 .into()
         };
         let card = container(
@@ -1018,7 +1014,7 @@ impl State {
         .padding(22)
         .width(820)
         .height(620)
-        .style(move |_| surface(p.container_high, p.on_window, 24.0));
+        .style(move |_| surface(p.container_high, p.on_window, 28.0));
         let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::CloseReport);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }

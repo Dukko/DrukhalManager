@@ -385,7 +385,7 @@ impl State {
             .max_height(560)
             .style(move |_| container::Style {
                 shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
-                ..surface(p.container_high, p.on_window, 26.0)
+                ..surface(p.container_high, p.on_window, 28.0)
             });
         let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() }));
         stack![scrim, container(opaque(card)).center(Fill)].into()

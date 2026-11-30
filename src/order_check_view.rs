@@ -144,7 +144,7 @@ impl State {
         .padding(20)
         .width(Fill)
         .height(Fill)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| surface(p.container_low, p.on_window, 28.0))
         .into()
     }
 }

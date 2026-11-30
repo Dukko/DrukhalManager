@@ -545,7 +545,7 @@ impl State {
         .padding(20)
         .width(Fill)
         .height(Fill)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| surface(p.container_low, p.on_window, 28.0))
         .into()
     }
 
@@ -886,7 +886,7 @@ fn editor_pane<'a>(
         .height(Fill)
         .style(move |_, _| text_editor::Style {
             background: Background::Color(c(p.window)),
-            border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+            border: Border { radius: 20.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
             placeholder: c(p.muted),
             value: c(p.on_window),
             selection: c(p.secondary),
@@ -894,7 +894,7 @@ fn editor_pane<'a>(
         .line_backgrounds(lines.iter().map(|tint| tint.color(p)).collect());
     column![
         column![text(title).size(14), text(subtitle).size(11).color(c(p.muted))].spacing(2),
-        container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+        container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)),
     ]
     .spacing(10)
     .width(Length::FillPortion(1))
@@ -904,7 +904,7 @@ fn editor_pane<'a>(
 /// A sheet over the page that blocks what is under it; closed only by its
 /// own Close button, so unsaved edits aren't lost to a stray click.
 fn sheet<'a>(p: &'a Palette, content: Element<'a, Message>) -> Element<'a, Message> {
-    let card = container(content).padding(22).width(Fill).height(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
+    let card = container(content).padding(22).width(Fill).height(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0));
     let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() }));
     stack![opaque(scrim), container(opaque(card)).padding(32).width(Fill).height(Fill)].into()
 }

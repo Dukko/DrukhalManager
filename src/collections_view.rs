@@ -22,7 +22,7 @@ use iced::{Background, Color, Element, Fill, Length, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{DISPLAY, MONO, c, chip, field, filled_chip, ghost, icon, icons, outlined, pill, surface};
+use crate::style::{DISPLAY, MONO, c, chip, field, filled_chip, ghost, icon, icons, outlined, pill, segment, surface};
 
 /// How many mods and files a comparison lists before summarising the rest.
 const ROWS: usize = 60;
@@ -1159,7 +1159,7 @@ impl State {
             Sheet::Name { title, value, .. } => {
                 let label = text(t!("Name")).size(12).color(c(p.muted));
                 let placeholder = t!("Collection name");
-                let input = text_input(&placeholder, value).on_input(Message::NameEdited).on_submit(Message::NameConfirmed).padding([10, 14]).style(move |_, _| field(p, 12.0, false));
+                let input = text_input(&placeholder, value).on_input(Message::NameEdited).on_submit(Message::NameConfirmed).padding([10, 18]).style(move |_, _| field(p, 999.0, false));
                 (title.clone(), column![label, input].spacing(8).into())
             }
             Sheet::Confirm { title, body, danger, .. } => {
@@ -1191,10 +1191,11 @@ impl State {
             Sheet::Import { tab, path, link, playsets, picked } => {
                 let tabs = row(ImportTab::ALL.iter().map(|&t| {
                     let on = t == *tab;
-                    button(text(t.label()).size(12)).padding([7, 12]).on_press(Message::Tab(t)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) }).into()
+                    button(text(t.label()).size(12)).padding([8, 14]).on_press(Message::Tab(t)).style(move |_, s| segment(p, on, false, s)).into()
                 }))
                 .spacing(4)
                 .wrap();
+                let tabs = container(tabs).padding(4).style(move |_| surface(p.container_low, p.on_window, 22.0));
                 let mut content = column![text(t!("Import a load order as a new collection.")).size(13).color(c(p.muted)), tabs].spacing(12);
                 match tab {
                     ImportTab::Game => content = content.push(text(t!("Takes the mods the game's dlc_load.json lists, in their order, as a collection. Useful after the Paradox Launcher or another tool changed it.")).size(13).color(c(p.muted))),
@@ -1217,11 +1218,11 @@ impl State {
                     }
                     ImportTab::File => {
                         let placeholder = t!("Path to a DrukhalManager, Irony or Launcher file, or a bundle zip");
-                        content = content.push(text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 14]).style(move |_, _| field(p, 12.0, false)));
+                        content = content.push(text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 18]).style(move |_, _| field(p, 999.0, false)));
                     }
                     ImportTab::Workshop => {
                         let placeholder = t!("Collection link or ID");
-                        content = content.push(text_input(&placeholder, link).on_input(Message::LinkEdited).padding([10, 14]).style(move |_, _| field(p, 12.0, false)));
+                        content = content.push(text_input(&placeholder, link).on_input(Message::LinkEdited).padding([10, 18]).style(move |_, _| field(p, 999.0, false)));
                     }
                     ImportTab::Clipboard => content = content.push(text(t!("Reads a load order copied from a chat or forum post, or a collection file's text.")).size(13).color(c(p.muted))),
                 }
@@ -1230,10 +1231,11 @@ impl State {
             Sheet::Export { name, path, format, notes } => {
                 let formats = row(ExportFormat::ALL.iter().map(|&f| {
                     let on = f == *format;
-                    button(text(f.label()).size(12)).padding([7, 12]).on_press(Message::Format(f)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) }).into()
+                    button(text(f.label()).size(12)).padding([8, 14]).on_press(Message::Format(f)).style(move |_, s| segment(p, on, false, s)).into()
                 }))
                 .spacing(4)
                 .wrap();
+                let formats = container(formats).padding(4).style(move |_| surface(p.container_low, p.on_window, 22.0));
                 let placeholder = t!("Path to write");
                 let notes_label = column![
                     text(t!("Include your notes")).size(14),
@@ -1244,7 +1246,7 @@ impl State {
                     text(tf!("Share “{name}” as a file, or copy it as text.", name = name)).size(13).color(c(p.muted)),
                     formats,
                     text(t!("File")).size(12).color(c(p.muted)),
-                    text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 14]).style(move |_, _| field(p, 12.0, false)),
+                    text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 18]).style(move |_, _| field(p, 999.0, false)),
                     row![toggler(*notes).on_toggle(Message::Notes).size(20), notes_label].spacing(12).align_y(iced::Center),
                 ]
                 .spacing(12);
@@ -1265,11 +1267,11 @@ impl State {
                         let mut form = column![
                             text(t!("Playing together needs the same game version, mods, load order and mod files. Save your report and send it to the other players, or open one of theirs to see what differs.")).size(13).color(c(p.muted)),
                             text(t!("Save my report")).size(14),
-                            text_input(&t!("Path to write"), report).on_input(Message::ReportPath).padding([10, 14]).style(move |_, _| field(p, 12.0, false)),
+                            text_input(&t!("Path to write"), report).on_input(Message::ReportPath).padding([10, 18]).style(move |_, _| field(p, 999.0, false)),
                             row![toggler(*all_files).on_toggle(Message::AllGameFiles).size(20), column![text(t!("Include all game files")).size(14), text(t!("Also localisation, interface and graphics, to find modified or damaged files outside the multiplayer checksum. Slow the first time.")).size(12).color(c(p.muted))].spacing(2)].spacing(12).align_y(iced::Center),
                             rule::horizontal(1).style(move |_| rule::Style { color: c(p.outline.mix(p.window, 0.5)), radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true }),
                             text(t!("Compare with a report")).size(14),
-                            text_input(&t!("Path to another player's report"), compare).on_input(Message::ComparePath).padding([10, 14]).style(move |_, _| field(p, 12.0, false)),
+                            text_input(&t!("Path to another player's report"), compare).on_input(Message::ComparePath).padding([10, 18]).style(move |_, _| field(p, 999.0, false)),
                         ]
                         .spacing(10);
                         if library.game.as_ref().is_some_and(|g| Build::of(&g.exe) == Build::Linux) {
@@ -1424,8 +1426,8 @@ impl State {
         .padding(20)
         .width(Fill)
         .style(move |_| {
-            let mut style = surface(p.container, p.on_window, 20.0);
-            style.border = iced::Border { radius: 20.0.into(), width: 2.0, color: c(p.accent) };
+            let mut style = surface(p.container, p.on_window, 28.0);
+            style.border = iced::Border { radius: 28.0.into(), width: 2.0, color: c(p.accent) };
             style
         });
 
@@ -1449,7 +1451,7 @@ impl State {
                     .on_press_maybe(busy.is_none().then(|| Message::Switch(coll.name.clone())))
                     .style(move |_, s| {
                         let mut style = pill(p.container, p.on_window, s);
-                        style.border.radius = 16.0.into();
+                        style.border.radius = 28.0.into();
                         style
                     })
                     .into()
@@ -1459,7 +1461,7 @@ impl State {
         };
 
         let note: Element<'a, Message> = match busy {
-            Some(what) => container(row![text(tf!("{what}", what = what)).size(12).color(c(p.warning))]).padding([8, 12]).width(Fill).style(move |_| outlined(p.warning, 12.0)).into(),
+            Some(what) => container(row![text(tf!("{what}", what = what)).size(12).color(c(p.warning))]).padding([8, 12]).width(Fill).style(move |_| outlined(p.warning, 20.0)).into(),
             None => text(t!("A collection is a load order you can switch to. Switching saves the current one first, and sets the Paradox Launcher's playset too.")).size(12).color(c(p.muted)).into(),
         };
 
@@ -1477,7 +1479,7 @@ impl State {
         .padding(20)
         .width(Fill)
         .height(Fill)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| surface(p.container_low, p.on_window, 28.0))
         .into()
     }
 }
@@ -1496,7 +1498,7 @@ pub fn not_installed<'a>(library: &'a Library, p: &'a Palette) -> Option<Element
         let tip = tnf!("Open {count} Workshop page in browser", "Open {count} Workshop pages in browser", count = steam_ids.len());
         head = head.push(tooltip(
             button(text(t!("Open All in Browser")).size(11).color(c(p.accent))).padding([2, 8]).on_press(Message::OpenPages(steam_ids)).style(move |_, s| ghost(p.accent, s)),
-            container(text(tip).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+            container(text(tip).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
             tooltip::Position::Top,
         ));
     }
@@ -1507,7 +1509,7 @@ pub fn not_installed<'a>(library: &'a Library, p: &'a Palette) -> Option<Element
             None => t!("Loads first once it's installed"),
         };
         let mut line = row![
-            tooltip(icon(icons::WARNING, 14, p.warning), container(text(t!("Not installed, so it's left out of the game's load order")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top),
+            tooltip(icon(icons::WARNING, 14, p.warning), container(text(t!("Not installed, so it's left out of the game's load order")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)), tooltip::Position::Top),
             column![text(ph.name).size(13), text(after).size(11).color(c(p.muted))].spacing(2).width(Fill),
         ]
         .spacing(8)
@@ -1515,12 +1517,12 @@ pub fn not_installed<'a>(library: &'a Library, p: &'a Palette) -> Option<Element
         if let Some(id) = ph.steam_id {
             line = line.push(tooltip(
                 button(icon(icons::LINK, 14, p.accent)).padding([4, 8]).on_press(Message::OpenPage(id)).style(move |_, s| ghost(p.accent, s)),
-                container(text(t!("Open on the Steam Workshop to subscribe")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                container(text(t!("Open on the Steam Workshop to subscribe")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
                 tooltip::Position::Top,
             ));
         }
         line = line.push(button(text(t!("Remove")).size(11)).padding([4, 10]).on_press(Message::Forget(ph.id)).style(move |_, s| ghost(p.muted, s)));
-        list = list.push(container(line).padding([6, 10]).width(Fill).style(move |_| surface(p.container, p.on_window, 10.0)));
+        list = list.push(container(line).padding([6, 14]).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0)));
     }
     Some(list.into())
 }
@@ -1538,7 +1540,7 @@ fn dialog_sheet<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, a
 fn comparison_view<'a>(comp: &'a Comparison, theirs: &'a str, p: &'a Palette) -> Element<'a, Message> {
     let group = |title: String, description: String, rows: Vec<Element<'a, Message>>| -> Element<'a, Message> {
         let body = column(rows).spacing(4);
-        container(column![text(title).size(15), text(description).size(12).color(c(p.muted)), body].spacing(8)).padding(14).width(Fill).style(move |_| surface(p.container, p.on_window, 14.0)).into()
+        container(column![text(title).size(15), text(description).size(12).color(c(p.muted)), body].spacing(8)).padding([14, 20]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
     };
     let row_for = |title: String, detail: String, warning: bool| -> Element<'a, Message> {
         let mut line = row![text(title).size(13).width(Fill), text(detail).size(12).color(c(p.muted))].spacing(10).align_y(iced::Center);

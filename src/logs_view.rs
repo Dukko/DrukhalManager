@@ -522,7 +522,7 @@ impl State {
         }
         if self.report.groups.is_empty() {
             let why = if self.log.is_file() { t!("The game didn't log any errors last time.") } else { t!("No error.log yet; the game writes it when it runs.") };
-            body = body.push(container(column![text(t!("No errors")).size(18), text(why).size(13).color(c(p.muted))].spacing(6)).padding(18).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)));
+            body = body.push(container(column![text(t!("No errors")).size(18), text(why).size(13).color(c(p.muted))].spacing(6)).padding(18).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)));
         }
         container(
             column![
@@ -535,7 +535,7 @@ impl State {
         .padding(20)
         .width(Fill)
         .height(Fill)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| surface(p.container_low, p.on_window, 28.0))
         .into()
     }
 
@@ -569,7 +569,7 @@ impl State {
                 entries = entries.push(self.entry_card(library, p, g, e, group, true));
             }
         }
-        container(column![header, entries].spacing(6)).width(Fill).style(move |_| surface(p.container_low.mix(p.container, 0.5), p.on_window, 16.0)).into()
+        container(column![header, entries].spacing(6)).width(Fill).style(move |_| surface(p.container_low.mix(p.container, 0.5), p.on_window, 28.0)).into()
     }
 
     fn kind_card<'a>(&'a self, p: &'a Palette, kind: Kind) -> Element<'a, Message> {
@@ -599,7 +599,7 @@ impl State {
                     detail.push(format!("×{}", entry.count));
                 }
                 detail.extend(entry.reason.clone());
-                list = list.push(container(column![text(entry.message.trim()).size(12).font(MONO), text(detail.join(" · ")).size(11).color(c(p.muted))].spacing(2)).padding([6, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 10.0)));
+                list = list.push(container(column![text(entry.message.trim()).size(12).font(MONO), text(detail.join(" · ")).size(11).color(c(p.muted))].spacing(2)).padding([6, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 20.0)));
             }
         }
         container(column![header, list].spacing(4)).width(Fill).into()
@@ -651,10 +651,10 @@ impl State {
             actions = actions.push(quiet(p, t!("Suggest a Game Note"), icons::INFO, Message::SuggestNote(g, e)));
         }
         let answer: Element<'a, Message> = match self.answers.get(&entry.message) {
-            Some(answer) => container(text(answer.text.as_str()).size(12).color(c(if answer.error { p.error } else { p.on_window }))).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 10.0)).into(),
+            Some(answer) => container(text(answer.text.as_str()).size(12).color(c(if answer.error { p.error } else { p.on_window }))).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into(),
             None => space().height(0).into(),
         };
-        container(column![line, under, actions, answer].spacing(6)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 12.0)).into()
+        container(column![line, under, actions, answer].spacing(6)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0)).into()
     }
 }
 
@@ -796,7 +796,7 @@ fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
     body = body.push(buttons);
     let card = container(body.spacing(12)).padding(22).width(760).max_height(680).style(move |_| container::Style {
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
-        ..surface(p.container_high, p.on_window, 26.0)
+        ..surface(p.container_high, p.on_window, 28.0)
     });
     let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::FixClose);
     stack![scrim, container(opaque(card)).center(Fill)].into()
@@ -807,7 +807,7 @@ fn suggestion_overlay<'a>(suggestion: &'a Suggestion, p: &'a Palette) -> Element
         column![
             text(t!("Send a Suggestion")).size(20),
             text(t!("This opens GitHub in your browser with the text below filled in. Nothing is sent until you submit it there, and that needs a GitHub account. Check it doesn't contain anything you'd rather keep private.")).size(12).color(c(p.muted)),
-            scrollable(container(text(format!("{}\n\n{}", suggestion.title, suggestion.body)).size(11).font(MONO)).padding(12).width(Fill).style(move |_| surface(p.container_low, p.on_window, 10.0))).height(320),
+            scrollable(container(text(format!("{}\n\n{}", suggestion.title, suggestion.body)).size(11).font(MONO)).padding(12).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0))).height(320),
             row![
                 space().width(Fill),
                 button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::SuggestClose).style(move |_, s| ghost(p.on_window, s)),
@@ -822,7 +822,7 @@ fn suggestion_overlay<'a>(suggestion: &'a Suggestion, p: &'a Palette) -> Element
     .max_height(620)
     .style(move |_| container::Style {
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
-        ..surface(p.container_high, p.on_window, 26.0)
+        ..surface(p.container_high, p.on_window, 28.0)
     });
     let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::SuggestClose);
     stack![scrim, container(opaque(card)).center(Fill)].into()

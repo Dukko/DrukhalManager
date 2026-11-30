@@ -623,7 +623,7 @@ impl State {
         for (n, (_, name, _)) in self.origins.iter().enumerate() {
             copies = copies.push(button(text(tf!("{name}'s Copy", name = name.as_str())).size(13)).padding([8, 14]).on_press(Message::MergeTool(n)).style(move |_, s| pill(p.container_high, p.on_window, s)));
         }
-        container(scrollable(copies).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))).padding([10, 14]).width(Fill).style(move |_| surface(p.container, p.on_window, 16.0)).into()
+        container(scrollable(copies).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))).padding([10, 14]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
     }
 
     /// The objects (or copies) the merge is made of, one row each.
@@ -657,7 +657,7 @@ impl State {
             }
         };
         let card = column![text(title).size(14), text(description).size(12).color(c(p.muted)), scrollable(list).height(Fill)].spacing(6);
-        container(card).padding([12, 16]).width(Fill).height(Length::FillPortion(2)).style(move |_| surface(p.container, p.on_window, 16.0)).into()
+        container(card).padding([12, 16]).width(Fill).height(Length::FillPortion(2)).style(move |_| surface(p.container, p.on_window, 28.0)).into()
     }
 
     fn object_row<'a>(&'a self, p: &'a Palette, objects: &'a Objects, index: usize, item: &'a file_merge::Item) -> Option<Element<'a, Message>> {
@@ -691,7 +691,7 @@ impl State {
             }
             line = line.push(chips);
         }
-        Some(container(line).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 14.0)).into())
+        Some(container(line).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 28.0)).into())
     }
 
     /// The thinking while the AI works, and the text that will be saved.
@@ -711,13 +711,13 @@ impl State {
         }
         let editor = code_editor(&self.editor).font(MONO).size(12.5).wrapping(text::Wrapping::None).padding(10).height(Fill).style(move |_, _| text_editor::Style {
             background: Background::Color(c(p.window)),
-            border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+            border: Border { radius: 20.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
             placeholder: c(p.muted),
             value: c(p.on_window),
             selection: c(p.secondary),
         });
         let editor = if self.can_edit() { editor.on_action(Message::Edit) } else { editor };
-        section = section.push(container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)));
+        section = section.push(container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)));
         container(section.height(Fill)).width(Fill).height(Length::FillPortion(3)).into()
     }
 }
@@ -732,7 +732,7 @@ fn copy_row<'a>(p: &'a Palette, title: &'a str, subtitle: String, copy: Option<u
     ]
     .spacing(12)
     .align_y(iced::Center);
-    container(line).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 14.0)).into()
+    container(line).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 28.0)).into()
 }
 
 impl Loaded {

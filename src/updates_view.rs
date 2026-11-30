@@ -348,7 +348,7 @@ impl State {
         let release: Element<'a, Message> = match &self.release {
             Some(Ok(release)) if update::is_newer(&release.version, update::CURRENT) => {
                 if self.skipped.as_deref() == Some(release.version.as_str()) {
-                    container(text(tf!("DrukhalManager {version} is available; you chose not to be told again.", version = &release.version)).size(13).color(c(p.muted))).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into()
+                    container(text(tf!("DrukhalManager {version} is available; you chose not to be told again.", version = &release.version)).size(13).color(c(p.muted))).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
                 } else {
                     let notes = if release.notes.trim().is_empty() { t!("No release notes.") } else { release.notes.clone() };
                     let installable = drukhal_core::platform::is_flatpak() && !release.prerelease;
@@ -388,13 +388,13 @@ impl State {
                     )
                     .padding(16)
                     .width(Fill)
-                    .style(move |_| surface(p.container, p.on_window, 18.0))
+                    .style(move |_| surface(p.container, p.on_window, 28.0))
                     .into()
                 }
             }
-            Some(Ok(_)) => container(column![text(t!("DrukhalManager is up to date")).size(15), text(tf!("The latest release is {version}.", version = update::CURRENT)).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into(),
-            Some(Err(e)) => container(text(tf!("Could not check for updates: {error}", error = e)).size(13).color(c(p.error))).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into(),
-            None => container(column![text(t!("Check for a new release")).size(15), text(if drukhal_core::platform::is_flatpak() { t!("In the Flatpak, updates are installed by the Flatpak update portal from the repository it came from. Open the release page to read what changed.") } else { t!("DrukhalManager can ask GitHub for its latest release. Nothing is downloaded: the release page opens in your browser.") }).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into(),
+            Some(Ok(_)) => container(column![text(t!("DrukhalManager is up to date")).size(15), text(tf!("The latest release is {version}.", version = update::CURRENT)).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into(),
+            Some(Err(e)) => container(text(tf!("Could not check for updates: {error}", error = e)).size(13).color(c(p.error))).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into(),
+            None => container(column![text(t!("Check for a new release")).size(15), text(if drukhal_core::platform::is_flatpak() { t!("In the Flatpak, updates are installed by the Flatpak update portal from the repository it came from. Open the release page to read what changed.") } else { t!("DrukhalManager can ask GitHub for its latest release. Nothing is downloaded: the release page opens in your browser.") }).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into(),
         };
 
         let mut workshop = column![].spacing(10);
@@ -431,7 +431,7 @@ impl State {
         if let Some(Err(e)) = &self.published {
             workshop = workshop.push(text(tf!("The Workshop couldn't be checked: {error}", error = e)).size(12).color(c(p.error)));
         }
-        let workshop: Element<'a, Message> = container(workshop).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)).into();
+        let workshop: Element<'a, Message> = container(workshop).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into();
         let startup = row![
             toggler(self.startup_check).on_toggle(Message::ToggleStartupCheck).size(20),
             column![text(t!("Check at start-up")).size(14), text(t!("Ask GitHub for a new release whenever DrukhalManager starts. Nothing is downloaded.")).size(12).color(c(p.muted))].width(Fill),
@@ -444,7 +444,7 @@ impl State {
         ]
         .spacing(10)
         .align_y(iced::Center);
-        container(column![head, release, workshop, startup, prereleases].spacing(12)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 24.0)).into()
+        container(column![head, release, workshop, startup, prereleases].spacing(12)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 28.0)).into()
     }
 }
 
@@ -586,7 +586,7 @@ fn mod_row<'a>(library: &'a Library, p: &'a Palette, index: usize, detail: Strin
     if let Some(id) = m.descriptor.remote_file_id {
         row = row.push(button(row![icon(icons::LINK, 14, p.on_window), text(t!("Change notes")).size(12)].spacing(4).align_y(iced::Center)).padding([5, 10]).on_press(Message::Notes(id)).style(move |_, s| pill(p.container_high, p.on_window, s)));
     }
-    container(row).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 12.0)).into()
+    container(row).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0)).into()
 }
 
 #[cfg(test)]

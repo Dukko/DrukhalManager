@@ -1511,11 +1511,7 @@ impl State {
             .width(Fill)
             .padding([8, 10])
             .on_press_maybe((!self.busy).then_some(Message::Select(i)))
-            .style(move |_, s| {
-                let mut st = if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
-                st.border.radius = 14.0.into();
-                st
-            })
+            .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
             .into()
         }))
         .spacing(4);
@@ -1546,7 +1542,7 @@ impl State {
         .width(360)
         .height(Fill)
         .padding(14)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| surface(p.container_low, p.on_window, 28.0))
         .into()
     }
 
@@ -1682,7 +1678,7 @@ impl State {
                 .on_press(Message::ToggleGameChanges)
                 .style(move |_, s| ghost(p.on_window, s)));
         let actions = actions.spacing(8).align_y(iced::Center);
-        let actions = container(actions).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 24.0));
+        let actions = container(actions).padding(14).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0));
         let mut page = column![head, notes].spacing(12).width(Fill);
         if has_mod && !self.show_game_changes {
             page = page.push(self.change_bar(p));
@@ -1856,11 +1852,7 @@ impl State {
                 .width(Fill)
                 .padding([9, 12])
                 .on_press(message)
-                .style(move |_, s| {
-                    let mut st = ghost(p.on_window, s);
-                    st.border.radius = 10.0.into();
-                    st
-                })
+                .style(move |_, s| ghost(p.on_window, s))
         };
         let mut items = column![].spacing(2);
         if editable && has_selection {
@@ -1878,7 +1870,7 @@ impl State {
         }
         let card = container(items).padding(6).width(260).style(move |_| container::Style {
             shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
-            ..surface(p.container_high, p.on_window, 16.0)
+            ..surface(p.container_high, p.on_window, 28.0)
         });
         let away = mouse_area(container(space()).width(Fill).height(Fill)).on_press(Message::CloseMenu).on_right_press(Message::CloseMenu);
         Some(stack![away, pin(card).x(at.x).y(at.y).width(Fill).height(Fill)].into())
@@ -1918,14 +1910,14 @@ impl State {
             .height(Fill)
             .style(move |_, _| text_editor::Style {
                 background: Background::Color(c(p.window)),
-                border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                border: Border { radius: 20.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
                 placeholder: c(p.muted),
                 value: c(p.on_window),
                 selection: c(p.secondary),
             });
         let right = column![
             column![text(comparison.right.source_label.as_str()).size(14), text(comparison.right.path.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2),
-            container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+            container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)),
         ]
         .spacing(10);
         let panes = row![container(left).width(Length::FillPortion(1)), container(right).width(Length::FillPortion(1))].spacing(12).height(Fill);
@@ -1963,14 +1955,14 @@ fn sheet<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, buttons:
         .padding(22)
         .width(800)
         .height(620)
-        .style(move |_| surface(p.container_high, p.on_window, 24.0));
+        .style(move |_| surface(p.container_high, p.on_window, 28.0));
     let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(close);
     stack![scrim, container(opaque(card)).center(Fill)].into()
 }
 
 /// A button's explanation, shown above it on hover.
 fn tip<'a>(p: &'a Palette, content: impl Into<Element<'a, Message>>, label: String) -> Element<'a, Message> {
-    tooltip(content, container(text(label).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top).into()
+    tooltip(content, container(text(label).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)), tooltip::Position::Top).into()
 }
 
 /// One version of the text in a read-only or editable code editor, with a
@@ -1995,7 +1987,7 @@ fn pane<'a>(
         .height(Fill)
         .style(move |_, _| text_editor::Style {
             background: Background::Color(c(p.window)),
-            border: Border { radius: 12.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+            border: Border { radius: 20.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
             placeholder: c(p.muted),
             value: c(p.on_window),
             selection: c(p.secondary),
@@ -2003,7 +1995,7 @@ fn pane<'a>(
         .line_backgrounds(lines.into_iter().map(|tint| tint.color(p)).collect());
     column![
         column![text(title).size(14), text(subtitle).font(MONO).size(11).color(c(p.muted))].spacing(2),
-        container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 12.0)),
+        container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)),
     ]
     .spacing(10)
     .into()

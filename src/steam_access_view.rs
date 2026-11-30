@@ -65,7 +65,7 @@ impl State {
         let sheet = self.sheet.as_ref()?;
         let paths = sheet.roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(&t!(" and "));
         let body = tf!("Steam is installed at {paths}, outside your home folder, so DrukhalManager can't see it from its sandbox and can't find Stellaris. Run this once in a terminal, then restart DrukhalManager:", paths = paths);
-        let command = container(text(sheet.command.as_str()).font(MONO).size(13)).padding(12).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0));
+        let command = container(text(sheet.command.as_str()).font(MONO).size(13)).padding(12).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0));
         let actions = row![
             space().width(Fill),
             button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),

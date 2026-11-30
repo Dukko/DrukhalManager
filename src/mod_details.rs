@@ -124,7 +124,7 @@ pub fn inspector<'a>(
     extras: &Extras<'a>,
 ) -> Element<'a, Message> {
     let Some(i) = selected.filter(|&i| i < library.state.mods.len()) else {
-        return container(text(t!("Pick a mod to see it here.")).size(14).color(c(p.muted))).padding(20).width(Length::FillPortion(2)).height(Fill).style(move |_| surface(p.container, p.on_window, 24.0)).into();
+        return container(text(t!("Pick a mod to see it here.")).size(14).color(c(p.muted))).padding(20).width(Length::FillPortion(2)).height(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into();
     };
     let m = library.mod_at(i);
     let pos = library.state.enabled.iter().position(|&e| e == i);
@@ -167,9 +167,9 @@ pub fn inspector<'a>(
         let notice = tf!("“{name}” is no longer treated as required", name = name);
         problems = problems.push(
             container(row![icon(icons::INFO, 18, p.muted), text(notice).size(13).width(Fill), small(t!("Undo"), Message::UndoNotNeeded(id), true)].spacing(12).align_y(iced::Center))
-                .padding([10, 14])
+                .padding([14, 20])
                 .width(Fill)
-                .style(move |_| surface(p.container_high, p.on_window, 14.0)),
+                .style(move |_| surface(p.container_high, p.on_window, 28.0)),
         );
     }
     if found.is_empty() && extras.dismissed.is_none() {
@@ -185,7 +185,7 @@ pub fn inspector<'a>(
         Some(n) => tnf!("{count} conflict", "{count} conflicts", count = n),
         None => t!("Not scanned"),
     };
-    let stat = |title: String, value: String, tone: Rgb| container(column![text(title).size(11).color(c(p.muted)), text(value).size(14).color(c(tone))].spacing(2)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 12.0));
+    let stat = |title: String, value: String, tone: Rgb| container(column![text(title).size(11).color(c(p.muted)), text(value).size(14).color(c(tone))].spacing(2)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 20.0));
     let errors: Element<'a, Message> = if extras.game_errors > 0 {
         let label = tnf!("{count} error", "{count} errors", count = extras.game_errors);
         button(column![text(t!("Last game")).size(11).color(c(p.muted)), text(label).size(14).color(c(p.warning))].spacing(2))
@@ -194,7 +194,7 @@ pub fn inspector<'a>(
             .on_press(Message::ShowLogs)
             .style(move |_, s| {
                 let mut st = pill(p.container_high, p.on_window, s);
-                st.border.radius = 12.0.into();
+                st.border.radius = 20.0.into();
                 st
             })
             .into()
@@ -243,7 +243,7 @@ pub fn inspector<'a>(
                 Need::Enabled => (t!("enabled"), p.muted),
                 Need::Disabled => (t!("disabled"), p.warning),
             };
-            list = list.push(container(row![text(name).size(13).width(Fill), text(label).size(12).color(c(tone))].spacing(8).align_y(iced::Center)).padding([6, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 10.0)));
+            list = list.push(container(row![text(name).size(13).width(Fill), text(label).size(12).color(c(tone))].spacing(8).align_y(iced::Center)).padding([6, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 20.0)));
         }
         list.into()
     };
@@ -251,7 +251,7 @@ pub fn inspector<'a>(
     container(
         column![
             row![
-                thumbnails.widget(m, 80, p),
+                thumbnails.rounded(m, 80, p, 6.0),
                 column![
                     text(if m.source == Source::Workshop { t!("WORKSHOP") } else { t!("LOCAL") }).size(11).color(c(p.accent)),
                     text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str)).font(DISPLAY).size(26),
@@ -273,13 +273,13 @@ pub fn inspector<'a>(
             stats,
             text(t!("Your name for it")).size(13).color(c(p.muted)),
             row![
-                text_input(&alias_hint, alias).id(ALIAS_INPUT).on_input(Message::Alias).on_submit(Message::SaveAlias).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)),
+                text_input(&alias_hint, alias).id(ALIAS_INPUT).on_input(Message::Alias).on_submit(Message::SaveAlias).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)),
                 button(text(if alias_saved { t!("Clear") } else { t!("Mod's name") }).size(12)).padding([8, 12]).on_press(Message::ClearAlias).style(move |_, s| ghost(p.muted, s)),
             ]
             .spacing(6)
             .align_y(iced::Center),
             text(t!("Notes on this mod")).size(13).color(c(p.muted)),
-            container(text_editor(note).id(NOTE_INPUT).on_action(Message::Note).padding(8).height(90).style(move |_, _| text_editor_style(p))).width(Fill).style(move |_| surface(p.container, p.on_window, 10.0)),
+            container(text_editor(note).id(NOTE_INPUT).on_action(Message::Note).padding(8).height(90).style(move |_, _| text_editor_style(p))).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0)),
             row![
                 button(text(t!("Save note")).size(12)).padding([6, 12]).on_press(Message::SaveNote).style(move |_, s| pill(p.container_high, p.on_window, s)),
                 button(text(t!("Remove note")).size(12)).padding([6, 12]).on_press(Message::RemoveNote).style(move |_, s| ghost(p.muted, s)),
@@ -294,7 +294,7 @@ pub fn inspector<'a>(
     .width(Length::FillPortion(2))
     .height(Fill)
     .padding(20)
-    .style(move |_| surface(p.container, p.on_window, 24.0))
+    .style(move |_| surface(p.container, p.on_window, 28.0))
     .into()
 }
 
@@ -303,7 +303,7 @@ pub fn inspector<'a>(
 fn text_editor_style(p: &Palette) -> text_editor::Style {
     text_editor::Style {
         background: iced::Background::Color(c(p.container)),
-        border: iced::Border { radius: 10.0.into(), width: 0.0, color: c(p.outline) },
+        border: iced::Border { radius: 20.0.into(), width: 0.0, color: c(p.outline) },
         placeholder: c(p.muted),
         value: c(p.on_window),
         selection: c(p.secondary),
@@ -342,7 +342,7 @@ fn issue_card<'a>(problem: Problem<'a>, p: &'a Palette) -> Element<'a, Message> 
     if let Some(fix) = problem.fix {
         line = line.push(fix);
     }
-    container(line).padding([10, 14]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 14.0)).into()
+    container(line).padding([14, 20]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0)).into()
 }
 
 #[cfg(test)]

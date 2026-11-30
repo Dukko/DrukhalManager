@@ -15,7 +15,7 @@ use iced::{Background, Color, Element, Fill, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, c, field, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, c, field, ghost, icon, icons, pill, segment_track, surface};
 
 const WEBSITE: &str = "https://github.com/Dukko/DrukhalManager";
 const ISSUES: &str = "https://github.com/Dukko/DrukhalManager/issues";
@@ -581,9 +581,9 @@ impl Draft {
         container(
             column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8),
         )
-        .padding(14)
+        .padding([14, 20])
         .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 16.0))
+        .style(move |_| surface(p.container, p.on_window, 28.0))
         .into()
     }
 
@@ -592,7 +592,7 @@ impl Draft {
     }
 
     fn input<'a>(&'a self, p: &'a Palette, placeholder: String, value: &'a str, on: fn(String) -> Message) -> Element<'a, Message> {
-        text_input(&placeholder, value).on_input(on).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)).into()
+        text_input(&placeholder, value).on_input(on).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into()
     }
 
     fn toggle<'a>(&'a self, _p: &'a Palette, label: String, on: bool, on_toggle: fn(bool) -> Message) -> Element<'a, Message> {
@@ -634,7 +634,7 @@ impl Draft {
     fn mods_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let segment = |label: String, order: DisabledOrder| {
             let on = self.disabled_order == order;
-            button(text(label).size(13)).padding([6, 12]).on_press(Message::DisabledOrder(order)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+            button(text(label).size(13)).padding([8, 14]).on_press(Message::DisabledOrder(order)).style(move |_, s| crate::style::segment(p, on, false, s))
         };
         let list = self.group(
             p,
@@ -650,7 +650,7 @@ impl Draft {
             t!("The disabled list"),
             vec![
                 self.label(p, t!("How the mods you turned off are ordered")),
-                row![segment(t!("By name"), DisabledOrder::Name), segment(t!("Recently updated"), DisabledOrder::RecentlyUpdated)].spacing(4).into(),
+                container(row![segment(t!("By name"), DisabledOrder::Name), segment(t!("Recently updated"), DisabledOrder::RecentlyUpdated)].spacing(4)).padding(4).style(move |_| segment_track(p)).into(),
             ],
         );
         let patches = self.group(
@@ -706,7 +706,7 @@ impl Draft {
             t!("External merge tool"),
             vec![
                 self.label(p, t!("Merge Tool…, on the Conflicts page and when merging a file, opens two versions in this program, and uses what you save. {left}, {right}, {base} and {output} stand for the files.")),
-                text_input("meld {left} {right}", &self.merge_tool).on_input(Message::MergeTool).padding([8, 12]).width(Fill).font(MONO).style(move |_, _| field(p, 10.0, false)).into(),
+                text_input("meld {left} {right}", &self.merge_tool).on_input(Message::MergeTool).padding([8, 18]).width(Fill).font(MONO).style(move |_, _| field(p, 999.0, false)).into(),
                 presets.into(),
             ],
         );
@@ -716,24 +716,24 @@ impl Draft {
     fn ai_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let segment = |label: String, kind: Kind| {
             let on = self.kind == kind;
-            button(text(label).size(13)).padding([6, 12]).on_press(Message::Kind(kind)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+            button(text(label).size(13)).padding([8, 14]).on_press(Message::Kind(kind)).style(move |_, s| crate::style::segment(p, on, false, s))
         };
         let key_hint = if self.key_saved && self.api_key.is_empty() { t!("A key is saved in the keyring; type a new one to replace it") } else { t!("API key") };
         let mut fields = vec![
-            row![segment(t!("Claude"), Kind::Claude), segment(t!("OpenRouter"), Kind::OpenRouter), segment(t!("Other"), Kind::Other)].spacing(4).into(),
+            container(row![segment(t!("Claude"), Kind::Claude), segment(t!("OpenRouter"), Kind::OpenRouter), segment(t!("Other"), Kind::Other)].spacing(4)).padding(4).style(move |_| segment_track(p)).into(),
             self.label(p, t!("API key")),
-            text_input(&key_hint, &self.api_key).on_input(Message::ApiKey).secure(true).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)).into(),
+            text_input(&key_hint, &self.api_key).on_input(Message::ApiKey).secure(true).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into(),
         ];
         match self.kind {
             Kind::Claude => {
                 fields.push(self.label(p, t!("Model")));
                 let models = row(ai::builtin_claude_models().into_iter().map(|m| {
                     let on = m.id == self.model;
-                    button(text(m.name).size(12)).padding([5, 10]).on_press(Message::Model(m.id)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) }).into()
+                    button(text(m.name).size(12)).padding([7, 12]).on_press(Message::Model(m.id)).style(move |_, s| crate::style::segment(p, on, false, s)).into()
                 }))
                 .spacing(4)
                 .wrap();
-                fields.push(models.into());
+                fields.push(container(models).padding(4).style(move |_| surface(p.container_low, p.on_window, 22.0)).into());
                 fields.push(self.label(p, t!("Leave the key empty to use the ANTHROPIC_API_KEY environment variable.")));
             }
             Kind::OpenRouter => {
@@ -769,7 +769,7 @@ impl Draft {
             t!("Model instructions"),
             vec![
                 self.label(p, t!("Sent with every AI request. The default asks the model to work from the text it was given and keep its reasoning short.")),
-                container(text_editor(&self.instructions).on_action(Message::Instructions).padding(8).height(150)).width(Fill).style(move |_| surface(p.container_low, p.on_window, 10.0)).into(),
+                container(text_editor(&self.instructions).on_action(Message::Instructions).padding(8).height(150)).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into(),
                 row![
                     button(text(t!("Reset to default")).size(12)).padding([6, 12]).on_press(Message::ResetInstructions).style(move |_, s| pill(p.container_high, p.on_window, s)),
                     space().width(Fill),
@@ -792,7 +792,7 @@ impl Draft {
                 self.label(p, t!("Steam Web API key")),
                 {
                     let placeholder = t!("Steam Web API key");
-                    text_input(&placeholder, &self.steam_key).on_input(Message::SteamKey).secure(true).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)).into()
+                    text_input(&placeholder, &self.steam_key).on_input(Message::SteamKey).secure(true).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into()
                 },
                 button(text(t!("Open the Steam Web API key page")).size(12)).padding([6, 12]).on_press(Message::OpenSteamKeyPage).style(move |_, s| pill(p.container_high, p.on_window, s)).into(),
             ],
@@ -805,7 +805,7 @@ impl Draft {
             t!("Backups"),
             vec![
                 self.label(p, t!("The load order and the merged patch are backed up before DrukhalManager changes them. The copies are kept here:")),
-                container(text(self.backup_dir.display().to_string()).font(MONO).size(12)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 8.0)).into(),
+                container(text(self.backup_dir.display().to_string()).font(MONO).size(12)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into(),
                 button(text(t!("Open the backups folder")).size(12)).padding([6, 12]).on_press(Message::OpenBackups).style(move |_, s| pill(p.container_high, p.on_window, s)).into(),
             ],
         )
@@ -833,7 +833,7 @@ impl Draft {
                     let title = if release.prerelease { tf!("Test version {version} is available", version = &release.version) } else { tf!("Version {version} is available", version = &release.version) };
                     rows.push(text(title).size(13).color(c(p.success)).into());
                     if !release.notes.is_empty() {
-                        rows.push(container(scrollable(text(release.notes.replace("**", "")).size(12)).height(140)).padding(10).width(Fill).style(move |_| surface(p.container_low, p.on_window, 10.0)).into());
+                        rows.push(container(scrollable(text(release.notes.replace("**", "")).size(12)).height(140)).padding(10).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into());
                     }
                     rows.push(
                         row![
@@ -895,9 +895,9 @@ fn appearance_page<'a>(p: &'a Palette) -> Element<'a, Message> {
         ]
         .spacing(8),
     )
-    .padding(14)
+    .padding([14, 20])
     .width(Fill)
-    .style(move |_| surface(p.container, p.on_window, 16.0))
+    .style(move |_| surface(p.container, p.on_window, 28.0))
     .into()
 }
 
@@ -906,13 +906,13 @@ fn shortcuts_page<'a>(p: &'a Palette) -> Element<'a, Message> {
         let rows = items.iter().map(|item| {
             row![
                 text((item.label)()).size(13).width(Fill),
-                container(text(item.keys).font(MONO).size(12)).padding([3, 8]).style(move |_| surface(p.container_low, p.on_window, 8.0)),
+                container(text(item.keys).font(MONO).size(12)).padding([3, 8]).style(move |_| surface(p.container_low, p.on_window, 999.0)),
             ]
             .spacing(12)
             .align_y(iced::Center)
             .into()
         });
-        container(column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8)).padding(14).width(Fill).style(move |_| surface(p.container, p.on_window, 16.0)).into()
+        container(column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8)).padding([14, 20]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
     };
     column![list(t!("General"), GENERAL_SHORTCUTS), list(t!("Load Order"), LOAD_ORDER_SHORTCUTS), list(t!("Conflicts"), CONFLICT_SHORTCUTS)].spacing(14).into()
 }

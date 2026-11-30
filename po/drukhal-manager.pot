@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-30 19:50+0000\n"
+"POT-Creation-Date: 2026-11-30 20:27+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -24,7 +24,7 @@ msgstr ""
 msgid "Last save: {empire}, {date}"
 msgstr ""
 
-#: core/src/i18n.rs core/src/i18n.rs src/bulk_view.rs src/bulk_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/mods_view.rs src/saves_view.rs src/script_check_view.rs
+#: core/src/i18n.rs core/src/i18n.rs src/bulk_view.rs src/bulk_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/mods_view.rs src/saves_view.rs src/script_check_view.rs
 msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
@@ -662,7 +662,7 @@ msgstr ""
 msgid "No releases are published yet"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/mods_view.rs src/mods_view.rs
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/mods_view.rs src/mods_view.rs src/mods_view.rs
 msgid "Stellaris {version}"
 msgstr ""
 
@@ -5061,7 +5061,7 @@ msgstr ""
 msgid "Launch Stellaris"
 msgstr ""
 
-#: src/mods_view.rs
+#: src/mods_view.rs src/mods_view.rs
 msgid "Stellaris not found"
 msgstr ""
 
@@ -5110,6 +5110,10 @@ msgid "{count} mod not updated for {version}…"
 msgid_plural "{count} mods not updated for {version}…"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/mods_view.rs
+msgid "{on} of {installed} enabled"
+msgstr ""
 
 #: src/mods_view.rs
 msgid "Unsaved changes · Ctrl+S"

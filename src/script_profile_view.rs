@@ -220,7 +220,7 @@ impl State {
             .width(Fill)
             .height(Fill)
             .padding([8, 12])
-            .style(move |_| surface(p.container_low, p.on_window, 24.0))
+            .style(move |_| surface(p.container_low, p.on_window, 28.0))
             .into()
     }
 
@@ -246,7 +246,7 @@ impl State {
         )
         .padding([14, 16])
         .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 16.0));
+        .style(move |_| surface(p.container, p.on_window, 28.0));
 
         let mut mods = column![container(text(t!("Mods")).size(12).color(c(p.accent))).padding([8, 2])].spacing(6);
         for (i, m) in data.mods.iter().enumerate() {
@@ -268,7 +268,7 @@ impl State {
                 .style(move |_, s| ghost(p.on_window, s)),
             )
             .width(Fill)
-            .style(move |_| surface(p.container, p.on_window, 12.0));
+            .style(move |_| surface(p.container, p.on_window, 20.0));
             mods = mods.push(head);
             if open {
                 for item in m.items.iter().take(ITEMS_PER_MOD) {

@@ -379,7 +379,7 @@ impl State {
             .style(move |_, s| ghost(p.on_window, s));
         let header = row![
             column![text(t!("Compatibility Patches")).size(20), text(subtitle).size(12).color(c(p.muted))].spacing(2).width(Fill),
-            tooltip(refresh, container(text(t!("Search Again")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom),
+            tooltip(refresh, container(text(t!("Search Again")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)), tooltip::Position::Bottom),
             button(text(t!("Close")).size(13)).padding([8, 14]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
         ]
         .spacing(8)
@@ -420,7 +420,7 @@ impl State {
             .max_height(760)
             .style(move |_| container::Style {
                 shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
-                ..surface(p.container_high, p.on_window, 24.0)
+                ..surface(p.container_high, p.on_window, 28.0)
             });
         let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Close);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
@@ -511,7 +511,7 @@ impl State {
                 .style(move |_, s| pill(p.container, p.on_window, s)),
         );
         column![
-            container(options).padding(14).width(Fill).style(move |_| surface(p.container, p.on_window, 14.0)),
+            container(options).padding(14).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)),
             heading,
             scrollable(list).height(Length::Fill),
             bottom,
@@ -539,7 +539,7 @@ impl State {
         container(
             row![
                 column![text(title).size(14), text(subtitle.join("\n")).size(12).color(c(p.muted)), row(tags).spacing(4).wrap()].spacing(4).width(Fill),
-                tooltip(open, container(text(t!("Open Workshop Page")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Left),
+                tooltip(open, container(text(t!("Open Workshop Page")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)), tooltip::Position::Left),
                 dismiss,
             ]
             .spacing(8)
@@ -547,7 +547,7 @@ impl State {
         )
         .padding([10, 12])
         .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 12.0))
+        .style(move |_| surface(p.container, p.on_window, 28.0))
         .into()
     }
 }

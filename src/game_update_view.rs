@@ -131,7 +131,7 @@ impl State {
             container(row![column![text(r.name.as_str()).size(14), text(subtitle).size(12).color(c(p.muted))].spacing(2).width(Fill), open].spacing(8).align_y(iced::Center))
                 .padding([8, 12])
                 .width(Fill)
-                .style(move |_| surface(p.container, p.on_window, 10.0))
+                .style(move |_| surface(p.container, p.on_window, 20.0))
                 .into()
         }))
         .spacing(4);
