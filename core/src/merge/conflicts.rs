@@ -176,16 +176,16 @@ impl Reason {
 /// Source: Irony Mod Manager's Stellaris rules, corrected against the
 /// Stellaris wiki's overwrite table (up to v4.5) and v4.6.0.
 const FIOS_RULES: &[(&str, &str)] = &[
-    ("4.6", "common/ambient_objects"),
     ("4.6", "common/component_sets"),
     ("4.6", "common/component_templates"),
     ("4.6", "common/event_chains"),
     ("4.6", "common/global_ship_designs"),
-    ("4.6", "common/scripted_loc"),
     ("4.6", "common/scripted_variables"),
     ("4.6", "common/section_templates"),
     ("4.6", "common/ship_behaviors"),
     ("4.6", "common/special_projects"),
+    ("4.6", "common/start_screen_messages"),
+    ("4.6", "common/strategic_resources"),
     ("4.6", "events"),
     ("4.6", "common/solar_system_initializers"),
     ("4.6", "common/traits"),
@@ -425,11 +425,7 @@ fn reads(path: &str, languages: Option<&BTreeSet<String>>) -> bool {
 }
 
 /// Folders whose objects the game merges rather than overrides.
-const MERGED_FOLDERS: &[&str] = &[
-    "common/on_actions",
-    "common/random_names",
-    "common/start_screen_messages",
-];
+const MERGED_FOLDERS: &[&str] = &["common/on_actions", "common/random_names"];
 
 /// Folders whose objects the game keeps every copy of rather than overriding,
 /// so there is nothing to merge. Unlike [`MERGED_FOLDERS`], a same-named file
@@ -445,8 +441,6 @@ const DUPLICATE_FOLDERS: &[&str] = &[
     "common/name_lists",
     "common/observation_station_missions",
     "common/species_names",
-    // Overriding one of these needs the whole same-named file replaced.
-    "common/strategic_resources",
     "common/terraform",
 ];
 
@@ -1682,8 +1676,10 @@ mod tests {
         assert!(
             is_fios("common/governments/authorities")
                 && is_fios("common/traits")
-                && is_fios("common/scripted_loc")
-                && is_fios("common/ambient_objects")
+                && is_fios("common/strategic_resources")
+                && is_fios("common/start_screen_messages")
+                && !is_fios("common/scripted_loc")
+                && !is_fios("common/ambient_objects")
                 && !is_fios("common/species_traits")
         );
         // Same names: the load order decides, either way round.
@@ -1724,7 +1720,10 @@ mod tests {
         );
         assert_eq!(object_category("common/on_actions/x.txt"), None);
         assert_eq!(object_category("common/random_names/x.txt"), None);
-        assert_eq!(object_category("common/start_screen_messages/x.txt"), None);
+        assert_eq!(
+            object_category("common/start_screen_messages/x.txt").as_deref(),
+            Some("common/start_screen_messages")
+        );
         assert_eq!(
             object_category("common/defines/x.txt").as_deref(),
             Some("common/defines")
@@ -1735,12 +1734,15 @@ mod tests {
             "common/name_lists",
             "common/observation_station_missions",
             "common/species_names",
-            "common/strategic_resources",
             "common/terraform",
             "common/diplo_phrases",
         ] {
             assert_eq!(object_category(&format!("{folder}/x.txt")), None, "{folder}");
         }
+        assert_eq!(
+            object_category("common/strategic_resources/x.txt").as_deref(),
+            Some("common/strategic_resources")
+        );
         assert_eq!(
             object_category("common/ambient_objects/x.txt").as_deref(),
             Some("common/ambient_objects")
@@ -2006,10 +2008,10 @@ mod tests {
         assert_eq!(report.objects.len(), 1, "{:?}", report.objects);
         assert_eq!(report.objects[0].category, "common/scripted_loc");
         assert_eq!(report.objects[0].key, "pf_ring_name");
-        // Scripted localisation keeps the first definition read.
+        // Scripted localisation, like most folders, lets the last file override.
         assert_eq!(
             report.objects[0].winner(),
-            Some((0, Reason::FirstFile))
+            Some((1, Reason::LastFile))
         );
 
         std::fs::remove_dir_all(root).unwrap();
@@ -2077,6 +2079,34 @@ mod tests {
             "MERGED_FOLDERS should not emit FileConflict: {:?}",
             report.files
         );
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn start_screen_messages_conflict_per_message_key() {
+        let root = std::env::temp_dir().join(format!("dm-start-screen-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write(
+            &root.join("m1"),
+            &[(
+                "common/start_screen_messages/a.txt",
+                "welcome = { text = 1 }\nonly_m1 = { text = 2 }\n",
+            )],
+        );
+        write(
+            &root.join("m2"),
+            &[(
+                "common/start_screen_messages/b.txt",
+                "welcome = { text = 3 }\nonly_m2 = { text = 4 }\n",
+            )],
+        );
+
+        let report = analyze(&[input(&root, "m1", &[]), input(&root, "m2", &[])], None);
+        assert!(report.files.is_empty(), "{:?}", report.files);
+        assert_eq!(report.objects.len(), 1, "{:?}", report.objects);
+        let c = &report.objects[0];
+        assert_eq!(c.key, "welcome");
+        assert_eq!(c.winner(), Some((0, Reason::FirstFile)));
         std::fs::remove_dir_all(root).unwrap();
     }
 
