@@ -1144,7 +1144,8 @@ impl App {
         });
         let close = window::close_requests().map(|_| Message::CloseRequested);
         let workshop_timer = iced::time::every(std::time::Duration::from_secs(30 * 60)).map(|_| Message::Updates(updates_view::Message::AutoCheck));
-        Subscription::batch([palette, keys, modifiers, mouse, close, workshop_timer, session::subscription(self.watch.clone(), &self.library.user_dir)])
+        let memes = if self.mode == Mode::Conflicts { self.conflicts.subscription(&self.library).map(Message::Conflicts) } else { Subscription::none() };
+        Subscription::batch([palette, keys, modifiers, mouse, close, workshop_timer, memes, session::subscription(self.watch.clone(), &self.library.user_dir)])
     }
 
     fn theme(&self) -> Theme {

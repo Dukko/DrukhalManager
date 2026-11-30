@@ -40,10 +40,48 @@ use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use folding::Folding;
 use crate::palette::{Palette, Rgb};
-use crate::style::{MONO, alpha, c, card, centered, chip, filled_chip, filter_chip, floating_bar, ghost, icon, icons, info_chip, panel, pill, search_field, segment, segment_track, surface};
+use crate::style::{DISPLAY, MONO, alpha, c, card, centered, chip, filled_chip, filter_chip, floating_bar, ghost, icon, icons, info_chip, panel, pill, search_field, segment, segment_track, surface};
 
 /// The most queue rows drawn at once; search narrows the rest.
 const QUEUE_LIMIT: usize = 300;
+
+const MEME_INTERVAL: Duration = Duration::from_secs(8);
+const MEME_COUNT: usize = 16;
+
+/// What the all-resolved screen says, one line at a time.
+fn memes() -> [String; MEME_COUNT] {
+    [
+        t!("Blorg approves of this load order."),
+        t!("The Tiyanki are grazing peacefully. No conflicts to disturb them."),
+        t!("The Prethoryn Scourge arrived, saw a clean load order, and left."),
+        t!("The end of the cycle is nigh, but at least your mods merge."),
+        t!("Fanatic Purifiers checked every file and found nothing to purge."),
+        t!("The Contingency woke up, scanned your mods and went back to sleep."),
+        t!("The Fallen Empires have nothing to awaken over here."),
+        t!("Year 2400, zero conflicts, and somehow it still lags."),
+        t!("A new hyperlane has been discovered: straight to a clean load order."),
+        t!("Even the space amoeba is impressed."),
+        t!("Every pop is a hivemind of opinions, but your mods agree."),
+        t!("The Shroud whispers: nothing overrides anything anymore."),
+        t!("Feature, not a bug. The bug was the conflict, and it is gone."),
+        t!("Your mod list now runs on pure vibes and valid syntax."),
+        t!("The Galactic Community passes a resolution: this list is fine."),
+        t!("Somewhere, a Grand Admiral nods slowly at your load order."),
+    ]
+}
+
+/// The message to start on, spread over the list by the clock.
+fn start_meme(seconds: u64, count: usize) -> usize {
+    (seconds % count.max(1) as u64) as usize
+}
+
+fn celebrates(total: usize, done: usize, inspecting: bool) -> bool {
+    total > 0 && done == total && !inspecting
+}
+
+fn next_meme(current: usize, count: usize) -> usize {
+    (current + 1) % count.max(1)
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -927,6 +965,10 @@ pub struct State {
     /// Each listed conflict's status, kept until the queue or the patch changes.
     standing_cache: RefCell<Option<(u64, Standing)>>,
     selected: Option<Item>,
+    /// A conflict was opened by hand once everything was resolved, so its
+    /// panes show instead of the all-resolved screen.
+    inspecting: bool,
+    meme: usize,
     pub(crate) view: View,
     filter: Filter,
     search: String,
@@ -1032,6 +1074,8 @@ pub enum Message {
     Scanned(Arc<Analysis>),
     Select(Item),
     Step(isize),
+    /// The next message of the all-resolved screen.
+    NextMeme,
     Loaded(Arc<Versions>),
     Compare(Compare),
     /// Fold the read-only panes' unchanged runs, or show every line.
@@ -1176,6 +1220,8 @@ impl State {
             labels: HashMap::new(),
             standing_cache: RefCell::new(None),
             selected: None,
+            inspecting: false,
+            meme: start_meme(std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs()), MEME_COUNT),
             view: View::Queue,
             filter: Filter::All,
             search: String::new(),
@@ -1298,6 +1344,7 @@ impl State {
                 self.script.reset();
                 let keep = self.selected.filter(|&s| self.queue.contains(&s) && self.in_scope(s));
                 self.selected = None;
+                self.inspecting = false;
                 let select = match keep.or_else(|| self.first_open(library)) {
                     Some(item) => self.select(library, item),
                     None => Task::none(),
@@ -1306,9 +1353,15 @@ impl State {
             }
             Message::Select(item) => {
                 self.view = View::Queue;
+                self.inspecting = self.all_resolved(library);
                 self.select(library, item)
             }
+            Message::NextMeme => {
+                self.meme = next_meme(self.meme, MEME_COUNT);
+                Task::none()
+            }
             Message::Step(by) => {
+                self.inspecting = self.all_resolved(library);
                 let shown = self.visible(library);
                 match self.selected.and_then(|s| shown.iter().position(|&i| i == s)) {
                     Some(at) if !shown.is_empty() => self.select(library, shown[(at as isize + by).rem_euclid(shown.len() as isize) as usize]),
@@ -2315,6 +2368,22 @@ impl State {
             .fold((0, 0), |(all, done), &status| (all + 1, done + usize::from(status == Status::Done)))
     }
 
+    fn all_resolved(&self, library: &Library) -> bool {
+        let (total, done) = self.progress(&self.standings(library));
+        total > 0 && done == total
+    }
+
+    /// Whether the all-resolved screen replaces the conflict's panes.
+    fn celebrating(&self, library: &Library) -> bool {
+        let (total, done) = self.progress(&self.standings(library));
+        self.analysis.is_some() && self.view == View::Queue && celebrates(total, done, self.inspecting)
+    }
+
+    /// Ticks that rotate the all-resolved screen's message, only while it shows.
+    pub fn subscription(&self, library: &Library) -> iced::Subscription<Message> {
+        if self.celebrating(library) { iced::time::every(MEME_INTERVAL).map(|_| Message::NextMeme) } else { iced::Subscription::none() }
+    }
+
     /// Whether the Done rows are on screen.
     fn done_expanded(&self) -> bool {
         self.filter == Filter::Done || self.done_open
@@ -2339,6 +2408,7 @@ impl State {
     /// After resolving one: the next conflict not done yet. One whose merge
     /// is out of date still counts as open.
     fn next_open(&mut self, library: &Library) -> Task<Message> {
+        self.inspecting = false;
         match self.next_open_by(&|item| self.status(library, item)) {
             Some(item) => self.select(library, item),
             None => Task::none(),
@@ -3712,11 +3782,36 @@ impl State {
     }
 
     fn detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
+        if self.celebrating(library) {
+            return self.celebration(library, p, a);
+        }
         match self.selected {
             None => placeholder(p, t!("Nothing left to resolve"), t!("Every conflict here is merged or ignored.")),
             Some(Item::File(i)) if !drukhal_core::merge::file_merge::mergeable(&a.report.files[i].path) => self.file_detail(library, p, a, &a.report.files[i]),
             Some(item) => self.object_detail(library, p, a, item),
         }
+    }
+
+    fn celebration<'a>(&'a self, library: &Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
+        let (total, _) = self.progress(&self.standings(library));
+        let summary = tf!("{conflicts} resolved across {mods}", conflicts = tnf!("{count} conflict", "{count} conflicts", count = total), mods = tnf!("{count} mod", "{count} mods", count = a.names.len()));
+        let another = button(text(t!("Another one")).size(13)).padding([8, 16]).on_press(Message::NextMeme).style(move |_, s| pill(p.container_high, p.on_window, s));
+        container(
+            column![
+                icon(icons::OK, 56, p.success),
+                text(t!("Not a single conflict left")).font(DISPLAY).size(36),
+                text(memes()[self.meme % MEME_COUNT].clone()).size(16).color(c(p.muted)).align_x(iced::Center),
+                another,
+                text(summary).size(12).color(c(p.muted)),
+            ]
+            .spacing(16)
+            .align_x(iced::Center)
+            .max_width(560),
+        )
+        .center(Fill)
+        .padding(20)
+        .style(move |_| card(p))
+        .into()
     }
 
     fn file_detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, f: &'a FileConflict) -> Element<'a, Message> {
@@ -5037,6 +5132,31 @@ fn short(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_message_after_the_last_wraps_to_the_first() {
+        assert_eq!(next_meme(0, 16), 1);
+        assert_eq!(next_meme(15, 16), 0);
+    }
+
+    #[test]
+    fn the_starting_message_follows_the_clock_within_the_list() {
+        assert_eq!(start_meme(35, 16), 3);
+        assert_eq!(start_meme(u64::MAX, 16), 15);
+    }
+
+    #[test]
+    fn every_message_is_filled_in() {
+        assert!(memes().iter().all(|m| !m.is_empty()));
+    }
+
+    #[test]
+    fn the_celebration_shows_only_when_conflicts_exist_and_all_are_done_and_none_is_opened_by_hand() {
+        assert!(celebrates(124, 124, false));
+        assert!(!celebrates(124, 123, false));
+        assert!(!celebrates(0, 0, false), "no conflicts at all keeps the plain placeholder");
+        assert!(!celebrates(124, 124, true), "a done conflict the player opened shows its panes");
+    }
 
     #[test]
     fn a_new_attempt_replaces_the_rejected_answer() {

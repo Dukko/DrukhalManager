@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-30 20:27+0000\n"
+"POT-Creation-Date: 2026-11-30 21:07+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -24,7 +24,7 @@ msgstr ""
 msgid "Last save: {empire}, {date}"
 msgstr ""
 
-#: core/src/i18n.rs core/src/i18n.rs src/bulk_view.rs src/bulk_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/mods_view.rs src/saves_view.rs src/script_check_view.rs
+#: core/src/i18n.rs core/src/i18n.rs src/bulk_view.rs src/bulk_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/mods_view.rs src/saves_view.rs src/script_check_view.rs
 msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
@@ -2167,6 +2167,70 @@ msgid "This image can't be read"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "Blorg approves of this load order."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The Tiyanki are grazing peacefully. No conflicts to disturb them."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The Prethoryn Scourge arrived, saw a clean load order, and left."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The end of the cycle is nigh, but at least your mods merge."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Fanatic Purifiers checked every file and found nothing to purge."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The Contingency woke up, scanned your mods and went back to sleep."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The Fallen Empires have nothing to awaken over here."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Year 2400, zero conflicts, and somehow it still lags."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "A new hyperlane has been discovered: straight to a clean load order."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Even the space amoeba is impressed."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Every pop is a hivemind of opinions, but your mods agree."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The Shroud whispers: nothing overrides anything anymore."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Feature, not a bug. The bug was the conflict, and it is gone."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Your mod list now runs on pure vibes and valid syntax."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "The Galactic Community passes a resolution: this list is fine."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Somewhere, a Grand Admiral nods slowly at your load order."
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "All"
 msgstr ""
 
@@ -2426,7 +2490,7 @@ msgstr[1] ""
 msgid "{files} files couldn't be read, {mods} mods were skipped"
 msgstr ""
 
-#: src/conflicts_view.rs src/ignore_rules_view.rs src/mod_details.rs src/mods_view.rs
+#: src/conflicts_view.rs src/conflicts_view.rs src/ignore_rules_view.rs src/mod_details.rs src/mods_view.rs
 msgid "{count} conflict"
 msgid_plural "{count} conflicts"
 msgstr[0] ""
@@ -2506,6 +2570,18 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Every conflict here is merged or ignored."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{conflicts} resolved across {mods}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Another one"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Not a single conflict left"
 msgstr ""
 
 #: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
