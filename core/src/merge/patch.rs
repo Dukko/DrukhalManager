@@ -277,7 +277,14 @@ impl Manifest {
     /// joined onto it to move and delete files.
     fn parse(src: &str) -> io::Result<Self> {
         let manifest: Self = serde_json::from_str(src).map_err(io::Error::other)?;
-        let unsafe_path = manifest.merges.iter().flat_map(|m| [&m.file, &m.category]).chain(manifest.files.iter().map(|f| &f.path)).find(|p| !is_inside(p));
+        let unsafe_path = manifest
+            .merges
+            .iter()
+            .flat_map(|m| [&m.file, &m.category])
+            .chain(manifest.files.iter().map(|f| &f.path))
+            .chain(manifest.merges.iter().flat_map(|m| m.prints.iter().map(|p| &p.file)))
+            .chain(manifest.files.iter().flat_map(|f| f.prints.iter().map(|p| &p.file)))
+            .find(|p| !is_inside(p));
         if let Some(path) = unsafe_path {
             return Err(io::Error::new(io::ErrorKind::InvalidData, format!("the patch lists \"{path}\", which is outside its folder")));
         }
@@ -301,7 +308,7 @@ impl Manifest {
 /// Whether `path` is relative and stays inside the folder it is joined to,
 /// whichever separator it uses.
 fn is_inside(path: &str) -> bool {
-    path.split(['/', '\\']).all(|part| !part.is_empty() && part != "." && part != ".." && !part.contains(':'))
+    super::source::is_inside(path)
 }
 
 /// Checks the manifest of the patch in `root`, if it has one, as
@@ -625,7 +632,9 @@ impl Patch {
             let read = |root: &Path, file: &str| sources.text(root, file).map(|t| t.as_str().to_owned());
             let Some((i, _, prints)) = picked_update(&kept, &f.prints, roots, game_dir, &read) else { continue };
             // The file as the mod ships it, byte for byte.
-            let Some(contents) = roots.get(&f.prints[i].mod_id).and_then(|root| std::fs::read(root.join(&f.prints[i].file)).ok()) else { continue };
+            let Some(root) = roots.get(&f.prints[i].mod_id) else { continue };
+            let Some(path) = super::source::contained(root, &f.prints[i].file) else { continue };
+            let Some(contents) = std::fs::read(path).ok() else { continue };
             picks.push(Pick { object: None, path: f.path.clone(), name: f.prints[i].name.clone(), contents, prints });
         }
         picks
@@ -2440,6 +2449,141 @@ mod tests {
         let stale = patch.check_with(&roots, Some("v4.6.0"), &definitions, &|_| Vec::new());
 
         assert!(stale.is_empty(), "a complete merge reads as outdated: {stale:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A manifest whose print names a file outside the mod it came from
+    /// would copy that file into the patch, so it is refused.
+    fn manifest_with_print_file(file: &str) -> String {
+        serde_json::json!({
+            "merges": [{
+                "category": "common/buildings",
+                "key": "lab",
+                "script": "lab = {}",
+                "sources": ["A"],
+                "file": "common/buildings/lab.txt",
+                "prints": [{
+                    "mod_id": "mod/a.mod",
+                    "name": "A",
+                    "file": file,
+                    "hash": "0000000000000000"
+                }]
+            }],
+            "files": []
+        })
+        .to_string()
+    }
+
+    /// A manifest whose paths carry a colon in a legal place is fine:
+    /// the game ships such names.
+    #[test]
+    fn opens_a_manifest_whose_paths_carry_a_colon() {
+        let user = std::env::temp_dir().join(format!("drukhal-colon-name-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user);
+        let root = test_target().root(&user);
+        std::fs::create_dir_all(&root).unwrap();
+        let manifest = serde_json::json!({
+            "merges": [{
+                "category": "common/buildings",
+                "key": "lab",
+                "script": "lab = {}",
+                "sources": ["A"],
+                "file": "common/buildings/colon_test:1.txt",
+                "prints": [{
+                    "mod_id": "mod/a.mod",
+                    "name": "A",
+                    "file": "events/colon_test:1.txt",
+                    "hash": "0000000000000000"
+                }]
+            }],
+            "files": [{
+                "path": "common/buildings/colon_test:1.txt",
+                "sources": ["A"]
+            }]
+        })
+        .to_string();
+        std::fs::write(root.join(MANIFEST), &manifest).unwrap();
+
+        check_manifest(&root).unwrap();
+
+        let patch = Patch::open(&user, &test_target()).unwrap();
+        assert_eq!(patch.manifest.merges[0].prints[0].file, "events/colon_test:1.txt");
+        assert_eq!(patch.manifest.files[0].path, "common/buildings/colon_test:1.txt");
+        std::fs::remove_dir_all(&user).unwrap();
+    }
+
+    #[test]
+    fn refuses_a_print_that_points_at_an_absolute_path() {
+        let secret = std::env::temp_dir().join(format!("drukhal-secret-{}.txt", std::process::id()));
+        std::fs::write(&secret, "SECRET").unwrap();
+
+        let err = Manifest::parse(&manifest_with_print_file(&secret.to_string_lossy())).unwrap_err();
+
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
+        let _ = std::fs::remove_file(&secret);
+    }
+
+    #[test]
+    fn refuses_a_print_that_climbs_out_of_the_mod() {
+        let err = Manifest::parse(&manifest_with_print_file("../../etc/passwd")).unwrap_err();
+
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData, "{err}");
+    }
+
+    /// A patch whose print names a file outside its mod must not end up
+    /// holding that file's contents.
+    #[test]
+    fn does_not_copy_a_file_outside_the_mod_into_the_patch() {
+        let root = std::env::temp_dir().join(format!("drukhal-print-escape-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, a, b) = (root.join("user"), root.join("a"), root.join("b"));
+        let secret = root.join("secret.txt");
+        std::fs::create_dir_all(a.join("common/buildings")).unwrap();
+        std::fs::create_dir_all(b.join("common/buildings")).unwrap();
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        std::fs::write(&secret, "SECRET CONTENTS").unwrap();
+        // Mod A now ships different contents under the file its print
+        // names; that file is outside the mod, so it must not be read.
+        std::fs::write(a.join("common/buildings/a.txt"), "NEW CONTENTS").unwrap();
+        std::fs::write(b.join("common/buildings/b.txt"), "KEPT CONTENTS").unwrap();
+
+        let kept = "KEPT CONTENTS";
+        let mut patch = Patch::open(&user, &test_target()).unwrap();
+        let prints = vec![
+            Print::new("mod/a.mod", "A", &secret.to_string_lossy(), kept),
+            Print::new("mod/b.mod", "B", "common/buildings/b.txt", kept),
+        ];
+        patch.save_file(&user, None, "common/buildings/a.txt", kept, prints).unwrap();
+
+        let roots: std::collections::HashMap<String, PathBuf> =
+            [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b)].into();
+        let picks = patch.picks_to_update(&roots);
+        for pick in &picks {
+            assert!(!String::from_utf8_lossy(&pick.contents).contains("SECRET CONTENTS"), "the secret was copied into a pick");
+        }
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    /// A print that names a file inside its mod is still read.
+    #[test]
+    fn reads_a_print_that_names_a_file_inside_the_mod() {
+        let root = std::env::temp_dir().join(format!("drukhal-print-inside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, a) = (root.join("user"), root.join("a"));
+        std::fs::create_dir_all(a.join("common/buildings")).unwrap();
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        std::fs::write(a.join("common/buildings/a.txt"), "lab = { cost = 1 }\n").unwrap();
+
+        let mut patch = Patch::open(&user, &test_target()).unwrap();
+        let prints = vec![Print::new("mod/a.mod", "A", "common/buildings/a.txt", "lab = { cost = 1 }\n")];
+        patch.save_file(&user, None, "common/buildings/a.txt", "lab = { cost = 1 }\n", prints).unwrap();
+
+        let roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a)].into();
+        let sources = Sources::default();
+        let text = sources.text(&roots["mod/a.mod"], "common/buildings/a.txt");
+
+        assert_eq!(text.as_deref().map(String::as_str), Some("lab = { cost = 1 }\n"));
         std::fs::remove_dir_all(root).unwrap();
     }
 }

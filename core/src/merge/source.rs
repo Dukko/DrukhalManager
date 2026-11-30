@@ -367,6 +367,59 @@ pub fn vanilla_files(game_dir: &Path, category: &str) -> Vec<std::path::PathBuf>
 /// A file's top-level entries with their byte ranges.
 type Parsed = Vec<(Entry, Range<usize>)>;
 
+/// Whether `part` is a Windows drive prefix: a letter and a colon, as
+/// in `C:`, which points at another drive than the one it is joined to.
+fn is_drive_prefix(part: &str) -> bool {
+    let bytes = part.as_bytes();
+    bytes.len() >= 2 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':'
+}
+
+/// Whether `part` is a name a file may have: neither empty, nor `.` or
+/// `..`, nor one that starts with a colon, which no relative name may.
+fn is_name(part: &str) -> bool {
+    !part.is_empty() && part != "." && part != ".." && !part.starts_with(':')
+}
+
+/// Whether `file` names a path that stays inside the folder it is joined
+/// to: no absolute path, no `..`, no empty component, no drive prefix,
+/// whichever separator it uses. The same rule the patch's own paths
+/// follow.
+///
+/// A colon is legal in a name — the game ships files that carry one —
+/// so only a drive prefix is refused. A drive prefix means another
+/// drive, and Windows only reads one at the start of a path: `C:` names
+/// that drive and `C:x` is relative to it. A colon further along names
+/// an ordinary file, so `localisation/x:y` stays inside the folder.
+pub fn is_inside(file: &str) -> bool {
+    let mut parts = file.split(['/', '\\']);
+    let Some(first) = parts.next() else { return false };
+    // The start of the path: `C:`, `C:x`, `C:/x` and `C:\x` all name
+    // another drive.
+    if !is_name(first) || is_drive_prefix(first) {
+        return false;
+    }
+    // Further along, a drive prefix is a name no file can have.
+    parts.all(|part| is_name(part) && !(is_drive_prefix(part) && part.len() == 2))
+}
+
+/// The path `file` names inside `root`, if it stays inside it.
+///
+/// A path that climbs out is refused outright. One that does not is
+/// checked against the folder it points at, so a symlink leading out of
+/// the mod cannot be followed either. `root` that doesn't exist yet
+/// leaves the path as it is: there is nothing to escape.
+pub fn contained(root: &Path, file: &str) -> Option<PathBuf> {
+    if !is_inside(file) {
+        return None;
+    }
+    let path = root.join(file);
+    // The folder itself may be a symlink (a mod folder often is), so it
+    // is resolved before the file's own path is compared with it.
+    let Ok(base) = std::fs::canonicalize(root) else { return Some(path) };
+    let Ok(target) = std::fs::canonicalize(&path) else { return Some(path) };
+    target.starts_with(&base).then_some(path)
+}
+
 /// Source files read during one pass (a freshness check, a scan step),
 /// each read and parsed at most once, since many objects come from the
 /// same game and mod files.
@@ -378,9 +431,9 @@ pub struct Files {
 
 impl Files {
     /// The file's text, read as UTF-8 with bad bytes replaced; `None` if
-    /// it can't be read.
+    /// it can't be read or the path would leave `root`.
     pub fn text(&self, root: &Path, file: &str) -> Option<Rc<String>> {
-        let path = root.join(file);
+        let path = contained(root, file)?;
         if let Some(text) = self.texts.borrow().get(&path) {
             return text.clone();
         }
@@ -755,6 +808,64 @@ mod tests {
                 .as_deref(),
             Some(tf.trim_end())
         );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// A colon in a name is legal in the game's files, so a relative
+    /// path that carries one stays inside the folder it is joined to.
+    #[test]
+    fn accepts_a_relative_name_with_a_colon_in_it() {
+        assert!(is_inside("events/colon_test:1.txt"));
+        assert!(is_inside("localisation/x:y"));
+        assert!(is_inside("common/buildings/a:b.txt"));
+        assert!(is_inside("common\\buildings\\a:b.txt"));
+    }
+
+    /// A drive prefix names another drive, so it is refused.
+    #[test]
+    fn refuses_a_drive_prefix() {
+        assert!(!is_inside("C:/x"));
+        assert!(!is_inside("C:\\x"));
+        assert!(!is_inside("C:x"));
+        assert!(!is_inside("C:"));
+        assert!(!is_inside("c:/x"));
+    }
+
+    /// Absolute paths and paths that climb out stay refused.
+    #[test]
+    fn refuses_an_absolute_or_climbing_path() {
+        assert!(!is_inside("/etc/passwd"));
+        assert!(!is_inside("\\\\server\\share"));
+        assert!(!is_inside("../x"));
+        assert!(!is_inside("common/../../x"));
+        assert!(!is_inside("./x"));
+        assert!(!is_inside("common//x"));
+    }
+
+    /// A file read through a mod's folder must stay inside it: a path
+    /// that climbs out, names an absolute file, or follows a symlink
+    /// out is refused.
+    #[test]
+    fn refuses_to_read_a_file_outside_the_mod() {
+        let root = std::env::temp_dir().join(format!("dm-source-outside-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (mod_dir, secret) = (root.join("mod"), root.join("secret.txt"));
+        std::fs::create_dir_all(mod_dir.join("common")).unwrap();
+        std::fs::write(&secret, "SECRET").unwrap();
+        std::fs::write(mod_dir.join("common/a.txt"), "inside").unwrap();
+
+        let files = Files::default();
+        assert_eq!(files.text(&mod_dir, "common/a.txt").as_deref().map(String::as_str), Some("inside"));
+        assert_eq!(files.text(&mod_dir, "../secret.txt"), None);
+        assert_eq!(files.text(&mod_dir, &secret.to_string_lossy()), None);
+        assert_eq!(files.text(&mod_dir, "common/../../secret.txt"), None);
+
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(&secret, mod_dir.join("link.txt")).unwrap();
+            assert_eq!(files.text(&mod_dir, "link.txt"), None, "a symlink out of the mod is refused");
+        }
+
         let _ = std::fs::remove_dir_all(&root);
     }
 
