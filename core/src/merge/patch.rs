@@ -2382,4 +2382,58 @@ mod tests {
         assert!(patch.get_file(script).is_none());
         std::fs::remove_dir_all(&user).unwrap();
     }
+
+    /// A hand-built merge of two whole-file vanilla overrides, saved with
+    /// both mods' fingerprints, must not read as outdated right away.
+    #[test]
+    fn a_complete_override_merge_is_not_outdated_right_after_saving() {
+        let root = std::env::temp_dir().join(format!("drukhal-override-merge-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, a, b, game) = (root.join("user"), root.join("a"), root.join("b"), root.join("game"));
+        for dir in [&a, &b, &game] {
+            std::fs::create_dir_all(dir.join("common/ascension_perks")).unwrap();
+        }
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        std::fs::write(game.join("common/ascension_perks/00_vanilla.txt"), "ap_engineered_evolution = { is_origin = yes }\n").unwrap();
+        std::fs::write(
+            a.join("common/ascension_perks/zzz_a_overrides.txt"),
+            "ap_engineered_evolution = {\n\tpotential = {\n\t\tNOR = {\n\t\t\thas_ascension_perk = ap_engineered_evolution\n\t\t\thas_origin = origin_a\n\t\t}\n\t}\n\ttradition_swap = { inherit_effects = yes }\n}\n",
+        )
+        .unwrap();
+        std::fs::write(
+            b.join("common/ascension_perks/zzz_b_overwrite.txt"),
+            "ap_engineered_evolution = {\n\tpotential = {\n\t\tNOR = {\n\t\t\thas_ascension_perk = ap_engineered_evolution\n\t\t\thas_origin = origin_a\n\t\t\thas_valid_civic = civic_b\n\t\t\t# EMEX start\n\t\t\thas_valid_civic = civic_c\n\t\t\t# EMEX end\n\t\t}\n\t}\n\ttradition_swap = { inherit_effects = yes }\n}\n",
+        )
+        .unwrap();
+
+        let prints = object_prints(
+            "common/ascension_perks",
+            "ap_engineered_evolution",
+            Some(&game),
+            &[
+                (("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/ascension_perks/zzz_a_overrides.txt".to_owned()),
+                (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/ascension_perks/zzz_b_overwrite.txt".to_owned()),
+            ],
+        );
+        let merged = "ap_engineered_evolution = {\n\tpotential = {\n\t\tNOR = {\n\t\t\thas_ascension_perk = ap_engineered_evolution\n\t\t\thas_origin = origin_a\n\t\t\thas_valid_civic = civic_b\n\t\t\t# EMEX start\n\t\t\thas_valid_civic = civic_c\n\t\t\t# EMEX end\n\t\t}\n\t}\n\ttradition_swap = { inherit_effects = yes }\n}\n";
+        let mut patch = Patch::open(&user, &test_target()).unwrap();
+        patch.save_for_game(&user, Some("v4.6.0"), Some(&game), "common/ascension_perks", "ap_engineered_evolution", merged, prints).unwrap();
+        let roots: std::collections::HashMap<String, PathBuf> =
+            [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b), (VANILLA.to_owned(), game)].into();
+        let definitions = |category: &str, key: &str| {
+            if (category, key) == ("common/ascension_perks", "ap_engineered_evolution") {
+                vec![
+                    ("mod/a.mod".to_owned(), "A".to_owned(), "common/ascension_perks/zzz_a_overrides.txt".to_owned()),
+                    ("mod/b.mod".to_owned(), "B".to_owned(), "common/ascension_perks/zzz_b_overwrite.txt".to_owned()),
+                ]
+            } else {
+                Vec::new()
+            }
+        };
+
+        let stale = patch.check_with(&roots, Some("v4.6.0"), &definitions, &|_| Vec::new());
+
+        assert!(stale.is_empty(), "a complete merge reads as outdated: {stale:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 }
