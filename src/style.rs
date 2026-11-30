@@ -3,10 +3,11 @@
 
 use crate::palette::{Palette, Rgb};
 use iced::widget::{button, container, svg, text, text_input};
-use iced::{Background, Border, Color, Element, Font, Shadow};
+use iced::{Background, Border, Color, Element, Font, Shadow, Vector};
 
 pub const SANS: Font = Font::with_name("Google Sans Flex");
 pub const DISPLAY: Font = Font::with_name("DM Serif Display");
+pub const TITLE: Font = Font::with_name("Audiowide");
 /// Fira Code's file is a variable font whose default instance is Light,
 /// and iced matches a named font's weight exactly, so ask for Light.
 pub const MONO: Font = Font { weight: iced::font::Weight::Light, ..Font::with_name("Fira Code") };
@@ -60,6 +61,71 @@ pub fn field(p: &Palette, radius: f32, focus_ring: bool) -> text_input::Style {
     }
 }
 
+/// The pill-shaped tray a segmented control sits in; pad it by 4.
+pub fn segment_track(p: &Palette) -> container::Style {
+    surface(p.container_low, p.on_window, 999.0)
+}
+
+/// One segment: the selected one is filled with `accent` (or `secondary` in a quieter group), the rest are transparent.
+pub fn segment(p: &Palette, selected: bool, quiet: bool, status: button::Status) -> button::Style {
+    match (selected, quiet) {
+        (true, false) => pill(p.accent, p.on_accent, status),
+        (true, true) => pill(p.secondary, p.on_window, status),
+        (false, _) => ghost(p.on_window, status),
+    }
+}
+
+/// A list row as a pill: tonal at rest, `secondary` when selected.
+pub fn tile(p: &Palette, selected: bool) -> container::Style {
+    surface(if selected { p.secondary } else { p.container_low }, p.on_window, 999.0)
+}
+
+/// A filter chip button: `secondary` when on, otherwise transparent with an outline.
+pub fn filter_chip(p: &Palette, selected: bool, status: button::Status) -> button::Style {
+    if selected {
+        return pill(p.secondary, p.on_window, status);
+    }
+    button::Style { border: Border { radius: 999.0.into(), width: 1.0, color: c(p.outline) }, ..ghost(p.on_window, status) }
+}
+
+pub fn info_chip<'a, M: 'a>(label: impl text::IntoFragment<'a>, p: &Palette) -> Element<'a, M> {
+    let (bg, fg) = (p.container_high, p.muted);
+    container(text(label).size(12).color(c(fg))).padding([3, 10]).style(move |_| surface(bg, fg, 999.0)).into()
+}
+
+/// A bar that floats over the content, such as the bulk-action bar.
+pub fn floating_bar(p: &Palette) -> container::Style {
+    container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 10.0), blur_radius: 30.0 }, ..surface(p.container_high, p.on_window, 999.0) }
+}
+
+/// A rounded pane.
+pub fn card(p: &Palette) -> container::Style {
+    surface(p.container_low, p.on_window, 28.0)
+}
+
+/// A rounded row or banner one tone above `card`.
+pub fn panel(p: &Palette) -> container::Style {
+    surface(p.container, p.on_window, 28.0)
+}
+
+/// A round badge, such as a load-order position.
+pub fn badge(p: &Palette) -> container::Style {
+    surface(p.container, p.muted, 999.0)
+}
+
+/// A pill search box; the accent ring only shows while it has focus.
+pub fn search_field(p: &Palette, status: text_input::Status) -> text_input::Style {
+    field(p, 999.0, matches!(status, text_input::Status::Focused { .. }))
+}
+
+/// The height of one line of 14px text, which `centered` pads around.
+const LINE: f32 = 18.0;
+
+/// Content centred vertically in a button of at least `height`: it pads rather than fixing the height, so wrapped or long translated labels grow the button instead of clipping.
+pub fn centered<'a, M: 'a>(content: impl Into<Element<'a, M>>, height: f32) -> Element<'a, M> {
+    container(content).padding([(height - LINE) / 2.0, 0.0]).into()
+}
+
 pub fn chip<'a, M: 'a>(label: impl text::IntoFragment<'a>, tone: Rgb) -> Element<'a, M> {
     container(text(label).size(11).color(c(tone))).padding([3, 10]).style(move |_| outlined(tone, 999.0)).into()
 }
@@ -106,5 +172,6 @@ pub mod icons {
         TRASH = "user-trash",
         SAVE = "document-save",
         TOOLS = "applications-science",
+        BELL = "preferences-system-notifications",
     }
 }

@@ -143,9 +143,9 @@ impl Editor {
             .align_y(iced::Center);
             let line = container(line).padding([8, 10]).width(Fill).style(move |_| {
                 if decided == 0 {
-                    container::Style { text_color: Some(c(p.muted)), ..surface(p.container, p.on_window, 12.0) }
+                    container::Style { text_color: Some(c(p.muted)), ..surface(p.container, p.on_window, 28.0) }
                 } else {
-                    surface(p.container, p.on_window, 12.0)
+                    surface(p.container, p.on_window, 28.0)
                 }
             });
             rows.push(line.into());
@@ -179,7 +179,7 @@ impl Editor {
                     .style(move |_, _| palette_editor(p)),
             )
             .width(Fill)
-            .style(move |_| surface(p.container, p.on_window, 12.0));
+            .style(move |_| surface(p.container, p.on_window, 28.0));
             column![
                 text(t!("One rule per line. A file override matches by its path, an object conflict by its folder and name (common/buildings/building_lab), or by its files when they all match.\n* matches within a folder, ** across folders, and a folder alone matches everything in it. Add | won by Mod A to apply a rule only while Mod A's version is the one the game uses, or | Mod A | Mod B to apply it only when exactly those mods conflict. Start a line with ! to show conflicts again, or # for a comment. Later lines win.")).size(12).color(c(p.muted)),
                 editor,
@@ -330,7 +330,7 @@ impl Builder {
             .spacing(2);
             column![
                 text(title).size(13).color(c(p.muted)),
-                container(scrollable(buttons).height(130)).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0)),
+                container(scrollable(buttons).height(130)).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)),
             ]
             .spacing(6)
             .into()
@@ -343,7 +343,7 @@ impl Builder {
                 container(column![text(row.name.clone()).size(13), text(row.detail.clone()).size(11).color(c(p.muted))].spacing(2))
                     .padding([8, 10])
                     .width(Fill)
-                    .style(move |_| surface(p.container, p.on_window, 10.0))
+                    .style(move |_| surface(p.container, p.on_window, 20.0))
                     .into()
             }))
             .spacing(4);
@@ -365,7 +365,7 @@ impl Builder {
                 container(choices(tf!("Mod · {hint}", hint = t!("The rule hides a conflict while this mod's version is the one the game uses")), &self.labels, self.picked, Message::Mod)).width(FillPortion(1)),
             ]
             .spacing(12),
-            container(rule).padding([8, 12]).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0)),
+            container(rule).padding([8, 12]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)),
             text(tnf!("Hides {count} conflict", "Hides {count} conflicts", count = self.hides.len())).size(15),
             rows(&self.hides),
             column![
@@ -622,14 +622,14 @@ fn sheet<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, close: M
 
 /// A card with one switch in it, for the dependency option.
 fn toggler_card<'a>(p: &'a Palette, content: Element<'a, Message>) -> Element<'a, Message> {
-    container(content).padding([12, 16]).width(Fill).style(move |_| surface(p.container, p.on_window, 14.0)).into()
+    container(content).padding([12, 16]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
 }
 
 /// The raw rules field's colours, to match the app's other text fields.
 fn palette_editor(p: &Palette) -> text_editor::Style {
     text_editor::Style {
         background: Background::Color(c(p.container)),
-        border: iced::Border { radius: 12.0.into(), width: 0.0, color: c(p.outline) },
+        border: iced::Border { radius: 20.0.into(), width: 0.0, color: c(p.outline) },
         placeholder: c(p.muted),
         value: c(p.on_window),
         selection: c(p.secondary),

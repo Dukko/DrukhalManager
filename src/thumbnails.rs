@@ -34,9 +34,14 @@ pub struct Cache {
 impl Cache {
     /// A thumbnail for the mod, `size` pixels square, or a placeholder.
     pub fn widget<'a, M: 'a>(&mut self, m: &Mod, size: u16, p: &'a Palette) -> Element<'a, M> {
+        self.rounded(m, size, p, size as f32 / 2.0)
+    }
+
+    /// The same with an explicit corner radius, for thumbnails that aren't list-row avatars.
+    pub fn rounded<'a, M: 'a>(&mut self, m: &Mod, size: u16, p: &'a Palette, radius: f32) -> Element<'a, M> {
         match self.handle(m) {
-            Some(handle) => image_widget(handle).width(size as f32).height(size as f32).content_fit(ContentFit::Cover).border_radius(6).into(),
-            None => container(space()).width(size as f32).height(size as f32).style(move |_| surface(p.container_high, p.muted, 6.0)).into(),
+            Some(handle) => image_widget(handle).width(size as f32).height(size as f32).content_fit(ContentFit::Cover).border_radius(radius).into(),
+            None => container(space()).width(size as f32).height(size as f32).style(move |_| surface(p.container_high, p.muted, radius)).into(),
         }
     }
 

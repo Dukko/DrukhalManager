@@ -52,6 +52,20 @@ pub fn repair(category: &str, src: &str) -> Option<Repair> {
     if script::parse(src).is_ok() {
         return None;
     }
+    rebuild(category, src, false)
+}
+
+/// Like [`repair`], but also for text that parses: a top-level object pasted
+/// inside the previous one, with that object's `}` left after it, balances
+/// yet nests the object where the game won't see it. `None` if nothing
+/// would change. A column-0 `key = {` line only starts a new object when the
+/// open one has shown it is indented (an earlier line inside it starts with
+/// whitespace), so flush-left files are left alone.
+pub fn repair_nesting(category: &str, src: &str) -> Option<Repair> {
+    rebuild(category, src, true).filter(|r| !r.fixes.is_empty())
+}
+
+fn rebuild(category: &str, src: &str, need_indent: bool) -> Option<Repair> {
     let mut out = String::with_capacity(src.len() + 16);
     let mut fixes = Vec::new();
     let mut kinds = Vec::new();
@@ -62,10 +76,12 @@ pub fn repair(category: &str, src: &str) -> Option<Repair> {
     let mut in_string = false;
     // The top-level object currently open, by its first line.
     let mut current: Option<(usize, String)> = None;
+    // Whether a line inside the open top-level object starts with whitespace.
+    let mut indented = false;
 
     for (n, line) in src.split_inclusive('\n').enumerate() {
         let number = n + 1;
-        if !in_string && depth > 0 && starts_top_level_object(line) {
+        if !in_string && depth > 0 && starts_top_level_object(line) && (indented || !need_indent) {
             fixes.push(tnf!("Closed {count} block left open before line {line}", "Closed {count} blocks left open before line {line}", count = depth, line = number));
             kinds.push(FixKind::ClosedBeforeNextObject);
             if let Some((first, key)) = &current
@@ -81,7 +97,11 @@ pub fn repair(category: &str, src: &str) -> Option<Repair> {
             depth = 0;
             current = None;
         }
+        if depth > 0 && line.starts_with([' ', '\t']) && !line.trim().is_empty() {
+            indented = true;
+        }
         if !in_string && depth == 0 && starts_top_level_object(line) {
+            indented = false;
             current = Some((number, line.split(['=', ' ', '\t']).next().unwrap_or_default().to_owned()));
         }
 
@@ -876,5 +896,31 @@ foo = {  # comment next to open
         let moved = orig.replace("\t\tparameters = {\n", "\t\tparameters =\n\t\t{\n").replace("\t\tmode = add\n\t}", "\t\tmode = add }");
         assert_ne!(orig, moved);
         assert_eq!(verify_brace_repair(orig, &moved), Ok(()));
+    }
+
+    #[test]
+    fn nesting_repair_leaves_a_flush_left_object_alone() {
+        assert_eq!(repair_nesting("events", "my_event = {\ntrigger = {\nhas_x = yes\n}\n}\n"), None);
+    }
+
+    #[test]
+    fn nesting_repair_leaves_a_flush_left_object_with_several_nested_blocks_alone() {
+        let src = "my_event = {\ntrigger = {\nhas_x = yes\n}\nimmediate = {\nlog = a\n}\noption = {\nname = b\n}\n}\n";
+        assert_eq!(repair_nesting("events", src), None);
+    }
+
+    #[test]
+    fn nesting_repair_leaves_a_correct_indented_file_alone() {
+        assert_eq!(repair_nesting("events", "a = {\n\tx = 1\n}\nb = {\n\ty = 2\n}\n"), None);
+    }
+
+    #[test]
+    fn nesting_repair_lifts_a_block_pasted_before_the_previous_closing_brace() {
+        let broken = "a = {\n\tx = 1\n}\nb = {\n\ty = 2\nc = {\n\tz = 3\n}\n}\n";
+
+        let repaired = repair_nesting("events", broken).unwrap();
+
+        assert_eq!(repaired.text.trim_end(), "a = {\n\tx = 1\n}\nb = {\n\ty = 2\n}\nc = {\n\tz = 3\n}");
+        assert_eq!(repaired.damaged.iter().map(|d| d.key.as_str()).collect::<Vec<_>>(), vec!["b"]);
     }
 }

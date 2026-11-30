@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use drukhal_core::merge::ai::{self, Provider};
 use drukhal_core::merge::{collection, conflicts, external};
+use drukhal_core::diagnostics;
 use drukhal_core::settings::{self, DisabledOrder, GameOptions, Settings, UpdateOptions};
 use drukhal_core::update::{self, Release};
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input};
@@ -14,7 +15,110 @@ use iced::{Background, Color, Element, Fill, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, c, field, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, c, field, ghost, icon, icons, pill, segment_track, surface};
+
+const WEBSITE: &str = "https://github.com/Dukko/DrukhalManager";
+const ISSUES: &str = "https://github.com/Dukko/DrukhalManager/issues";
+
+/// One line of the keyboard reference: what to press, and what it does.
+pub struct Shortcut {
+    pub keys: &'static str,
+    pub label: fn() -> String,
+}
+
+const fn shortcut(keys: &'static str, label: fn() -> String) -> Shortcut {
+    Shortcut { keys, label }
+}
+
+pub const GENERAL_SHORTCUTS: &[Shortcut] = &[
+    shortcut("Ctrl+K", || t!("Command Palette")),
+    shortcut("Ctrl+,", || t!("Preferences")),
+    shortcut("Ctrl+1", || t!("Load Order")),
+    shortcut("Ctrl+2", || t!("Conflicts")),
+    shortcut("Esc", || t!("Close or Go Back")),
+];
+
+pub const LOAD_ORDER_SHORTCUTS: &[Shortcut] = &[
+    shortcut("Ctrl+S", || t!("Save Load Order")),
+    shortcut("Ctrl+Z", || t!("Undo")),
+    shortcut("Ctrl+Shift+Z", || t!("Redo")),
+    shortcut("F5", || t!("Reload Mods")),
+    shortcut("Ctrl+Enter", || t!("Launch the Game")),
+];
+
+/// The conflict page's keys, as `conflicts_view::chord` handles them.
+pub const CONFLICT_SHORTCUTS: &[Shortcut] = &[
+    shortcut("Alt+Page Down", || t!("Next Conflict")),
+    shortcut("Alt+Page Up", || t!("Previous Conflict")),
+    shortcut("Alt+Left", || t!("Use the Left Version")),
+    shortcut("Alt+Right", || t!("Use the Right Version")),
+    shortcut("Alt+Down", || t!("Next Difference")),
+    shortcut("Alt+Up", || t!("Previous Difference")),
+    shortcut("Alt+T", || t!("Take Change")),
+    shortcut("Alt+M", || t!("Merge with AI")),
+    shortcut("Alt+E", || t!("Open in Merge Tool…")),
+    shortcut("Alt+Z", || t!("Undo Last Step")),
+    shortcut("Alt+S", || t!("Save to Patch")),
+    shortcut("Alt+I", || t!("Ignore the Conflict, or Stop Ignoring It")),
+    shortcut("Alt+C", || t!("Copy This Over")),
+    shortcut("Alt+]", || t!("Next Block")),
+    shortcut("Alt+[", || t!("Previous Block")),
+    shortcut("Alt+A", || t!("Apply Above")),
+    shortcut("Alt+B", || t!("Apply Below")),
+    shortcut("Alt+R", || t!("Replace With It")),
+    shortcut("Ctrl+Z", || t!("Undo")),
+    shortcut("Ctrl+Y", || t!("Use the AI Merge Anyway")),
+    shortcut("Ctrl+S", || t!("Save to Patch")),
+    shortcut("Ctrl+R", || t!("Scan for Conflicts")),
+    shortcut("Ctrl+L", || t!("Look Up Objects")),
+    shortcut("Ctrl+Shift+F", || t!("Clean Up the Code")),
+];
+
+/// The facts a bug report starts with: versions, the system, and the state
+/// of the library. No keys, prompts or file contents.
+fn diagnostic_facts(library: &Library) -> Vec<(&'static str, String)> {
+    let env = |name: &str| std::env::var(name).unwrap_or_else(|_| "unknown".to_owned());
+    vec![
+        ("DrukhalManager", format!("{} ({})", update::CURRENT, if drukhal_core::platform::is_flatpak() { "Flatpak" } else { "native" })),
+        ("Stellaris", library.game.as_ref().and_then(|g| g.version.clone()).unwrap_or_else(|| "not found".to_owned())),
+        ("System", diagnostics::distro()),
+        ("Desktop", format!("{} ({})", env("XDG_CURRENT_DESKTOP"), env("XDG_SESSION_TYPE"))),
+        ("UI", "iced".to_owned()),
+        ("Mods", format!("{} installed, {} enabled", library.state.mods.len(), library.state.enabled.len())),
+        ("Collection", library.collections.active.clone()),
+    ]
+}
+
+/// The same report About copies, for the saved settings, so it can be
+/// copied from the command palette without opening Preferences.
+pub fn diagnostics_report(library: &Library) -> String {
+    let (provider, model) = match &library.settings.provider {
+        Provider::Anthropic { model, .. } | Provider::OpenAiCompatible { model, .. } => (kind_of(&library.settings.provider), model),
+    };
+    report(diagnostic_facts(library), provider, model)
+}
+
+/// The report with the AI provider line, shared by the palette and About so
+/// they can't differ.
+fn report(mut facts: Vec<(&'static str, String)>, kind: Kind, model: &str) -> String {
+    facts.insert(5, ("AI provider", provider_summary(kind, model.trim())));
+    diagnostics::report(&facts, 200)
+}
+
+fn kind_of(provider: &Provider) -> Kind {
+    match provider {
+        Provider::Anthropic { .. } => Kind::Claude,
+        Provider::OpenAiCompatible { base_url, .. } if base_url.contains("openrouter.ai") => Kind::OpenRouter,
+        Provider::OpenAiCompatible { .. } => Kind::Other,
+    }
+}
+
+fn provider_summary(kind: Kind, model: &str) -> String {
+    match kind {
+        Kind::Claude => format!("Claude, {model}"),
+        Kind::OpenRouter | Kind::Other => format!("OpenAI-compatible, {model}"),
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Tab {
@@ -26,10 +130,12 @@ pub enum Tab {
     Appearance,
     Backups,
     Updates,
+    Shortcuts,
+    About,
 }
 
 impl Tab {
-    const ALL: [Tab; 8] = [Tab::Game, Tab::Mods, Tab::Merging, Tab::Ai, Tab::Steam, Tab::Appearance, Tab::Backups, Tab::Updates];
+    const ALL: [Tab; 10] = [Tab::Game, Tab::Mods, Tab::Merging, Tab::Ai, Tab::Steam, Tab::Appearance, Tab::Backups, Tab::Updates, Tab::Shortcuts, Tab::About];
 
     fn label(self) -> String {
         match self {
@@ -41,6 +147,8 @@ impl Tab {
             Tab::Appearance => t!("Appearance"),
             Tab::Backups => t!("Backups"),
             Tab::Updates => t!("Updates"),
+            Tab::Shortcuts => t!("Keyboard Shortcuts"),
+            Tab::About => t!("About"),
         }
     }
 
@@ -54,6 +162,8 @@ impl Tab {
             Tab::Appearance => icons::SWAP,
             Tab::Backups => icons::FOLDER,
             Tab::Updates => icons::REFRESH,
+            Tab::Shortcuts => icons::LIST,
+            Tab::About => icons::LINK,
         }
     }
 }
@@ -102,6 +212,9 @@ pub struct Draft {
     prereleases: bool,
     skipped_version: Option<String>,
     backup_dir: PathBuf,
+    /// The facts for the bug-report text that don't change while the sheet
+    /// is open; the AI provider is added when copying.
+    facts: Vec<(&'static str, String)>,
     checking: bool,
     checked: Option<Result<Release, String>>,
     /// What the last action that couldn't fit a field had to say.
@@ -148,6 +261,10 @@ pub enum Message {
     OpenReleases,
     OpenRelease(String),
     OpenSteamKeyPage,
+    OpenWebsite,
+    OpenIssues,
+    CopyDiagnostics,
+    OpenLogFolder,
     Save,
     Close,
 }
@@ -163,10 +280,10 @@ pub struct Saved {
 impl Draft {
     pub fn new(library: &Library) -> Self {
         let s = &library.settings;
-        let (kind, api_key, model, base_url) = match &s.provider {
-            Provider::Anthropic { api_key, model } => (Kind::Claude, api_key.clone(), model.clone(), String::new()),
-            Provider::OpenAiCompatible { base_url, model, api_key } if base_url.contains("openrouter.ai") => (Kind::OpenRouter, api_key.clone(), model.clone(), base_url.clone()),
-            Provider::OpenAiCompatible { base_url, model, api_key } => (Kind::Other, api_key.clone(), model.clone(), base_url.clone()),
+        let kind = kind_of(&s.provider);
+        let (api_key, model, base_url) = match &s.provider {
+            Provider::Anthropic { api_key, model } => (api_key.clone(), model.clone(), String::new()),
+            Provider::OpenAiCompatible { base_url, model, api_key } => (api_key.clone(), model.clone(), base_url.clone()),
         };
         let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let game_language = settings::game_language(&library.user_dir);
@@ -207,6 +324,7 @@ impl Draft {
             prereleases: s.updates.prereleases,
             skipped_version: s.updates.skipped_version.clone(),
             backup_dir: library.backup_dir.clone(),
+            facts: diagnostic_facts(library),
             checking: false,
             checked: None,
             notice: None,
@@ -319,6 +437,19 @@ impl Draft {
             Message::OpenReleases => self.open(update::RELEASES_URL),
             Message::OpenRelease(url) => self.open(&url),
             Message::OpenSteamKeyPage => self.open("https://steamcommunity.com/dev/apikey"),
+            Message::OpenWebsite => self.open(WEBSITE),
+            Message::OpenIssues => self.open(ISSUES),
+            Message::CopyDiagnostics => {
+                task = iced::clipboard::write(report(self.facts.clone(), self.kind, &self.model));
+                self.notice = Some((t!("Copied the diagnostics; paste them into your bug report"), false));
+            }
+            Message::OpenLogFolder => {
+                let dir = diagnostics::dir();
+                match std::fs::create_dir_all(&dir) {
+                    Ok(()) => self.open(&dir.display().to_string()),
+                    Err(e) => self.notice = Some((tf!("Could not open the log folder: {error}", error = e), true)),
+                }
+            }
             Message::Close => return (Some(Ok(None)), task),
             Message::Save => return (Some(self.save(current).map(Some)), task),
         }
@@ -405,6 +536,8 @@ impl Draft {
             Tab::Appearance => appearance_page(p),
             Tab::Backups => self.backups_page(p),
             Tab::Updates => self.updates_page(p),
+            Tab::Shortcuts => shortcuts_page(p),
+            Tab::About => self.about_page(p),
         };
         let rail = column(Tab::ALL.into_iter().map(|tab| {
             let on = tab == self.tab;
@@ -448,9 +581,9 @@ impl Draft {
         container(
             column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8),
         )
-        .padding(14)
+        .padding([14, 20])
         .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 16.0))
+        .style(move |_| surface(p.container, p.on_window, 28.0))
         .into()
     }
 
@@ -459,7 +592,7 @@ impl Draft {
     }
 
     fn input<'a>(&'a self, p: &'a Palette, placeholder: String, value: &'a str, on: fn(String) -> Message) -> Element<'a, Message> {
-        text_input(&placeholder, value).on_input(on).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)).into()
+        text_input(&placeholder, value).on_input(on).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into()
     }
 
     fn toggle<'a>(&'a self, _p: &'a Palette, label: String, on: bool, on_toggle: fn(bool) -> Message) -> Element<'a, Message> {
@@ -501,7 +634,7 @@ impl Draft {
     fn mods_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let segment = |label: String, order: DisabledOrder| {
             let on = self.disabled_order == order;
-            button(text(label).size(13)).padding([6, 12]).on_press(Message::DisabledOrder(order)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+            button(text(label).size(13)).padding([8, 14]).on_press(Message::DisabledOrder(order)).style(move |_, s| crate::style::segment(p, on, false, s))
         };
         let list = self.group(
             p,
@@ -517,7 +650,7 @@ impl Draft {
             t!("The disabled list"),
             vec![
                 self.label(p, t!("How the mods you turned off are ordered")),
-                row![segment(t!("By name"), DisabledOrder::Name), segment(t!("Recently updated"), DisabledOrder::RecentlyUpdated)].spacing(4).into(),
+                container(row![segment(t!("By name"), DisabledOrder::Name), segment(t!("Recently updated"), DisabledOrder::RecentlyUpdated)].spacing(4)).padding(4).style(move |_| segment_track(p)).into(),
             ],
         );
         let patches = self.group(
@@ -573,7 +706,7 @@ impl Draft {
             t!("External merge tool"),
             vec![
                 self.label(p, t!("Merge Tool…, on the Conflicts page and when merging a file, opens two versions in this program, and uses what you save. {left}, {right}, {base} and {output} stand for the files.")),
-                text_input("meld {left} {right}", &self.merge_tool).on_input(Message::MergeTool).padding([8, 12]).width(Fill).font(MONO).style(move |_, _| field(p, 10.0, false)).into(),
+                text_input("meld {left} {right}", &self.merge_tool).on_input(Message::MergeTool).padding([8, 18]).width(Fill).font(MONO).style(move |_, _| field(p, 999.0, false)).into(),
                 presets.into(),
             ],
         );
@@ -583,24 +716,24 @@ impl Draft {
     fn ai_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let segment = |label: String, kind: Kind| {
             let on = self.kind == kind;
-            button(text(label).size(13)).padding([6, 12]).on_press(Message::Kind(kind)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+            button(text(label).size(13)).padding([8, 14]).on_press(Message::Kind(kind)).style(move |_, s| crate::style::segment(p, on, false, s))
         };
         let key_hint = if self.key_saved && self.api_key.is_empty() { t!("A key is saved in the keyring; type a new one to replace it") } else { t!("API key") };
         let mut fields = vec![
-            row![segment(t!("Claude"), Kind::Claude), segment(t!("OpenRouter"), Kind::OpenRouter), segment(t!("Other"), Kind::Other)].spacing(4).into(),
+            container(row![segment(t!("Claude"), Kind::Claude), segment(t!("OpenRouter"), Kind::OpenRouter), segment(t!("Other"), Kind::Other)].spacing(4)).padding(4).style(move |_| segment_track(p)).into(),
             self.label(p, t!("API key")),
-            text_input(&key_hint, &self.api_key).on_input(Message::ApiKey).secure(true).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)).into(),
+            text_input(&key_hint, &self.api_key).on_input(Message::ApiKey).secure(true).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into(),
         ];
         match self.kind {
             Kind::Claude => {
                 fields.push(self.label(p, t!("Model")));
                 let models = row(ai::builtin_claude_models().into_iter().map(|m| {
                     let on = m.id == self.model;
-                    button(text(m.name).size(12)).padding([5, 10]).on_press(Message::Model(m.id)).style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) }).into()
+                    button(text(m.name).size(12)).padding([7, 12]).on_press(Message::Model(m.id)).style(move |_, s| crate::style::segment(p, on, false, s)).into()
                 }))
                 .spacing(4)
                 .wrap();
-                fields.push(models.into());
+                fields.push(container(models).padding(4).style(move |_| surface(p.container_low, p.on_window, 22.0)).into());
                 fields.push(self.label(p, t!("Leave the key empty to use the ANTHROPIC_API_KEY environment variable.")));
             }
             Kind::OpenRouter => {
@@ -636,7 +769,7 @@ impl Draft {
             t!("Model instructions"),
             vec![
                 self.label(p, t!("Sent with every AI request. The default asks the model to work from the text it was given and keep its reasoning short.")),
-                container(text_editor(&self.instructions).on_action(Message::Instructions).padding(8).height(150)).width(Fill).style(move |_| surface(p.container_low, p.on_window, 10.0)).into(),
+                container(text_editor(&self.instructions).on_action(Message::Instructions).padding(8).height(150)).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into(),
                 row![
                     button(text(t!("Reset to default")).size(12)).padding([6, 12]).on_press(Message::ResetInstructions).style(move |_, s| pill(p.container_high, p.on_window, s)),
                     space().width(Fill),
@@ -659,7 +792,7 @@ impl Draft {
                 self.label(p, t!("Steam Web API key")),
                 {
                     let placeholder = t!("Steam Web API key");
-                    text_input(&placeholder, &self.steam_key).on_input(Message::SteamKey).secure(true).padding([8, 12]).width(Fill).style(move |_, _| field(p, 10.0, false)).into()
+                    text_input(&placeholder, &self.steam_key).on_input(Message::SteamKey).secure(true).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into()
                 },
                 button(text(t!("Open the Steam Web API key page")).size(12)).padding([6, 12]).on_press(Message::OpenSteamKeyPage).style(move |_, s| pill(p.container_high, p.on_window, s)).into(),
             ],
@@ -672,7 +805,7 @@ impl Draft {
             t!("Backups"),
             vec![
                 self.label(p, t!("The load order and the merged patch are backed up before DrukhalManager changes them. The copies are kept here:")),
-                container(text(self.backup_dir.display().to_string()).font(MONO).size(12)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 8.0)).into(),
+                container(text(self.backup_dir.display().to_string()).font(MONO).size(12)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into(),
                 button(text(t!("Open the backups folder")).size(12)).padding([6, 12]).on_press(Message::OpenBackups).style(move |_, s| pill(p.container_high, p.on_window, s)).into(),
             ],
         )
@@ -680,7 +813,7 @@ impl Draft {
 
     fn updates_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let flatpak = drukhal_core::platform::is_flatpak();
-        let version = tf!("Version {version}{flatpak}", version = update::CURRENT, flatpak = if flatpak { t!(" (Flatpak)") } else { String::new() });
+        let version = if flatpak { tf!("Version {version} (Flatpak)", version = update::CURRENT) } else { tf!("Version {version}", version = update::CURRENT) };
         let mut rows = vec![
             text(version).size(13).into(),
             text(t!("DrukhalManager")).size(18).into(),
@@ -700,7 +833,7 @@ impl Draft {
                     let title = if release.prerelease { tf!("Test version {version} is available", version = &release.version) } else { tf!("Version {version} is available", version = &release.version) };
                     rows.push(text(title).size(13).color(c(p.success)).into());
                     if !release.notes.is_empty() {
-                        rows.push(container(scrollable(text(release.notes.replace("**", "")).size(12)).height(140)).padding(10).width(Fill).style(move |_| surface(p.container_low, p.on_window, 10.0)).into());
+                        rows.push(container(scrollable(text(release.notes.replace("**", "")).size(12)).height(140)).padding(10).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into());
                     }
                     rows.push(
                         row![
@@ -711,7 +844,7 @@ impl Draft {
                         .into(),
                     );
                     if flatpak && !release.prerelease {
-                        rows.push(text(t!("Flatpak installs new versions of DrukhalManager with “flatpak update”.")).size(12).color(c(p.muted)).into());
+                        rows.push(text(t!("To install it, open the Updates page and press Update.")).size(12).color(c(p.muted)).into());
                     }
                 }
                 Ok(_) => rows.push(text(t!("DrukhalManager is up to date")).size(13).color(c(p.success)).into()),
@@ -720,6 +853,34 @@ impl Draft {
         }
         rows.push(button(text(t!("Open the releases on GitHub")).size(12)).padding([6, 12]).on_press(Message::OpenReleases).style(move |_, s| pill(p.container_high, p.on_window, s)).into());
         self.group(p, t!("Updates"), rows)
+    }
+}
+
+impl Draft {
+    fn about_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
+        let link = |label: String, message: Message| button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| pill(p.container_high, p.on_window, s));
+        let about = self.group(
+            p,
+            t!("About DrukhalManager"),
+            vec![
+                text(t!("DrukhalManager")).size(18).into(),
+                text(if drukhal_core::platform::is_flatpak() { tf!("Version {version} (Flatpak)", version = update::CURRENT) } else { tf!("Version {version}", version = update::CURRENT) }).size(13).into(),
+                self.label(p, t!("Manage Stellaris mods and merge their conflicts")),
+                self.label(p, t!("Made by Dukko. Released under the MIT License.")),
+                row![link(t!("Website"), Message::OpenWebsite), link(t!("Report an Issue"), Message::OpenIssues)].spacing(6).into(),
+                text(t!("A Fork Of")).size(13).color(c(p.accent)).into(),
+                self.label(p, t!("Irony Mod Manager by Mario (bcssov), © 2020 Mario, MIT License")),
+            ],
+        );
+        let troubleshooting = self.group(
+            p,
+            t!("Troubleshooting"),
+            vec![
+                self.label(p, t!("Paste the diagnostics into a bug report. They hold versions, the system and the end of the log, never keys or file contents.")),
+                row![link(t!("Copy Diagnostics"), Message::CopyDiagnostics), link(t!("Open Log Folder"), Message::OpenLogFolder)].spacing(6).into(),
+            ],
+        );
+        column![about, troubleshooting].spacing(14).into()
     }
 }
 
@@ -734,8 +895,54 @@ fn appearance_page<'a>(p: &'a Palette) -> Element<'a, Message> {
         ]
         .spacing(8),
     )
-    .padding(14)
+    .padding([14, 20])
     .width(Fill)
-    .style(move |_| surface(p.container, p.on_window, 16.0))
+    .style(move |_| surface(p.container, p.on_window, 28.0))
     .into()
+}
+
+fn shortcuts_page<'a>(p: &'a Palette) -> Element<'a, Message> {
+    let list = |title: String, items: &'static [Shortcut]| -> Element<'a, Message> {
+        let rows = items.iter().map(|item| {
+            row![
+                text((item.label)()).size(13).width(Fill),
+                container(text(item.keys).font(MONO).size(12)).padding([3, 8]).style(move |_| surface(p.container_low, p.on_window, 999.0)),
+            ]
+            .spacing(12)
+            .align_y(iced::Center)
+            .into()
+        });
+        container(column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8)).padding([14, 20]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
+    };
+    column![list(t!("General"), GENERAL_SHORTCUTS), list(t!("Load Order"), LOAD_ORDER_SHORTCUTS), list(t!("Conflicts"), CONFLICT_SHORTCUTS)].spacing(14).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn keys(items: &[Shortcut]) -> Vec<&'static str> {
+        items.iter().map(|i| i.keys).collect()
+    }
+
+    #[test]
+    fn keys_are_unique_within_a_group() {
+        for group in [GENERAL_SHORTCUTS, LOAD_ORDER_SHORTCUTS, CONFLICT_SHORTCUTS] {
+            let mut seen = keys(group);
+            seen.sort_unstable();
+            seen.dedup();
+            assert_eq!(seen.len(), group.len());
+        }
+    }
+
+    #[test]
+    fn conflict_keys_do_not_shadow_the_window_wide_ones() {
+        let general = keys(GENERAL_SHORTCUTS);
+        assert!(keys(CONFLICT_SHORTCUTS).iter().all(|k| !general.contains(k)));
+    }
+
+    #[test]
+    fn provider_is_summarised_without_its_key() {
+        assert_eq!(provider_summary(Kind::Claude, "claude-x"), "Claude, claude-x");
+    }
 }

@@ -11,7 +11,7 @@ use iced::{Element, Fill, keyboard};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{c, ghost, icon, icons, pill, surface};
+use crate::style::{c, card, floating_bar, ghost, icon, icons, pill, surface};
 
 /// What happened, for the app's status line: a message, and whether it's
 /// an error. The same shape as the Mods view's notices.
@@ -257,14 +257,14 @@ impl State {
         let count = tnf!("{count} selected", "{count} selected", count = self.selected.len());
         let action = |label: String, message: Message, primary: bool| {
             button(text(label).size(13).color(c(if primary { p.on_accent } else { p.on_window })))
-                .padding([8, 16])
+                .padding([10, 18])
                 .on_press(message)
-                .style(move |_, s| pill(if primary { p.accent } else { p.container_high }, p.on_window, s))
+                .style(move |_, s| if primary { pill(p.accent, p.on_accent, s) } else { pill(p.secondary, p.on_window, s) })
         };
         let icon_button = |glyph: &'static [u8], tip: String, message: Message, on: bool| -> Element<'a, Message> {
             tooltip(
-                button(icon(glyph, 18, p.on_window)).padding([8, 11]).on_press_maybe(on.then_some(message)).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                container(text(tip).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                button(icon(glyph, 18, p.on_window)).padding([11, 11]).on_press_maybe(on.then_some(message)).style(move |_, s| pill(p.secondary, p.on_window, s)),
+                container(text(tip).size(12)).padding([6, 12]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
                 tooltip::Position::Top,
             )
             .into()
@@ -272,31 +272,31 @@ impl State {
         let any_enabled = self.selected.iter().any(|&i| library.state.enabled.contains(&i));
         let more_open = self.menu;
         let more = tooltip(
-            button(text("⋯").size(20)).padding([5, 12]).on_press(Message::Menu(!more_open)).style(move |_, s| pill(if more_open { p.secondary } else { p.container_high }, p.on_window, s)),
-            container(text(t!("Category and Collections")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+            button(text("⋯").size(20).center().width(18)).padding([11, 11]).on_press(Message::Menu(!more_open)).style(move |_, s| if more_open { pill(p.accent, p.on_accent, s) } else { pill(p.secondary, p.on_window, s) }),
+            container(text(t!("Category and Collections")).size(12)).padding([6, 12]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
             tooltip::Position::Top,
         );
         let clear = tooltip(
-            button(text("✕").size(15)).padding([7, 12]).on_press(Message::Clear).style(move |_, s| ghost(p.on_window, s)),
-            container(text(t!("Clear the Selection")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+            button(text("✕").size(15).center().width(18)).padding([11, 11]).on_press(Message::Clear).style(move |_, s| ghost(p.on_window, s)),
+            container(text(t!("Clear the Selection")).size(12)).padding([6, 12]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
             tooltip::Position::Top,
         );
         let bar = container(
             row![
-                text(count).size(13),
+                container(text(count).size(13)).padding([0, 8]),
                 action(t!("Enable"), Message::Enable(true), true),
                 action(t!("Disable"), Message::Enable(false), false),
                 icon_button(icons::UP, t!("Move to Top"), Message::Top(true), any_enabled),
                 icon_button(icons::DOWN_ARROW, t!("Move to Bottom"), Message::Top(false), any_enabled),
-                space().width(Fill),
                 more,
                 clear,
             ]
             .spacing(8)
             .align_y(iced::Center),
         )
-        .padding([8, 12])
-        .style(move |_| surface(p.container_high, p.on_window, 16.0));
+        .padding([6, 12])
+        .style(move |_| floating_bar(p));
+        let bar = container(bar).width(Fill).center_x(Fill);
         if self.menu {
             column![self.menu(library, p), bar].spacing(8).into()
         } else {
@@ -313,9 +313,7 @@ impl State {
                 .padding([7, 12])
                 .on_press(message)
                 .style(move |_, s| {
-                    let mut style = ghost(p.on_window, s);
-                    style.border.radius = 10.0.into();
-                    style
+                    ghost(p.on_window, s)
                 })
         };
         let mut categories = column![text(t!("Category")).size(12).color(c(p.muted)), item(t!("Let Smart Sort Decide"), Message::Category(String::new()))].spacing(2);
@@ -335,7 +333,7 @@ impl State {
         container(row![categories.width(Fill), collections.width(Fill)].spacing(20))
             .padding([10, 14])
             .width(Fill)
-            .style(move |_| surface(p.container, p.on_window, 12.0))
+            .style(move |_| card(p))
             .into()
     }
 }

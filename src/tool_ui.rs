@@ -7,7 +7,7 @@ use iced::widget::{column, container, row, scrollable, space, text};
 use iced::{Background, Element, Fill};
 
 use crate::palette::{Palette, Rgb};
-use crate::style::{MONO, alpha, c, icon, icons, surface};
+use crate::style::{MONO, alpha, c, card as card_style, icon, icons, surface};
 
 /// A tool with nothing to show yet, or nothing to do.
 pub fn placeholder<'a, Message: 'a>(p: &'a Palette, title: String, about: String) -> Element<'a, Message> {
@@ -15,7 +15,7 @@ pub fn placeholder<'a, Message: 'a>(p: &'a Palette, title: String, about: String
         .padding(20)
         .width(Fill)
         .height(Fill)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| card_style(p))
         .into()
 }
 
@@ -24,7 +24,7 @@ pub fn banner<'a, Message: 'a>(p: &'a Palette, message: String, tone: Rgb) -> El
     container(row![icon(icons::INFO, 20, tone), text(message).size(13)].spacing(12).align_y(iced::Center))
         .padding([14, 16])
         .width(Fill)
-        .style(move |_| container::Style { background: Some(Background::Color(alpha(tone, 0.14))), ..surface(p.container, p.on_window, 16.0) })
+        .style(move |_| container::Style { background: Some(Background::Color(alpha(tone, 0.14))), ..surface(p.container, p.on_window, 28.0) })
         .into()
 }
 
@@ -54,15 +54,21 @@ pub fn code_pane<'a, Message: 'a>(p: &'a Palette, title: String, subtitle: Strin
         .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
         .width(Fill)
         .height(Fill);
-    column![
-        column![text(title).size(14), text(subtitle).font(MONO).size(11).color(c(p.muted))].spacing(2),
-        container(body).width(Fill).height(height).style(move |_| surface(p.window, p.on_window, 12.0)),
-    ]
-    .spacing(10)
+    container(
+        column![
+            column![text(title).size(14), text(subtitle).font(MONO).size(11).color(c(p.muted))].spacing(2),
+            container(body).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 16.0)),
+        ]
+        .spacing(10),
+    )
+    .padding(16)
+    .width(Fill)
+    .height(height)
+    .style(move |_| card_style(p))
     .into()
 }
 
 /// A card that holds one row of a list.
 pub fn card<'a, Message: 'a>(p: &'a Palette, content: Element<'a, Message>) -> Element<'a, Message> {
-    container(content).padding([10, 14]).width(Fill).style(move |_| surface(p.container, p.on_window, 14.0)).into()
+    container(content).padding([14, 20]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
 }

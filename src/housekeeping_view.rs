@@ -118,7 +118,11 @@ impl State {
             Message::OpenRepair => {
                 let findings = repair::find(&library.user_dir, &library.state.mods);
                 self.findings = findings.stale.len() + findings.orphans.len();
-                self.sheet = Some(Sheet::Repair(findings));
+                if self.findings == 0 {
+                    notice = Some((t!("No descriptors need repair"), false));
+                } else {
+                    self.sheet = Some(Sheet::Repair(findings));
+                }
             }
             Message::OpenUnused => {
                 self.sheet = Some(Sheet::Unused { rows: Vec::new(), scanning: true, error: None });
@@ -500,7 +504,7 @@ impl State {
                         )
                         .padding([8, 10])
                         .width(Fill)
-                        .style(move |_| surface(p.container, p.on_window, 12.0)),
+                        .style(move |_| surface(p.container, p.on_window, 20.0)),
                     );
                 }
                 if rows.is_empty() && !*scanning && error.is_none() {
@@ -531,7 +535,7 @@ impl State {
                         )
                         .padding([8, 10])
                         .width(Fill)
-                        .style(move |_| surface(p.container, p.on_window, 12.0)),
+                        .style(move |_| surface(p.container, p.on_window, 20.0)),
                     );
                 }
                 let actions = row![
@@ -561,7 +565,7 @@ impl State {
                         )
                         .padding([8, 10])
                         .width(Fill)
-                        .style(move |_| if on { surface(p.container, p.on_window, 12.0) } else { surface(p.container_low, p.muted, 12.0) }),
+                        .style(move |_| if on { surface(p.container, p.on_window, 20.0) } else { surface(p.container_low, p.muted, 20.0) }),
                     );
                 }
                 if let Some(error) = error {
@@ -606,14 +610,14 @@ impl State {
                         );
                     }
                     content = content.push(
-                        container(column![text(row.name.as_str()).size(14), needed].spacing(6)).padding([10, 12]).width(Fill).style(move |_| surface(p.container, p.on_window, 12.0)),
+                        container(column![text(row.name.as_str()).size(14), needed].spacing(6)).padding([10, 12]).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0)),
                     );
                 }
                 if let Some(error) = error {
                     content = content.push(text(error.as_str()).size(12).color(c(p.error)));
                 }
                 let placeholder = t!("Steam Web API key (only needed to read requirements)");
-                content = content.push(text_input(&placeholder, key).on_input(Message::RequirementKey).padding([8, 12]).style(move |_, _| field(p, 10.0, false)).secure(true));
+                content = content.push(text_input(&placeholder, key).on_input(Message::RequirementKey).padding([8, 18]).style(move |_, _| field(p, 999.0, false)).secure(true));
                 if *fetching {
                     content = content.push(text(t!("Reading requirements from Steam…")).size(12).color(c(p.warning)));
                 }
@@ -683,7 +687,7 @@ impl State {
         .spacing(10);
 
         let busy: Element<'a, Message> = match self.busy.as_deref() {
-            Some(what) => container(text(what).size(12).color(c(p.warning))).padding([8, 12]).width(Fill).style(move |_| outlined(p.warning, 12.0)).into(),
+            Some(what) => container(text(what).size(12).color(c(p.warning))).padding([8, 12]).width(Fill).style(move |_| outlined(p.warning, 20.0)).into(),
             None => space().height(0).into(),
         };
         container(
@@ -699,7 +703,7 @@ impl State {
         .padding(20)
         .width(Fill)
         .height(Fill)
-        .style(move |_| surface(p.container_low, p.on_window, 24.0))
+        .style(move |_| surface(p.container_low, p.on_window, 28.0))
         .into()
     }
 }
@@ -711,7 +715,7 @@ fn tool<'a>(p: &'a Palette, title: String, detail: String, glyph: &'static [u8],
     .spacing(6);
     container(
         row![
-            container(icon(glyph, 22, p.accent)).padding(12).style(move |_| surface(p.container_high, p.on_window, 12.0)),
+            container(icon(glyph, 22, p.accent)).padding(12).style(move |_| surface(p.container_high, p.on_window, 999.0)),
             column![text(title).size(15), text(detail).size(12).color(c(p.muted))].spacing(3).width(Fill),
             actions,
         ]
@@ -720,7 +724,7 @@ fn tool<'a>(p: &'a Palette, title: String, detail: String, glyph: &'static [u8],
     )
     .padding(14)
     .width(Fill)
-    .style(move |_| surface(p.container, p.on_window, 16.0))
+    .style(move |_| surface(p.container, p.on_window, 28.0))
     .into()
 }
 

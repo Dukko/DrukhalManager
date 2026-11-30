@@ -323,6 +323,7 @@ impl Settings {
 }
 
 /// What [`Settings::with_keyring`] did, for the caller to apply and save.
+#[derive(Debug, Clone)]
 pub struct Keyring {
     pub settings: Settings,
     /// Keys moved from the file into the keyring, so the settings need

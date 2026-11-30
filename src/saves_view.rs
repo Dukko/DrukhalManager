@@ -189,9 +189,9 @@ impl State {
                 )
                 .padding(16)
                 .width(Fill)
-                .style(move |_| surface(p.container, p.on_window, 18.0))
+                .style(move |_| surface(p.container, p.on_window, 28.0))
             }
-            None => container(column![text(t!("Continue last save")).size(12).color(c(p.accent)), text(t!("No save to continue yet. Launch the game and save once, and it will be here.")).size(13).color(c(p.muted))].spacing(6)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 18.0)),
+            None => container(column![text(t!("Continue last save")).size(12).color(c(p.accent)), text(t!("No save to continue yet. Launch the game and save once, and it will be here.")).size(13).color(c(p.muted))].spacing(6)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)),
         };
         let file_rows: Vec<Element<'a, Message>> = self
             .files
@@ -209,9 +209,9 @@ impl State {
                     .spacing(8)
                     .align_y(iced::Center),
                 )
-                .padding([8, 12])
+                .padding([14, 20])
                 .width(Fill)
-                .style(move |_| surface(p.container_high, p.on_window, 12.0))
+                .style(move |_| surface(p.container_high, p.on_window, 28.0))
                 .into()
             })
             .collect();
@@ -244,14 +244,14 @@ impl State {
                     .align_y(iced::Center),
                 )
                 .width(Fill)
-                .padding([8, 12])
+                .padding([14, 20])
                 .on_press(Message::Toggle(folder.clone()))
                 .style(move |_, s| pill(p.container, p.on_window, s));
                 let mut body = column![row].spacing(4);
                 if open {
                     for id in &played.mods {
                         let name = played.names.get(id).map_or(id.as_str(), String::as_str);
-                        body = body.push(container(text(name).size(12)).padding([4, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 8.0)));
+                        body = body.push(container(text(name).size(12)).padding([4, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 999.0)));
                     }
                 }
                 body.into()
@@ -278,7 +278,7 @@ impl State {
             .padding(20)
             .width(Fill)
             .height(Fill)
-            .style(move |_| surface(p.container_low, p.on_window, 24.0))
+            .style(move |_| surface(p.container_low, p.on_window, 28.0))
             .into()
     }
 }
@@ -328,7 +328,7 @@ fn confirm_overlay<'a>(confirm: &'a Confirm, library: &'a Library, p: &'a Palett
     .width(680)
     .style(move |_| container::Style {
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
-        ..surface(p.container_high, p.on_window, 26.0)
+        ..surface(p.container_high, p.on_window, 28.0)
     });
     let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::ConfirmCancel);
     stack![scrim, container(opaque(card)).center(Fill)].into()
@@ -354,7 +354,7 @@ fn delete_overlay<'a>(file: &'a session::SaveFile, p: &'a Palette) -> Element<'a
     .width(560)
     .style(move |_| container::Style {
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
-        ..surface(p.container_high, p.on_window, 26.0)
+        ..surface(p.container_high, p.on_window, 28.0)
     });
     let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::CancelDelete);
     stack![scrim, container(opaque(card)).center(Fill)].into()

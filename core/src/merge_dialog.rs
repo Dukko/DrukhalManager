@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use crate::merge::file_merge::{self, Plan, Version};
 use crate::merge::patch::{Print, VANILLA};
 use crate::merge::source::{self, Source};
 use crate::merge::validate::validate_object_since;
@@ -46,6 +47,62 @@ pub fn load_with(category: &str, key: &str, vanilla: Option<Source>, origins: Ve
     Loaded { vanilla, sources, missing, prints }
 }
 
+/// Reads each mod's copy of the file at `path` from `origins` (mod id, name,
+/// folder; in load order) and the base game's, and plans merging them object
+/// by object. Also returns fingerprints of the copies read.
+pub fn load_objects(path: &str, origins: &[(String, String, PathBuf)], game_dir: Option<&std::path::Path>) -> Result<(Plan, Vec<Print>), String> {
+    let (versions, vanilla, prints) = read_versions(path, origins, game_dir)?;
+    file_merge::plan(path, vanilla.as_deref(), &versions).map(|plan| (plan, prints))
+}
+
+/// A file that doesn't split into objects, merged as one text.
+#[derive(Debug, Clone)]
+pub struct WholeFile {
+    pub path: String,
+    pub vanilla: Option<Source>,
+    /// Each mod's copy, in load order.
+    pub sources: Vec<Source>,
+}
+
+/// How a file's copies are combined: object by object when it splits into
+/// objects, as a whole otherwise.
+#[derive(Debug, Clone)]
+pub enum FileLoad {
+    Objects(Plan, Vec<Print>),
+    Whole(WholeFile, Vec<Print>),
+}
+
+/// Reads every copy of the file at `path` from `origins` and the base game's,
+/// and plans an object-by-object merge when the file splits into objects.
+pub fn load_file(path: &str, origins: &[(String, String, PathBuf)], game_dir: Option<&std::path::Path>) -> Result<FileLoad, String> {
+    let (versions, vanilla, prints) = read_versions(path, origins, game_dir)?;
+    if file_merge::can_split(path)
+        && let Ok(plan) = file_merge::plan(path, vanilla.as_deref(), &versions)
+    {
+        return Ok(FileLoad::Objects(plan, prints));
+    }
+    let source = |label: &str, text: &str| Source { label: label.to_owned(), file: path.to_owned(), text: text.to_owned() };
+    let whole = WholeFile { path: path.to_owned(), vanilla: vanilla.as_deref().map(|text| source("Vanilla", text)), sources: versions.iter().map(|v| source(&v.label, &v.text)).collect() };
+    Ok(FileLoad::Whole(whole, prints))
+}
+
+/// Each mod's copy of the file at `path` (in load order), the base game's,
+/// and fingerprints of everything read.
+#[allow(clippy::type_complexity)]
+fn read_versions(path: &str, origins: &[(String, String, PathBuf)], game_dir: Option<&std::path::Path>) -> Result<(Vec<Version>, Option<String>, Vec<Print>), String> {
+    let versions: Vec<Version> = origins
+        .iter()
+        .map(|(_, label, root)| {
+            let bytes = std::fs::read(root.join(path)).map_err(|e| tf!("Could not read {label}'s copy: {error}", label = label.as_str(), error = e.to_string()))?;
+            Ok(Version { label: label.clone(), text: String::from_utf8_lossy(&bytes).into_owned() })
+        })
+        .collect::<Result<_, String>>()?;
+    let vanilla = game_dir.and_then(|dir| std::fs::read(dir.join(path)).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let mut prints: Vec<Print> = vanilla.iter().map(|v| Print::new(VANILLA, "Vanilla", path, v)).collect();
+    prints.extend(origins.iter().zip(&versions).map(|((id, label, _), v)| Print::new(id, label, path, &v.text)));
+    Ok((versions, vanilla, prints))
+}
+
 /// Checks the edited script before it goes into the patch: it must pass the
 /// checks an AI merge gets, and still define the object being merged. It need
 /// not keep what each mod added; that is the user's call. Returns the text to
@@ -61,6 +118,58 @@ pub fn validate(category: &str, key: &str, text: &str) -> Result<String, String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn two_copies(name: &str, path: &str, a: &str, b: &str) -> (PathBuf, Vec<(String, String, PathBuf)>) {
+        let root = std::env::temp_dir().join(format!("drukhal-load-file-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut origins = Vec::new();
+        for (label, text) in [("Mod A", a), ("Mod B", b)] {
+            let folder = root.join(label);
+            std::fs::create_dir_all(folder.join(path).parent().unwrap()).unwrap();
+            std::fs::write(folder.join(path), text).unwrap();
+            origins.push((format!("id_{label}"), label.to_owned(), folder));
+        }
+        (root, origins)
+    }
+
+    #[test]
+    fn an_inline_script_is_merged_as_a_whole_file() {
+        let path = "common/inline_scripts/districts/test.txt";
+        let (root, origins) = two_copies("whole", path, "triggered_name = { text = a }\n", "triggered_name = { text = b }\n");
+
+        let loaded = load_file(path, &origins, None).unwrap();
+
+        let FileLoad::Whole(whole, prints) = loaded else { panic!("an inline script doesn't split into objects") };
+        assert_eq!(whole.sources.iter().map(|s| (s.label.as_str(), s.text.as_str())).collect::<Vec<_>>(), [("Mod A", "triggered_name = { text = a }\n"), ("Mod B", "triggered_name = { text = b }\n")]);
+        assert!(whole.vanilla.is_none());
+        assert_eq!(prints.len(), 2);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_building_file_is_planned_object_by_object() {
+        let path = "common/buildings/00_test.txt";
+        let (root, origins) = two_copies("objects", path, "lab = { cost = 1 }\n", "lab = { cost = 2 }\nfarm = { cost = 3 }\n");
+
+        let loaded = load_file(path, &origins, None).unwrap();
+
+        let FileLoad::Objects(plan, _) = loaded else { panic!("a buildings file splits into objects") };
+        assert_eq!(plan.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["lab", "farm"]);
+        assert_eq!(plan.conflicts().count(), 1);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn a_missing_copy_is_reported_by_mod() {
+        let path = "common/buildings/00_test.txt";
+        let (root, mut origins) = two_copies("missing", path, "a = { }\n", "b = { }\n");
+        origins[1].2 = root.join("nowhere");
+
+        let error = load_file(path, &origins, None).unwrap_err();
+
+        assert!(error.contains("Mod B"), "{error}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
 
     #[test]
     fn manual_save_rejects_duplicate_single_valued_key() {

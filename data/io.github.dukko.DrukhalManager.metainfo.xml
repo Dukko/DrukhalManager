@@ -36,6 +36,78 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.1" date="2026-11-30">
+      <description>
+        <p>A friendlier, rounder look, better behaviour in narrow windows and a small reward for finishing your conflicts.</p>
+        <ul>
+          <li>Rounder, pill-shaped design across the app: buttons, chips, search fields and list rows, round mod thumbnails, rounded cards, and floating action bars in Conflicts and for bulk selection</li>
+          <li>The app title is now set in Audiowide</li>
+          <li>Diff and code panes scroll sideways, with a horizontal scrollbar for long lines</li>
+          <li>Narrow windows: the header moves onto two rows, the mod details actions wrap, and mod rows keep their toggles visible</li>
+          <li>A celebration with rotating Stellaris jokes once every conflict is resolved</li>
+          <li>Fixed: running the test suite could reset your settings, including ignore rules and ignored items</li>
+          <li>Fixed: Compatibility Patches listed patches older than the Updated Within window</li>
+        </ul>
+      </description>
+    </release>
+    <release version="3.0.0" date="2026-11-30">
+      <description>
+        <p>DrukhalManager 3.0 is a full rewrite of the desktop interface in iced. Every part of the app has moved to the new toolkit, with the mod manager, conflict resolver and AI merge tools carried over from 2.7.</p>
+        <ul>
+          <li>Load order, collections, saves and launching: drag reordering, undo and redo, the Paradox Launcher playset, Workshop previews and requirements, and continuing the last save</li>
+          <li>Conflicts: each mod's version beside an editable merge draft, with the game's winner explained, keyboard and right-click merge actions, ignore rules, an external merge tool and a folded Done section</li>
+          <li>Merge with AI for objects, whole files and replaced inline scripts, with streamed results, cancellation, retries and live-editable drafts; Merge Simple Ones and Merge All with AI</li>
+          <li>Game updates: Update All with AI, a changed-by-the-game section, mod author bug reports, and fixing game errors by hand or with AI</li>
+          <li>Preferences, Smart Sort, script performance, keyboard shortcuts, notification history, a command palette, self-update from the Updates page and desktop theme colours</li>
+          <li>Safer file handling: mod file reads refuse paths that leave the mod, unreadable settings are kept aside and reported, and zipped mods unpack at startup</li>
+        </ul>
+      </description>
+    </release>
+    <release version="3.0.0-rc.5" date="2026-11-30" type="development">
+      <description>
+        <ul>
+          <li>Mod file reads refuse paths that leave the mod, including through symlinks, so a malicious mod or patch manifest can't pull outside files into the patch</li>
+          <li>A settings file that can't be read is kept aside and reported at start-up instead of being silently replaced by defaults</li>
+          <li>Colon file names stay allowed: the game ships files that carry one</li>
+        </ul>
+      </description>
+    </release>
+    <release version="3.0.0-rc.4" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>Conflict comparisons keep every mod's real version visible beside a separate editable merge draft</li>
+          <li>Code editor panes have draggable scrollbars</li>
+          <li>Winner labels clarify when the shown version is only in game if the conflict is ignored</li>
+        </ul>
+      </description>
+    </release>
+    <release version="3.0.0-rc.3" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>The saved AI key is read from the keyring at start-up, so AI merging stays set up across updates</li>
+        </ul>
+      </description>
+    </release>
+    <release version="3.0.0-rc.2" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>Merges made under an earlier collection name are recognised again: a collection adopts the patch mod in its load order when its patch folder is missing or was renamed</li>
+          <li>Running the tests no longer overwrites the real collections file</li>
+        </ul>
+      </description>
+    </release>
+    <release version="3.0.0-rc.1" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>The Conflicts queue groups by folder, with ignore rules and bulk actions for outdated merges</li>
+          <li>Merge All with AI for a whole folder, and per-object Merge File with AI</li>
+          <li>Inline scripts merged by AI are saved with the merge, and edited, merged and saved in both Conflicts and the game update view</li>
+          <li>The game update dialog lists mods the new version doesn't cover, with Workshop links and one-click disabling</li>
+          <li>Game Errors can be fixed with AI or by hand, and the Flatpak build updates itself from the Updates page</li>
+          <li>Zipped mods unpack at startup, and dismissing a requirement says so with an Undo card</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-beta.7" date="2026-11-29" type="development">
       <description>
         <ul>

@@ -171,7 +171,7 @@ impl Draft {
                     )
                     .padding([6, 10])
                     .width(Fill)
-                    .style(move |_| surface(p.container, p.on_window, 12.0)),
+                    .style(move |_| surface(p.container, p.on_window, 28.0)),
                 );
             }
         }
