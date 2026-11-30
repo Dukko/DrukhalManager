@@ -54,7 +54,7 @@ use iced::{Background, Color, Element, Fill, Shadow, Subscription, Task, Theme, 
 
 use library::Library;
 use palette::Palette;
-use style::{DISPLAY, MONO, SANS, c, filled_chip, ghost, icon, icons, pill, surface};
+use style::{MONO, SANS, TITLE, c, filled_chip, ghost, icon, icons, pill, surface};
 
 fn main() -> iced::Result {
     // Before any UI, so the first string the app shows is translated too.
@@ -67,6 +67,7 @@ fn main() -> iced::Result {
         .font(include_bytes!("../data/fonts/GoogleSansFlex.ttf").as_slice())
         .font(include_bytes!("../data/fonts/FiraCode.ttf").as_slice())
         .font(include_bytes!("../data/fonts/DMSerifDisplay.ttf").as_slice())
+        .font(include_bytes!("../data/fonts/Audiowide.ttf").as_slice())
         .default_font(SANS)
         .window(window::Settings { size: iced::Size::new(1320.0, 820.0), min_size: Some(iced::Size::new(960.0, 600.0)), exit_on_close_request: false, platform_specific: platform_window(), ..Default::default() })
         .run()
@@ -1354,7 +1355,7 @@ impl App {
         };
         let bell = button(container(bell_face).center(Fill)).padding([0, if unseen > 0 { 12 } else { 0 }]).width(if unseen > 0 { iced::Length::Shrink } else { iced::Length::Fixed(44.0) }).height(44).on_press(Message::ToggleHistory).style(move |_, s| ghost(p.on_window, s));
         let gear = button(container(icon(icons::SETTINGS, 20, p.on_window)).center(Fill)).padding(0).width(44).height(44).on_press(Message::OpenSettings).style(move |_, s| ghost(p.on_window, s));
-        let title = text("Drukhal").font(DISPLAY).size(30);
+        let title = text("Drukhal").font(TITLE).size(26);
         if stacked {
             column![row![title, space().width(12), switch, space().width(Fill), kbd, bell, gear].spacing(10).align_y(iced::Center), row![space().width(Fill), actions].align_y(iced::Center)].spacing(8).into()
         } else {

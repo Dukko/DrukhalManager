@@ -7,6 +7,7 @@ use iced::{Background, Border, Color, Element, Font, Shadow, Vector};
 
 pub const SANS: Font = Font::with_name("Google Sans Flex");
 pub const DISPLAY: Font = Font::with_name("DM Serif Display");
+pub const TITLE: Font = Font::with_name("Audiowide");
 /// Fira Code's file is a variable font whose default instance is Light,
 /// and iced matches a named font's weight exactly, so ask for Light.
 pub const MONO: Font = Font { weight: iced::font::Weight::Light, ..Font::with_name("Fira Code") };
