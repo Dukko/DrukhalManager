@@ -46,6 +46,7 @@
           <li>Narrow windows: the header moves onto two rows, the mod details actions wrap, and mod rows keep their toggles visible</li>
           <li>A celebration with rotating Stellaris jokes once every conflict is resolved</li>
           <li>Fixed: running the test suite could reset your settings, including ignore rules and ignored items</li>
+          <li>Fixed: Compatibility Patches listed patches older than the Updated Within window</li>
         </ul>
       </description>
     </release>

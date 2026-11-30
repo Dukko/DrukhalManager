@@ -429,24 +429,9 @@ impl State {
     /// The filters and the suggestions that pass them.
     fn results<'a>(&'a self, library: &'a Library, p: &'a Palette, sheet: &'a Sheet, rows: &'a [Row]) -> Element<'a, Message> {
         let weeks = sheet.weeks;
-        let mut list = column![].spacing(2);
-        let mut shown = 0;
-        let mut too_old = 0;
-        for data in rows {
-            let kind = sheet.show_all || data.suggestion.patch;
-            let recent = data.suggestion.updated_within(weeks);
-            if !kind {
-                continue;
-            }
-            if recent {
-                shown += 1;
-            } else {
-                too_old += 1;
-            }
-            // Old items stay in the list, marked, so the slider can bring
-            // them back without asking Steam again.
-            list = list.push(self.patch_row(p, data, recent));
-        }
+        let (visible, too_old) = filter_rows(rows, weeks, sheet.show_all);
+        let shown = visible.len();
+        let list = column(visible.into_iter().map(|data| self.patch_row(p, data))).spacing(2);
         let options = column![
             column![
                 text(t!("Updated Within")).size(14),
@@ -522,17 +507,14 @@ impl State {
 
     /// One Workshop item: what it needs, subscribers, update time, tags, and
     /// buttons to open its page or dismiss the suggestion.
-    fn patch_row<'a>(&'a self, p: &'a Palette, data: &'a Row, recent: bool) -> Element<'a, Message> {
+    fn patch_row<'a>(&'a self, p: &'a Palette, data: &'a Row) -> Element<'a, Message> {
         let item = &data.suggestion.item;
         let title = row_title(&data.suggestion);
         let mut facts = vec![tf!("{count} {kind}", count = thousands(item.subscriptions), kind = tn!("subscriber", "subscribers", item.subscriptions))];
         if item.updated > 0 {
             facts.push(tf!("updated {when}", when = age(item.updated)));
         }
-        let mut subtitle = vec![needs(&data.names), facts.join(" · ")];
-        if !recent {
-            subtitle.push(t!("not updated within this time"));
-        }
+        let subtitle = [needs(&data.names), facts.join(" · ")];
         let tags: Vec<Element<'a, Message>> = item.tags.iter().take(6).map(|tag| chip(tag.as_str(), p.muted)).collect();
         let open = button(icon(icons::LINK, 16, p.accent)).padding([6, 8]).on_press(Message::OpenWorkshop(item.id)).style(move |_, s| pill(p.container, p.on_window, s));
         let dismiss = button(text(t!("Dismiss")).size(12)).padding([6, 10]).on_press(Message::Dismiss(item.id)).style(move |_, s| ghost(p.muted, s));
@@ -550,6 +532,14 @@ impl State {
         .style(move |_| surface(p.container, p.on_window, 28.0))
         .into()
     }
+}
+
+/// The rows that pass the name filter and were updated within `weeks`, and
+/// how many passing the name filter were left out for being older. Old rows
+/// stay in `rows` so the slider can bring them back without asking Steam again.
+fn filter_rows(rows: &[Row], weeks: u32, show_all: bool) -> (Vec<&Row>, usize) {
+    let (recent, old): (Vec<&Row>, Vec<&Row>) = rows.iter().filter(|r| show_all || r.suggestion.patch).partition(|r| r.suggestion.updated_within(weeks));
+    (recent, old.len())
 }
 
 /// The key the user set in Preferences, or the older copy in settings.
@@ -629,5 +619,23 @@ mod tests {
         assert_eq!(weeks_text(104), "2 years");
         assert_eq!(thousands(7), "7");
         assert_eq!(thousands(1234567), "1,234,567");
+    }
+
+    fn row_updated(id: u64, weeks_ago: u64, patch: bool) -> Row {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
+        let item = Dependent { id, title: String::new(), requires: Vec::new(), subscriptions: 0, updated: now - weeks_ago * 7 * 24 * 3600, tags: Vec::new() };
+        Row { suggestion: Suggestion { item, needs: vec![0], patch }, names: Vec::new() }
+    }
+
+    #[test]
+    fn drops_rows_older_than_the_window_whatever_their_kind() {
+        let rows = [row_updated(1, 0, true), row_updated(2, 100, true), row_updated(3, 100, false)];
+        let ids = |rows: Vec<&Row>| rows.iter().map(|r| r.suggestion.item.id).collect::<Vec<_>>();
+
+        let (shown, hidden) = filter_rows(&rows, 30, false);
+        assert_eq!((ids(shown), hidden), (vec![1], 1), "the old non-patch isn't counted without the toggle");
+
+        let (shown, hidden) = filter_rows(&rows, 30, true);
+        assert_eq!((ids(shown), hidden), (vec![1], 2));
     }
 }
