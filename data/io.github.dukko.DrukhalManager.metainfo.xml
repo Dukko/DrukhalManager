@@ -36,6 +36,14 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.0-rc.2" date="2026-11-29" type="development">
+      <description>
+        <ul>
+          <li>Merges made under an earlier collection name are recognised again: a collection adopts the patch mod in its load order when its patch folder is missing or was renamed</li>
+          <li>Running the tests no longer overwrites the real collections file</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.0-rc.1" date="2026-11-29" type="development">
       <description>
         <ul>
