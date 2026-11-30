@@ -3,7 +3,7 @@
 or when Irony Mod Manager's Stellaris rules, which ours follow, change.
 
 The game-specific part of conflict resolution is three folder lists in
-src/merge/conflicts.rs. Patch notes rarely say which folders keep the first
+core/src/merge/conflicts.rs. Patch notes rarely say which folders keep the first
 definition, so this compares our lists with Irony's and leaves the
 decision to a person. Uses only the standard library and the `gh` CLI.
 
@@ -23,7 +23,7 @@ IRONY_REPO = "bcssov/IronyModManager"
 IRONY_FILE = "src/IronyModManager.IO/Mods/InfoProviders/StellarisDefinitionInfoProvider.cs"
 IRONY_RAW = f"https://raw.githubusercontent.com/{IRONY_REPO}/master/{IRONY_FILE}"
 IRONY_PAGE = f"https://github.com/{IRONY_REPO}/blob/master/{IRONY_FILE}"
-OURS = "src/merge/conflicts.rs"
+OURS = "core/src/merge/conflicts.rs"
 LABEL = "game-update"
 RULES_TITLE = "Conflict rules differ from Irony Mod Manager's"
 DRY_RUN = os.environ.get("DRY_RUN") == "1"
@@ -68,17 +68,16 @@ def irony_rules(source):
 def our_rules(source):
     """Our first-in-only-served folders and additive block names."""
 
-    def listed(name):
-        m = re.search(rf"const {name}: &\[&str\] = &\[(.*?)\];", source, re.S)
+    def second_of_pairs(name):
+        m = re.search(rf"const {name}: &\[\(&str, &str\)\]\s*=\s*&\[(.*?)\];", source, re.S)
         if not m:
             raise SystemExit(f"{name} wasn't found in {OURS}")
-        return set(re.findall(r'"([^"]+)"', m.group(1)))
+        found = set(re.findall(r'\(\s*"[^"]+"\s*,\s*"([^"]+)"\s*\)', m.group(1)))
+        if not found:
+            raise SystemExit(f"{name} in {OURS} parsed as empty; its shape may have changed")
+        return found
 
-    m = re.search(r"const ADDITIVE_BLOCKS: &\[\(&str, &str\)\] = &\[(.*?)\];", source, re.S)
-    if not m:
-        raise SystemExit(f"ADDITIVE_BLOCKS wasn't found in {OURS}")
-    blocks = set(re.findall(r'\(\s*"[^"]+"\s*,\s*"([^"]+)"\s*\)', m.group(1)))
-    return listed("FIOS_FOLDERS"), blocks
+    return second_of_pairs("FIOS_RULES"), second_of_pairs("ADDITIVE_BLOCKS")
 
 
 def compare():
@@ -89,7 +88,7 @@ def compare():
         ours_fios, ours_blocks = our_rules(f.read())
     lines = []
     for title, items in [
-        ("First-in-only-served in Irony, not here (`FIOS_FOLDERS`)", theirs_fios - ours_fios),
+        ("First-in-only-served in Irony, not here (`FIOS_RULES`)", theirs_fios - ours_fios),
         ("First-in-only-served here, not in Irony", ours_fios - theirs_fios),
         ("Added to objects by Irony, not here (`ADDITIVE_BLOCKS`)", theirs_blocks - ours_blocks),
     ]:
@@ -122,9 +121,9 @@ def open_issue(title, body):
 
 CHECKLIST = """\
 - [ ] Read the patch notes for changes to how folders load: definitions that now merge, or keep the first one read.
-- [ ] Compare the folder lists in `src/merge/conflicts.rs` with Irony's (above).
+- [ ] Compare the folder lists in `core/src/merge/conflicts.rs` with Irony's (above).
 - [ ] Launch the game with the merged patch and check `error.log` for new errors from merged files.
-- [ ] Check that Smart Sort still recognises mods that use new folders (`src/mods/smart_sort.rs`).
+- [ ] Check that Smart Sort still recognises mods that use new folders (`core/src/mods/smart_sort.rs`).
 """
 
 
@@ -148,7 +147,7 @@ def main():
 
     if differences:
         body = (
-            f"Irony Mod Manager's [Stellaris rules]({IRONY_PAGE}), which `src/merge/conflicts.rs` follows, "
+            f"Irony Mod Manager's [Stellaris rules]({IRONY_PAGE}), which `core/src/merge/conflicts.rs` follows, "
             f"don't match ours:\n\n{differences}\n"
             "Check Irony's history for why, and update our lists (or note why not) before closing this."
         )
