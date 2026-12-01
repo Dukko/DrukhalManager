@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-01 18:35+0000\n"
+"POT-Creation-Date: 2026-12-01 18:46+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -21,7 +21,7 @@ msgstr ""
 msgid "Last save: {empire}, {date}"
 msgstr ""
 
-#: core/src/i18n.rs core/src/i18n.rs src/bulk_view.rs src/bulk_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/mods_view.rs src/saves_view.rs src/script_check_view.rs
+#: core/src/i18n.rs core/src/i18n.rs src/bulk_view.rs src/bulk_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/mods_view.rs src/saves_view.rs src/script_check_view.rs
 msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
@@ -942,7 +942,7 @@ msgstr ""
 msgid "In patch"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/logs_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/logs_view.rs
 msgid "Open"
 msgstr ""
 
@@ -994,7 +994,7 @@ msgstr[1] ""
 msgid "Not found in Stellaris {version} or the mod's copy: {keys}. Check these before saving."
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/logs_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/logs_view.rs
 msgid "You chose to use a result that failed validation: {problem}. Check it before saving."
 msgstr ""
 
@@ -1032,7 +1032,7 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
 msgid "Stop"
 msgstr ""
 
@@ -1040,7 +1040,7 @@ msgstr ""
 msgid "Keep as is (the mod's version)"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/logs_view.rs src/script_check_view.rs src/main.rs
 msgid "Use It Anyway"
 msgstr ""
 
@@ -1052,11 +1052,11 @@ msgstr ""
 msgid "Copy a formatted report for the mod author to clipboard"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs
 msgid "Waiting for merge tool…"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/file_merge_view.rs src/main.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/file_merge_view.rs src/main.rs
 msgid "Merge Tool…"
 msgstr ""
 
@@ -1096,11 +1096,11 @@ msgstr ""
 msgid "No differences"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs
 msgid "Difference {number} of {total}"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs
 msgid "{count} difference"
 msgid_plural "{count} differences"
 msgstr[0] ""
@@ -1114,7 +1114,7 @@ msgstr ""
 msgid "Copy the highlighted difference from the mod's version into the editable result"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view.rs
 msgid "Inline Script ({count})"
 msgid_plural "Inline Scripts ({count})"
 msgstr[0] ""
@@ -1158,7 +1158,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1208,27 +1208,27 @@ msgstr ""
 msgid "Done"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs
 msgid "Cut"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs
 msgid "Copy"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs
 msgid "Paste"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs
 msgid "Select all"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs
 msgid "Lint this"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs src/preferences_view.rs src/main.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view.rs src/file_merge_view.rs src/preferences_view.rs src/main.rs
 msgid "Merge with AI"
 msgstr ""
 
@@ -1240,7 +1240,7 @@ msgstr ""
 msgid "Save as script name"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/file_merge_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/file_merge_view.rs
 msgid "Merging…"
 msgstr ""
 
@@ -2030,7 +2030,7 @@ msgstr ""
 msgid "Open on the Steam Workshop to subscribe"
 msgstr ""
 
-#: src/collections_view.rs src/conflicts_view.rs src/housekeeping_view.rs
+#: src/collections_view.rs src/conflicts_view/views.rs src/housekeeping_view.rs
 msgid "Remove"
 msgstr ""
 
@@ -2230,7 +2230,7 @@ msgid_plural "{count} patches for your enabled mods have not been updated within
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/compat_patch_view.rs src/conflicts_view.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
+#: src/compat_patch_view.rs src/conflicts_view/views.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
 msgid "Undo"
 msgstr ""
 
@@ -2306,6 +2306,50 @@ msgstr ""
 msgid "Needs {list}, {status}"
 msgstr ""
 
+#: src/conflicts_view/ai_ui.rs
+msgid "{count} change from {name}"
+msgid_plural "{count} changes from {name}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/ai_ui.rs
+msgid "{count} other problem"
+msgid_plural "{count} other problems"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/ai_ui.rs
+msgid "it left out {changes} and has {others}"
+msgstr ""
+
+#: src/conflicts_view/ai_ui.rs
+msgid "it left out {changes}"
+msgstr ""
+
+#: src/conflicts_view/ai_ui.rs
+msgid "Missing from {name}, under {prefix}/:"
+msgstr ""
+
+#: src/conflicts_view/ai_ui.rs
+msgid "Missing from {name}:"
+msgstr ""
+
+#: src/conflicts_view/ai_ui.rs
+msgid "  and {count} more"
+msgid_plural "  and {count} more"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/diff_panes.rs
+msgid "⋯ {count} unchanged line · click to show"
+msgid_plural "⋯ {count} unchanged lines · click to show"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/diff_panes.rs
+msgid "Base game"
+msgstr ""
+
 #: src/conflicts_view/images.rs
 msgid "Base Game"
 msgstr ""
@@ -2324,6 +2368,576 @@ msgstr ""
 
 #: src/conflicts_view/images.rs src/conflicts_view/images.rs
 msgid "This image can't be read"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Scanning…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Scanned in {seconds} s"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Merge simple ones"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/main.rs
+msgid "Rescan"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Rules…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{count} conflicts between {mods} mods · {done} done · {hidden} ignored"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Scanning your mods…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Not scanned yet"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Reading every enabled mod's files. A big load order takes a minute the first time; later scans only read what changed."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Scan the load order to find where mods overwrite each other."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Queue"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Look up"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Patch"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/script_check_view.rs
+msgid "Ignored"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Game update"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/mods_view.rs src/mods_view.rs
+msgid "Load order"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Scripts"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "{count} more; search to narrow them"
+msgid_plural "{count} more; search to narrow them"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "{files} files couldn't be read, {mods} mods were skipped"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/ignore_rules_view.rs src/mod_details.rs src/mods_view.rs
+msgid "{count} conflict"
+msgid_plural "{count} conflicts"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "{done} done · {left} to go"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Search objects and files"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Filter by Mod"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Done · {count}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "ignored"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Stop Ignoring Folder"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignore Folder"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Merge All with AI…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignore Where {mod_name} Wins…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignore Where a Mod Wins…"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "{count} outdated merge"
+msgid_plural "{count} outdated merges"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs src/mod_details.rs
+msgid "Review"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/script_check_view.rs
+msgid "Hide ignored"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Show {count} ignored"
+msgid_plural "Show {count} ignored"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Editing"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Stop ignoring"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view.rs
+msgid "Its whole folder is ignored. Use Stop Ignoring Folder on the folder's heading."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Nothing left to resolve"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Every conflict here is merged or ignored."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{conflicts} resolved across {mods}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Another one"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Not a single conflict left"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "In game if ignored"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Keep {name}'s"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Fewer than two copies of this image could be read, so there is nothing to show side by side."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Reading the images…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "The merged patch ships its own copy of this file."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "These two copies are identical."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Hide details"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Details"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Waiting for the model…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Thinking: {thought}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Reasoning ({count} word)"
+msgid_plural "Reasoning ({count} words)"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "AI merge finished"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "The model's answer"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "What the model is thinking will appear here."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Compare with"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "the merge"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "the base game"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Changed Lines Only"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Fold runs of lines that are the same in both, keeping a few around each difference. Click a fold to open it"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignore Spacing"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Don't count lines that only differ in spacing or indentation"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Previous"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Next"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Reading the versions…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Merging with AI…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "AI merge: {notes} Review it, then save."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Coloured lines are what each mod changed from the base game; green where every mod made the same change. A bar at the left marks what you can still add to the merge."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "You're building a merge on {name}'s version, the one the game uses. Right-click a highlighted block in another version, or use Alt+[ ] and Alt+A, Alt+B, Alt+R."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "The merged patch has a merge of this object. Saving again replaces it."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{reason}. In game now: {name}'s version."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Several mods ship this file; the game loads {name}'s copy, from the mod that loads last. Build a merge of them, or keep one."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "In game now: {name}'s version, because {reason}."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "The AI's merge left out {changes} and has {others}. Its draft is kept; fix it by hand, use it anyway, or discard it."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "The AI's merge left out {changes}. Its draft is kept; fix it by hand, use it anyway, or discard it."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it."
+msgstr ""
+
+#: src/conflicts_view/views.rs src/ignore_rules_view.rs
+msgid "Add Rule…"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/main.rs
+msgid "Save merge"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{count} lines · Alt+S"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Start over"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Keep…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Keep {name}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Set up AI in the settings"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Edit by hand"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/logs_view.rs src/script_check_view.rs src/main.rs
+msgid "Discard"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Merge File…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Right-click a block · Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "No version could be read"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Missing: {mods}"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/main.rs
+msgid "Take change"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Type to edit the merge · select and copy from the left"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Compare the inline script files that differ or were replaced between this version and the merge"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Draft"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Merge draft"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/logs_view.rs
+msgid "{count} line"
+msgid_plural "{count} lines"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "line {n}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "lines {from}–{to}"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Before line {n}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "After line {n}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{what} from {from} into {into}'s version"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Copy this difference into the merge"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/main.rs
+msgid "Add above"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/main.rs
+msgid "Add below"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/main.rs
+msgid "Replace"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{lines} of the merge"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "hides {count}"
+msgid_plural "hides {count}"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignore conflicts"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignored conflicts leave the queue. You can bring them back from Ignored."
+msgstr ""
+
+#: src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "Ignore"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Open conflict"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Type part of a name to search every object your enabled mods define"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "No enabled mod defines an object by that name"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Only the first {count} are shown. Type more of the name to narrow them."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Look up objects"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "building_research_lab_1, tech_lasers, l_english:…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "No merged patch yet"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Saving a merge or keeping a version creates the collection's merged patch, a mod that loads last."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Take the new version"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Keep as is"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "changed since"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "up to date"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Nothing merged yet."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{count} changed since merged"
+msgid_plural "{count} changed since merged"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Use {count} new version"
+msgid_plural "Use {count} new versions"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Keep all as they are"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Remove {count} from the patch"
+msgid_plural "Remove all {count} from the patch"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "{count} merge saved by an older version"
+msgid_plural "{count} merges saved by an older version"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignore…"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "Show again"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Edit"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignored by rule {line}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Nothing ignored yet. Ignore a conflict from its action bar."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Edit rules…"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "What keeps conflicts out of the queue: single conflicts, whole folders, and ignore rules."
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2411,40 +3025,6 @@ msgid "Left out: changes from {mods}"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "{count} change from {name}"
-msgid_plural "{count} changes from {name}"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "{count} other problem"
-msgid_plural "{count} other problems"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "it left out {changes} and has {others}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "it left out {changes}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Missing from {name}, under {prefix}/:"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Missing from {name}:"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "  and {count} more"
-msgid_plural "  and {count} more"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
 msgid "All Mods"
 msgstr ""
 
@@ -2462,10 +3042,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "The rejected draft is in the editor. Fix it, then save it."
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Its whole folder is ignored. Use Stop Ignoring Folder on the folder's heading."
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2573,572 +3149,6 @@ msgid "Every file override in this folder."
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "Scanning…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Scanned in {seconds} s"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Merge simple ones"
-msgstr ""
-
-#: src/conflicts_view.rs src/main.rs
-msgid "Rescan"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Rules…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "{count} conflicts between {mods} mods · {done} done · {hidden} ignored"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Scanning your mods…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Not scanned yet"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Reading every enabled mod's files. A big load order takes a minute the first time; later scans only read what changed."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Scan the load order to find where mods overwrite each other."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Queue"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Look up"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Patch"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/script_check_view.rs
-msgid "Ignored"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Game update"
-msgstr ""
-
-#: src/conflicts_view.rs src/mods_view.rs src/mods_view.rs
-msgid "Load order"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Scripts"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "{count} more; search to narrow them"
-msgid_plural "{count} more; search to narrow them"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "{files} files couldn't be read, {mods} mods were skipped"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs src/ignore_rules_view.rs src/mod_details.rs src/mods_view.rs
-msgid "{count} conflict"
-msgid_plural "{count} conflicts"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "{done} done · {left} to go"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Search objects and files"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Filter by Mod"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Done · {count}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "ignored"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Stop Ignoring Folder"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Ignore Folder"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Merge All with AI…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Ignore Where {mod_name} Wins…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Ignore Where a Mod Wins…"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "{count} outdated merge"
-msgid_plural "{count} outdated merges"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs src/mod_details.rs
-msgid "Review"
-msgstr ""
-
-#: src/conflicts_view.rs src/script_check_view.rs
-msgid "Hide ignored"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Show {count} ignored"
-msgid_plural "Show {count} ignored"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Editing"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Stop ignoring"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Nothing left to resolve"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Every conflict here is merged or ignored."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "{conflicts} resolved across {mods}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Another one"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Not a single conflict left"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
-msgid "In game if ignored"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Keep {name}'s"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Fewer than two copies of this image could be read, so there is nothing to show side by side."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Reading the images…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The merged patch ships its own copy of this file."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "These two copies are identical."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Hide details"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Details"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Waiting for the model…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Thinking: {thought}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Reasoning ({count} word)"
-msgid_plural "Reasoning ({count} words)"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "AI merge finished"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The model's answer"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "What the model is thinking will appear here."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Compare with"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "the merge"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "the base game"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Changed Lines Only"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Fold runs of lines that are the same in both, keeping a few around each difference. Click a fold to open it"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Ignore Spacing"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Don't count lines that only differ in spacing or indentation"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Previous"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Next"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Reading the versions…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Merging with AI…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "AI merge: {notes} Review it, then save."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Coloured lines are what each mod changed from the base game; green where every mod made the same change. A bar at the left marks what you can still add to the merge."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "You're building a merge on {name}'s version, the one the game uses. Right-click a highlighted block in another version, or use Alt+[ ] and Alt+A, Alt+B, Alt+R."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The merged patch has a merge of this object. Saving again replaces it."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "{reason}. In game now: {name}'s version."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Several mods ship this file; the game loads {name}'s copy, from the mod that loads last. Build a merge of them, or keep one."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "In game now: {name}'s version, because {reason}."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The AI's merge left out {changes} and has {others}. Its draft is kept; fix it by hand, use it anyway, or discard it."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The AI's merge left out {changes}. Its draft is kept; fix it by hand, use it anyway, or discard it."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it."
-msgstr ""
-
-#: src/conflicts_view.rs src/ignore_rules_view.rs
-msgid "Add Rule…"
-msgstr ""
-
-#: src/conflicts_view.rs src/main.rs
-msgid "Save merge"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "{count} lines · Alt+S"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Start over"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Keep…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Keep {name}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Set up AI in the settings"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Edit by hand"
-msgstr ""
-
-#: src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs src/main.rs
-msgid "Discard"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Merge File…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Right-click a block · Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "No version could be read"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Missing: {mods}"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs src/main.rs
-msgid "Take change"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Type to edit the merge · select and copy from the left"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Compare the inline script files that differ or were replaced between this version and the merge"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Draft"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Merge draft"
-msgstr ""
-
-#: src/conflicts_view.rs src/logs_view.rs
-msgid "{count} line"
-msgid_plural "{count} lines"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "line {n}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "lines {from}–{to}"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs src/conflicts_view.rs
-msgid "Before line {n}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "After line {n}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "{what} from {from} into {into}'s version"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Copy this difference into the merge"
-msgstr ""
-
-#: src/conflicts_view.rs src/main.rs
-msgid "Add above"
-msgstr ""
-
-#: src/conflicts_view.rs src/main.rs
-msgid "Add below"
-msgstr ""
-
-#: src/conflicts_view.rs src/main.rs
-msgid "Replace"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "{lines} of the merge"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "hides {count}"
-msgid_plural "hides {count}"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "Ignore conflicts"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Ignored conflicts leave the queue. You can bring them back from Ignored."
-msgstr ""
-
-#: src/conflicts_view.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
-msgid "Ignore"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Open conflict"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Type part of a name to search every object your enabled mods define"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "No enabled mod defines an object by that name"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Only the first {count} are shown. Type more of the name to narrow them."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Look up objects"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "building_research_lab_1, tech_lasers, l_english:…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "No merged patch yet"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Saving a merge or keeping a version creates the collection's merged patch, a mod that loads last."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Take the new version"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Keep as is"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "changed since"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "up to date"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Nothing merged yet."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "{count} changed since merged"
-msgid_plural "{count} changed since merged"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Use {count} new version"
-msgid_plural "Use {count} new versions"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Keep all as they are"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs
-msgid "Remove {count} from the patch"
-msgid_plural "Remove all {count} from the patch"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "{count} merge saved by an older version"
-msgid_plural "{count} merges saved by an older version"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "Ignore…"
-msgstr ""
-
-#: src/conflicts_view.rs src/conflicts_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
-msgid "Show again"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Edit"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Ignored by rule {line}"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Nothing ignored yet. Ignore a conflict from its action bar."
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Edit rules…"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "What keeps conflicts out of the queue: single conflicts, whole folders, and ignore rules."
-msgstr ""
-
-#: src/conflicts_view.rs
 msgid "Object"
 msgstr ""
 
@@ -3148,16 +3158,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Every file in this folder"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "⋯ {count} unchanged line · click to show"
-msgid_plural "⋯ {count} unchanged lines · click to show"
-msgstr[0] ""
-msgstr[1] ""
-
-#: src/conflicts_view.rs
-msgid "Base game"
 msgstr ""
 
 #: src/conflicts_view.rs

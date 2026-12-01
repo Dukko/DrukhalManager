@@ -1,0 +1,2130 @@
+use super::*;
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, tooltip};
+
+impl State {
+    pub fn header_actions<'a>(&'a self, p: &'a Palette, tight: bool) -> Element<'a, Message> {
+        let when = match (&self.analysis, self.scanning) {
+            _ if tight => String::new(),
+            (_, true) => t!("Scanning…"),
+            (Some(a), false) => tf!("Scanned in {seconds} s", seconds = format!("{:.1}", a.seconds)),
+            (None, false) => String::new(),
+        };
+        row![
+            text(when).size(13).color(c(p.muted)),
+            button(centered(
+                text(if self.merging_simple { t!("Merging…") } else { t!("Merge simple ones") }).size(14),
+                44.0
+            ))
+            .padding([0, 18])
+            .on_press_maybe(
+                (!self.scanning && !self.merging_simple && self.analysis.as_ref().is_some_and(|a| !a.simple.is_empty())).then_some(Message::MergeSimple)
+            )
+            .style(move |_, s| pill(p.accent, p.on_accent, s)),
+            button(centered(
+                row![icon(icons::REFRESH, 16, p.on_window), text(t!("Rescan")).size(14)]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                44.0
+            ))
+            .padding([0, 18])
+            .on_press_maybe((!self.scanning).then_some(Message::Scan))
+            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            button(centered(
+                row![icon(icons::HIDE, 16, p.on_window), text(t!("Rules…")).size(14)]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                44.0
+            ))
+            .padding([0, 18])
+            .on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules))
+            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+        ]
+        .spacing(12)
+        .align_y(iced::Center)
+        .into()
+    }
+
+    pub fn status_line(&self, library: &Library) -> String {
+        match &self.analysis {
+            Some(a) => {
+                let standing = self.standings(library);
+                let (total, done) = self.progress(&standing);
+                tf!(
+                    "{count} conflicts between {mods} mods · {done} done · {hidden} ignored",
+                    count = total,
+                    mods = a.names.len(),
+                    done = done,
+                    hidden = self.ignored.len()
+                )
+            }
+            None => String::new(),
+        }
+    }
+
+    pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let main: Element<'a, Message> = match (self.view, &self.analysis) {
+            (View::Behind, _) => self.behind.view(library, p).map(Message::Behind),
+            (View::Order, _) => self.order.view(library, p).map(Message::Order),
+            (View::Script, _) => self.script.view(library, p).map(Message::Script),
+            (_, None) => placeholder(
+                p,
+                if self.scanning { t!("Scanning your mods…") } else { t!("Not scanned yet") },
+                if self.scanning {
+                    t!("Reading every enabled mod's files. A big load order takes a minute the first time; later scans only read what changed.")
+                } else {
+                    t!("Scan the load order to find where mods overwrite each other.")
+                },
+            ),
+            (View::Ignored, Some(_)) => self.ignored(library, p),
+            (View::Patches, Some(_)) => self.patches(library, p),
+            (View::Lookup, Some(a)) => self.lookup_view(p, a),
+            (View::Queue, Some(a)) => row![self.queue_pane(library, p, a), self.detail(library, p, a)].spacing(12).into(),
+        };
+        row![self.rail(library, p), main].spacing(12).height(Fill).into()
+    }
+
+    /// What the app draws over everything: the context menu, the ignore
+    /// sheet, or a tool's own sheet.
+    pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        self.ignore_rules
+            .overlay(p)
+            .map(|element| element.map(Message::IgnoreRules))
+            .or_else(|| self.ignore_sheet(p))
+            .or_else(|| self.inline_sheet(p))
+            .or_else(|| self.menu(p))
+            .or_else(|| self.behind.overlay(p).map(|element| element.map(Message::Behind)))
+            .or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
+    }
+
+    fn rail<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let outdated = outdated_count(&library.stale);
+        let item = |v: View, label: String, glyph: &'static [u8]| {
+            let selected = v == self.view;
+            let fg = if selected { p.on_window } else { p.muted };
+            let button = button(container(icon(glyph, 20, fg)).center_x(Fill))
+                .width(52)
+                .padding([6, 0])
+                .on_press(Message::View(v))
+                .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+            let button: Element<'a, Message> = if v == View::Patches && outdated > 0 {
+                let badge = container(text(outdated.to_string()).size(10).color(c(p.on_window)))
+                    .padding([1, 5])
+                    .style(move |_| surface(p.warning, p.on_window, 999.0));
+                stack![button, container(badge).width(52).align_x(iced::alignment::Horizontal::Right)].into()
+            } else {
+                button.into()
+            };
+            column![button, text(label).size(11).color(c(fg))].spacing(4).align_x(iced::Center)
+        };
+        container(
+            column![
+                item(View::Queue, t!("Queue"), icons::WARNING),
+                item(View::Lookup, t!("Look up"), icons::SEARCH),
+                item(View::Patches, t!("Patch"), icons::PATCH),
+                item(View::Ignored, t!("Ignored"), icons::HIDE),
+                item(View::Behind, t!("Game update"), icons::GAMES),
+                item(View::Order, t!("Load order"), icons::LIST),
+                item(View::Script, t!("Scripts"), icons::INFO),
+            ]
+            .spacing(10)
+            .align_x(iced::Center),
+        )
+        .width(76)
+        .height(Fill)
+        .padding([14, 8])
+        .style(move |_| card(p))
+        .into()
+    }
+
+    fn queue_pane<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
+        let standing = self.standings(library);
+        let (total, done) = self.progress(&standing);
+        let progress = {
+            let w = 300.0 * done as f32 / total.max(1) as f32;
+            row![
+                container(space()).width(w).height(8).style(move |_| surface(p.success, p.success, 4.0)),
+                container(space())
+                    .width(Fill)
+                    .height(8)
+                    .style(move |_| surface(p.container_high, p.container_high, 4.0))
+            ]
+            .spacing(2)
+        };
+        let filters = row(Filter::ALL.iter().map(|&f| {
+            let on = f == self.filter;
+            button(text(f.label()).size(12))
+                .padding([6, 12])
+                .on_press(Message::Filter(f))
+                .style(move |_, s| filter_chip(p, on, s))
+                .into()
+        }))
+        .spacing(4)
+        .wrap();
+        let status_of = |item: Item| standing.get(&item).copied().unwrap_or(Status::NeedsMerge);
+        let (sections, done_items) = self.sections_by(&status_of);
+        let mut list = column![].spacing(4);
+        let mut budget = QUEUE_LIMIT;
+        let mut more = 0;
+        for (at, items) in &sections {
+            if budget == 0 {
+                more += items.len();
+                continue;
+            }
+            let group = &self.groups[*at];
+            list = list.push(self.group_heading(library, p, group, items.len()));
+            if self.folder_menu.as_ref() == Some(&group.key) {
+                list = list.push(self.folder_actions(library, p, group));
+            }
+            let shown = items.len().min(budget);
+            budget -= shown;
+            more += items.len() - shown;
+            for &i in items.iter().take(shown) {
+                list = list.push(self.queue_row(p, i, status_of(i)));
+            }
+        }
+        if more > 0 {
+            list = list.push(
+                container(
+                    text(tnf!("{count} more; search to narrow them", "{count} more; search to narrow them", count = more))
+                        .size(12)
+                        .color(c(p.muted)),
+                )
+                .padding(10),
+            );
+        }
+        if !done_items.is_empty() {
+            let done_more = done_items.len().saturating_sub(QUEUE_LIMIT);
+            let rows = column(done_items.iter().copied().take(QUEUE_LIMIT).map(|i| self.queue_row(p, i, Status::Done))).spacing(4);
+            // The Done filter asks for these; elsewhere they stay folded away
+            // at the bottom until opened.
+            if self.filter != Filter::Done {
+                list = list.push(self.done_header(p, done_items.len(), self.done_open));
+                if self.done_open {
+                    list = list.push(rows);
+                }
+            } else {
+                list = list.push(rows);
+            }
+            if self.done_expanded() && done_more > 0 {
+                list = list.push(
+                    container(
+                        text(tnf!(
+                            "{count} more; search to narrow them",
+                            "{count} more; search to narrow them",
+                            count = done_more
+                        ))
+                        .size(12)
+                        .color(c(p.muted)),
+                    )
+                    .padding(10),
+                );
+            }
+        }
+        let mut errors: Element<'a, Message> = space().into();
+        if !a.report.errors.is_empty() || !a.report.skipped.is_empty() {
+            errors = button(
+                text(tf!(
+                    "{files} files couldn't be read, {mods} mods were skipped",
+                    files = a.report.errors.len(),
+                    mods = a.report.skipped.len()
+                ))
+                .size(11)
+                .color(c(p.warning)),
+            )
+            .padding([4, 8])
+            .on_press(Message::OpenProblems)
+            .style(move |_, s| ghost(p.warning, s))
+            .into();
+        }
+        container(
+            column![
+                row![
+                    text(tnf!("{count} conflict", "{count} conflicts", count = total)).size(20),
+                    space().width(Fill),
+                    text(tnf!("{count} mod", "{count} mods", count = a.names.len())).size(12).color(c(p.muted))
+                ]
+                .align_y(iced::Center),
+                progress,
+                text(tf!("{done} done · {left} to go", done = done, left = total - done))
+                    .size(11)
+                    .color(c(p.muted)),
+                errors,
+                self.outdated_banner(library, p),
+                text_input(&t!("Search objects and files"), &self.search)
+                    .id(search_id())
+                    .on_input(Message::Search)
+                    .size(14)
+                    .padding([13, 16])
+                    .style(move |_, s| search_field(p, s)),
+                self.mod_picker_view(p),
+                filters,
+                scrollable(list).height(Fill),
+                self.ignored_toggle(p),
+            ]
+            .spacing(10),
+        )
+        .width(360)
+        .height(Fill)
+        .padding(14)
+        .style(move |_| card(p))
+        .into()
+    }
+
+    /// The searchable "Filter by Mod" picker, when there are mods to pick
+    /// between. Its list starts with All Mods, which clears the filter.
+    fn mod_picker_view<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
+        if self.mod_picker.options().is_empty() {
+            return space().into();
+        }
+        let selected = self
+            .mod_filter
+            .as_deref()
+            .and_then(|id| self.mod_picker.options().iter().find(|choice| choice.id.as_deref() == Some(id)));
+        iced::widget::combo_box(&self.mod_picker, &t!("Filter by Mod"), selected, Message::PickMod)
+            .size(14)
+            .padding([13, 16])
+            .input_style(move |_, s| search_field(p, s))
+            .width(Fill)
+            .into()
+    }
+
+    fn done_header<'a>(&self, p: &'a Palette, count: usize, open: bool) -> Element<'a, Message> {
+        let glyph = if open { icons::DOWN_ARROW } else { icons::NEXT };
+        button(
+            row![
+                icon(glyph, 14, p.muted),
+                text(tf!("Done · {count}", count = count)).size(13).color(c(p.muted)),
+                space().width(Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .width(Fill)
+        .padding([8, 12])
+        .on_press(Message::ToggleDone)
+        .style(move |_, s| ghost(p.on_window, s))
+        .into()
+    }
+
+    /// A folder's heading in the queue, with the count of what is listed
+    /// under it and the button for its actions; right-clicking it opens them too.
+    fn group_heading<'a>(&'a self, library: &'a Library, p: &'a Palette, group: &'a Group, count: usize) -> Element<'a, Message> {
+        let open = self.folder_menu.as_ref() == Some(&group.key);
+        let ignored = library.settings.ignored.contains(&group.key);
+        let actions = button(icon(icons::SETTINGS, 16, if open { p.on_window } else { p.muted }))
+            .padding([4, 8])
+            .on_press(Message::FolderMenu(group.key.clone()))
+            .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+        let heading = row![
+            text(group.title.as_str())
+                .size(12)
+                .color(c(p.muted))
+                .width(Fill)
+                .wrapping(text::Wrapping::Glyph),
+            if ignored { chip(t!("ignored"), p.muted) } else { space().into() },
+            text(count.to_string()).size(12).color(c(p.muted)),
+            actions,
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        mouse_area(container(heading).padding([10, 16]))
+            .on_right_press(Message::FolderMenu(group.key.clone()))
+            .into()
+    }
+
+    /// What a folder heading offers: ignoring the whole folder, or making a
+    /// rule for the conflicts of its folder that a mod wins.
+    fn folder_actions<'a>(&'a self, library: &'a Library, p: &'a Palette, group: &'a Group) -> Element<'a, Message> {
+        let ignored = library.settings.ignored.contains(&group.key);
+        let mut actions = row![
+            button(
+                row![
+                    icon(if ignored { icons::REVEAL } else { icons::HIDE }, 14, p.on_window),
+                    text(if ignored { t!("Stop Ignoring Folder") } else { t!("Ignore Folder") }).size(12)
+                ]
+                .spacing(6)
+                .align_y(iced::Center)
+            )
+            .padding([6, 10])
+            .on_press(Message::ToggleFolderIgnored(group.key.clone()))
+            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+        ]
+        .spacing(6);
+        let analysis = self.analysis.as_ref();
+        let mergeable = group.items.iter().any(|item| match item {
+            Item::Object(_) => true,
+            Item::File(i) => analysis.is_some_and(|a| drukhal_core::merge::file_merge::mergeable(&a.report.files[*i].path)),
+        });
+        if mergeable {
+            let items: Vec<Item> = group.items.iter().copied().filter(|item| !self.ignored.contains_key(item)).collect();
+            let open = (!items.is_empty() && !self.merge_all_busy).then(|| Message::MergeAll {
+                title: group.title.clone(),
+                items,
+            });
+            actions = actions.push(
+                button(text(t!("Merge All with AI…")).size(12))
+                    .padding([6, 10])
+                    .on_press_maybe(open)
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            );
+        }
+        if let Some(folder) = &group.folder {
+            let position = self
+                .mod_filter
+                .as_deref()
+                .and_then(|id| self.analysis.as_ref()?.ids.iter().position(|m| m == id));
+            let label = match position.and_then(|m| self.analysis.as_ref()?.names.get(m)) {
+                Some(name) => tf!("Ignore Where {mod_name} Wins…", mod_name = name.as_str()),
+                None => t!("Ignore Where a Mod Wins…"),
+            };
+            actions = actions.push(
+                button(text(label).size(12))
+                    .padding([6, 10])
+                    .on_press(Message::OpenRuleBuilder {
+                        folder: Some(folder.clone()),
+                        position,
+                    })
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            );
+        }
+        container(actions.wrap()).padding([2, 16]).into()
+    }
+
+    /// The queue's note about merges whose mods changed since, which leads
+    /// to the Patch page where they are settled.
+    fn outdated_banner<'a>(&self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let count = outdated_count(&library.stale);
+        if count == 0 {
+            return space().into();
+        }
+        button(
+            row![
+                icon(icons::WARNING, 14, p.warning),
+                text(tnf!("{count} outdated merge", "{count} outdated merges", count = count))
+                    .size(12)
+                    .width(Fill),
+                text(t!("Review")).size(12).color(c(p.muted))
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .width(Fill)
+        .padding([6, 10])
+        .on_press(Message::View(View::Patches))
+        .style(move |_, s| pill(p.container_high, p.on_window, s))
+        .into()
+    }
+
+    /// The queue's Show Ignored switch, with how many conflicts are ignored.
+    fn ignored_toggle<'a>(&self, p: &'a Palette) -> Element<'a, Message> {
+        if self.ignored.is_empty() && !self.show_ignored {
+            return space().into();
+        }
+        button(
+            row![
+                icon(if self.show_ignored { icons::REVEAL } else { icons::HIDE }, 14, p.muted),
+                text(if self.show_ignored {
+                    t!("Hide ignored")
+                } else {
+                    tnf!("Show {count} ignored", "Show {count} ignored", count = self.ignored.len())
+                })
+                .size(12)
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        )
+        .padding([6, 10])
+        .on_press(Message::ToggleShowIgnored)
+        .style(move |_, s| pill(p.container_high, p.on_window, s))
+        .into()
+    }
+
+    fn queue_row<'a>(&'a self, p: &'a Palette, item: Item, status: Status) -> Element<'a, Message> {
+        let selected = self.selected == Some(item);
+        let (label, _) = status_look(p, status);
+        let edited = selected && self.merged.is_some();
+        let analysis = self.analysis.as_deref();
+        let title = match (item, analysis) {
+            (Item::Object(i), Some(a)) => a.report.objects[i].key.as_str(),
+            (Item::File(i), Some(a)) => file_name(&a.report.files[i].path),
+            _ => "",
+        };
+        let row_label = self.labels.get(&item);
+        let subtitle = row_label.map_or_else(String::new, |l| subtitle(l, status, self.ignored.get(&item).copied()));
+        let warn: Element<'a, Message> = if status == Status::Stale {
+            icon(icons::WARNING, 16, p.warning)
+        } else {
+            space().into()
+        };
+        let badge = if edited {
+            filled_chip(t!("Editing"), p.accent, p.on_accent)
+        } else {
+            match status {
+                Status::NeedsMerge | Status::Stale => filled_chip(label, p.warning, p.window),
+                Status::Done => filled_chip(label, p.container.mix(p.success, 0.25), p.success),
+                _ => filled_chip(label, p.container_high, p.muted),
+            }
+        };
+        let content = row![
+            column![
+                text(title).font(MONO).size(12.5).wrapping(text::Wrapping::Glyph),
+                text(subtitle).size(11).color(c(p.muted)).wrapping(text::Wrapping::Glyph)
+            ]
+            .spacing(2)
+            .width(Fill),
+            warn,
+            badge,
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        let main = button(content)
+            .width(Fill)
+            .padding(iced::Padding {
+                top: 8.0,
+                right: 12.0,
+                bottom: 8.0,
+                left: 16.0,
+            })
+            .on_press(Message::Select(item))
+            .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+        let main: Element<'a, Message> = match row_label {
+            Some(l) => tooltip(
+                main,
+                container(text(l.hover.as_str()).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Bottom,
+            )
+            .into(),
+            None => main.into(),
+        };
+        if status != Status::Ignored {
+            return main;
+        }
+        let action = self.ignored.get(&item).copied().map(stop_ignoring);
+        let stop = button(
+            text(if action == Some(StopIgnoring::EditRules) {
+                t!("Rules…")
+            } else {
+                t!("Stop ignoring")
+            })
+            .size(12),
+        )
+        .padding([6, 10])
+        .on_press_maybe((action != Some(StopIgnoring::UseFolderHeading)).then_some(Message::StopIgnoring(item)))
+        .style(move |_, s| pill(p.container_high, p.on_window, s));
+        let stop: Element<'a, Message> = if action == Some(StopIgnoring::UseFolderHeading) {
+            tooltip(
+                stop,
+                container(text(t!("Its whole folder is ignored. Use Stop Ignoring Folder on the folder's heading.")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Left,
+            )
+            .into()
+        } else {
+            stop.into()
+        };
+        row![main, stop].spacing(6).align_y(iced::Center).into()
+    }
+
+    fn detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
+        if self.celebrating(library) {
+            return self.celebration(library, p, a);
+        }
+        match self.selected {
+            None => placeholder(p, t!("Nothing left to resolve"), t!("Every conflict here is merged or ignored.")),
+            Some(Item::File(i)) if !drukhal_core::merge::file_merge::mergeable(&a.report.files[i].path) => self.file_detail(library, p, a, &a.report.files[i]),
+            Some(item) => self.object_detail(library, p, a, item),
+        }
+    }
+
+    fn celebration<'a>(&'a self, library: &Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
+        let (total, _) = self.progress(&self.standings(library));
+        let summary = tf!(
+            "{conflicts} resolved across {mods}",
+            conflicts = tnf!("{count} conflict", "{count} conflicts", count = total),
+            mods = tnf!("{count} mod", "{count} mods", count = a.names.len())
+        );
+        let another = button(text(t!("Another one")).size(13))
+            .padding([8, 16])
+            .on_press(Message::NextMeme)
+            .style(move |_, s| pill(p.container_high, p.on_window, s));
+        container(
+            column![
+                icon(icons::OK, 56, p.success),
+                text(t!("Not a single conflict left")).font(DISPLAY).size(36),
+                text(memes()[self.meme % MEME_COUNT].clone()).size(16).color(c(p.muted)).align_x(iced::Center),
+                another,
+                text(summary).size(12).color(c(p.muted)),
+            ]
+            .spacing(16)
+            .align_x(iced::Center)
+            .max_width(560),
+        )
+        .center(Fill)
+        .padding(20)
+        .style(move |_| card(p))
+        .into()
+    }
+
+    fn file_detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, f: &'a FileConflict) -> Element<'a, Message> {
+        let last = f.mods.last().copied();
+        let rows = column(f.mods.iter().map(|&m| {
+            let wins = Some(m) == last;
+            let badge: Element<'a, Message> = if wins {
+                filled_chip(t!("In game if ignored"), p.accent, p.on_accent)
+            } else {
+                space().into()
+            };
+            container(
+                row![
+                    text(format!("#{}", m + 1)).font(MONO).size(12).color(c(p.muted)),
+                    text(a.names[m].as_str()).size(15).width(Fill),
+                    badge,
+                    button(text(tf!("Keep {name}'s", name = short(&a.names[m]))).size(13))
+                        .padding([8, 14])
+                        .on_press_maybe(a.roots[m].is_some().then_some(Message::KeepFile(m)))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                ]
+                .spacing(12)
+                .align_y(iced::Center),
+            )
+            .padding([12, 16])
+            .style(move |_| container::Style {
+                border: Border {
+                    radius: 28.0.into(),
+                    width: if wins { 2.0 } else { 0.0 },
+                    color: c(p.accent),
+                },
+                ..card(p)
+            })
+            .into()
+        }))
+        .spacing(8);
+        let done = library.merged_file(&f.path);
+        let copies: Element<'a, Message> = match (&self.images, images::is_image(&f.path)) {
+            (Some(copies), true) if copies.readable() >= 2 => self.image_pair(p, f, copies),
+            (Some(_), true) => column![
+                warning_banner(
+                    p,
+                    t!("Fewer than two copies of this image could be read, so there is nothing to show side by side.")
+                ),
+                scrollable(rows).height(Fill)
+            ]
+            .spacing(12)
+            .into(),
+            (None, true) => placeholder(p, t!("Reading the images…"), String::new()),
+            _ => scrollable(rows).height(Fill).into(),
+        };
+        let folder = scan::file_folder(&f.path);
+        let file_name = text(f.path.rsplit('/').next().unwrap_or(&f.path))
+            .font(MONO)
+            .size(15)
+            .wrapping(text::Wrapping::Glyph)
+            .width(Fill);
+        let heading: Element<'a, Message> = if folder.is_empty() {
+            file_name.into()
+        } else {
+            column![
+                text(folder).font(MONO).size(12).color(c(p.muted)).wrapping(text::Wrapping::Glyph).width(Fill),
+                file_name
+            ]
+            .spacing(2)
+            .width(Fill)
+            .into()
+        };
+        column![
+            row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = f.mods.len()), p)]
+                .spacing(10)
+                .align_y(iced::Center)
+                .width(Fill)
+                .padding([0, 8]),
+            banner(
+                p,
+                if done {
+                    t!("The merged patch ships its own copy of this file.")
+                } else {
+                    t!("Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch.")
+                }
+            ),
+            copies,
+            container(container(self.ignore_button(p)).padding(6).style(move |_| floating_bar(p))).center_x(Fill),
+        ]
+        .spacing(12)
+        .width(Fill)
+        .into()
+    }
+
+    /// Two copies of an image side by side, with the buttons that pick which
+    /// two, and to keep either.
+    fn image_pair<'a>(&'a self, p: &'a Palette, f: &'a FileConflict, copies: &'a images::Copies) -> Element<'a, Message> {
+        let last = copies.copies.len() - 1;
+        let right = self.image_right.clamp(1, last);
+        let left = right - 1;
+        let winner = f.mods.last().copied();
+        let picks = row(copies.copies.iter().enumerate().map(|(i, copy)| {
+            let on = i == left || i == right;
+            button(text(copy.label.as_str()).size(13))
+                .padding([9, 16])
+                .on_press(Message::ImageRight(i.max(1)))
+                .style(move |_, s| filter_chip(p, on, s))
+                .into()
+        }))
+        .spacing(6);
+        let card = |i: usize| -> Element<'a, Message> {
+            let copy = &copies.copies[i];
+            let wins = copy.position.is_some() && copy.position == winner;
+            let badge: Element<'a, Message> = if wins {
+                filled_chip(t!("In game if ignored"), p.accent, p.on_accent)
+            } else {
+                space().into()
+            };
+            let shown: Element<'a, Message> = match &copy.picture {
+                Ok(picture) => column![
+                    container(
+                        iced::widget::image(picture.handle.clone())
+                            .content_fit(iced::ContentFit::ScaleDown)
+                            .width(Fill)
+                            .height(Fill)
+                    )
+                    .center(Fill),
+                    text(format!("{} × {} · {}", picture.width, picture.height, images::size_label(picture.bytes)))
+                        .size(12)
+                        .color(c(p.muted)),
+                ]
+                .spacing(8)
+                .align_x(iced::Center)
+                .height(Fill)
+                .into(),
+                Err(reason) => container(text(reason.as_str()).size(14).color(c(p.muted))).center(Fill).into(),
+            };
+            let keep: Element<'a, Message> = match copy.position {
+                Some(position) if !wins => button(text(tf!("Keep {name}'s", name = short(&copy.label))).size(13))
+                    .padding([8, 14])
+                    .on_press_maybe(copy.picture.is_ok().then_some(Message::KeepFile(position)))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s))
+                    .into(),
+                _ => space().into(),
+            };
+            container(
+                column![
+                    row![
+                        column![text(copy.label.as_str()).size(15), text(f.path.as_str()).font(MONO).size(11).color(c(p.muted))]
+                            .spacing(2)
+                            .width(Fill),
+                        badge
+                    ]
+                    .spacing(10)
+                    .align_y(iced::Center),
+                    container(shown).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)),
+                    keep,
+                ]
+                .spacing(10)
+                .align_x(iced::Center),
+            )
+            .padding(16)
+            .width(Length::FillPortion(1))
+            .height(Fill)
+            .style(move |_| container::Style {
+                border: Border {
+                    radius: 28.0.into(),
+                    width: if wins { 2.0 } else { 0.0 },
+                    color: c(p.accent),
+                },
+                ..card(p)
+            })
+            .into()
+        };
+        let mut body = column![scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))]
+            .spacing(10)
+            .height(Fill);
+        if copies.identical(left, right) {
+            body = body.push(banner(p, t!("These two copies are identical.")));
+        }
+        body.push(row![card(left), card(right)].spacing(12).height(Fill)).into()
+    }
+
+    /// Opens the merge tool chosen in Preferences on two of these versions.
+    fn merge_tool_button<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
+        let label = if self.tool_running {
+            t!("Waiting for merge tool…")
+        } else {
+            t!("Merge Tool…")
+        };
+        button(centered(
+            row![icon(icons::TOOLS, 16, p.on_window), text(label).size(14)].spacing(6).align_y(iced::Center),
+            40.0,
+        ))
+        .padding([0, 14])
+        .on_press_maybe((!self.tool_running && self.versions.is_some()).then_some(Message::MergeTool))
+        .style(move |_, s| pill(p.secondary, p.on_window, s))
+        .into()
+    }
+
+    /// An object's, or a text file's, versions and the merge being built.
+    fn rejection_details_view<'a>(&'a self, p: &'a Palette, rejection: &'a Rejection) -> Element<'a, Message> {
+        let label = if self.rejection_details { t!("Hide details") } else { t!("Details") };
+        let caret = if self.rejection_details { icons::DOWN_ARROW } else { icons::NEXT };
+        let mut body = column![
+            button(row![icon(caret, 14, p.muted), text(label).size(12)].spacing(8).align_y(iced::Center))
+                .padding([6, 10])
+                .on_press(Message::ToggleRejectionDetails)
+                .style(move |_, s| ghost(p.on_window, s)),
+        ]
+        .spacing(6);
+        if self.rejection_details {
+            body = body.push(
+                container(
+                    scrollable(text(rejection.details.as_str()).size(12).font(MONO).color(c(p.muted)).width(Fill))
+                        .height(Length::Shrink)
+                        .width(Fill),
+                )
+                .max_height(180)
+                .padding([8, 10])
+                .width(Fill)
+                .style(move |_| surface(p.window, p.on_window, 12.0)),
+            );
+        }
+        container(body).padding([4, 12]).width(Fill).style(move |_| card(p)).into()
+    }
+
+    /// The collapsible reasoning panel. Collapsed it previews the latest
+    /// thought; expanded it follows the stream as it arrives.
+    fn reasoning_pane<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let progress = &self.ai_progress;
+        if self.ai.is_none() && progress.thinking.is_empty() && progress.output.is_empty() {
+            return None;
+        }
+        let running = matches!(self.ai, Some(Ai::Running));
+        let latest = progress.latest();
+        let title = if running {
+            if progress.thinking.is_empty() {
+                t!("Waiting for the model…")
+            } else {
+                tf!("Thinking: {thought}", thought = latest.as_str())
+            }
+        } else if progress.output.is_empty() {
+            tnf!("Reasoning ({count} word)", "Reasoning ({count} words)", count = progress.words())
+        } else {
+            t!("AI merge finished")
+        };
+        let caret = if progress.expanded { icons::DOWN_ARROW } else { icons::NEXT };
+        let mut head = row![
+            button(
+                row![
+                    icon(caret, 14, p.muted),
+                    text(title).size(12).width(Fill).wrapping(iced::widget::text::Wrapping::None)
+                ]
+                .spacing(8)
+                .align_y(iced::Center)
+            )
+            .padding([8, 10])
+            .on_press(Message::ToggleAiReasoning)
+            .style(move |_, s| ghost(p.on_window, s)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        if running {
+            head = head.push(
+                button(text(t!("Stop")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::AiStop)
+                    .style(move |_, s| pill(p.warning, p.on_window, s)),
+            );
+        }
+        let mut body = column![head].spacing(6);
+        if progress.expanded {
+            let mut view = column![text(progress.thinking.as_str()).size(12).color(c(p.muted))].spacing(8);
+            if !progress.output.is_empty() {
+                view = view.push(
+                    column![
+                        text(t!("The model's answer")).size(12),
+                        text(readable_answer(&progress.output)).size(12).font(MONO)
+                    ]
+                    .spacing(4),
+                );
+            }
+            body = body.push(
+                container(
+                    scrollable(view)
+                        .id(reasoning_id())
+                        .on_scroll(|viewport| {
+                            Message::ReasoningScrolled(at_end(viewport.absolute_offset().y, viewport.bounds().height, viewport.content_bounds().height))
+                        })
+                        .height(180)
+                        .width(Fill),
+                )
+                .padding([8, 10])
+                .width(Fill)
+                .style(move |_| surface(p.window, p.on_window, 12.0)),
+            );
+        } else if running && progress.thinking.is_empty() {
+            body = body.push(text(t!("What the model is thinking will appear here.")).size(11).color(c(p.muted)));
+        }
+        Some(container(body).padding([8, 12]).width(Fill).style(move |_| card(p)).into())
+    }
+
+    fn object_detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, item: Item) -> Element<'a, Message> {
+        let (place, title) = match item {
+            Item::Object(i) => (a.report.objects[i].category.clone(), a.report.objects[i].key.clone()),
+            Item::File(i) => {
+                let path = &a.report.files[i].path;
+                (scan::file_folder(path).to_owned(), path.rsplit('/').next().unwrap_or(path).to_owned())
+            }
+        };
+        let category = match item {
+            Item::Object(i) => a.report.objects[i].category.clone(),
+            Item::File(i) => drukhal_core::merge::file_merge::category(&a.report.files[i].path),
+        };
+        let step = |label: String, glyph: &'static [u8], by: isize| {
+            button(centered(
+                row![icon(glyph, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center),
+                34.0,
+            ))
+            .padding([0, 14])
+            .on_press(Message::Step(by))
+            .style(move |_, s| pill(p.container_high, p.on_window, s))
+        };
+        let has_vanilla = self.versions.as_ref().is_some_and(|v| v.vanilla.is_some());
+        let mode_button = |label: String, mode: Compare| {
+            let on = self.compare == mode;
+            let enabled = mode == Compare::Merge || has_vanilla;
+            button(centered(text(label).size(13).color(c(if enabled { p.on_window } else { p.outline })), 34.0))
+                .padding([0, 14])
+                .on_press_maybe(enabled.then_some(Message::Compare(mode)))
+                .style(move |_, s| segment(p, on, true, s))
+        };
+        let compare = row![
+            text(t!("Compare with")).size(12).color(c(p.muted)),
+            container(row![mode_button(t!("the merge"), Compare::Merge), mode_button(t!("the base game"), Compare::Base)].spacing(4))
+                .padding(4)
+                .style(move |_| segment_track(p)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        let option = |label: String, tip: String, on: bool, message: Message| {
+            let toggle = button(centered(text(label).size(13), 34.0))
+                .padding([0, 14])
+                .on_press(message)
+                .style(move |_, s| segment(p, on, true, s));
+            tooltip(
+                toggle,
+                container(text(tip).size(12))
+                    .padding([6, 10])
+                    .max_width(320)
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Bottom,
+            )
+        };
+        let options = container(
+            row![
+                option(
+                    t!("Changed Lines Only"),
+                    t!("Fold runs of lines that are the same in both, keeping a few around each difference. Click a fold to open it"),
+                    self.fold,
+                    Message::ToggleFold
+                ),
+                option(
+                    t!("Ignore Spacing"),
+                    t!("Don't count lines that only differ in spacing or indentation"),
+                    self.ignore_spacing,
+                    Message::ToggleIgnoreSpacing
+                ),
+            ]
+            .spacing(4)
+            .align_y(iced::Center),
+        )
+        .padding(4)
+        .style(move |_| segment_track(p));
+        let mod_count = match item {
+            Item::Object(i) => mods_of_object(&a.report.objects[i]).len(),
+            Item::File(i) => a.report.files[i].mods.len(),
+        };
+        let name = text(title).font(MONO).size(15).wrapping(text::Wrapping::Glyph).width(Fill);
+        let heading: Element<'a, Message> = match item {
+            Item::File(_) if !place.is_empty() => column![
+                text(place).font(MONO).size(12).color(c(p.muted)).wrapping(text::Wrapping::Glyph).width(Fill),
+                name
+            ]
+            .spacing(2)
+            .width(Fill)
+            .into(),
+            Item::File(_) => name.into(),
+            Item::Object(_) => row![name, info_chip(place, p)].spacing(10).align_y(iced::Center).width(Fill).into(),
+        };
+        let head = row![
+            row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = mod_count), p)]
+                .spacing(10)
+                .align_y(iced::Center)
+                .width(Fill),
+            compare,
+            options,
+            step(t!("Previous"), icons::PREVIOUS, -1),
+            step(t!("Next"), icons::NEXT, 1),
+        ]
+        .spacing(8)
+        .align_y(iced::Center)
+        .padding([0, 8]);
+        let Some(v) = &self.versions else {
+            return column![head, placeholder(p, t!("Reading the versions…"), String::new())]
+                .spacing(12)
+                .width(Fill)
+                .into();
+        };
+        let merged = match item {
+            Item::Object(i) => library.merged(&a.report.objects[i].category, &a.report.objects[i].key),
+            Item::File(i) => library.merged_file(&a.report.files[i].path),
+        };
+        let winner_name = self.winner().map(|w| v.sources[w].label.clone()).unwrap_or_default();
+        let why = match (&self.ai, self.compare, self.merged.is_some()) {
+            (Some(Ai::Running), _, _) => t!("Merging with AI…"),
+            (Some(Ai::Rejected { .. } | Ai::Overridden { .. }), _, _) => String::new(),
+            (Some(Ai::Failed(e)), _, _) => e.clone(),
+            (Some(Ai::Notes(notes)), _, _) => tf!("AI merge: {notes} Review it, then save.", notes = notes.as_str()),
+            (None, Compare::Base, _) => t!(
+                "Coloured lines are what each mod changed from the base game; green where every mod made the same change. A bar at the left marks what you can still add to the merge."
+            ),
+            (None, _, true) => tf!(
+                "You're building a merge on {name}'s version, the one the game uses. Right-click a highlighted block in another version, or use Alt+[ ] and Alt+A, Alt+B, Alt+R.",
+                name = winner_name.as_str()
+            ),
+            (None, _, false) if merged => t!("The merged patch has a merge of this object. Saving again replaces it."),
+            (None, _, false) => match (item, v.winner) {
+                (Item::Object(i), _) if a.simple.contains_key(&i) => tf!(
+                    "{reason}. In game now: {name}'s version.",
+                    reason = a.simple[&i].as_str(),
+                    name = winner_name.as_str()
+                ),
+                (Item::File(_), _) => tf!(
+                    "Several mods ship this file; the game loads {name}'s copy, from the mod that loads last. Build a merge of them, or keep one.",
+                    name = winner_name.as_str()
+                ),
+                (Item::Object(_), Some((_, reason))) => tf!(
+                    "In game now: {name}'s version, because {reason}.",
+                    name = winner_name.as_str(),
+                    reason = reason.explain(conflicts::is_fios(&category))
+                ),
+                (Item::Object(_), None) => String::new(),
+            },
+        };
+        let warning = match &self.ai {
+            Some(Ai::Rejected { rejection, .. }) => Some(match (rejection.dropped_text(), rejection.others_text()) {
+                (Some(changes), Some(others)) => tf!(
+                    "The AI's merge left out {changes} and has {others}. Its draft is kept; fix it by hand, use it anyway, or discard it.",
+                    changes = changes.as_str(),
+                    others = others.as_str()
+                ),
+                (Some(changes), None) => tf!(
+                    "The AI's merge left out {changes}. Its draft is kept; fix it by hand, use it anyway, or discard it.",
+                    changes = changes.as_str()
+                ),
+                (None, _) => tf!(
+                    "The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it.",
+                    problem = rejection.first.as_str()
+                ),
+            }),
+            Some(Ai::Overridden { problem }) => Some(tf!(
+                "You chose to use a result that failed validation: {problem}. Check it before saving.",
+                problem = problem.as_str()
+            )),
+            _ => None,
+        };
+        let panes: Element<'a, Message> = iced::widget::responsive(move |size| self.diff_panes(p, v, library, size.width))
+            .height(Fill)
+            .into();
+        let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
+        let rule = self.folder_and_winner().map(|(folder, position)| Message::OpenRuleBuilder {
+            folder: Some(folder),
+            position: Some(position),
+        });
+        let rule_button = |p: &'a Palette| -> Element<'a, Message> {
+            button(centered(
+                row![icon(icons::HIDE, 16, p.muted), text(t!("Add Rule…")).size(14).color(c(p.muted))]
+                    .spacing(6)
+                    .align_y(iced::Center),
+                40.0,
+            ))
+            .padding([0, 14])
+            .on_press_maybe(rule.clone())
+            .style(move |_, s| ghost(p.on_window, s))
+            .into()
+        };
+        let mut actions = if self.merged.is_some() {
+            row![
+                button(centered(
+                    row![icon(icons::OK, 18, p.on_accent), text(t!("Save merge")).size(14).color(c(p.on_accent))]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    40.0
+                ))
+                .padding([0, 18])
+                .on_press(Message::SaveMerge)
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                text(tf!("{count} lines · Alt+S", count = self.merge_lines().len())).size(12).color(c(p.muted)),
+                self.merge_tool_button(p),
+                button(centered(text(t!("Undo")).size(14), 40.0))
+                    .padding([0, 16])
+                    .on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo))
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
+                button(centered(text(t!("Start over")).size(14).color(c(p.muted)), 40.0))
+                    .padding([0, 14])
+                    .on_press(Message::Reset)
+                    .style(move |_, s| ghost(p.on_window, s)),
+                rule_button(p),
+            ]
+        } else {
+            let keep: Element<'a, Message> = if v.sources.len() > KEEP_BUTTONS_MAX {
+                let choices: Vec<KeepChoice> = v
+                    .sources
+                    .iter()
+                    .enumerate()
+                    .map(|(n, s)| KeepChoice {
+                        index: n,
+                        label: format!("#{} {}", v.positions[n] + 1, s.label),
+                    })
+                    .collect();
+                iced::widget::pick_list(choices, None::<KeepChoice>, |choice| Message::Keep(choice.index))
+                    .placeholder(t!("Keep…"))
+                    .text_size(14)
+                    .padding([11, 16])
+                    .width(260)
+                    .menu_height(360)
+                    .into()
+            } else {
+                let mut keep = row![].spacing(8);
+                for (n, s) in v.sources.iter().enumerate() {
+                    keep = keep.push(
+                        button(centered(text(tf!("Keep {name}", name = short(&s.label))).size(14), 40.0))
+                            .padding([0, 16])
+                            .on_press(Message::Keep(n))
+                            .style(move |_, st| pill(p.secondary, p.on_window, st)),
+                    );
+                }
+                keep.into()
+            };
+            let running = matches!(self.ai, Some(Ai::Running));
+            row![
+                button(centered(
+                    row![
+                        icon(icons::AI, 18, p.on_accent),
+                        text(if running { t!("Merging…") } else { t!("Merge with AI") }).size(14).color(c(p.on_accent))
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                    40.0
+                ))
+                .padding([0, 18])
+                .on_press_maybe((!running && ai_ready && v.sources.len() + usize::from(v.vanilla.is_some()) >= 2).then_some(Message::MergeAi))
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                {
+                    let stop: Element<'a, Message> = if running {
+                        button(centered(text(t!("Stop")).size(14), 40.0))
+                            .padding([0, 16])
+                            .on_press(Message::AiStop)
+                            .style(move |_, s| pill(p.warning, p.window, s))
+                            .into()
+                    } else {
+                        space().into()
+                    };
+                    stop
+                },
+                text(if ai_ready { String::new() } else { t!("Set up AI in the settings") })
+                    .size(12)
+                    .color(c(p.muted)),
+                keep,
+                self.merge_tool_button(p),
+                self.ignore_button(p),
+                rule_button(p),
+            ]
+        };
+        if matches!(self.ai, Some(Ai::Rejected { .. })) {
+            actions = actions
+                .push(
+                    button(centered(text(t!("Use It Anyway")).size(14), 40.0))
+                        .padding([0, 16])
+                        .on_press(Message::UseAiAnyway)
+                        .style(move |_, s| pill(p.warning, p.window, s)),
+                )
+                .push(
+                    button(centered(text(t!("Edit by hand")).size(14), 40.0))
+                        .padding([0, 16])
+                        .on_press(Message::EditByHand)
+                        .style(move |_, s| pill(p.secondary, p.on_window, s)),
+                )
+                .push(
+                    button(centered(text(t!("Discard")).size(14).color(c(p.muted)), 40.0))
+                        .padding([0, 14])
+                        .on_press(Message::DiscardAiDraft)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                );
+        }
+        if let Item::File(i) = item
+            && a.report.files.get(i).is_some_and(|f| drukhal_core::merge::file_merge::mergeable(&f.path))
+        {
+            // One file object by object with the AI, instead of the whole
+            // folder at once; not while a bulk merge is running.
+            actions = actions.push(
+                button(centered(text(t!("Merge File…")).size(14), 40.0))
+                    .padding([0, 16])
+                    .on_press_maybe((!self.merge_all_busy).then_some(Message::MergeFile(i)))
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
+            );
+        }
+        let actions = container(
+            container(actions.spacing(8).align_y(iced::Center).wrap())
+                .padding(6)
+                .style(move |_| floating_bar(p)),
+        )
+        .center_x(Fill);
+        let mut banners = if warning.is_some() && why.is_empty() {
+            column![]
+        } else {
+            column![banner(p, why)]
+        };
+        if let Some(message) = warning {
+            banners = banners.push(warning_banner(p, message));
+            if let Some(Ai::Rejected { rejection, .. }) = &self.ai {
+                banners = banners.push(self.rejection_details_view(p, rejection));
+            }
+        }
+        if let Some(reasoning) = self.reasoning_pane(p) {
+            banners = banners.push(reasoning);
+        }
+        let hints = container(
+            text(t!(
+                "Right-click a block · Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"
+            ))
+            .font(MONO)
+            .size(11)
+            .color(c(p.muted))
+            .wrapping(text::Wrapping::None),
+        )
+        .center_x(Fill)
+        .clip(true);
+        column![head, banners, panes, hints, actions].spacing(12).width(Fill).into()
+    }
+
+    /// The mod panes and the merge draft. The draft keeps a comfortable
+    /// width on the right; the mod panes scroll sideways once they would get
+    /// narrower than [`MOD_PANE_MIN`].
+    fn diff_panes<'a>(&'a self, p: &'a Palette, v: &'a Versions, library: &'a Library, width: f32) -> Element<'a, Message> {
+        if v.sources.is_empty() {
+            return placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", ")));
+        }
+        let has_base = self.compare == Compare::Base && v.vanilla.is_some();
+        let layout = pane_layout(width, v.sources.len(), has_base);
+        let merge = self.merge_lines();
+        let mut mod_panes = row![].spacing(PANE_GAP).height(Fill);
+        let mut bars = row![].spacing(PANE_GAP);
+        if let Some(vanilla) = &v.vanilla
+            && has_base
+        {
+            mod_panes = mod_panes.push(base_pane(p, vanilla, library.game_version(), 0, layout.base_width));
+            bars = bars.push(space().width(layout.base_width));
+        }
+        // The change bars sit in a row above the panes, with the draft's
+        // column reserving the same height, so every editor starts at one height.
+        let mut any_bar = false;
+        for n in 0..v.sources.len() {
+            let data = self.pane_data_for(n);
+            let bar = self.change_bar(p, v, n, &merge, &data);
+            any_bar |= bar.is_some();
+            bars = bars.push(container(bar.unwrap_or_else(|| space().into())).width(layout.mod_width));
+            mod_panes = mod_panes.push(self.code_pane(p, v, n, n + usize::from(has_base), data, (layout.mod_width, layout.mod_px)));
+        }
+        let preview = self
+            .change
+            .filter(|selected| selected.version != self.editable_pane())
+            .and_then(|selected| {
+                Some(
+                    preview_lines(
+                        &self.pane_data_for(selected.version).diff,
+                        v.sources.get(selected.version)?,
+                        &merge,
+                        selected.hunk,
+                    )
+                    .len(),
+                )
+            })
+            .unwrap_or(0);
+        let bars_h = if any_bar { bars_height(preview) } else { 0.0 };
+        let editable = self.editable_pane();
+        let draft = self.code_pane(
+            p,
+            v,
+            editable,
+            editable + usize::from(has_base),
+            self.pane_data_for(editable),
+            (Fill, layout.draft_px),
+        );
+        let below = if layout.scroll { 14.0 } else { 0.0 };
+        let mods: Element<'a, Message> = if any_bar {
+            column![bars.height(bars_h).clip(true), mod_panes].spacing(PANE_GAP).height(Fill).into()
+        } else {
+            mod_panes.into()
+        };
+        let mods: Element<'a, Message> = if layout.scroll {
+            container(
+                scrollable(mods)
+                    .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))
+                    .width(Fill)
+                    .height(Fill),
+            )
+            .padding(iced::Padding {
+                bottom: below,
+                ..iced::Padding::ZERO
+            })
+            .width(Fill)
+            .height(Fill)
+            .into()
+        } else {
+            container(mods).width(layout.block).height(Fill).into()
+        };
+        let draft = container(
+            column![space().height(bars_h), draft]
+                .spacing(if any_bar { PANE_GAP } else { 0.0 })
+                .height(Fill),
+        )
+        .padding(iced::Padding {
+            bottom: below,
+            ..iced::Padding::ZERO
+        })
+        .width(layout.draft)
+        .height(Fill);
+        row![mods, draft].spacing(PANE_GAP).height(Fill).into()
+    }
+
+    /// A compact diff bar above a version's lines: where its changed hunks
+    /// are, and Take Change for the selected one.
+    fn change_bar<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, merge: &[String], data: &PaneData) -> Option<Element<'a, Message>> {
+        if n == self.editable_pane() {
+            return None;
+        }
+        let d = &data.diff;
+        let total = d.hunks.len();
+        if total == 0 {
+            return None;
+        }
+        let at = self.change.filter(|c| c.version == n).map(|c| c.hunk);
+        let count = match at {
+            Some(i) if i < total => tf!("Difference {number} of {total}", number = i + 1, total = total),
+            _ => tnf!("{count} difference", "{count} differences", count = total),
+        };
+        let nav = |glyph: &'static [u8], by: isize| {
+            button(container(icon(glyph, 16, p.on_window)).center(32))
+                .padding(0)
+                .on_press(Message::StepChange(by))
+                .style(move |_, s| pill(p.secondary, p.on_window, s))
+        };
+        let bar = container(
+            row![
+                nav(icons::UP, -1),
+                text(count).size(12).wrapping(text::Wrapping::None),
+                nav(icons::DOWN_ARROW, 1),
+                button(container(text(t!("Take change")).size(12).wrapping(text::Wrapping::None)).center_y(32))
+                    .padding([0, 12])
+                    .on_press_maybe(at.is_some().then_some(Message::TakeChange))
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
+            ]
+            .spacing(4)
+            .align_y(iced::Center),
+        )
+        .padding(4)
+        .style(move |_| floating_bar(p));
+        let mut body = column![container(bar).center_x(Fill)];
+        // The changed lines themselves, in a small reviewable preview.
+        if let (Some(i), Some(source)) = (at, v.sources.get(n)) {
+            let lines = preview_lines(d, source, merge, i);
+            if !lines.is_empty() {
+                let rows = column(
+                    lines
+                        .into_iter()
+                        .map(|(line, added)| preview_row(line, p, alpha(if added { p.success } else { p.error }, 0.22))),
+                )
+                .spacing(2);
+                body = body.push(
+                    container(rows)
+                        .padding([8, 14])
+                        .width(Fill)
+                        .style(move |_| surface(p.container_low, p.on_window, 20.0)),
+                );
+            }
+        }
+        Some(container(body.spacing(6)).padding([0, 8]).width(Fill).into())
+    }
+
+    /// One source version or the dedicated merge draft. Every pane is a code
+    /// editor, so text can be selected and copied with the mouse and Ctrl+C;
+    /// only the draft accepts edits. Cached diff data tints changed lines.
+    fn code_pane<'a>(
+        &'a self,
+        p: &'a Palette,
+        v: &'a Versions,
+        n: usize,
+        pane: usize,
+        data: Arc<PaneData>,
+        (width, px): (Length, f32),
+    ) -> Element<'a, Message> {
+        let editable = n == self.editable_pane();
+        let source = (!editable).then(|| &v.sources[n]);
+        let wins = !editable && Some(n) == self.winner();
+        let base_mode = self.compare == Compare::Base && v.vanilla.is_some();
+        let file = if editable {
+            v.winner.and_then(|(w, _)| v.sources.get(w)).map_or_else(String::new, |s| s.file.clone())
+        } else {
+            source.unwrap().file.clone()
+        };
+        let badge: Element<'a, Message> = if editable {
+            filled_chip(t!("Editing"), p.accent, p.on_accent)
+        } else if wins {
+            filled_chip(t!("In game if ignored"), p.accent, p.on_accent)
+        } else {
+            space().into()
+        };
+        let keys: Element<'a, Message> = if editable {
+            text(t!("Type to edit the merge · select and copy from the left"))
+                .size(11)
+                .color(c(p.muted))
+                .into()
+        } else {
+            space().into()
+        };
+        let scripts = v.inline.get(n).map_or(0, Vec::len);
+        let inline: Element<'a, Message> = if scripts == 0 {
+            space().into()
+        } else {
+            let label = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = scripts);
+            let open = button(text(label).size(12))
+                .padding([5, 10])
+                .on_press(Message::OpenInline(n))
+                .style(move |_, s| pill(p.container_high, p.on_window, s));
+            tooltip(
+                open,
+                container(
+                    text(t!(
+                        "Compare the inline script files that differ or were replaced between this version and the merge"
+                    ))
+                    .size(12),
+                )
+                .padding([6, 10])
+                .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Bottom,
+            )
+            .into()
+        };
+        let position: Element<'a, Message> = if editable {
+            info_chip(t!("Draft"), p)
+        } else {
+            info_chip(format!("#{}", v.positions[n] + 1), p)
+        };
+        let name = if editable { t!("Merge draft") } else { source.unwrap().label.clone() };
+        let badged = editable || wins;
+        let top_room = px - 34.0 - 50.0 - if badged { 125.0 } else { 0.0 };
+        let path_room = px - 34.0 - 50.0 - if scripts > 0 { 145.0 } else { 0.0 };
+        let shown_name = truncate_chars(&name, (top_room.max(60.0) / 8.0) as usize);
+        let shown_file = truncate_start(&file, (path_room.max(60.0) / 6.8) as usize);
+        let tip = |full: String| {
+            container(text(full).size(12))
+                .padding([6, 10])
+                .max_width(480)
+                .style(move |_| surface(p.container_high, p.on_window, 8.0))
+        };
+        let title = tooltip(
+            text(shown_name).size(15).wrapping(text::Wrapping::None),
+            tip(if file.is_empty() { name.clone() } else { format!("{name}\n{file}") }),
+            tooltip::Position::Bottom,
+        );
+        let path = tooltip(
+            text(shown_file).font(MONO).size(11).color(c(p.muted)).wrapping(text::Wrapping::None),
+            tip(file.clone()),
+            tooltip::Position::Bottom,
+        );
+        let heading = column![
+            row![container(title).width(Fill).clip(true), badge].spacing(10).align_y(iced::Center),
+            row![container(path).width(Fill).clip(true), inline].spacing(10).align_y(iced::Center),
+        ]
+        .spacing(2)
+        .width(Fill);
+        let mut body = column![container(row![position, heading].spacing(10).align_y(iced::Center)).padding(iced::Padding {
+            top: 0.0,
+            right: 14.0,
+            bottom: 4.0,
+            left: 20.0
+        }),];
+        let tints = line_tints(&data, base_mode, self.lit_lines(n));
+        let tints = match self.foldings.get(n) {
+            Some(folding) if !editable && !folding.is_empty() => folding.per_shown(&tints, LineTint::Folded),
+            _ => tints,
+        };
+        let colors = tints.into_iter().map(|tint| tint.color(p)).collect();
+        let editor = code_editor(if editable { &self.merge_editor } else { &self.source_editors[n] })
+            .id(pane_id(pane))
+            .on_action(move |action| {
+                if editable {
+                    Message::MergeAction(action)
+                } else {
+                    Message::PaneAction(n, action)
+                }
+            })
+            .key_binding(|press| {
+                if chord(normalized(&press.key, press.physical_key, press.modifiers).as_ref(), press.modifiers).is_some() {
+                    None
+                } else {
+                    text_editor::Binding::from_key_press(press)
+                }
+            })
+            .font(MONO)
+            .size(12.5)
+            .wrapping(text::Wrapping::None)
+            .padding(10)
+            .height(Fill)
+            .style(move |_, _| text_editor::Style {
+                background: Background::Color(c(p.container_low)),
+                border: Border {
+                    radius: 0.0.into(),
+                    width: 0.0,
+                    color: Color::TRANSPARENT,
+                },
+                placeholder: c(p.muted),
+                value: c(p.on_window),
+                selection: c(p.secondary),
+            })
+            .line_backgrounds(colors);
+        let editor = if editable {
+            editor.on_right_click(move |_| Message::OpenEditMenu(n))
+        } else {
+            editor.on_right_click(move |line| Message::OpenMenuAt(n, line))
+        };
+        body = body.push(container(editor).width(Fill).height(Fill));
+        body = body.push(container(keys).padding([0, 20]));
+        container(body.spacing(6))
+            .padding([12, 0])
+            .width(width)
+            .height(Fill)
+            .style(move |_| container::Style {
+                border: Border {
+                    radius: 28.0.into(),
+                    width: if wins { 2.0 } else { 0.0 },
+                    color: c(p.accent),
+                },
+                ..card(p)
+            })
+            .into()
+    }
+
+    fn menu<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let (kind, at) = self.menu?;
+        let v = self.versions.as_ref()?;
+        let item = |glyph: &'static [u8], label: String, key: &'static str, hint: String, msg: Message| {
+            button(
+                row![
+                    icon(glyph, 18, p.on_window),
+                    text(label).size(14).width(Fill),
+                    text(hint).size(12).color(c(p.muted)),
+                    text(key).size(11).font(MONO).color(c(p.muted))
+                ]
+                .spacing(12)
+                .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([9, 12])
+            .on_press(msg)
+            .style(move |_, s| {
+                let mut st = ghost(p.on_window, s);
+                st.border.radius = 999.0.into();
+                st
+            })
+        };
+        let plain = |label: String, msg: Message| {
+            button(text(label).size(14).width(Fill))
+                .width(Fill)
+                .padding([9, 12])
+                .on_press(msg)
+                .style(move |_, s| {
+                    let mut st = ghost(p.on_window, s);
+                    st.border.radius = 999.0.into();
+                    st
+                })
+        };
+        let mut items = column![].spacing(2);
+        let pane = match kind {
+            MenuKind::Block(block) => {
+                let source: Vec<&str> = v.sources[block.version].text.lines().collect();
+                let merge = self.merge_lines();
+                let h = hunks(&source, &merge, self.ignore_spacing).get(block.hunk)?.clone();
+                let into = short(&v.sources[self.winner()?].label);
+                let what = tnf!("{count} line", "{count} lines", count = h.src.len());
+                let lines = |r: &Range<usize>| {
+                    if r.len() == 1 {
+                        tf!("line {n}", n = r.start + 1)
+                    } else {
+                        tf!("lines {from}–{to}", from = r.start + 1, to = r.end)
+                    }
+                };
+                let (above, below) = if h.dst.is_empty() {
+                    (tf!("Before line {n}", n = h.dst.start + 1), tf!("Before line {n}", n = h.dst.start + 1))
+                } else {
+                    (tf!("Before line {n}", n = h.dst.start + 1), tf!("After line {n}", n = h.dst.end))
+                };
+                items = items
+                    .push(
+                        container(
+                            text(tf!(
+                                "{what} from {from} into {into}'s version",
+                                what = what,
+                                from = short(&v.sources[block.version].label),
+                                into = into
+                            ))
+                            .size(12)
+                            .color(c(p.muted)),
+                        )
+                        .padding([6, 12]),
+                    )
+                    .push(item(
+                        icons::OK,
+                        t!("Take change"),
+                        "Alt+T",
+                        t!("Copy this difference into the merge"),
+                        Message::TakeChange,
+                    ))
+                    .push(item(icons::UP, t!("Add above"), "Alt+A", above, Message::Apply(Op::Above, block)))
+                    .push(item(icons::DOWN_ARROW, t!("Add below"), "Alt+B", below, Message::Apply(Op::Below, block)));
+                if !h.dst.is_empty() {
+                    items = items.push(item(
+                        icons::SWAP,
+                        t!("Replace"),
+                        "Alt+R",
+                        tf!("{lines} of the merge", lines = lines(&h.dst)),
+                        Message::Apply(Op::Replace, block),
+                    ));
+                }
+                block.version
+            }
+            MenuKind::Text(n) => n,
+        };
+        let has_selection = self.editor_ref(pane).is_some_and(|e| e.selection().is_some());
+        let editable = pane == self.editable_pane();
+        if editable && has_selection {
+            items = items.push(plain(t!("Cut"), Message::MenuCut));
+        }
+        if has_selection {
+            items = items.push(plain(t!("Copy"), Message::MenuCopy(pane)));
+        }
+        if editable {
+            items = items.push(plain(t!("Paste"), Message::MenuPaste));
+        }
+        items = items.push(plain(t!("Select all"), Message::MenuSelectAll(pane)));
+        if editable && self.can_lint() {
+            items = items.push(plain(t!("Lint this"), Message::MenuLint));
+        }
+        let card = container(items)
+            .padding(6)
+            .width(if matches!(kind, MenuKind::Block(_)) { 380 } else { 260 })
+            .style(move |_| container::Style {
+                shadow: Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                    offset: Vector::new(0.0, 8.0),
+                    blur_radius: 24.0,
+                },
+                ..surface(p.container_high, p.on_window, 24.0)
+            });
+        let away = mouse_area(container(space()).width(Fill).height(Fill))
+            .on_press(Message::CloseMenu)
+            .on_right_press(Message::CloseMenu);
+        Some(stack![away, pin(card).x(at.x).y(at.y).width(Fill).height(Fill)].into())
+    }
+
+    fn ignore_sheet<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let sheet = self.ignore.as_ref()?;
+        let options = column(sheet.scopes.iter().enumerate().map(|(i, (scope, hides, detail))| {
+            let picked = i == sheet.picked;
+            let dot = container(if picked {
+                Element::from(container(space()).width(10).height(10).style(move |_| surface(p.accent, p.accent, 5.0)))
+            } else {
+                space().into()
+            })
+            .center(20)
+            .style(move |_| container::Style {
+                border: Border {
+                    radius: 10.0.into(),
+                    width: 2.0,
+                    color: c(if picked { p.accent } else { p.outline }),
+                },
+                ..Default::default()
+            });
+            let count: Element<'a, Message> = if *hides > 0 {
+                chip(tnf!("hides {count}", "hides {count}", count = *hides), if picked { p.accent } else { p.muted })
+            } else {
+                space().into()
+            };
+            button(
+                row![
+                    dot,
+                    column![text(scope.label()).size(14), text(detail.as_str()).size(12).color(c(p.muted))]
+                        .spacing(2)
+                        .width(Fill),
+                    count
+                ]
+                .spacing(14)
+                .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([12, 14])
+            .on_press(Message::PickScope(i))
+            .style(move |_, s| {
+                let mut st = if picked { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) };
+                st.border.radius = 28.0.into();
+                st
+            })
+            .into()
+        }))
+        .spacing(4);
+        let card = container(
+            column![
+                text(t!("Ignore conflicts")).size(20),
+                text(t!("Ignored conflicts leave the queue. You can bring them back from Ignored."))
+                    .size(13)
+                    .color(c(p.muted)),
+                options,
+                row![
+                    space().width(Fill),
+                    button(centered(text(t!("Cancel")).size(14), 44.0))
+                        .padding([0, 18])
+                        .on_press(Message::CloseIgnore)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    button(centered(
+                        row![icon(icons::HIDE, 16, p.on_accent), text(t!("Ignore")).size(14).color(c(p.on_accent))]
+                            .spacing(8)
+                            .align_y(iced::Center),
+                        44.0
+                    ))
+                    .padding([0, 18])
+                    .on_press(Message::ConfirmIgnore)
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(14),
+        )
+        .padding(22)
+        .width(580)
+        .style(move |_| container::Style {
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
+            ..surface(p.container_high, p.on_window, 28.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::CloseIgnore);
+        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    }
+
+    /// Every object the enabled mods define, searchable: who defines it,
+    /// and which version the game uses.
+    fn lookup_view<'a>(&'a self, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
+        const LIMIT: usize = 100;
+        let found = a.report.look_up(&self.lookup, LIMIT);
+        let mut list = column![].spacing(8);
+        for object in &found {
+            let winner = object.winner();
+            let defs = column(object.definitions.iter().enumerate().map(|(n, d)| {
+                let wins = winner.is_some_and(|(w, _)| w == n);
+                row![
+                    text(format!("#{}", d.mod_position + 1)).font(MONO).size(11).color(c(p.muted)),
+                    text(a.names[d.mod_position].as_str()).size(13).width(Fill),
+                    text(d.file.clone()).font(MONO).size(11).color(c(p.muted)),
+                    if wins {
+                        filled_chip(t!("In game if ignored"), p.accent, p.on_accent)
+                    } else {
+                        space().into()
+                    },
+                ]
+                .spacing(10)
+                .align_y(iced::Center)
+                .into()
+            }))
+            .spacing(4);
+            let conflict = a.report.objects.iter().position(|c| c.category == object.category && c.key == object.key);
+            let open: Element<'a, Message> = match conflict {
+                Some(i) => button(text(t!("Open conflict")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::Select(Item::Object(i)))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s))
+                    .into(),
+                None => space().into(),
+            };
+            list = list.push(
+                container(
+                    column![
+                        row![
+                            column![
+                                text(object.key.clone()).font(MONO).size(14),
+                                text(object.category.clone()).size(11).color(c(p.muted))
+                            ]
+                            .spacing(2)
+                            .width(Fill),
+                            open
+                        ]
+                        .align_y(iced::Center),
+                        defs
+                    ]
+                    .spacing(8),
+                )
+                .padding([12, 16])
+                .style(move |_| panel(p)),
+            );
+        }
+        let note = if self.lookup.trim().is_empty() {
+            t!("Type part of a name to search every object your enabled mods define")
+        } else if found.is_empty() {
+            t!("No enabled mod defines an object by that name")
+        } else if found.len() >= LIMIT {
+            tf!("Only the first {count} are shown. Type more of the name to narrow them.", count = LIMIT)
+        } else {
+            String::new()
+        };
+        container(
+            column![
+                text(t!("Look up objects")).size(20),
+                text_input(&t!("building_research_lab_1, tech_lasers, l_english:…"), &self.lookup)
+                    .on_input(Message::Lookup)
+                    .size(14)
+                    .padding([13, 16])
+                    .style(move |_, s| search_field(p, s)),
+                text(note).size(12).color(c(p.muted)),
+                scrollable(list).height(Fill),
+            ]
+            .spacing(12)
+            .max_width(900),
+        )
+        .padding(20)
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| card(p))
+        .into()
+    }
+
+    /// What the merged patch holds, which merges went stale since their
+    /// mods (or the game) changed, and what to do about those.
+    fn patches<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let Some(patch) = &library.patch else {
+            return placeholder(
+                p,
+                t!("No merged patch yet"),
+                t!("Saving a merge or keeping a version creates the collection's merged patch, a mod that loads last."),
+            );
+        };
+        let stale_of = |object: Option<&(String, String)>, path: &str| {
+            library
+                .stale
+                .iter()
+                .position(|s| s.object.as_ref() == object && (object.is_some() || s.path.eq_ignore_ascii_case(path)))
+        };
+        let entry = |title: String, subtitle: String, object: Option<(String, String)>, path: String| -> Element<'a, Message> {
+            let stale = stale_of(object.as_ref(), &path);
+            let mut actions = row![].spacing(6).align_y(iced::Center);
+            let mut reasons: Element<'a, Message> = space().into();
+            if let Some(at) = stale {
+                let s = &library.stale[at];
+                reasons = text(s.reasons.join(" ")).size(12).color(c(p.warning)).into();
+                if s.pick.is_some() {
+                    actions = actions.push(
+                        button(text(t!("Take the new version")).size(12))
+                            .padding([6, 12])
+                            .on_press(Message::UpdatePick(at))
+                            .style(move |_, st| pill(p.accent, p.on_accent, st)),
+                    );
+                }
+                actions = actions.push(
+                    button(text(t!("Keep as is")).size(12))
+                        .padding([6, 12])
+                        .on_press(Message::KeepMerge(at))
+                        .style(move |_, st| pill(p.container_high, p.on_window, st)),
+                );
+            }
+            actions = actions.push(
+                button(text(t!("Open")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::OpenMerge(object.clone(), path.clone()))
+                    .style(move |_, st| pill(p.container_high, p.on_window, st)),
+            );
+            actions = actions.push(
+                button(text(t!("Remove")).size(12).color(c(p.error)))
+                    .padding([6, 12])
+                    .on_press(Message::RemoveMerge(object, path))
+                    .style(move |_, st| ghost(p.error, st)),
+            );
+            let mark: Element<'a, Message> = if stale.is_some() {
+                chip(t!("changed since"), p.warning)
+            } else {
+                chip(t!("up to date"), p.success)
+            };
+            container(
+                column![
+                    row![
+                        column![text(title).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))]
+                            .spacing(3)
+                            .width(Fill),
+                        mark,
+                        actions
+                    ]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                    reasons
+                ]
+                .spacing(6),
+            )
+            .padding([12, 16])
+            .style(move |_| panel(p))
+            .into()
+        };
+        let mut list = column![].spacing(8);
+        let stale_count = library.stale.iter().filter(|s| !s.untracked).count();
+        for m in patch.merges() {
+            list = list.push(entry(
+                m.key.clone(),
+                format!("{} · {}", m.category, m.sources.join(", ")),
+                Some((m.category.clone(), m.key.clone())),
+                m.file.clone(),
+            ));
+        }
+        for f in patch.files() {
+            list = list.push(entry(f.path.clone(), f.sources.join(", "), None, f.path.clone()));
+        }
+        if patch.merges().is_empty() && patch.files().is_empty() {
+            list = list.push(text(t!("Nothing merged yet.")).size(13).color(c(p.muted)));
+        }
+        let target = patch.target();
+        container(
+            column![
+                row![text(target.name.as_str()).size(20), space().width(Fill), text(tnf!("{count} changed since merged", "{count} changed since merged", count = stale_count)).size(12).color(c(if stale_count > 0 { p.warning } else { p.muted }))].align_y(iced::Center),
+                text(t!("The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again.")).size(13).color(c(p.muted)),
+                self.bulk_bar(library, p),
+                scrollable(list).height(Fill),
+            ]
+            .spacing(12)
+            .max_width(900),
+        )
+        .padding(20)
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| card(p))
+        .into()
+    }
+
+    /// Actions on all the outdated merges at once, and on all those saved by
+    /// an older version, when there are several of them.
+    fn bulk_bar<'a>(&self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let outdated = library.stale.iter().filter(|s| !s.untracked).count();
+        let picks = library.stale.iter().filter(|s| !s.untracked && s.pick.is_some()).count();
+        let unchecked = library.stale.iter().filter(|s| s.untracked).count();
+        let action = |label: String, message: Message, tone: Rgb| -> Element<'a, Message> {
+            button(text(label).size(12))
+                .padding([6, 12])
+                .on_press(message)
+                .style(move |_, s| pill(tone, p.on_window, s))
+                .into()
+        };
+        let mut bar = column![].spacing(6);
+        if outdated > 1 {
+            let mut line = row![
+                text(tnf!("{count} outdated merge", "{count} outdated merges", count = outdated))
+                    .size(12)
+                    .color(c(p.muted))
+                    .width(Fill)
+            ]
+            .spacing(6)
+            .align_y(iced::Center);
+            if picks > 1 {
+                line = line.push(action(
+                    tnf!("Use {count} new version", "Use {count} new versions", count = picks),
+                    Message::UpdateAllPicks,
+                    p.accent,
+                ));
+            }
+            line = line.push(action(t!("Keep all as they are"), Message::KeepAll(false), p.container_high));
+            line = line.push(action(
+                tnf!("Remove {count} from the patch", "Remove all {count} from the patch", count = outdated),
+                Message::RemoveAll(false),
+                p.container_high,
+            ));
+            bar = bar.push(line);
+        }
+        if unchecked > 1 {
+            let line = row![
+                text(tnf!(
+                    "{count} merge saved by an older version",
+                    "{count} merges saved by an older version",
+                    count = unchecked
+                ))
+                .size(12)
+                .color(c(p.muted))
+                .width(Fill),
+                action(t!("Keep all as they are"), Message::KeepAll(true), p.container_high),
+                action(
+                    tnf!("Remove {count} from the patch", "Remove all {count} from the patch", count = unchecked),
+                    Message::RemoveAll(true),
+                    p.container_high
+                ),
+            ]
+            .spacing(6)
+            .align_y(iced::Center);
+            bar = bar.push(line);
+        }
+        bar.into()
+    }
+
+    /// The button that ignores the open conflict, or stops ignoring it.
+    fn ignore_button<'a>(&self, p: &'a Palette) -> Element<'a, Message> {
+        let (glyph, label, message) = match self.selected.filter(|item| self.ignored.contains_key(item)) {
+            Some(item) => (icons::REVEAL, t!("Stop ignoring"), Message::StopIgnoring(item)),
+            None => (icons::HIDE, t!("Ignore…"), Message::OpenIgnore),
+        };
+        button(centered(
+            row![icon(glyph, 16, p.muted), text(label).size(14).color(c(p.muted))]
+                .spacing(6)
+                .align_y(iced::Center),
+            40.0,
+        ))
+        .padding([0, 14])
+        .on_press(message)
+        .style(move |_, s| ghost(p.on_window, s))
+        .into()
+    }
+
+    fn ignored<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let entry = |label: String, detail: String, msg: Message| -> Element<'a, Message> {
+            container(
+                row![
+                    icon(icons::HIDE, 18, p.muted),
+                    column![text(label).size(14), text(detail).size(12).color(c(p.muted))].spacing(2).width(Fill),
+                    button(text(t!("Show again")).size(13))
+                        .padding([8, 14])
+                        .on_press(msg)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                ]
+                .spacing(14)
+                .align_y(iced::Center),
+            )
+            .padding([12, 16])
+            .style(move |_| panel(p))
+            .into()
+        };
+        let rule_card = |label: String| -> Element<'a, Message> {
+            let message = Message::UnignoreRule(label.clone());
+            container(
+                row![
+                    icon(icons::HIDE, 18, p.muted),
+                    text(label).size(14).width(Fill),
+                    button(text(t!("Edit")).size(13))
+                        .padding([8, 14])
+                        .on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Show again")).size(13))
+                        .padding([8, 14])
+                        .on_press(message)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                ]
+                .spacing(14)
+                .align_y(iced::Center),
+            )
+            .padding([12, 16])
+            .style(move |_| panel(p))
+            .into()
+        };
+        let mut list = column![].spacing(8);
+        for key in &library.settings.ignored {
+            let (label, detail) = describe_key(key);
+            list = list.push(entry(label, detail, Message::UnignoreKey(key.clone())));
+        }
+        let rules = Rules::parse(&library.settings.ignore_rules);
+        let lines: Vec<&str> = library.settings.ignore_rules.lines().collect();
+        for shown in rules.shown() {
+            let raw = lines.get(shown.line).copied().unwrap_or(shown.pattern.as_str()).trim().to_owned();
+            list = list.push(rule_card(raw));
+        }
+        if let Some(a) = &self.analysis {
+            let mut hidden: Vec<(String, usize)> = a
+                .report
+                .objects
+                .iter()
+                .filter_map(|c| rules.hiding_object(c, &a.names).map(|line| (c.key.clone(), line)))
+                .chain(
+                    a.report
+                        .files
+                        .iter()
+                        .filter_map(|c| rules.hiding_file(c, &a.names).map(|line| (c.path.clone(), line))),
+                )
+                .take(60)
+                .collect();
+            hidden.sort_by_key(|(_, line)| *line);
+            for (label, line) in hidden {
+                list = list.push(entry(label, tf!("Ignored by rule {line}", line = line + 1), Message::OpenRules));
+            }
+        }
+        if library.settings.ignored.is_empty() && rules.is_empty() {
+            list = list.push(
+                text(t!("Nothing ignored yet. Ignore a conflict from its action bar."))
+                    .size(13)
+                    .color(c(p.muted)),
+            );
+        }
+        container(
+            column![
+                row![
+                    text(t!("Ignored")).size(20),
+                    space().width(Fill),
+                    button(text(t!("Edit rules…")).size(13))
+                        .padding([8, 14])
+                        .on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s))
+                ]
+                .align_y(iced::Center),
+                text(t!("What keeps conflicts out of the queue: single conflicts, whole folders, and ignore rules."))
+                    .size(13)
+                    .color(c(p.muted)),
+                scrollable(list).height(Fill)
+            ]
+            .spacing(12)
+            .max_width(760),
+        )
+        .padding(20)
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| card(p))
+        .into()
+    }
+}
+
+pub(super) fn banner<'a>(p: &'a Palette, message: String) -> Element<'a, Message> {
+    container(row![icon(icons::INFO, 20, p.accent), text(message).size(13)].spacing(12).align_y(iced::Center))
+        .padding([14, 16])
+        .width(Fill)
+        .style(move |_| container::Style {
+            background: Some(Background::Color(alpha(p.accent, 0.14))),
+            ..panel(p)
+        })
+        .into()
+}
+
+/// A banner for a validation problem the player has to decide about.
+pub(super) fn warning_banner<'a>(p: &'a Palette, message: String) -> Element<'a, Message> {
+    container(
+        row![icon(icons::WARNING, 20, p.warning), text(message).size(13).color(c(p.warning))]
+            .spacing(12)
+            .align_y(iced::Center),
+    )
+    .padding([14, 16])
+    .width(Fill)
+    .style(move |_| container::Style {
+        background: Some(Background::Color(alpha(p.warning, 0.14))),
+        ..panel(p)
+    })
+    .into()
+}
