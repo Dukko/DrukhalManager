@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 3.0.3\n"
+"Project-Id-Version: DrukhalManager 3.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-01 16:27+0000\n"
+"POT-Creation-Date: 2026-12-01 18:35+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -17,9 +17,6 @@ msgstr ""
 "Content-Type: text/plain; charset=UTF-8\n"
 "Content-Transfer-Encoding: 8bit\n"
 
-#. Without a catalog gettext returns the English message id, so this
-#. also checks that the fallback text formats. The strings are ones
-#. the UI already has, so the tests don't add entries to the template.
 #: core/src/i18n.rs
 msgid "Last save: {empire}, {date}"
 msgstr ""
@@ -29,6 +26,42 @@ msgid "{count} mod"
 msgid_plural "{count} mods"
 msgstr[0] ""
 msgstr[1] ""
+
+#: core/src/merge/ai/transport.rs
+msgid "This merge is too large for {model} (~{tokens} input tokens, limit {limit}); try splitting it into individual objects or merging two versions at a time."
+msgstr ""
+
+#: core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs
+msgid "The merged result was too long and got cut off."
+msgstr ""
+
+#: core/src/merge/ai/transport.rs
+msgid "{model} hit its output limit before finishing the merge. Try again, choose a model with a larger output limit, or merge this object by hand."
+msgstr ""
+
+#: core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs
+msgid "The merged result was too long and got cut off while the model was still reasoning."
+msgstr ""
+
+#: core/src/merge/ai/transport.rs
+msgid "{model} spent its output limit thinking and didn't finish the merge. Try again, pick a non-reasoning or larger model, or merge this object by hand."
+msgstr ""
+
+#: core/src/merge/ai/transport.rs
+msgid "Claude declined to merge this object."
+msgstr ""
+
+#: core/src/merge/ai/transport.rs
+msgid "Choose a model for the OpenAI-compatible provider in Preferences."
+msgstr ""
+
+#: core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs
+msgid "The model declined to merge this object."
+msgstr ""
+
+#: core/src/merge/ai/transport.rs
+msgid "The model's reply did not contain the merged result."
+msgstr ""
 
 #: core/src/merge/ai.rs
 msgid "The replaced inline script `{name}` has an unsafe path"
@@ -42,46 +75,11 @@ msgstr ""
 msgid "Converted {count} old-style `exists = scope` checks to the current `scope?` form."
 msgstr ""
 
-#: core/src/merge/ai.rs
-msgid "This merge is too large for {model} (~{tokens} input tokens, limit {limit}); try splitting it into individual objects or merging two versions at a time."
-msgstr ""
-
-#: core/src/merge/ai.rs core/src/merge/ai.rs core/src/merge/ai.rs core/src/merge/ai.rs core/src/merge/ai.rs
-msgid "The merged result was too long and got cut off."
-msgstr ""
-
-#: core/src/merge/ai.rs
-msgid "{model} hit its output limit before finishing the merge. Try again, choose a model with a larger output limit, or merge this object by hand."
-msgstr ""
-
-#: core/src/merge/ai.rs core/src/merge/ai.rs
-msgid "The merged result was too long and got cut off while the model was still reasoning."
-msgstr ""
-
-#: core/src/merge/ai.rs
-msgid "{model} spent its output limit thinking and didn't finish the merge. Try again, pick a non-reasoning or larger model, or merge this object by hand."
-msgstr ""
-
-#: core/src/merge/ai.rs
-msgid "Claude declined to merge this object."
-msgstr ""
-
-#: core/src/merge/ai.rs
-msgid "Choose a model for the OpenAI-compatible provider in Preferences."
-msgstr ""
-
-#: core/src/merge/ai.rs core/src/merge/ai.rs
-msgid "The model declined to merge this object."
-msgstr ""
-
-#: core/src/merge/ai.rs
-msgid "The model's reply did not contain the merged result."
-msgstr ""
-
 #: core/src/merge/conflicts.rs core/src/mods/mod.rs
 msgid "Mod files not found"
 msgstr ""
 
+#. Zips are unpacked before scanning; this one couldn't be.
 #: core/src/merge/conflicts.rs
 msgid "Could not unpack this zipped mod"
 msgstr ""
@@ -266,8 +264,6 @@ msgstr ""
 msgid "Could not read {label}'s copy: {error}"
 msgstr ""
 
-#. Mods also list optional compatibility targets here, so a
-#. missing dependency isn't necessarily a problem.
 #: core/src/mods/checks.rs
 msgid "Lists “{name}” as a dependency, but it isn't installed (it may be optional)"
 msgstr ""
@@ -2930,8 +2926,6 @@ msgstr ""
 msgid "Discard"
 msgstr ""
 
-#. One file object by object with the AI, instead of the whole
-#. folder at once; not while a bulk merge is running.
 #: src/conflicts_view.rs
 msgid "Merge File…"
 msgstr ""
