@@ -1135,6 +1135,15 @@ fn load_collections(state: &State) -> Collections {
     match Collections::load(&path) {
         Ok(Some(c)) => c,
         Ok(None) => {
+            for fallback in collection_fallbacks(&path) {
+                if let Ok(Some(c)) = Collections::load(&fallback) {
+                    diagnostics::log!("app", "Migrated collections from {}", fallback.display());
+                    if let Err(e) = c.save(&path) {
+                        diagnostics::log!("app", "Could not save migrated collections: {e}");
+                    }
+                    return c;
+                }
+            }
             let c = Collections::starting_with(state.enabled_ids());
             if let Err(e) = c.save(&path) {
                 diagnostics::log!("app", "Could not save collections: {e}");
@@ -1147,6 +1156,22 @@ fn load_collections(state: &State) -> Collections {
             Collections::starting_with(state.enabled_ids())
         }
     }
+}
+
+fn collection_fallbacks(primary: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    let private = platform::private_data_dir().join("collections.json");
+    if private != primary {
+        candidates.push(private);
+    }
+    #[cfg(target_os = "linux")]
+    if !platform::is_flatpak() {
+        let flatpak = platform::home_dir().join(".var/app/io.github.dukko.DrukhalManager/data/DrukhalManager/collections.json");
+        if flatpak != primary && !candidates.contains(&flatpak) {
+            candidates.push(flatpak);
+        }
+    }
+    candidates
 }
 
 #[cfg(test)]
