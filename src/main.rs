@@ -997,6 +997,16 @@ impl App {
                 self.settings = Some(draft);
                 return key.map(Message::Settings);
             }
+            Message::Settings(preferences_view::Message::InstallUpdate) => {
+                if let Some(release) = self.settings.as_ref().and_then(|d| d.checked_release().cloned()) {
+                    self.updates.set_release(release);
+                }
+                self.settings = None;
+                self.mode = Mode::Mods;
+                let open = self.update(Message::Mods(mods_view::Message::View(mods_view::View::Updates)));
+                let install = self.update(Message::Updates(updates_view::Message::InstallUpdate));
+                return Task::batch([open, install]);
+            }
             Message::Settings(m) => {
                 let Some(draft) = &mut self.settings else { return Task::none() };
                 let (result, task) = draft.update(&self.library.settings, m);

@@ -288,6 +288,7 @@ pub enum Message {
     Prereleases(bool),
     IgnoreVersion(String),
     CheckUpdates,
+    InstallUpdate,
     Checked(Result<Release, String>),
     ClearAiCache,
     Cleared(String),
@@ -390,6 +391,10 @@ impl Draft {
     /// Applies a message; `Some` when the sheet should close, with what was
     /// saved (`None` inside for Cancel). The task is for work that takes a
     /// moment, such as asking GitHub for the latest release.
+    pub fn checked_release(&self) -> Option<&Release> {
+        self.checked.as_ref().and_then(|r| r.as_ref().ok())
+    }
+
     pub fn update(&mut self, current: &Settings, message: Message) -> (Option<Result<Option<Saved>, String>>, Task<Message>) {
         let mut task = Task::none();
         match message {
@@ -478,6 +483,7 @@ impl Draft {
                     Message::Checked,
                 );
             }
+            Message::InstallUpdate => {}
             Message::Checked(result) => {
                 self.checking = false;
                 self.checked = Some(result);
@@ -1079,38 +1085,38 @@ impl Draft {
                                 .into(),
                         );
                     }
-                    rows.push(
-                        row![
+                    use drukhal_core::platform::InstallKind;
+                    let install_label = match kind {
+                        InstallKind::Flatpak if !release.prerelease => Some(t!("Update")),
+                        InstallKind::WindowsInstaller if release.asset(update::INSTALLER_ASSET).is_some() => Some(t!("Install update")),
+                        InstallKind::WindowsPortable if release.asset(update::PORTABLE_ASSET).is_some() => Some(t!("Install update")),
+                        _ => None,
+                    };
+                    let mut actions = row![].spacing(6);
+                    if let Some(label) = install_label {
+                        actions = actions.push(
+                            button(text(label).size(12).color(c(p.on_accent)))
+                                .padding([6, 12])
+                                .on_press(Message::InstallUpdate)
+                                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                        );
+                    }
+                    actions = actions
+                        .push(
                             button(text(t!("Open release page")).size(12))
                                 .padding([6, 12])
                                 .on_press(Message::OpenRelease(release.url.clone()))
                                 .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        )
+                        .push(
                             button(text(t!("Ignore this version")).size(12))
                                 .padding([6, 12])
                                 .on_press(Message::IgnoreVersion(release.version.clone()))
                                 .style(move |_, s| ghost(p.muted, s)),
-                        ]
-                        .spacing(6)
-                        .into(),
-                    );
-                    use drukhal_core::platform::InstallKind;
-                    match kind {
-                        InstallKind::Flatpak if !release.prerelease => rows.push(
-                            text(t!("To install it, open the Updates page and press Update."))
-                                .size(12)
-                                .color(c(p.muted))
-                                .into(),
-                        ),
-                        InstallKind::WindowsInstaller | InstallKind::WindowsPortable => rows.push(
-                            text(t!("To install it, open the Updates page and press Install update."))
-                                .size(12)
-                                .color(c(p.muted))
-                                .into(),
-                        ),
-                        InstallKind::LinuxPackage { .. } | InstallKind::Other => {
-                            rows.push(text(t!("The Updates page shows how to update this install.")).size(12).color(c(p.muted)).into())
-                        }
-                        InstallKind::Flatpak => {}
+                        );
+                    rows.push(actions.into());
+                    if matches!(kind, InstallKind::LinuxPackage { .. } | InstallKind::Other) {
+                        rows.push(text(t!("The Updates page shows how to update this install.")).size(12).color(c(p.muted)).into());
                     }
                 }
                 Ok(_) => rows.push(text(t!("DrukhalManager is up to date")).size(13).color(c(p.success)).into()),

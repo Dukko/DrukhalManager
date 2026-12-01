@@ -162,6 +162,10 @@ impl State {
         state
     }
 
+    pub fn set_release(&mut self, release: Release) {
+        self.release = Some(Ok(release));
+    }
+
     /// Whether the installed update is waiting for a restart. Only the
     /// Flatpak portal finishes an install, so anywhere else this is false.
     #[cfg(unix)]
