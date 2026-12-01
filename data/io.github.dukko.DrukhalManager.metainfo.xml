@@ -36,6 +36,14 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.2.0" date="2026-12-01">
+      <description>
+        <p>Internal module cleanup for the AI merger and conflict resolver, with no user-facing changes.</p>
+        <ul>
+          <li>Split the AI merger and conflict resolver into focused submodules by responsibility</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.1.0" date="2026-12-01">
       <description>
         <p>Keyboard and multi-selection drag reordering, per-collection undo history, and OpenRouter AI merge improvements.</p>
