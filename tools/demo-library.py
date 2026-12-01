@@ -59,6 +59,12 @@ SHARED = [
     (0, "interface/main_hud.gui", "guiTypes = { containerWindowType = { name = \"hud\" size = { x = 100 } } }\n"),
     (8, "interface/main_hud.gui", "guiTypes = { containerWindowType = { name = \"hud\" size = { x = 120 } } }\n"),
 ]
+# One file nine mods override, to see the diff view with many panes.
+SHARED += [
+    (n, "common/start_screen_messages/start_screen_messages.txt",
+     f"part = {{\n\tlocation = localization_key_{n}\n\ttrigger = {{ always = {'yes' if n % 2 else 'no'} }}\n}}\n")
+    for n in range(9)
+]
 GAME_FILES = [
     ("common/buildings/00_research_buildings.txt", LAB.format(cost=300, extra="", block="")),
     ("common/ship_sizes/00_ship_sizes.txt", "battleship = {\n\tmax_speed = 100\n\tmax_hitpoints = 3000\n}\n"),
