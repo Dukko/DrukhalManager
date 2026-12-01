@@ -182,6 +182,10 @@ pub enum Message {
     Confirm,
     Tab(ImportTab),
     PathEdited(String),
+    /// Open the system file dialog to pick a collection file to import.
+    ChooseFile,
+    /// The file picked in the dialog; `None` when it was cancelled.
+    FileChosen(Option<PathBuf>),
     LinkEdited(String),
     PlaysetPicked(usize),
     ImportConfirmed,
@@ -497,6 +501,31 @@ impl State {
             Message::Tab(tab) => {
                 if let Some(Sheet::Import { tab: at, .. }) = &mut self.sheet {
                     *at = tab;
+                }
+            }
+            Message::ChooseFile => {
+                let start = match &self.sheet {
+                    Some(Sheet::Import { path, .. }) => Path::new(path.trim()).parent().filter(|d| d.is_dir()).map(Path::to_path_buf),
+                    _ => None,
+                }
+                .unwrap_or_else(default_dir);
+                task = Task::perform(
+                    async move {
+                        rfd::AsyncFileDialog::new()
+                            .set_title(t!("Import Collection"))
+                            .set_directory(start)
+                            .add_filter(t!("Collections (*.json, *.zip)"), &["json", "zip"])
+                            .add_filter(t!("All files"), &["*"])
+                            .pick_file()
+                            .await
+                            .map(|file| file.path().to_path_buf())
+                    },
+                    Message::FileChosen,
+                );
+            }
+            Message::FileChosen(picked) => {
+                if let (Some(file), Some(Sheet::Import { path, .. })) = (picked, &mut self.sheet) {
+                    *path = file.display().to_string();
                 }
             }
             Message::PathEdited(path) => {
@@ -1218,7 +1247,8 @@ impl State {
                     }
                     ImportTab::File => {
                         let placeholder = t!("Path to a DrukhalManager, Irony or Launcher file, or a bundle zip");
-                        content = content.push(text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 18]).style(move |_, _| field(p, 999.0, false)));
+                        let choose = button(text(t!("Choose File…")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::ChooseFile).style(move |_, s| pill(p.accent, p.on_accent, s));
+                        content = content.push(row![text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 18]).style(move |_, _| field(p, 999.0, false)), choose].spacing(8).align_y(iced::Center));
                     }
                     ImportTab::Workshop => {
                         let placeholder = t!("Collection link or ID");
