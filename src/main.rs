@@ -234,6 +234,7 @@ fn touches_patch(message: &Message) -> bool {
                             | Collections::MergeConfirmed
                             | Collections::ImportConfirmed
                     ) | mods_view::Message::Housekeeping(housekeeping_view::Message::BackupNow | housekeeping_view::Message::ReloadMods)
+                        | mods_view::Message::ConfirmDelete
                 )
         }
         Message::Patches(compat_patch_view::Message::ReloadMods) | Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) => true,

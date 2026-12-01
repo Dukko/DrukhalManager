@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-11-30 21:31+0000\n"
+"POT-Creation-Date: 2026-12-01 14:40+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -322,6 +322,30 @@ msgstr ""
 
 #: core/src/mods/filter.rs
 msgid "Disabled"
+msgstr ""
+
+#: core/src/mods/remove.rs
+msgid "{name} can't be deleted from here"
+msgstr ""
+
+#: core/src/mods/remove.rs
+msgid "{name} uses it too"
+msgstr ""
+
+#: core/src/mods/remove.rs
+msgid "it is outside the mod folder"
+msgstr ""
+
+#: core/src/mods/remove.rs
+msgid "{path} is not inside the mod folder"
+msgstr ""
+
+#: core/src/mods/remove.rs
+msgid "{path} is a link, not a descriptor file, so it isn't deleted from here"
+msgstr ""
+
+#: core/src/mods/remove.rs
+msgid "{error}. The descriptor could not be put back; it is in {folder}: {restore}"
 msgstr ""
 
 #: core/src/mods/smart_sort.rs
@@ -1006,7 +1030,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1284,7 +1308,7 @@ msgstr ""
 msgid "Delete “{collection}”?"
 msgstr ""
 
-#: src/collections_view.rs src/collections_view.rs src/saves_view.rs src/saves_view.rs
+#: src/collections_view.rs src/collections_view.rs src/mods_view.rs src/saves_view.rs src/saves_view.rs
 msgid "Delete"
 msgstr ""
 
@@ -1372,6 +1396,18 @@ msgstr ""
 
 #: src/collections_view.rs
 msgid "Some frozen copies couldn't be deleted"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "Import Collection"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Collections (*.json, *.zip)"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "All files"
 msgstr ""
 
 #: src/collections_view.rs src/collections_view.rs
@@ -1633,15 +1669,15 @@ msgid "Path to a DrukhalManager, Irony or Launcher file, or a bundle zip"
 msgstr ""
 
 #: src/collections_view.rs
+msgid "Choose File…"
+msgstr ""
+
+#: src/collections_view.rs
 msgid "Collection link or ID"
 msgstr ""
 
 #: src/collections_view.rs
 msgid "Reads a load order copied from a chat or forum post, or a collection file's text."
-msgstr ""
-
-#: src/collections_view.rs
-msgid "Import Collection"
 msgstr ""
 
 #: src/collections_view.rs src/collections_view.rs
@@ -4253,6 +4289,30 @@ msgstr ""
 msgid "Could not reload mods: {error}"
 msgstr ""
 
+#: src/library.rs src/saves_view.rs
+msgid "Could not delete {name}: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "Could not remove {name} from the load order: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "Moved {name} to {folder}, but the load order could not be updated: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "Copied {name} to {folder}, but the original could not be fully removed: {path}"
+msgstr ""
+
+#: src/library.rs
+msgid "Removed {name} from the load order"
+msgstr ""
+
+#: src/library.rs
+msgid "Deleted {name}. A copy is in {folder}"
+msgstr ""
+
 #: src/library.rs
 msgid "Choose an Extra Mod Folder in Preferences → Game first"
 msgstr ""
@@ -4853,6 +4913,10 @@ msgstr ""
 msgid "Down"
 msgstr ""
 
+#: src/mod_details.rs src/mods_view.rs
+msgid "Delete…"
+msgstr ""
+
 #: src/mod_details.rs
 msgid "Save name"
 msgstr ""
@@ -5051,6 +5115,38 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Move each mod after the mods it depends on"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Deleting “{name}”…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Descriptor file"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "The descriptor file is already gone."
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Mod files"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "There are no mod files in the mod folder."
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Delete “{name}”?"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "This removes it from your mods and from the load order. A copy of what is removed is moved to the app's backups folder, so you can still get it back from there."
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Not removed, because {reason}: {path}"
 msgstr ""
 
 #: src/mods_view.rs
@@ -5893,10 +5989,6 @@ msgstr ""
 
 #: src/saves_view.rs
 msgid "Deleted {name}"
-msgstr ""
-
-#: src/saves_view.rs
-msgid "Could not delete {name}: {error}"
 msgstr ""
 
 #: src/saves_view.rs

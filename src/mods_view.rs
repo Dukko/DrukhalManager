@@ -130,6 +130,10 @@ pub struct State {
     housekeeping: housekeeping_view::State,
     /// A mod's row menu, and where the right click happened.
     menu: Option<(usize, Point)>,
+    /// The local mod the player asked to delete, by name, and what that removes.
+    deleting: Option<(String, mods::remove::Plan)>,
+    /// The name of the mod being deleted in the background.
+    removing: Option<String>,
     /// What's typed in the row menu's load position field.
     position_input: Option<String>,
     /// A requirement the player dismissed from the details pane, by Workshop
@@ -238,6 +242,12 @@ pub enum Message {
     /// Open a mod row's menu at the cursor.
     OpenMenu(usize),
     CloseMenu,
+    /// Ask to delete a local mod; the confirm sheet says what goes.
+    AskDelete(usize),
+    ConfirmDelete,
+    CancelDelete,
+    /// A local mod's files were moved to the backups folder, off the UI thread.
+    Deleted(String, Result<mods::remove::Removed, String>),
     /// From the row menu: show one mod in the details pane.
     ShowDetails(usize),
     /// From the row menu: focus that mod's alias or note field.
@@ -280,6 +290,8 @@ impl State {
             collections: collections_view::State::new(),
             housekeeping: housekeeping_view::State::new(library),
             menu: None,
+            deleting: None,
+            removing: None,
             dismissed: None,
             game_errors: None,
             errors_wanted: None,
@@ -716,6 +728,48 @@ impl State {
                 self.menu = None;
                 None
             }
+            Message::AskDelete(i) => {
+                self.menu = None;
+                if self.removing.is_some() {
+                    return (Task::none(), None);
+                }
+                match library.state.mods.get(i).map(|m| mods::remove::plan(&library.user_dir, m, &library.state.mods)) {
+                    Some(Ok(plan)) => {
+                        self.deleting = Some((name(library, i).to_owned(), plan));
+                        None
+                    }
+                    Some(Err(e)) => Some((e.to_string(), true)),
+                    None => None,
+                }
+            }
+            Message::CancelDelete => {
+                self.deleting = None;
+                None
+            }
+            Message::ConfirmDelete => {
+                if let Some((name, plan)) = self.deleting.take() {
+                    let (user_dir, backup_dir, all) = (library.user_dir.clone(), library.backup_dir.clone(), library.state.mods.clone());
+                    self.removing = Some(name.clone());
+                    task = Task::perform(
+                        async move { tokio::task::spawn_blocking(move || mods::remove::remove(&user_dir, &backup_dir, &plan, &all)).await.unwrap_or_else(|e| Err(e.to_string())) },
+                        move |result| Message::Deleted(name.clone(), result),
+                    );
+                }
+                None
+            }
+            Message::Deleted(name, result) => {
+                self.removing = None;
+                if result.is_ok() {
+                    self.bulk.clear();
+                }
+                let reloaded = result.is_ok();
+                let notice = done(library.deleted(&name, result));
+                if reloaded {
+                    self.selected = library.state.enabled.first().copied().or((!library.state.mods.is_empty()).then_some(0));
+                    self.sync_details(library);
+                }
+                notice
+            }
             Message::ShowDetails(i) => {
                 self.menu = None;
                 self.selected = Some(i);
@@ -739,7 +793,7 @@ impl State {
             Message::Escape => {
                 // A sheet takes Escape first, then the row menu, then the
                 // bar's menu, then clearing a multi-selection and a drag.
-                if self.sort_menu.take().is_some() || self.menu.take().is_some() {
+                if self.deleting.take().is_some() || self.sort_menu.take().is_some() || self.menu.take().is_some() {
                     return (Task::none(), None);
                 }
                 if !self.collections.escape() && !self.housekeeping.escape() {
@@ -761,7 +815,8 @@ impl State {
 
     /// The open sheet of the view that has one, drawn over the whole window.
     pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
-        self.sort_menu_overlay(library, p)
+        self.delete_overlay(p)
+            .or_else(|| self.sort_menu_overlay(library, p))
             .or_else(|| self.row_menu(library, p))
             .or_else(|| self.sort_overlay(library, p))
             .or_else(|| self.collections.overlay(library, p).map(|sheet| sheet.map(Message::Collections)))
@@ -842,6 +897,47 @@ impl State {
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 
+    /// The sheet that says what deleting a local mod removes, and asks first.
+    fn delete_overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        if let Some(name) = &self.removing {
+            let card = container(text(tf!("Deleting “{name}”…", name = name)).size(16)).padding(24).style(move |_| surface(p.container_high, p.on_window, 28.0));
+            let scrim = container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() });
+            return Some(stack![mouse_area(scrim), container(opaque(card)).center(Fill)].into());
+        }
+        let (name, plan) = self.deleting.as_ref()?;
+        let path =|label: String, value: String| column![text(label).size(11).color(c(p.muted)), text(value).font(MONO).size(12)].spacing(2);
+        let mut removed = column![].spacing(10);
+        match &plan.descriptor {
+            Some(file) => removed = removed.push(path(t!("Descriptor file"), file.display().to_string())),
+            None => removed = removed.push(text(t!("The descriptor file is already gone.")).size(13).color(c(p.muted))),
+        }
+        match &plan.content {
+            Some(dir) => removed = removed.push(path(t!("Mod files"), dir.display().to_string())),
+            None => removed = removed.push(text(t!("There are no mod files in the mod folder.")).size(13).color(c(p.muted))),
+        }
+        let mut body = column![
+            text(tf!("Delete “{name}”?", name = name)).size(20),
+            text(t!("This removes it from your mods and from the load order. A copy of what is removed is moved to the app's backups folder, so you can still get it back from there.")).size(13).color(c(p.muted)),
+            container(removed).padding([12, 14]).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0)),
+        ]
+        .spacing(14);
+        if let Some((kept, reason)) = &plan.kept {
+            body = body.push(text(tf!("Not removed, because {reason}: {path}", reason = reason, path = kept.display())).size(12).color(c(p.warning)));
+        }
+        let actions = row![
+            space().width(Fill),
+            button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::CancelDelete).style(move |_, s| ghost(p.on_window, s)),
+            button(text(t!("Delete")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::ConfirmDelete).style(move |_, s| pill(p.error, p.on_accent, s)),
+        ]
+        .spacing(8);
+        let card = container(body.push(actions)).padding(24).width(560).style(move |_| container::Style {
+            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+            ..surface(p.container_high, p.on_window, 28.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::CancelDelete);
+        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    }
+
     /// A mod's row menu, with the same actions as the details pane. Selection
     /// and the bulk bar are left alone until an action is chosen.
     fn row_menu<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
@@ -856,6 +952,18 @@ impl State {
                 .on_press(message)
                 .style(move |_, s| {
                     let mut st = ghost(p.on_window, s);
+                    st.border.radius = 10.0.into();
+                    st
+                })
+                .into()
+        };
+        let danger = |label: String, glyph: &'static [u8], message: Message| -> Element<'a, Message> {
+            button(row![icon(glyph, 16, p.error), text(label).size(13).color(c(p.error)).width(Fill)].spacing(10).align_y(iced::Center))
+                .width(Fill)
+                .padding([9, 12])
+                .on_press(message)
+                .style(move |_, s| {
+                    let mut st = ghost(p.error, s);
                     st.border.radius = 10.0.into();
                     st
                 })
@@ -910,6 +1018,9 @@ impl State {
             }
         } else {
             items = items.push(item(t!("Enable"), icons::OK, Message::Toggle(i, true)));
+        }
+        if mods::remove::can_delete(m) {
+            items = items.push(danger(t!("Delete…"), icons::TRASH, Message::AskDelete(i)));
         }
         let card = container(items).padding(6).width(300).style(move |_| container::Style {
             shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
@@ -995,6 +1106,7 @@ impl State {
                 self.view = View::Logs;
                 None
             }
+            mod_details::Message::Delete => self.selected.and_then(|i| self.update(library, Message::AskDelete(i)).1),
             mod_details::Message::Folder => self.selected.and_then(|i| self.update(library, Message::OpenFolder(i)).1),
             mod_details::Message::Workshop => {
                 let id = self.selected.and_then(|i| library.mod_at(i).descriptor.remote_file_id);
