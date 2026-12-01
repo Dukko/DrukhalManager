@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 3.0.2\n"
+"Project-Id-Version: DrukhalManager 3.0.3\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-01 14:51+0000\n"
+"POT-Creation-Date: 2026-12-01 16:07+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -674,6 +674,130 @@ msgstr ""
 msgid "Settings could not be read ({error}) and were reset"
 msgstr ""
 
+#: core/src/update/download.rs
+msgid "The checksum file for {name} can't be read"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "The checksum file is for {listed}, not {name}"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "The download doesn't match its checksum, so it was deleted. Try again, or download it from the release page"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "The download was interrupted: {error}"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "The download is bigger than the release says, so it was stopped"
+msgstr ""
+
+#: core/src/update/download.rs core/src/update/download.rs core/src/update/download.rs
+msgid "Could not save the download: {error}"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "Refusing to download from {url}: it isn't a GitHub release address"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "The file isn't on GitHub (404)"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "Could not download: {error}"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "GitHub redirected the download without saying where"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "GitHub redirected the download too many times"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "This release has no checksum, so it can't be installed from here. Download it from the release page"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "Could not read the checksum: {error}"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "nothing arrived for a while"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "{name} isn't a file name"
+msgstr ""
+
+#: core/src/update/download.rs
+msgid "Could not make a folder for the download: {error}"
+msgstr ""
+
+#: core/src/update/download.rs core/src/update/download.rs
+msgid "Could not read the download: {error}"
+msgstr ""
+
+#: core/src/update/pending.rs
+msgid "Could not note the update for the next start: {error}"
+msgstr ""
+
+#: core/src/update/portable.rs core/src/update/portable.rs core/src/update/portable.rs
+msgid "Could not unpack the update: {error}"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "The update doesn't contain DrukhalManager"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "The update has no folder"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "Could not start the update: {error}"
+msgstr ""
+
+#: core/src/update/portable.rs core/src/update/portable.rs
+msgid "DrukhalManager didn't quit in time"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "{path} isn't a DrukhalManager install, so nothing was changed"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "Could not read the update: {error}"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "Could not update {file}: {error}. The old version was put back"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "The update needs the old version's process and folder"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "The update isn't in a bundle"
+msgstr ""
+
+#: core/src/update/portable.rs
+msgid "Could not start DrukhalManager again: {error}"
+msgstr ""
+
+#: core/src/update/terminal.rs
+msgid "No terminal was found. Copy the command and run it yourself"
+msgstr ""
+
+#: core/src/update/terminal.rs
+msgid "Could not open a terminal: {error}"
+msgstr ""
+
 #: core/src/update.rs
 msgid "Could not reach GitHub: {error}"
 msgstr ""
@@ -1030,7 +1154,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -2762,14 +2886,6 @@ msgstr ""
 msgid "The AI's merge didn't pass the checks: {problem}. Its draft is kept; fix it by hand, use it anyway, or discard it."
 msgstr ""
 
-#: src/conflicts_view.rs
-msgid "No version could be read"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Missing: {mods}"
-msgstr ""
-
 #: src/conflicts_view.rs src/ignore_rules_view.rs
 msgid "Add Rule…"
 msgstr ""
@@ -2784,6 +2900,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Start over"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Keep…"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -2808,20 +2928,24 @@ msgstr ""
 msgid "Merge File…"
 msgstr ""
 
+#: src/conflicts_view.rs
+msgid "Right-click a block · Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "No version could be read"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Missing: {mods}"
+msgstr ""
+
 #: src/conflicts_view.rs src/conflicts_view.rs src/main.rs
 msgid "Take change"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "right-click a block"
-msgstr ""
-
-#: src/conflicts_view.rs
 msgid "Type to edit the merge · select and copy from the left"
-msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -5572,6 +5696,34 @@ msgid "Clean Up the Code"
 msgstr ""
 
 #: src/preferences_view.rs
+msgid "Flatpak"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Windows installer"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Windows, portable"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Linux package {package}"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Linux package"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Built from source"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Version {version} ({kind})"
+msgstr ""
+
+#: src/preferences_view.rs
 msgid "The game"
 msgstr ""
 
@@ -5864,14 +6016,6 @@ msgid "Open the backups folder"
 msgstr ""
 
 #: src/preferences_view.rs src/preferences_view.rs
-msgid "Version {version} (Flatpak)"
-msgstr ""
-
-#: src/preferences_view.rs src/preferences_view.rs
-msgid "Version {version}"
-msgstr ""
-
-#: src/preferences_view.rs src/preferences_view.rs
 msgid "DrukhalManager"
 msgstr ""
 
@@ -5913,6 +6057,14 @@ msgstr ""
 
 #: src/preferences_view.rs
 msgid "To install it, open the Updates page and press Update."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "To install it, open the Updates page and press Install update."
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "The Updates page shows how to update this install."
 msgstr ""
 
 #: src/preferences_view.rs src/updates_view.rs
@@ -6444,8 +6596,32 @@ msgstr ""
 msgid "Could not check the Workshop: {error}"
 msgstr ""
 
+#: src/updates_view.rs
+msgid "This release has no {name}. Download it from the release page"
+msgstr ""
+
 #: src/updates_view.rs src/updates_view.rs
 msgid "DrukhalManager was updated. Restart to use the new version."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "The download was cancelled"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "The update failed unexpectedly"
+msgstr ""
+
+#: src/updates_view.rs src/updates_view.rs
+msgid "No AUR helper was found. Update the package with the tool you installed it with"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Copied the update command"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not open the build instructions: {error}"
 msgstr ""
 
 #: src/updates_view.rs
@@ -6485,6 +6661,54 @@ msgid "Marked as seen"
 msgstr ""
 
 #: src/updates_view.rs
+msgid "Downloading DrukhalManager {version}… {received} of {total}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Downloading DrukhalManager {version}… {received}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "DrukhalManager will close to install {version}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Unsaved load-order changes are saved first. DrukhalManager starts again when the update is installed."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Close and install"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Not now"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Starting the update…"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Update the package from a terminal:"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "This updates the whole system, not only DrukhalManager."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "No AUR helper (paru or yay) was found. Update {package} with the tool you installed it with."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "DrukhalManager came from a package. Update it with your package manager."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "This copy was built from source. To update, fetch the new source and build it again."
+msgstr ""
+
+#: src/updates_view.rs
 msgid "DrukhalManager {version}"
 msgstr ""
 
@@ -6510,6 +6734,22 @@ msgstr ""
 
 #: src/updates_view.rs
 msgid "Update"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Install update"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Copy command"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Open in Terminal"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Build instructions"
 msgstr ""
 
 #: src/updates_view.rs
@@ -6546,6 +6786,10 @@ msgstr ""
 
 #: src/updates_view.rs
 msgid "In the Flatpak, updates are installed by the Flatpak update portal from the repository it came from. Open the release page to read what changed."
+msgstr ""
+
+#: src/updates_view.rs
+msgid "DrukhalManager can ask GitHub for its latest release. Checking downloads nothing; installing an update asks you first."
 msgstr ""
 
 #: src/updates_view.rs
@@ -6655,7 +6899,35 @@ msgid "The update ended without saying whether it worked"
 msgstr ""
 
 #: src/updates_view.rs
+msgid "The download failed unexpectedly"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not start the installer: {error}"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "Could not find where DrukhalManager is installed"
+msgstr ""
+
+#: src/updates_view.rs
+msgid "This install can't update itself"
+msgstr ""
+
+#: src/updates_view.rs
 msgid "Change notes"
+msgstr ""
+
+#: src/main.rs
+msgid "Updated to {version}"
+msgstr ""
+
+#: src/main.rs
+msgid "The update to {version} didn't finish: {error}. See {log}"
+msgstr ""
+
+#: src/main.rs
+msgid "The update to {version} didn't finish; see {log}"
 msgstr ""
 
 #: src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs

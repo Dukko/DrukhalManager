@@ -184,7 +184,6 @@ const FIOS_RULES: &[(&str, &str)] = &[
     ("4.6", "common/section_templates"),
     ("4.6", "common/ship_behaviors"),
     ("4.6", "common/special_projects"),
-    ("4.6", "common/start_screen_messages"),
     ("4.6", "common/strategic_resources"),
     ("4.6", "events"),
     ("4.6", "common/solar_system_initializers"),
@@ -441,6 +440,9 @@ const DUPLICATE_FOLDERS: &[&str] = &[
     "common/name_lists",
     "common/observation_station_missions",
     "common/species_names",
+    // Lists of anonymous `part = { ... }` blocks: the game uses every part
+    // whose trigger passes, and `part` is no identifier to override by.
+    "common/start_screen_messages",
     "common/terraform",
 ];
 
@@ -1677,7 +1679,6 @@ mod tests {
             is_fios("common/governments/authorities")
                 && is_fios("common/traits")
                 && is_fios("common/strategic_resources")
-                && is_fios("common/start_screen_messages")
                 && !is_fios("common/scripted_loc")
                 && !is_fios("common/ambient_objects")
                 && !is_fios("common/species_traits")
@@ -1720,10 +1721,7 @@ mod tests {
         );
         assert_eq!(object_category("common/on_actions/x.txt"), None);
         assert_eq!(object_category("common/random_names/x.txt"), None);
-        assert_eq!(
-            object_category("common/start_screen_messages/x.txt").as_deref(),
-            Some("common/start_screen_messages")
-        );
+        assert_eq!(object_category("common/start_screen_messages/x.txt"), None);
         assert_eq!(
             object_category("common/defines/x.txt").as_deref(),
             Some("common/defines")
@@ -2083,30 +2081,31 @@ mod tests {
     }
 
     #[test]
-    fn start_screen_messages_conflict_per_message_key() {
+    fn start_screen_parts_in_different_files_do_not_conflict() {
         let root = std::env::temp_dir().join(format!("dm-start-screen-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
-        write(
-            &root.join("m1"),
-            &[(
-                "common/start_screen_messages/a.txt",
-                "welcome = { text = 1 }\nonly_m1 = { text = 2 }\n",
-            )],
-        );
-        write(
-            &root.join("m2"),
-            &[(
-                "common/start_screen_messages/b.txt",
-                "welcome = { text = 3 }\nonly_m2 = { text = 4 }\n",
-            )],
-        );
+        let part = "part = { location = 1 trigger = { always = yes } }\n";
+        write(&root.join("m1"), &[("common/start_screen_messages/a.txt", part)]);
+        write(&root.join("m2"), &[("common/start_screen_messages/b.txt", part)]);
 
         let report = analyze(&[input(&root, "m1", &[]), input(&root, "m2", &[])], None);
         assert!(report.files.is_empty(), "{:?}", report.files);
-        assert_eq!(report.objects.len(), 1, "{:?}", report.objects);
-        let c = &report.objects[0];
-        assert_eq!(c.key, "welcome");
-        assert_eq!(c.winner(), Some((0, Reason::FirstFile)));
+        assert!(report.objects.is_empty(), "{:?}", report.objects);
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn start_screen_same_named_file_is_one_file_conflict() {
+        let root = std::env::temp_dir().join(format!("dm-start-screen-same-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let part = "part = { location = 1 trigger = { always = yes } }\n";
+        write(&root.join("m1"), &[("common/start_screen_messages/a.txt", part)]);
+        write(&root.join("m2"), &[("common/start_screen_messages/a.txt", part)]);
+
+        let report = analyze(&[input(&root, "m1", &[]), input(&root, "m2", &[])], None);
+        assert_eq!(report.files.len(), 1, "{:?}", report.files);
+        assert_eq!(report.files[0].mods, vec![0, 1]);
+        assert!(report.objects.is_empty(), "{:?}", report.objects);
         std::fs::remove_dir_all(root).unwrap();
     }
 

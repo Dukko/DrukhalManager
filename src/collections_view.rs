@@ -1162,7 +1162,7 @@ fn default_import_path(library: &Library) -> String {
 }
 
 /// A size for people: "1.5 GB".
-fn human_size(bytes: u64) -> String {
+pub fn human_size(bytes: u64) -> String {
     const UNITS: [&str; 4] = ["kB", "MB", "GB", "TB"];
     if bytes < 1000 {
         return tf!("{count} bytes", count = bytes);

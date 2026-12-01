@@ -358,6 +358,92 @@ fn truncate_chars(text: &str, max: usize) -> String {
     }
 }
 
+/// Cut `text` to its last `max` characters, starting with an ellipsis when cut.
+fn truncate_start(text: &str, max: usize) -> String {
+    let count = text.chars().count();
+    if count <= max {
+        return text.to_owned();
+    }
+    let keep = max.saturating_sub(1);
+    format!("…{}", text.chars().skip(count - keep).collect::<String>())
+}
+
+const PANE_GAP: f32 = 12.0;
+/// The narrowest a mod's pane gets before the mod panes scroll sideways.
+const MOD_PANE_MIN: f32 = 320.0;
+/// The narrowest the merge draft gets once the mod panes start to scroll.
+const DRAFT_PANE_MIN: f32 = 420.0;
+const BAR_HEIGHT: f32 = 40.0;
+const PREVIEW_ROW: f32 = 16.0;
+/// More mods than this and "Keep …" becomes one dropdown instead of a button each.
+const KEEP_BUTTONS_MAX: usize = 4;
+
+/// How the diff view divides its width between the mod panes and the draft.
+struct PaneLayout {
+    /// The area the mod panes share.
+    block: Length,
+    mod_width: Length,
+    base_width: Length,
+    draft: Length,
+    /// Whether the mod panes sit in a sideways scroll.
+    scroll: bool,
+    /// Rough widths in pixels, to size what a header can show.
+    mod_px: f32,
+    draft_px: f32,
+}
+
+fn pane_layout(width: f32, mods: usize, base: bool) -> PaneLayout {
+    let panes = mods + usize::from(base);
+    let portions = 2 * mods + usize::from(base);
+    let gaps = PANE_GAP * panes.saturating_sub(1) as f32;
+    let share = (width - PANE_GAP) * portions as f32 / (portions + 2) as f32;
+    let flat_mod = (share - gaps) * 2.0 / portions as f32;
+    if flat_mod >= MOD_PANE_MIN {
+        return PaneLayout {
+            block: Length::FillPortion(portions as u16),
+            mod_width: Length::FillPortion(2),
+            base_width: Length::FillPortion(1),
+            draft: Length::FillPortion(2),
+            scroll: false,
+            mod_px: flat_mod,
+            draft_px: (width - PANE_GAP) * 2.0 / (portions + 2) as f32,
+        };
+    }
+    let draft = (width * 0.4).max(DRAFT_PANE_MIN);
+    let room = (width - draft - PANE_GAP).max(0.0);
+    let scroll = MOD_PANE_MIN * panes as f32 + gaps > room;
+    PaneLayout {
+        block: Fill,
+        mod_width: if scroll { Length::Fixed(MOD_PANE_MIN) } else { Length::FillPortion(2) },
+        base_width: if scroll { Length::Fixed(MOD_PANE_MIN) } else { Length::FillPortion(1) },
+        draft: Length::Fixed(draft),
+        scroll,
+        mod_px: if scroll { MOD_PANE_MIN } else { (room - gaps) * 2.0 / portions as f32 },
+        draft_px: draft,
+    }
+}
+
+/// The height of the row of change bars, with `preview` lines under the selected one.
+fn bars_height(preview: usize) -> f32 {
+    if preview == 0 {
+        return BAR_HEIGHT;
+    }
+    BAR_HEIGHT + 6.0 + 16.0 + preview as f32 * PREVIEW_ROW + (preview - 1) as f32 * 2.0
+}
+
+/// A choice in the "Keep …" dropdown.
+#[derive(Clone, PartialEq)]
+struct KeepChoice {
+    index: usize,
+    label: String,
+}
+
+impl std::fmt::Display for KeepChoice {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.label)
+    }
+}
+
 /// The model's JSON answer with its string escapes shown as they read. Only
 /// for display: a trailing lone backslash (an escape cut mid-stream) and
 /// unknown escapes are kept as they are.
@@ -505,11 +591,22 @@ fn line_tints(data: &PaneData, base_mode: bool, lit: Range<usize>) -> Vec<LineTi
 
 /// One line of the change preview: normal text on a tinted background.
 fn preview_row<'a>(line: String, p: &'a Palette, tint: Color) -> Element<'a, Message> {
-    container(text(line.replace('\t', "    ")).font(MONO).size(11).color(c(p.on_window)))
-        .padding([1, 4])
+    container(text(line.replace('\t', "    ")).font(MONO).size(11).color(c(p.on_window)).wrapping(text::Wrapping::None))
+        .padding([0, 4])
         .width(Fill)
+        .height(PREVIEW_ROW)
+        .clip(true)
         .style(move |_| container::Style { background: Some(Background::Color(tint)), ..Default::default() })
         .into()
+}
+
+/// The lines a change bar previews for hunk `hunk`: what the merge has there
+/// (`false`) and what `source` would put in its place (`true`).
+fn preview_lines(d: &Diff, source: &Source, merge: &[String], hunk: usize) -> Vec<(String, bool)> {
+    let Some(h) = d.hunks.get(hunk) else { return Vec::new() };
+    let from = merge.iter().skip(h.left.start).take(h.left.end.saturating_sub(h.left.start)).take(6).map(|line| (format!("− {line}"), false));
+    let to = source.text.lines().skip(h.right.start).take(h.right.end.saturating_sub(h.right.start)).take(6).map(|line| (format!("+ {line}"), true));
+    from.chain(to).collect()
 }
 
 /// The dedicated merge pane, just past the read-only source panes. Keeping
@@ -4079,41 +4176,7 @@ impl State {
             Some(Ai::Overridden { problem }) => Some(tf!("You chose to use a result that failed validation: {problem}. Check it before saving.", problem = problem.as_str())),
             _ => None,
         };
-        let mut panes = row![].spacing(12).height(Fill);
-        let has_base = self.compare == Compare::Base && v.vanilla.is_some();
-        if let Some(vanilla) = &v.vanilla
-            && has_base
-        {
-            panes = panes.push(base_pane(p, vanilla, library.game_version(), 0));
-        }
-        let merge = self.merge_lines();
-        // The change bars sit in a row above every pane, so the editors
-        // below start at the same height whichever pane has a bar.
-        let mut bars = row![].spacing(12);
-        let mut any_bar = false;
-        if has_base {
-            bars = bars.push(space().width(Length::FillPortion(1)));
-        }
-        for n in 0..v.sources.len() {
-            let bar = self.change_bar(p, v, n, &merge, &self.pane_data_for(n));
-            any_bar |= bar.is_some();
-            bars = bars.push(container(bar.unwrap_or_else(|| space().into())).width(Length::FillPortion(2)));
-        }
-        // The merge draft has no change bar of its own, but needs the same
-        // width so every editor below starts at the same height.
-        bars = bars.push(space().width(Length::FillPortion(2)));
-        for n in 0..v.sources.len() {
-            let data = self.pane_data_for(n);
-            panes = panes.push(self.code_pane(p, v, n, n + usize::from(has_base), data));
-        }
-        if v.sources.is_empty() {
-            panes = panes.push(placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", "))));
-        } else {
-            let editable = self.editable_pane();
-            let data = self.pane_data_for(editable);
-            panes = panes.push(self.code_pane(p, v, editable, editable + usize::from(has_base), data));
-        }
-        let panes: Element<'a, Message> = if any_bar { column![bars, panes].spacing(12).height(Fill).into() } else { panes.into() };
+        let panes: Element<'a, Message> = iced::widget::responsive(move |size| self.diff_panes(p, v, library, size.width)).height(Fill).into();
         let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
         let rule = self.folder_and_winner().map(|(folder, position)| Message::OpenRuleBuilder { folder: Some(folder), position: Some(position) });
         let rule_button = |p: &'a Palette| -> Element<'a, Message> {
@@ -4126,17 +4189,23 @@ impl State {
         let mut actions = if self.merged.is_some() {
             row![
                 button(centered(row![icon(icons::OK, 18, p.on_accent), text(t!("Save merge")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center), 40.0)).padding([0, 18]).on_press(Message::SaveMerge).style(move |_, s| pill(p.accent, p.on_accent, s)),
-                text(tf!("{count} lines · Alt+S", count = merge.len())).size(12).color(c(p.muted)),
+                text(tf!("{count} lines · Alt+S", count = self.merge_lines().len())).size(12).color(c(p.muted)),
                 self.merge_tool_button(p),
                 button(centered(text(t!("Undo")).size(14), 40.0)).padding([0, 16]).on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo)).style(move |_, s| pill(p.secondary, p.on_window, s)),
                 button(centered(text(t!("Start over")).size(14).color(c(p.muted)), 40.0)).padding([0, 14]).on_press(Message::Reset).style(move |_, s| ghost(p.on_window, s)),
                 rule_button(p),
             ]
         } else {
-            let mut keep = row![].spacing(8);
-            for (n, s) in v.sources.iter().enumerate() {
-                keep = keep.push(button(centered(text(tf!("Keep {name}", name = short(&s.label))).size(14), 40.0)).padding([0, 16]).on_press(Message::Keep(n)).style(move |_, st| pill(p.secondary, p.on_window, st)));
-            }
+            let keep: Element<'a, Message> = if v.sources.len() > KEEP_BUTTONS_MAX {
+                let choices: Vec<KeepChoice> = v.sources.iter().enumerate().map(|(n, s)| KeepChoice { index: n, label: format!("#{} {}", v.positions[n] + 1, s.label) }).collect();
+                iced::widget::pick_list(choices, None::<KeepChoice>, |choice| Message::Keep(choice.index)).placeholder(t!("Keep…")).text_size(14).padding([11, 16]).width(260).menu_height(360).into()
+            } else {
+                let mut keep = row![].spacing(8);
+                for (n, s) in v.sources.iter().enumerate() {
+                    keep = keep.push(button(centered(text(tf!("Keep {name}", name = short(&s.label))).size(14), 40.0)).padding([0, 16]).on_press(Message::Keep(n)).style(move |_, st| pill(p.secondary, p.on_window, st)));
+                }
+                keep.into()
+            };
             let running = matches!(self.ai, Some(Ai::Running));
             row![
                 button(centered(row![icon(icons::AI, 18, p.on_accent), text(if running { t!("Merging…") } else { t!("Merge with AI") }).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center), 40.0))
@@ -4182,7 +4251,66 @@ impl State {
         if let Some(reasoning) = self.reasoning_pane(p) {
             banners = banners.push(reasoning);
         }
-        column![head, banners, panes, actions].spacing(12).width(Fill).into()
+        let hints = container(
+            text(t!("Right-click a block · Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"))
+                .font(MONO)
+                .size(11)
+                .color(c(p.muted))
+                .wrapping(text::Wrapping::None),
+        )
+        .center_x(Fill)
+        .clip(true);
+        column![head, banners, panes, hints, actions].spacing(12).width(Fill).into()
+    }
+
+    /// The mod panes and the merge draft. The draft keeps a comfortable
+    /// width on the right; the mod panes scroll sideways once they would get
+    /// narrower than [`MOD_PANE_MIN`].
+    fn diff_panes<'a>(&'a self, p: &'a Palette, v: &'a Versions, library: &'a Library, width: f32) -> Element<'a, Message> {
+        if v.sources.is_empty() {
+            return placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", ")));
+        }
+        let has_base = self.compare == Compare::Base && v.vanilla.is_some();
+        let layout = pane_layout(width, v.sources.len(), has_base);
+        let merge = self.merge_lines();
+        let mut mod_panes = row![].spacing(PANE_GAP).height(Fill);
+        let mut bars = row![].spacing(PANE_GAP);
+        if let Some(vanilla) = &v.vanilla
+            && has_base
+        {
+            mod_panes = mod_panes.push(base_pane(p, vanilla, library.game_version(), 0, layout.base_width));
+            bars = bars.push(space().width(layout.base_width));
+        }
+        // The change bars sit in a row above the panes, with the draft's
+        // column reserving the same height, so every editor starts at one height.
+        let mut any_bar = false;
+        for n in 0..v.sources.len() {
+            let data = self.pane_data_for(n);
+            let bar = self.change_bar(p, v, n, &merge, &data);
+            any_bar |= bar.is_some();
+            bars = bars.push(container(bar.unwrap_or_else(|| space().into())).width(layout.mod_width));
+            mod_panes = mod_panes.push(self.code_pane(p, v, n, n + usize::from(has_base), data, (layout.mod_width, layout.mod_px)));
+        }
+        let preview = self
+            .change
+            .filter(|selected| selected.version != self.editable_pane())
+            .and_then(|selected| Some(preview_lines(&self.pane_data_for(selected.version).diff, v.sources.get(selected.version)?, &merge, selected.hunk).len()))
+            .unwrap_or(0);
+        let bars_h = if any_bar { bars_height(preview) } else { 0.0 };
+        let editable = self.editable_pane();
+        let draft = self.code_pane(p, v, editable, editable + usize::from(has_base), self.pane_data_for(editable), (Fill, layout.draft_px));
+        let below = if layout.scroll { 14.0 } else { 0.0 };
+        let mods: Element<'a, Message> = if any_bar { column![bars.height(bars_h).clip(true), mod_panes].spacing(PANE_GAP).height(Fill).into() } else { mod_panes.into() };
+        let mods: Element<'a, Message> = if layout.scroll {
+            container(scrollable(mods).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())).width(Fill).height(Fill)).padding(iced::Padding { bottom: below, ..iced::Padding::ZERO }).width(Fill).height(Fill).into()
+        } else {
+            container(mods).width(layout.block).height(Fill).into()
+        };
+        let draft = container(column![space().height(bars_h), draft].spacing(if any_bar { PANE_GAP } else { 0.0 }).height(Fill))
+            .padding(iced::Padding { bottom: below, ..iced::Padding::ZERO })
+            .width(layout.draft)
+            .height(Fill);
+        row![mods, draft].spacing(PANE_GAP).height(Fill).into()
     }
 
     /// A compact diff bar above a version's lines: where its changed hunks
@@ -4202,38 +4330,26 @@ impl State {
             _ => tnf!("{count} difference", "{count} differences", count = total),
         };
         let nav = |glyph: &'static [u8], by: isize| {
-            button(container(icon(glyph, 16, p.on_window)).center(40)).padding(0).on_press(Message::StepChange(by)).style(move |_, s| pill(p.secondary, p.on_window, s))
+            button(container(icon(glyph, 16, p.on_window)).center(32)).padding(0).on_press(Message::StepChange(by)).style(move |_, s| pill(p.secondary, p.on_window, s))
         };
         let bar = container(
             row![
                 nav(icons::UP, -1),
-                text(count).size(14).wrapping(text::Wrapping::None),
+                text(count).size(12).wrapping(text::Wrapping::None),
                 nav(icons::DOWN_ARROW, 1),
-                button(centered(text(t!("Take change")).size(14), 40.0)).padding([0, 16]).on_press_maybe(at.is_some().then_some(Message::TakeChange)).style(move |_, s| pill(p.secondary, p.on_window, s)),
+                button(container(text(t!("Take change")).size(12).wrapping(text::Wrapping::None)).center_y(32)).padding([0, 12]).on_press_maybe(at.is_some().then_some(Message::TakeChange)).style(move |_, s| pill(p.secondary, p.on_window, s)),
             ]
-            .spacing(6)
+            .spacing(4)
             .align_y(iced::Center),
         )
-        .padding(6)
+        .padding(4)
         .style(move |_| floating_bar(p));
         let mut body = column![container(bar).center_x(Fill)];
         // The changed lines themselves, in a small reviewable preview.
-        if let (Some(i), Some(source)) = (at, v.sources.get(n))
-            && let Some(h) = d.hunks.get(i)
-        {
-            let mut rows = column![].spacing(2);
-            let mut preview = false;
-            let from = merge.iter().skip(h.left.start).take(h.left.end.saturating_sub(h.left.start)).take(6);
-            for line in from {
-                rows = rows.push(preview_row(format!("− {line}"), p, alpha(p.error, 0.22)));
-                preview = true;
-            }
-            let to = source.text.lines().skip(h.right.start).take(h.right.end.saturating_sub(h.right.start)).take(6);
-            for line in to {
-                rows = rows.push(preview_row(format!("+ {line}"), p, alpha(p.success, 0.22)));
-                preview = true;
-            }
-            if preview {
+        if let (Some(i), Some(source)) = (at, v.sources.get(n)) {
+            let lines = preview_lines(d, source, merge, i);
+            if !lines.is_empty() {
+                let rows = column(lines.into_iter().map(|(line, added)| preview_row(line, p, alpha(if added { p.success } else { p.error }, 0.22)))).spacing(2);
                 body = body.push(container(rows).padding([8, 14]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)));
             }
         }
@@ -4243,7 +4359,7 @@ impl State {
     /// One source version or the dedicated merge draft. Every pane is a code
     /// editor, so text can be selected and copied with the mouse and Ctrl+C;
     /// only the draft accepts edits. Cached diff data tints changed lines.
-    fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, pane: usize, data: Arc<PaneData>) -> Element<'a, Message> {
+    fn code_pane<'a>(&'a self, p: &'a Palette, v: &'a Versions, n: usize, pane: usize, data: Arc<PaneData>, (width, px): (Length, f32)) -> Element<'a, Message> {
         let editable = n == self.editable_pane();
         let source = (!editable).then(|| &v.sources[n]);
         let wins = !editable && Some(n) == self.winner();
@@ -4258,14 +4374,12 @@ impl State {
         } else if wins {
             filled_chip(t!("In game if ignored"), p.accent, p.on_accent)
         } else {
-            text(t!("right-click a block")).size(11).color(c(p.muted)).into()
+            space().into()
         };
         let keys: Element<'a, Message> = if editable {
             text(t!("Type to edit the merge · select and copy from the left")).size(11).color(c(p.muted)).into()
-        } else if wins {
-            space().into()
         } else {
-            text(t!("Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over")).font(MONO).size(11).color(c(p.muted)).into()
+            space().into()
         };
         let scripts = v.inline.get(n).map_or(0, Vec::len);
         let inline: Element<'a, Message> = if scripts == 0 {
@@ -4280,25 +4394,24 @@ impl State {
         } else {
             info_chip(format!("#{}", v.positions[n] + 1), p)
         };
-        let heading = if editable {
-            column![text(t!("Merge draft")).size(15), text(file).font(MONO).size(11).color(c(p.muted))]
-        } else {
-            column![text(source.unwrap().label.as_str()).size(15), text(file).font(MONO).size(11).color(c(p.muted))]
-        }
+        let name = if editable { t!("Merge draft") } else { source.unwrap().label.clone() };
+        let badged = editable || wins;
+        let top_room = px - 34.0 - 50.0 - if badged { 125.0 } else { 0.0 };
+        let path_room = px - 34.0 - 50.0 - if scripts > 0 { 145.0 } else { 0.0 };
+        let shown_name = truncate_chars(&name, (top_room.max(60.0) / 8.0) as usize);
+        let shown_file = truncate_start(&file, (path_room.max(60.0) / 6.8) as usize);
+        let tip = |full: String| container(text(full).size(12)).padding([6, 10]).max_width(480).style(move |_| surface(p.container_high, p.on_window, 8.0));
+        let title = tooltip(text(shown_name).size(15).wrapping(text::Wrapping::None), tip(if file.is_empty() { name.clone() } else { format!("{name}\n{file}") }), tooltip::Position::Bottom);
+        let path = tooltip(text(shown_file).font(MONO).size(11).color(c(p.muted)).wrapping(text::Wrapping::None), tip(file.clone()), tooltip::Position::Bottom);
+        let heading = column![
+            row![container(title).width(Fill).clip(true), badge].spacing(10).align_y(iced::Center),
+            row![container(path).width(Fill).clip(true), inline].spacing(10).align_y(iced::Center),
+        ]
         .spacing(2)
         .width(Fill);
         let mut body = column![
-            container(
-                row![
-                    position,
-                    heading,
-                    inline,
-                    badge,
-                ]
-                .spacing(10)
-                .align_y(iced::Center),
-            )
-            .padding(iced::Padding { top: 0.0, right: 14.0, bottom: 4.0, left: 20.0 }),
+            container(row![position, heading].spacing(10).align_y(iced::Center))
+                .padding(iced::Padding { top: 0.0, right: 14.0, bottom: 4.0, left: 20.0 }),
         ];
         let tints = line_tints(&data, base_mode, self.lit_lines(n));
         let tints = match self.foldings.get(n) {
@@ -4328,7 +4441,7 @@ impl State {
         body = body.push(container(keys).padding([0, 20]));
         container(body.spacing(6))
         .padding([12, 0])
-        .width(Length::FillPortion(2))
+        .width(width)
         .height(Fill)
         .style(move |_| container::Style { border: Border { radius: 28.0.into(), width: if wins { 2.0 } else { 0.0 }, color: c(p.accent) }, ..card(p) })
         .into()
@@ -4884,7 +4997,7 @@ fn ai_draft(checked: ai::Checked) -> AiDraft {
 }
 
 /// The base game's version, for reference: read-only and narrower.
-fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>, pane: usize) -> Element<'a, Message> {
+fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>, pane: usize, width: Length) -> Element<'a, Message> {
     let rows = column(vanilla.text.lines().enumerate().map(|(k, line)| {
         row![text(format!("{:>3}", k + 1)).font(MONO).size(12).color(alpha(p.muted, 0.6)), text(line.replace('\t', "    ")).font(MONO).size(12.5).color(c(p.muted)).wrapping(text::Wrapping::None)].spacing(12).height(20).align_y(iced::Center).into()
     }));
@@ -4913,7 +5026,7 @@ fn base_pane<'a>(p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>, 
         .spacing(6),
     )
     .padding([12, 0])
-    .width(Length::FillPortion(1))
+    .width(width)
     .height(Fill)
     .style(move |_| card(p))
     .into()
@@ -5296,6 +5409,30 @@ mod tests {
         assert_eq!(sync.sync(0, f32::INFINITY, 2), Vec::<usize>::new());
         assert_eq!(sync.sync(0, 12.0, 2), vec![1]);
         assert_eq!(sync.sync(1, 12.2, 2), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn a_few_mods_share_the_width_without_scrolling() {
+        let layout = pane_layout(1550.0, 2, false);
+
+        assert!(!layout.scroll);
+        assert!(layout.mod_px >= MOD_PANE_MIN);
+    }
+
+    #[test]
+    fn many_mods_scroll_while_the_draft_keeps_a_fixed_width() {
+        let layout = pane_layout(1550.0, 9, false);
+
+        assert!(layout.scroll);
+        assert_eq!(layout.mod_width, Length::Fixed(320.0));
+        assert_eq!(layout.draft, Length::Fixed(620.0));
+    }
+
+    #[test]
+    fn a_narrow_window_still_gives_the_draft_its_minimum() {
+        let layout = pane_layout(900.0, 4, false);
+
+        assert_eq!(layout.draft, Length::Fixed(420.0));
     }
 
     #[test]

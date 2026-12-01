@@ -5,6 +5,7 @@
 ;
 ; It installs for the current user only, so it needs no administrator
 ; rights. Installing a newer version over an older one updates it in place.
+; The app updates itself by running this installer with /VERYSILENT /RELAUNCH=1.
 
 #ifndef AppVersion
   #error Pass the version: /DAppVersion=X.Y.Z
@@ -61,3 +62,13 @@ Name: "{autodesktop}\DrukhalManager"; Filename: "{app}\bin\DrukhalManager.exe"; 
 
 [Run]
 Filename: "{app}\bin\DrukhalManager.exe"; Description: "{cm:LaunchProgram,DrukhalManager}"; Flags: nowait postinstall skipifsilent
+; An update started from inside the app passes /RELAUNCH=1: the app quit to
+; make room for the installer, so start it again. A silent install without it
+; launches nothing.
+Filename: "{app}\bin\DrukhalManager.exe"; Flags: nowait; Check: Relaunch
+
+[Code]
+function Relaunch: Boolean;
+begin
+  Result := ExpandConstant('{param:RELAUNCH|0}') = '1';
+end;

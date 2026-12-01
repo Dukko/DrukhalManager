@@ -1,12 +1,27 @@
 //! Finding and installing new versions.
 //!
-//! The latest release comes from GitHub. Installing it is the UI's job: the
-//! Flatpak through Flatpak's update portal, native installs through the
-//! package manager.
+//! The latest release comes from GitHub. How it is installed depends on how
+//! the app was installed ([`crate::platform::InstallKind`]): the Flatpak goes
+//! through Flatpak's update portal (the UI's job), the Windows installer and
+//! zip are downloaded, checked against the release's `.sha256` files (which
+//! catches a damaged or incomplete download) and run ([`download`],
+//! [`portable`]), the next start says whether that worked ([`pending`]), and
+//! a package manager's update command is shown for packages ([`terminal`]).
+
+pub mod download;
+pub mod pending;
+pub mod portable;
+pub mod terminal;
 
 use serde::Deserialize;
 
 pub const CURRENT: &str = env!("CARGO_PKG_VERSION");
+/// The release asset of the Windows installer.
+pub const INSTALLER_ASSET: &str = "DrukhalManager-setup-x64.exe";
+/// The release asset of the portable Windows bundle.
+pub const PORTABLE_ASSET: &str = "DrukhalManager-windows-x64.zip";
+/// The project's README, which explains building from source.
+pub const BUILD_URL: &str = "https://github.com/Dukko/DrukhalManager#building";
 pub const RELEASES_URL: &str = "https://github.com/Dukko/DrukhalManager/releases";
 const LATEST_API: &str = "https://api.github.com/repos/Dukko/DrukhalManager/releases/latest";
 /// Recent releases, prereleases included, newest first.
@@ -22,10 +37,29 @@ pub struct Release {
     /// A test version, e.g. `0.4.0-beta.1`. The Flatpak repository only
     /// carries stable releases, so these are installed from their bundle.
     pub prerelease: bool,
+    pub assets: Vec<Asset>,
+}
+
+impl Release {
+    pub fn asset(&self, name: &str) -> Option<&Asset> {
+        self.assets.iter().find(|a| a.name == name)
+    }
+}
+
+/// A file attached to a release.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Asset {
+    pub name: String,
+    #[serde(rename = "browser_download_url")]
+    pub url: String,
+    #[serde(default)]
+    pub size: u64,
 }
 
 #[derive(Deserialize)]
 struct GithubRelease {
+    #[serde(default)]
+    assets: Vec<Asset>,
     tag_name: String,
     #[serde(default)]
     body: Option<String>,
@@ -39,7 +73,7 @@ struct GithubRelease {
 impl From<GithubRelease> for Release {
     fn from(r: GithubRelease) -> Self {
         let version = r.tag_name.trim_start_matches('v').to_owned();
-        Release { prerelease: r.prerelease || version.contains('-'), version, notes: r.body.unwrap_or_default().trim().to_owned(), url: r.html_url }
+        Release { prerelease: r.prerelease || version.contains('-'), version, notes: r.body.unwrap_or_default().trim().to_owned(), url: r.html_url, assets: r.assets }
     }
 }
 
@@ -126,8 +160,19 @@ mod tests {
     }
 
     #[test]
+    fn reads_the_assets_of_a_github_release() {
+        let json = r#"{"tag_name":"v3.1.0","html_url":"https://github.com/Dukko/DrukhalManager/releases/tag/v3.1.0","body":null,
+            "assets":[{"name":"DrukhalManager-setup-x64.exe","browser_download_url":"https://github.com/Dukko/DrukhalManager/releases/download/v3.1.0/DrukhalManager-setup-x64.exe","size":1234,"id":7}]}"#;
+        let release: Release = serde_json::from_str::<GithubRelease>(json).unwrap().into();
+        assert_eq!(release.version, "3.1.0");
+        let asset = release.asset(INSTALLER_ASSET).unwrap();
+        assert_eq!((asset.size, asset.url.as_str()), (1234, "https://github.com/Dukko/DrukhalManager/releases/download/v3.1.0/DrukhalManager-setup-x64.exe"));
+        assert!(release.asset(PORTABLE_ASSET).is_none());
+    }
+
+    #[test]
     fn picks_the_newest_release() {
-        let r = |v: &str| Release { version: v.into(), notes: String::new(), url: String::new(), prerelease: v.contains('-') };
+        let r = |v: &str| Release { version: v.into(), notes: String::new(), url: String::new(), prerelease: v.contains('-'), assets: Vec::new() };
         assert_eq!(newest(["0.4.0-beta.1", "0.3.10", "0.4.0-beta.2", "0.3.9"].map(r).into_iter()).unwrap().version, "0.4.0-beta.2");
         assert_eq!(newest(["0.4.0-beta.2", "0.4.0"].map(r).into_iter()).unwrap().version, "0.4.0");
         assert!(newest(std::iter::empty()).is_none());
