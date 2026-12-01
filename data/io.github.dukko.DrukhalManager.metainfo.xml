@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.1.0" date="2026-12-01">
+      <description>
+        <p>Keyboard and multi-selection drag reordering, per-collection undo history, and OpenRouter AI merge improvements.</p>
+        <ul>
+          <li>Reorder the selected mod or multi-selection from the keyboard with Alt+Up/Down/Home/End, or drag any selected mod to move the whole selection together</li>
+          <li>Undo and redo history is now kept per collection for the session, so switching collections no longer mixes histories</li>
+          <li>Leave room for reasoning tokens when running AI merges through OpenRouter</li>
+          <li>Automatically migrate collections from a previous sandbox/Flatpak data folder when collections.json is missing at the primary path</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.3" date="2026-12-01">
       <description>
         <p>Install updates from inside the app, a more readable conflict comparison, and a fix for start screen message conflicts.</p>
