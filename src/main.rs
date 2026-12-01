@@ -59,7 +59,14 @@ use style::{MONO, SANS, TITLE, c, filled_chip, ghost, icon, icons, pill, surface
 fn main() -> iced::Result {
     // Before any UI, so the first string the app shows is translated too.
     drukhal_core::i18n::init();
-    diagnostics::log!("app", "DrukhalManager {} started ({})", update::CURRENT, if platform::is_flatpak() { "Flatpak" } else { "native" });
+    // The new version of a portable install finishing an update starts here
+    // and never opens a window.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if let Some(result) = update::portable::finish_from_args(&args) {
+        std::process::exit(i32::from(result.is_err()));
+    }
+    diagnostics::log!("app", "DrukhalManager {} started ({})", update::CURRENT, platform::install_kind().name());
+    update::download::clean(&platform::cache_dir().join("updates"));
     iced::application(App::boot, App::update, App::view)
         .title(App::title)
         .theme(App::theme)
@@ -243,7 +250,7 @@ fn touches_patch(message: &Message) -> bool {
         // Keeps a collection and rewrites the load order.
         Message::GameUpdate(game_update_view::Message::Disable) => true,
         // Installing the update replaces the app; restarting quits it.
-        Message::Updates(updates_view::Message::Restart | updates_view::Message::InstallUpdate) => true,
+        Message::Updates(updates_view::Message::Restart | updates_view::Message::InstallUpdate | updates_view::Message::ConfirmInstall) => true,
         // Saving new folders reads the library again, forgetting the move.
         Message::Settings(preferences_view::Message::Save) => true,
         _ => false,
@@ -414,6 +421,12 @@ impl App {
         if let Some(problem) = settings_problem {
             app.say(problem, true);
         }
+        match update::pending::take_outcome() {
+            Some(update::pending::Outcome::Updated(version)) => app.say(tf!("Updated to {version}", version = version), false),
+            Some(update::pending::Outcome::Failed { version, log, error: Some(error) }) => app.say(tf!("The update to {version} didn't finish: {error}. See {log}", version = version, error = error, log = log), true),
+            Some(update::pending::Outcome::Failed { version, log, error: None }) => app.say(tf!("The update to {version} didn't finish; see {log}", version = version, log = log), true),
+            None => {}
+        }
         if app.library.game.is_none() && platform::is_flatpak() {
             app.steam_access.open(&platform::home_dir());
         }
@@ -464,7 +477,7 @@ impl App {
             Message::Mods(m) if self.file_merge.is_some() && swaps_patch(&m) => self.say(t!("Close the file merge first"), true),
             Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) | Message::GameUpdate(game_update_view::Message::Disable) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
             Message::RestoreOrder | Message::Saves(saves_view::Message::ConfirmSwitch) | Message::GameUpdate(game_update_view::Message::Disable) if self.file_merge.is_some() => self.say(t!("Close the file merge first"), true),
-            Message::Updates(updates_view::Message::InstallUpdate | updates_view::Message::Restart) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
+            Message::Updates(updates_view::Message::InstallUpdate | updates_view::Message::Restart | updates_view::Message::ConfirmInstall) if self.merge_all.is_some() => self.say(t!("Wait for Merge All to finish or stop it first"), true),
             Message::RunCommand(cmd) if self.library.moving_patch() && touches_patch(&cmd.run) => self.say(t!("Wait for the merged patch to finish moving"), true),
             m if self.library.moving_patch() && touches_patch(&m) => self.say(t!("Wait for the merged patch to finish moving"), true),
             Message::Mode(m) => {

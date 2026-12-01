@@ -19,6 +19,88 @@ pub fn is_flatpak() -> bool {
     cfg!(target_os = "linux") && Path::new("/.flatpak-info").exists()
 }
 
+/// How this copy of the app was installed, which decides how it can update.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum InstallKind {
+    Flatpak,
+    /// Installed by the Inno Setup installer.
+    WindowsInstaller,
+    /// Unpacked from the Windows zip.
+    WindowsPortable,
+    /// Under `/usr`, put there by a package manager; `package` is its name
+    /// when the license folder it installed gives it away.
+    LinuxPackage { package: Option<String> },
+    /// A build from source or a development run.
+    Other,
+}
+
+impl InstallKind {
+    /// A short English name, for diagnostics.
+    pub fn name(&self) -> String {
+        match self {
+            InstallKind::Flatpak => "Flatpak".to_owned(),
+            InstallKind::WindowsInstaller => "Windows installer".to_owned(),
+            InstallKind::WindowsPortable => "Windows portable".to_owned(),
+            InstallKind::LinuxPackage { package: Some(package) } => format!("Linux package {package}"),
+            InstallKind::LinuxPackage { package: None } => "Linux package".to_owned(),
+            InstallKind::Other => "built from source".to_owned(),
+        }
+    }
+}
+
+/// The Windows installer's uninstaller, in the folder it installs into.
+const UNINSTALLER: &str = "unins000.exe";
+/// The program inside a Windows bundle, in its `bin` folder.
+pub const WINDOWS_EXE: &str = "DrukhalManager.exe";
+/// The AUR package's name; its license folder is named for the package.
+const PACKAGE_PREFIX: &str = "drukhal-manager";
+
+/// How the running app was installed. Looked at once.
+pub fn install_kind() -> InstallKind {
+    static KIND: std::sync::OnceLock<InstallKind> = std::sync::OnceLock::new();
+    KIND.get_or_init(|| {
+        let exe = std::env::current_exe().unwrap_or_default();
+        classify(&exe, is_flatpak(), cfg!(windows), |p| p.exists(), || owning_package(Path::new("/usr/share/licenses")))
+    })
+    .clone()
+}
+
+fn classify(exe: &Path, flatpak: bool, windows: bool, exists: impl Fn(&Path) -> bool, package: impl FnOnce() -> Option<String>) -> InstallKind {
+    if flatpak {
+        return InstallKind::Flatpak;
+    }
+    if windows {
+        let in_bundle = exe.file_name().is_some_and(|n| n == WINDOWS_EXE) && exe.parent().and_then(Path::file_name).is_some_and(|n| n == "bin");
+        let root = exe.parent().and_then(Path::parent);
+        return match root {
+            Some(root) if in_bundle && exists(&root.join(UNINSTALLER)) => InstallKind::WindowsInstaller,
+            Some(_) if in_bundle => InstallKind::WindowsPortable,
+            _ => InstallKind::Other,
+        };
+    }
+    if exe.starts_with("/usr") && !exe.starts_with("/usr/local") {
+        return InstallKind::LinuxPackage { package: package() };
+    }
+    InstallKind::Other
+}
+
+/// The name of the package that installed this app, from the folder it
+/// keeps its license in under `licenses`. Reading one folder is cheap, where
+/// asking the package manager would not be.
+fn owning_package(licenses: &Path) -> Option<String> {
+    std::fs::read_dir(licenses)
+        .ok()?
+        .filter_map(|e| e.ok())
+        .filter_map(|e| e.file_name().into_string().ok().filter(|name| name.strip_prefix(PACKAGE_PREFIX).is_some_and(|rest| rest.is_empty() || rest.starts_with('-')) && e.path().join("NOTICE").is_file()))
+        .min()
+}
+
+/// The folder a Windows bundle is installed in: the one above `bin`.
+pub fn windows_install_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    exe.parent()?.parent().map(Path::to_path_buf)
+}
+
 /// The user's home folder.
 pub fn home_dir() -> PathBuf {
     dirs::home_dir().unwrap_or_default()
@@ -205,6 +287,29 @@ pub fn open(target: &str) -> std::io::Result<()> {
     Ok(())
 }
 
+/// Starts `program` so it goes on running when this app quits, in a process
+/// group of its own (on Windows, also without a console). Its output is
+/// dropped.
+pub fn spawn_detached(program: &Path, args: &[std::ffi::OsString]) -> std::io::Result<()> {
+    let mut command = std::process::Command::new(program);
+    command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const DETACHED_PROCESS: u32 = 0x0000_0008;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        command.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
+    }
+    let mut child = command.spawn()?;
+    std::thread::spawn(move || drop(child.wait()));
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -216,6 +321,45 @@ mod tests {
         }
         assert!(cache_dir().components().any(|c| c.as_os_str() == APP_DIR));
         assert!(paradox_dir().ends_with("Paradox Interactive"));
+    }
+
+    #[test]
+    fn a_bundle_with_an_uninstaller_is_the_installer_and_without_is_portable() {
+        let exe = Path::new("C:/Users/me/AppData/Local/Programs/DrukhalManager/bin/DrukhalManager.exe");
+        let installed = |p: &Path| p.ends_with("DrukhalManager/unins000.exe");
+        assert_eq!(classify(exe, false, true, installed, || None), InstallKind::WindowsInstaller);
+        assert_eq!(classify(exe, false, true, |_| false, || None), InstallKind::WindowsPortable);
+    }
+
+    #[test]
+    fn a_windows_build_outside_a_bundle_is_other() {
+        let exe = Path::new("C:/src/DrukhalManager/target/release/drukhal-manager.exe");
+        assert_eq!(classify(exe, false, true, |_| true, || None), InstallKind::Other);
+    }
+
+    #[test]
+    fn the_flatpak_wins_over_the_path() {
+        assert_eq!(classify(Path::new("/app/bin/drukhal-manager"), true, false, |_| false, || None), InstallKind::Flatpak);
+    }
+
+    #[test]
+    fn under_usr_is_a_package_but_usr_local_and_cargo_are_not() {
+        let named = || Some("drukhal-manager-git".to_owned());
+        assert_eq!(classify(Path::new("/usr/bin/drukhal-manager"), false, false, |_| false, named), InstallKind::LinuxPackage { package: Some("drukhal-manager-git".into()) });
+        assert_eq!(classify(Path::new("/usr/local/bin/drukhal-manager"), false, false, |_| false, || None), InstallKind::Other);
+        assert_eq!(classify(Path::new("/home/me/.cargo/bin/drukhal-manager"), false, false, |_| false, || None), InstallKind::Other);
+    }
+
+    #[test]
+    fn the_package_is_named_by_its_license_folder() {
+        let root = std::env::temp_dir().join(format!("drukhal-licenses-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("drukhal-manager-git")).unwrap();
+        std::fs::write(root.join("drukhal-manager-git/NOTICE"), "x").unwrap();
+        std::fs::create_dir_all(root.join("drukhal-manager-other")).unwrap();
+        std::fs::create_dir_all(root.join("unrelated")).unwrap();
+        assert_eq!(owning_package(&root), Some("drukhal-manager-git".to_owned()));
+        assert_eq!(owning_package(&root.join("missing")), None);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]

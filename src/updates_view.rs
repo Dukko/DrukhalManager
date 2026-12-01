@@ -4,14 +4,20 @@
 //! downloaded yet.
 
 use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use drukhal_core::mods::{last_session, saves};
 use drukhal_core::paradox::workshop;
-use drukhal_core::update::{self, Release};
-use iced::widget::{button, column, container, row, scrollable, space, text, toggler};
+use drukhal_core::platform::InstallKind;
+use drukhal_core::update::download;
+use drukhal_core::update::{self, Asset, Release, portable, terminal};
+use iced::widget::{button, column, container, progress_bar, row, scrollable, space, text, toggler};
 use iced::{Element, Fill, Length, Task};
 
+use crate::collections_view::human_size;
 use crate::library::Library;
 use crate::logs_view::age;
 use crate::palette::Palette;
@@ -42,6 +48,34 @@ pub struct State {
     install: Option<Progress>,
     /// A restart was already asked for; a second press changes nothing.
     restarting: bool,
+    kind: InstallKind,
+    /// Where downloading and installing the new release stands, for the
+    /// Windows installs; the Flatpak uses `install`.
+    download: Option<Download>,
+    /// Set to stop the running download.
+    cancel: Arc<AtomicBool>,
+    /// What updates the package of a Linux package install.
+    package_command: Option<Vec<String>>,
+}
+
+/// An update downloaded and installed by the app itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Download {
+    Running { version: String, received: u64, total: u64 },
+    /// Downloaded and checked; waiting for the user to let the app close.
+    Ready { version: String, file: PathBuf, sha256: String },
+    /// The installer or the new version was started; the app is quitting.
+    Starting,
+    Failed(String),
+}
+
+/// What a download reports.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadEvent {
+    Progress { received: u64, total: u64 },
+    Done(download::Downloaded),
+    Failed(String),
+    Cancelled,
 }
 
 /// How an update installed through the Flatpak portal is going.
@@ -63,6 +97,17 @@ pub enum Message {
     /// a Merge All is active or the merged patch is moving.
     InstallUpdate,
     Installing(Progress),
+    Downloading(DownloadEvent),
+    CancelDownload,
+    /// The user decided against closing the app for the downloaded update.
+    DiscardDownload,
+    /// Close the app to install the downloaded update. Must not run while a
+    /// Merge All is active or the merged patch is moving.
+    ConfirmInstall,
+    Launched(Result<(), String>),
+    CopyCommand,
+    RunInTerminal,
+    OpenBuildHelp,
     /// Start the updated version and quit.
     Restart,
     Restarted(Result<(), String>),
@@ -99,7 +144,12 @@ impl State {
             last_check_at: None,
             install: None,
             restarting: false,
+            kind: drukhal_core::platform::install_kind(),
+            download: None,
+            cancel: Arc::new(AtomicBool::new(false)),
+            package_command: None,
         };
+        state.package_command = state.detect_package_command();
         state.refresh(library);
         state
     }
@@ -191,12 +241,49 @@ impl State {
         }
     }
 
+    /// The command that updates this install's package, with the AUR helper
+    /// that is installed now.
+    fn detect_package_command(&self) -> Option<Vec<String>> {
+        match &self.kind {
+            InstallKind::LinuxPackage { package: Some(package) } => terminal::installed_aur_command(package),
+            _ => None,
+        }
+    }
+
+    /// The release file this install is updated from.
+    fn asset_name(&self) -> Option<&'static str> {
+        match self.kind {
+            InstallKind::WindowsInstaller => Some(update::INSTALLER_ASSET),
+            InstallKind::WindowsPortable => Some(update::PORTABLE_ASSET),
+            _ => None,
+        }
+    }
+
+    /// Downloads the new release's file for this install, off the UI thread.
+    fn start_download(&mut self) -> (Task<Message>, Option<(String, bool)>) {
+        if matches!(self.download, Some(Download::Running { .. } | Download::Starting)) {
+            return (Task::none(), None);
+        }
+        let (Some(name), Some(Ok(release))) = (self.asset_name(), &self.release) else { return (Task::none(), None) };
+        let Some(asset) = release.asset(name).cloned() else {
+            let message = tf!("This release has no {name}. Download it from the release page", name = name);
+            self.download = Some(Download::Failed(message.clone()));
+            return (Task::none(), Some((message, true)));
+        };
+        self.cancel = Arc::new(AtomicBool::new(false));
+        self.download = Some(Download::Running { version: release.version.clone(), received: 0, total: asset.size });
+        drukhal_core::diagnostics::log!("updates", "Downloading {} ({} bytes)", asset.name, asset.size);
+        (Task::run(fetch(asset, self.cancel.clone()), Message::Downloading), None)
+    }
+
     pub fn update(&mut self, library: &mut Library, message: Message) -> (Task<Message>, Option<(String, bool)>) {
         let mut notice = None;
         let task = match message {
             Message::InstallUpdate => {
-                if !drukhal_core::platform::is_flatpak() {
-                    return self.update(library, Message::OpenRelease);
+                match self.kind {
+                    InstallKind::Flatpak => {}
+                    InstallKind::WindowsInstaller | InstallKind::WindowsPortable => return self.start_download(),
+                    InstallKind::LinuxPackage { .. } | InstallKind::Other => return self.update(library, Message::OpenRelease),
                 }
                 if matches!(self.install, Some(Progress::Running(_))) {
                     return (Task::none(), None);
@@ -210,6 +297,76 @@ impl State {
                     notice = Some((t!("DrukhalManager was updated. Restart to use the new version."), false));
                 }
                 self.install = Some(progress);
+                Task::none()
+            }
+            Message::Downloading(event) => {
+                let version = match &self.download {
+                    Some(Download::Running { version, .. }) => version.clone(),
+                    _ => return (Task::none(), None),
+                };
+                match event {
+                    DownloadEvent::Progress { received, total } => self.download = Some(Download::Running { version, received, total }),
+                    DownloadEvent::Done(done) => self.download = Some(Download::Ready { version, file: done.file, sha256: done.sha256 }),
+                    DownloadEvent::Failed(e) => {
+                        drukhal_core::diagnostics::log!("updates", "Could not download {version}: {e}");
+                        notice = Some((e.clone(), true));
+                        self.download = Some(Download::Failed(e));
+                    }
+                    DownloadEvent::Cancelled => {
+                        self.download = None;
+                        notice = Some((t!("The download was cancelled"), false));
+                    }
+                }
+                Task::none()
+            }
+            Message::CancelDownload => {
+                self.cancel.store(true, Ordering::Relaxed);
+                Task::none()
+            }
+            Message::DiscardDownload => {
+                if let Some(Download::Ready { file, .. }) = self.download.take()
+                    && let Some(dir) = file.parent()
+                {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+                Task::none()
+            }
+            Message::ConfirmInstall => {
+                let Some(Download::Ready { file, sha256, version }) = &self.download else { return (Task::none(), None) };
+                if library.state.dirty
+                    && let Err(e) = library.save()
+                {
+                    return (Task::none(), Some((e, true)));
+                }
+                let (kind, file, sha256, version) = (self.kind.clone(), file.clone(), sha256.clone(), version.clone());
+                self.download = Some(Download::Starting);
+                Task::perform(async move { tokio::task::spawn_blocking(move || launch(&kind, &file, &sha256, &version)).await.unwrap_or_else(|_| Err(t!("The update failed unexpectedly"))) }, Message::Launched)
+            }
+            Message::Launched(Ok(())) => iced::exit(),
+            Message::Launched(Err(e)) => {
+                drukhal_core::diagnostics::log!("updates", "Could not start the update: {e}");
+                update::pending::clear();
+                notice = Some((e.clone(), true));
+                self.download = Some(Download::Failed(e));
+                Task::none()
+            }
+            Message::CopyCommand => {
+                let Some(command) = self.detect_package_command() else { return (Task::none(), Some((t!("No AUR helper was found. Update the package with the tool you installed it with"), true))) };
+                notice = Some((t!("Copied the update command"), false));
+                iced::clipboard::write(terminal::display(&command))
+            }
+            Message::RunInTerminal => {
+                notice = match self.detect_package_command().ok_or_else(|| t!("No AUR helper was found. Update the package with the tool you installed it with")).and_then(|command| terminal::run_in_terminal(&command)) {
+                    Ok(()) => None,
+                    Err(e) => Some((e, true)),
+                };
+                Task::none()
+            }
+            Message::OpenBuildHelp => {
+                notice = Some(match drukhal_core::platform::open(update::BUILD_URL) {
+                    Ok(()) => (String::new(), false),
+                    Err(e) => (tf!("Could not open the build instructions: {error}", error = e), true),
+                });
                 Task::none()
             }
             Message::Restart => {
@@ -250,6 +407,7 @@ impl State {
                     }, false));
                 }
                 self.release = Some(result);
+                self.package_command = self.detect_package_command();
                 Task::none()
             }
             Message::OpenRelease => {
@@ -333,6 +491,42 @@ impl State {
         (task, notice.filter(|(message, _)| !message.is_empty()))
     }
 
+    /// Under the buttons of an update that isn't the Flatpak's: the download,
+    /// the question before closing the app, or what to run to update.
+    fn install_status<'a>(&'a self, release: &'a Release, p: &'a Palette) -> Element<'a, Message> {
+        let note = |line: String| -> Element<'a, Message> { text(line).size(12).color(c(p.muted)).into() };
+        match (&self.kind, &self.download) {
+            (_, Some(Download::Running { received, total, .. })) => {
+                let line = if *total > 0 {
+                    tf!("Downloading DrukhalManager {version}… {received} of {total}", version = &release.version, received = human_size(*received), total = human_size(*total))
+                } else {
+                    tf!("Downloading DrukhalManager {version}… {received}", version = &release.version, received = human_size(*received))
+                };
+                column![note(line), progress_bar(0.0..=(*total).max(1) as f32, (*received).min((*total).max(1)) as f32).girth(6)].spacing(6).into()
+            }
+            (_, Some(Download::Ready { version, .. })) => column![
+                text(tf!("DrukhalManager will close to install {version}", version = version)).size(14),
+                note(t!("Unsaved load-order changes are saved first. DrukhalManager starts again when the update is installed.")),
+                row![
+                    button(text(t!("Close and install")).size(14).color(c(p.on_accent))).padding([9, 18]).on_press(Message::ConfirmInstall).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    button(text(t!("Not now")).size(14)).padding([9, 18]).on_press(Message::DiscardDownload).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                ]
+                .spacing(8),
+            ]
+            .spacing(6)
+            .into(),
+            (_, Some(Download::Starting)) => note(t!("Starting the update…")),
+            (_, Some(Download::Failed(e))) => text(e).size(12).color(c(p.error)).into(),
+            (InstallKind::LinuxPackage { .. }, None) => match (&self.package_command, &self.kind) {
+                (Some(command), _) => column![note(t!("Update the package from a terminal:")), text(terminal::display(command)).size(13).font(MONO), note(t!("This updates the whole system, not only DrukhalManager."))].spacing(4).into(),
+                (None, InstallKind::LinuxPackage { package: Some(package) }) => note(tf!("No AUR helper (paru or yay) was found. Update {package} with the tool you installed it with.", package = package)),
+                _ => note(t!("DrukhalManager came from a package. Update it with your package manager.")),
+            },
+            (InstallKind::Other, None) => note(t!("This copy was built from source. To update, fetch the new source and build it again.")),
+            _ => space().into(),
+        }
+    }
+
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let head = row![
             text(t!("Updates")).size(20),
@@ -351,22 +545,40 @@ impl State {
                     container(text(tf!("DrukhalManager {version} is available; you chose not to be told again.", version = &release.version)).size(13).color(c(p.muted))).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
                 } else {
                     let notes = if release.notes.trim().is_empty() { t!("No release notes.") } else { release.notes.clone() };
-                    let installable = drukhal_core::platform::is_flatpak() && !release.prerelease;
+                    let installable = match self.kind {
+                        InstallKind::Flatpak => !release.prerelease,
+                        InstallKind::WindowsInstaller | InstallKind::WindowsPortable => self.asset_name().is_some_and(|name| release.asset(name).is_some()),
+                        InstallKind::LinuxPackage { .. } | InstallKind::Other => false,
+                    };
                     let mut actions = row![].spacing(8);
                     if self.installed() {
                         actions = actions.push(button(text(t!("Restart")).size(14).color(c(p.on_accent))).padding([9, 18]).on_press(Message::Restart).style(move |_, s| pill(p.accent, p.on_accent, s)));
-                    } else if installable {
+                    } else if installable && self.kind == InstallKind::Flatpak {
                         let running = matches!(self.install, Some(Progress::Running(_)));
                         actions = actions.push(button(text(t!("Update")).size(14).color(c(p.on_accent))).padding([9, 18]).on_press_maybe((!running).then_some(Message::InstallUpdate)).style(move |_, s| pill(p.accent, p.on_accent, s)));
+                    } else if installable {
+                        actions = match &self.download {
+                            Some(Download::Running { .. }) => actions.push(button(text(t!("Cancel")).size(14)).padding([9, 18]).on_press(Message::CancelDownload).style(move |_, s| pill(p.container_high, p.on_window, s))),
+                            Some(Download::Ready { .. } | Download::Starting) => actions,
+                            _ => actions.push(button(text(t!("Install update")).size(14).color(c(p.on_accent))).padding([9, 18]).on_press(Message::InstallUpdate).style(move |_, s| pill(p.accent, p.on_accent, s))),
+                        };
                     }
+                    if self.package_command.is_some() {
+                        actions = actions.push(button(text(t!("Copy command")).size(14).color(c(p.on_accent))).padding([9, 18]).on_press(Message::CopyCommand).style(move |_, s| pill(p.accent, p.on_accent, s)));
+                        actions = actions.push(button(text(t!("Open in Terminal")).size(14)).padding([9, 18]).on_press(Message::RunInTerminal).style(move |_, s| pill(p.container_high, p.on_window, s)));
+                    }
+                    let release_page_first = !installable && self.package_command.is_none();
                     actions = actions.push(
-                        button(text(t!("Open release page")).size(14).color(c(if installable { p.on_window } else { p.on_accent })))
+                        button(text(t!("Open release page")).size(14).color(c(if release_page_first { p.on_accent } else { p.on_window })))
                             .padding([9, 18])
                             .on_press(Message::OpenRelease)
-                            .style(move |_, s| if installable { pill(p.container_high, p.on_window, s) } else { pill(p.accent, p.on_accent, s) }),
+                            .style(move |_, s| if release_page_first { pill(p.accent, p.on_accent, s) } else { pill(p.container_high, p.on_window, s) }),
                     );
+                    if self.kind == InstallKind::Other {
+                        actions = actions.push(button(text(t!("Build instructions")).size(14)).padding([9, 18]).on_press(Message::OpenBuildHelp).style(move |_, s| pill(p.container_high, p.on_window, s)));
+                    }
                     actions = actions.push(button(text(t!("Skip this version")).size(14)).padding([9, 18]).on_press(Message::Skip(release.version.clone())).style(move |_, s| pill(p.container_high, p.on_window, s)));
-                    let status: Element<'a, Message> = self.install.as_ref().map_or_else(|| space().into(), |progress| {
+                    let status: Element<'a, Message> = if self.kind != InstallKind::Flatpak { self.install_status(release, p) } else { self.install.as_ref().map_or_else(|| space().into(), |progress| {
                         let (line, color) = match progress {
                             Progress::Running(percent) => (tf!("Updating DrukhalManager… {percent}%", percent = percent), p.muted),
                             #[cfg(unix)]
@@ -376,7 +588,7 @@ impl State {
                             Progress::Failed(message) => (failure(message), p.error),
                         };
                         text(line).size(12).color(c(color)).into()
-                    });
+                    }) };
                     container(
                         column![
                             row![text(if release.prerelease { tf!("Test version {version}", version = &release.version) } else { tf!("Version {version} is available", version = &release.version) }).size(17), if release.prerelease { filled_chip(t!("Test version"), p.warning, p.window) } else { filled_chip(t!("New"), p.accent, p.on_accent) }].spacing(8).align_y(iced::Center),
@@ -394,7 +606,11 @@ impl State {
             }
             Some(Ok(_)) => container(column![text(t!("DrukhalManager is up to date")).size(15), text(tf!("The latest release is {version}.", version = update::CURRENT)).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into(),
             Some(Err(e)) => container(text(tf!("Could not check for updates: {error}", error = e)).size(13).color(c(p.error))).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into(),
-            None => container(column![text(t!("Check for a new release")).size(15), text(if drukhal_core::platform::is_flatpak() { t!("In the Flatpak, updates are installed by the Flatpak update portal from the repository it came from. Open the release page to read what changed.") } else { t!("DrukhalManager can ask GitHub for its latest release. Nothing is downloaded: the release page opens in your browser.") }).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into(),
+            None => container(column![text(t!("Check for a new release")).size(15), text(match self.kind {
+                InstallKind::Flatpak => t!("In the Flatpak, updates are installed by the Flatpak update portal from the repository it came from. Open the release page to read what changed."),
+                InstallKind::WindowsInstaller | InstallKind::WindowsPortable => t!("DrukhalManager can ask GitHub for its latest release. Checking downloads nothing; installing an update asks you first."),
+                InstallKind::LinuxPackage { .. } | InstallKind::Other => t!("DrukhalManager can ask GitHub for its latest release. Nothing is downloaded: the release page opens in your browser."),
+            }).size(12).color(c(p.muted))].spacing(4)).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into(),
         };
 
         let mut workshop = column![].spacing(10);
@@ -553,6 +769,56 @@ mod portal {
 
     pub async fn relaunch() -> Result<(), String> {
         Err("Flatpak is only available on Linux".to_owned())
+    }
+}
+
+/// Downloads the release file, reporting progress until it is checked and
+/// ready (or failed). The download blocks, so it runs on a plain thread of
+/// its own rather than the runtime's pool: quitting the app never waits for it.
+fn fetch(asset: Asset, cancel: Arc<AtomicBool>) -> impl iced::futures::Stream<Item = DownloadEvent> {
+    use iced::futures::SinkExt;
+    use iced::futures::channel::{mpsc, oneshot};
+    iced::stream::channel(32, async move |mut out: mpsc::Sender<DownloadEvent>| {
+        let mut progress = out.clone();
+        let (done, result) = oneshot::channel();
+        std::thread::spawn(move || {
+            // A report dropped because the page is behind is made up by the next.
+            let result = download::download(&asset, &drukhal_core::update::pending::dir(), &mut |received, total| drop(progress.try_send(DownloadEvent::Progress { received, total })), &cancel);
+            let _ = done.send(result);
+        });
+        let event = match result.await {
+            Ok(Ok(done)) => DownloadEvent::Done(done),
+            Ok(Err(download::Error::Cancelled)) => DownloadEvent::Cancelled,
+            Ok(Err(download::Error::Failed(e))) => DownloadEvent::Failed(e),
+            Err(_) => DownloadEvent::Failed(t!("The download failed unexpectedly")),
+        };
+        let _ = out.send(event).await;
+    })
+}
+
+/// Hands over to the downloaded update: the installer runs silently and
+/// starts the app again, the unpacked zip replaces the install and does so.
+/// The file is checked against its checksum again first, and a note is left
+/// for the next start to say how it went. The caller quits once this has
+/// started it.
+fn launch(kind: &InstallKind, file: &std::path::Path, sha256: &str, version: &str) -> Result<(), String> {
+    download::verify_file(file, sha256)?;
+    match kind {
+        InstallKind::WindowsInstaller => {
+            let log = update::pending::setup_log();
+            update::pending::write(&update::pending::Pending { version: version.to_owned(), log: log.display().to_string(), error: None })?;
+            let mut log_arg = std::ffi::OsString::from("/LOG=");
+            log_arg.push(&log);
+            let mut args = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"].map(std::ffi::OsString::from).to_vec();
+            args.push(log_arg);
+            drukhal_core::diagnostics::log!("updates", "Starting the installer {}", file.display());
+            drukhal_core::platform::spawn_detached(file, &args).map_err(|e| tf!("Could not start the installer: {error}", error = e))
+        }
+        InstallKind::WindowsPortable => {
+            let install = drukhal_core::platform::windows_install_root().ok_or_else(|| t!("Could not find where DrukhalManager is installed"))?;
+            portable::begin(file, &install, version)
+        }
+        _ => Err(t!("This install can't update itself")),
     }
 }
 

@@ -79,7 +79,7 @@ pub const CONFLICT_SHORTCUTS: &[Shortcut] = &[
 fn diagnostic_facts(library: &Library) -> Vec<(&'static str, String)> {
     let env = |name: &str| std::env::var(name).unwrap_or_else(|_| "unknown".to_owned());
     vec![
-        ("DrukhalManager", format!("{} ({})", update::CURRENT, if drukhal_core::platform::is_flatpak() { "Flatpak" } else { "native" })),
+        ("DrukhalManager", format!("{} ({})", update::CURRENT, drukhal_core::platform::install_kind().name())),
         ("Stellaris", library.game.as_ref().and_then(|g| g.version.clone()).unwrap_or_else(|| "not found".to_owned())),
         ("System", diagnostics::distro()),
         ("Desktop", format!("{} ({})", env("XDG_CURRENT_DESKTOP"), env("XDG_SESSION_TYPE"))),
@@ -103,6 +103,20 @@ pub fn diagnostics_report(library: &Library) -> String {
 fn report(mut facts: Vec<(&'static str, String)>, kind: Kind, model: &str) -> String {
     facts.insert(5, ("AI provider", provider_summary(kind, model.trim())));
     diagnostics::report(&facts, 200)
+}
+
+/// "Version 3.1.0 (Flatpak)": the version and how this copy was installed.
+pub fn version_line() -> String {
+    use drukhal_core::platform::InstallKind;
+    let kind = match drukhal_core::platform::install_kind() {
+        InstallKind::Flatpak => t!("Flatpak"),
+        InstallKind::WindowsInstaller => t!("Windows installer"),
+        InstallKind::WindowsPortable => t!("Windows, portable"),
+        InstallKind::LinuxPackage { package: Some(package) } => tf!("Linux package {package}", package = package),
+        InstallKind::LinuxPackage { package: None } => t!("Linux package"),
+        InstallKind::Other => t!("Built from source"),
+    };
+    tf!("Version {version} ({kind})", version = update::CURRENT, kind = kind)
 }
 
 fn kind_of(provider: &Provider) -> Kind {
@@ -812,10 +826,9 @@ impl Draft {
     }
 
     fn updates_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
-        let flatpak = drukhal_core::platform::is_flatpak();
-        let version = if flatpak { tf!("Version {version} (Flatpak)", version = update::CURRENT) } else { tf!("Version {version}", version = update::CURRENT) };
+        let kind = drukhal_core::platform::install_kind();
         let mut rows = vec![
-            text(version).size(13).into(),
+            text(version_line()).size(13).into(),
             text(t!("DrukhalManager")).size(18).into(),
             self.toggle(p, t!("Check for updates at startup"), self.check_at_startup, Message::CheckAtStartup),
             self.toggle(p, t!("Include test versions, which may have bugs"), self.prereleases, Message::Prereleases),
@@ -843,8 +856,12 @@ impl Draft {
                         .spacing(6)
                         .into(),
                     );
-                    if flatpak && !release.prerelease {
-                        rows.push(text(t!("To install it, open the Updates page and press Update.")).size(12).color(c(p.muted)).into());
+                    use drukhal_core::platform::InstallKind;
+                    match kind {
+                        InstallKind::Flatpak if !release.prerelease => rows.push(text(t!("To install it, open the Updates page and press Update.")).size(12).color(c(p.muted)).into()),
+                        InstallKind::WindowsInstaller | InstallKind::WindowsPortable => rows.push(text(t!("To install it, open the Updates page and press Install update.")).size(12).color(c(p.muted)).into()),
+                        InstallKind::LinuxPackage { .. } | InstallKind::Other => rows.push(text(t!("The Updates page shows how to update this install.")).size(12).color(c(p.muted)).into()),
+                        InstallKind::Flatpak => {}
                     }
                 }
                 Ok(_) => rows.push(text(t!("DrukhalManager is up to date")).size(13).color(c(p.success)).into()),
@@ -864,7 +881,7 @@ impl Draft {
             t!("About DrukhalManager"),
             vec![
                 text(t!("DrukhalManager")).size(18).into(),
-                text(if drukhal_core::platform::is_flatpak() { tf!("Version {version} (Flatpak)", version = update::CURRENT) } else { tf!("Version {version}", version = update::CURRENT) }).size(13).into(),
+                text(version_line()).size(13).into(),
                 self.label(p, t!("Manage Stellaris mods and merge their conflicts")),
                 self.label(p, t!("Made by Dukko. Released under the MIT License.")),
                 row![link(t!("Website"), Message::OpenWebsite), link(t!("Report an Issue"), Message::OpenIssues)].spacing(6).into(),

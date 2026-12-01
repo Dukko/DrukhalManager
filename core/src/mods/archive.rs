@@ -103,7 +103,7 @@ pub fn files_in(content: &Path, cache: &Path) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn extract(zip: &Path, to: &Path) -> io::Result<()> {
+pub fn extract(zip: &Path, to: &Path) -> io::Result<()> {
     let mut archive = zip::ZipArchive::new(std::fs::File::open(zip)?).map_err(io::Error::other)?;
     check_entries(archive.len())?;
     let mut total = 0;
