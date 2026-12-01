@@ -1918,6 +1918,8 @@ struct Capabilities {
     structured_output: bool,
     fallbacks: bool,
     stream_options: bool,
+    /// OpenRouter's unified `reasoning.effort`, when it should be sent.
+    reasoning: Option<&'static str>,
 }
 
 impl Capabilities {
@@ -1928,6 +1930,7 @@ impl Capabilities {
             structured_output: true,
             fallbacks: has_fallback(model),
             stream_options: true,
+            reasoning: None,
         }
     }
 
@@ -1938,32 +1941,184 @@ impl Capabilities {
             structured_output: false,
             fallbacks: false,
             stream_options: false,
+            reasoning: None,
         }
     }
 }
 
-/// Documented `(max_input_tokens, max_output_tokens)` limits per provider/model.
-fn model_limits(provider: &Provider) -> (u64, u64) {
+/// What a model can take in and give back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Limits {
+    max_input: u64,
+    max_output: u64,
+    /// The model's whole window, when known; input and output share it.
+    context: Option<u64>,
+}
+
+/// How much a request may reason, as OpenRouter's share of `max_tokens`
+/// (medium is about half, low about a fifth).
+const REASONING_EFFORT: &str = "medium";
+const RETRY_REASONING_EFFORT: &str = "low";
+/// Room left for reasoning on top of the answer. Reasoning tokens count
+/// against `max_tokens`, so without this a long prompt starves the answer.
+const REASONING_ALLOWANCE: u64 = 24_000;
+/// The fewest tokens an answer is given room for.
+const MIN_ANSWER_TOKENS: u64 = 8192;
+
+/// The `max_tokens` to ask for, and the most the model could give on a retry.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Budget {
+    tokens: u64,
+    retry_tokens: u64,
+}
+
+/// Documented limits per provider/model; for OpenRouter, the model's real ones
+/// when its list can be read.
+fn model_limits(provider: &Provider) -> Limits {
     match provider {
-        Provider::Anthropic { .. } => (185_000, 64_000),
-        Provider::OpenAiCompatible { .. } => (115_000, 32_768),
+        Provider::Anthropic { .. } => Limits {
+            max_input: 185_000,
+            max_output: 64_000,
+            context: None,
+        },
+        Provider::OpenAiCompatible {
+            base_url,
+            model,
+            api_key,
+        } => {
+            let known = is_openrouter(base_url)
+                .then(|| openrouter_limits(base_url, model, api_key))
+                .flatten();
+            known.unwrap_or(Limits {
+                max_input: 115_000,
+                max_output: 32_768,
+                context: None,
+            })
+        }
     }
+}
+
+fn is_openrouter(base_url: &str) -> bool {
+    host(base_url).eq_ignore_ascii_case("openrouter.ai")
+}
+
+/// Reads every model's limits from an OpenRouter model list: its context
+/// length and, when the top provider states one, the most it will complete.
+fn listed_limits(list: &Value) -> std::collections::HashMap<String, Limits> {
+    let Some(entries) = list["data"].as_array() else {
+        return Default::default();
+    };
+    entries
+        .iter()
+        .filter_map(|m| {
+            let id = m["id"].as_str()?;
+            let context = m["context_length"].as_u64().filter(|&c| c > 0)?;
+            let stated = m
+                .pointer("/top_provider/max_completion_tokens")
+                .and_then(Value::as_u64)
+                .filter(|&n| n > 0);
+            Some((
+                id.to_owned(),
+                Limits {
+                    max_input: context / 8 * 7,
+                    max_output: stated.unwrap_or(32_768).min(context),
+                    context: Some(context),
+                },
+            ))
+        })
+        .collect()
+}
+
+#[derive(Default)]
+struct LimitsCache {
+    models: std::collections::HashMap<String, Limits>,
+    loaded: bool,
+    failed_at: Option<std::time::Instant>,
+}
+
+/// How long after a failed model-list fetch before trying again.
+const LIMITS_RETRY_AFTER: Duration = Duration::from_secs(120);
+
+/// The model's limits from OpenRouter's list, fetched once and kept in memory.
+/// `None` when the list can't be read or doesn't have the model.
+fn openrouter_limits(base_url: &str, model: &str, api_key: &str) -> Option<Limits> {
+    static CACHE: OnceLock<std::sync::Mutex<LimitsCache>> = OnceLock::new();
+    let mut cache = CACHE.get_or_init(Default::default).lock().ok()?;
+    if !cache.loaded && cache.failed_at.is_none_or(|t| t.elapsed() > LIMITS_RETRY_AFTER) {
+        match fetch_model_list(base_url, api_key) {
+            Some(list) => {
+                cache.models = listed_limits(&list);
+                cache.loaded = true;
+                cache.failed_at = None;
+            }
+            None => cache.failed_at = Some(std::time::Instant::now()),
+        }
+    }
+    cache.models.get(model).copied()
+}
+
+fn fetch_model_list(base_url: &str, api_key: &str) -> Option<Value> {
+    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    let mut request = model_list_agent().get(&url);
+    if !api_key.is_empty() {
+        request = request.header("authorization", &format!("Bearer {}", api_key.trim()));
+    }
+    let mut response = request.call().ok()?;
+    if response.status() != 200 {
+        return None;
+    }
+    response.body_mut().read_json().ok()
+}
+
+/// The longest version of the object in a prompt, in tokens: the merged
+/// answer is about that long. `None` when the prompt has no version blocks.
+fn largest_version_tokens(prompt: &str) -> Option<u64> {
+    let mut largest = None;
+    let mut rest = prompt;
+    while let Some(open) = rest.find("\n<") {
+        let after = &rest[open + 2..];
+        let name_end = after.find(['-', ' ', '>', '\n']).unwrap_or(after.len());
+        let name = &after[..name_end];
+        let Some(close) = after.find(&format!("</{name}-")) else {
+            rest = after;
+            continue;
+        };
+        if matches!(name, "mod" | "vanilla" | "result" | "original" | "game") {
+            largest = largest.max(Some(tokens(&after[..close])));
+        }
+        rest = &after[close..];
+    }
+    largest
 }
 
 /// Computes `max_tokens` from the prompt size and model limits, failing early
 /// with an actionable message if the input exceeds the model's context budget.
-fn output_budget(provider: &Provider, system: &str, prompt: &str) -> Result<u64, String> {
-    let (max_in, max_out) = model_limits(provider);
+fn output_budget(provider: &Provider, system: &str, prompt: &str) -> Result<Budget, String> {
+    budget_for(model_limits(provider), provider.model_name(), system, prompt)
+}
+
+fn budget_for(limits: Limits, model: &str, system: &str, prompt: &str) -> Result<Budget, String> {
     let est_in = tokens(system) + tokens(prompt);
-    if est_in > max_in {
+    if est_in > limits.max_input {
         return Err(tf!(
             "This merge is too large for {model} (~{tokens} input tokens, limit {limit}); try splitting it into individual objects or merging two versions at a time.",
-            model = provider.model_name(),
+            model = model,
             tokens = est_in,
-            limit = max_in
+            limit = limits.max_input
         ));
     }
-    Ok((tokens(prompt) / 2 + 8192).min(max_out))
+    let answer = match largest_version_tokens(prompt) {
+        Some(largest) => (largest + largest / 4 + 1024).max(MIN_ANSWER_TOKENS),
+        None => tokens(prompt) / 2 + 8192,
+    };
+    let room = limits
+        .context
+        .map_or(u64::MAX, |c| c.saturating_sub(est_in))
+        .min(limits.max_output);
+    Ok(Budget {
+        tokens: (answer + REASONING_ALLOWANCE).min(room),
+        retry_tokens: room,
+    })
 }
 
 fn is_unsupported_param_error(status: u16, reply: &Value) -> bool {
@@ -1985,6 +2140,7 @@ fn is_unsupported_param_error(status: u16, reply: &Value) -> bool {
         "output_config",
         "response_format",
         "stream_options",
+        "reasoning",
         "fallbacks",
         "json_schema",
     ]
@@ -2036,7 +2192,8 @@ fn complete_as(
 ) -> Result<Merged, String> {
     let current = INSTRUCTIONS.read().map(|s| s.clone()).unwrap_or_default();
     let system = with_instructions(system, &current);
-    let max_tokens = output_budget(provider, &system, prompt)?;
+    let budget = output_budget(provider, &system, prompt)?;
+    let max_tokens = budget.tokens;
     let req_hash = &super::ai_cache::sha256_hex(&format!("{system}\n{prompt}"))[..12];
     // Who was asked and what it cost; never the prompt or the key.
     let who = match provider {
@@ -2055,7 +2212,16 @@ fn complete_as(
             model,
             api_key,
         } => merge_openai(
-            base_url, model, api_key, &system, prompt, max_tokens, reply, cancel, on,
+            base_url,
+            model,
+            api_key,
+            &system,
+            prompt,
+            max_tokens,
+            budget.retry_tokens,
+            reply,
+            cancel,
+            on,
         ),
     };
     // The stream parsers can only say the reply was cut off; name the model
@@ -2064,6 +2230,11 @@ fn complete_as(
         if e == t!("The merged result was too long and got cut off.") {
             tf!(
                 "{model} hit its output limit before finishing the merge. Try again, choose a model with a larger output limit, or merge this object by hand.",
+                model = provider.model_name()
+            )
+        } else if e == t!("The merged result was too long and got cut off while the model was still reasoning.") {
+            tf!(
+                "{model} spent its output limit thinking and didn't finish the merge. Try again, pick a non-reasoning or larger model, or merge this object by hand.",
                 model = provider.model_name()
             )
         } else {
@@ -2426,15 +2597,39 @@ fn count_thinking(total: &mut usize, added: usize) -> Result<(), String> {
 
 /// Logs what a reply cut off at the output limit had used, so a bug report
 /// shows whether the model spent the budget on reasoning.
-fn log_cut_off(usage: Option<&Usage>) {
+fn log_cut_off(usage: Option<&Usage>, reasoning: Option<u64>) {
     if let Some(u) = usage {
+        let split = reasoning
+            .map(|r| format!(" ({r} reasoning)"))
+            .unwrap_or_default();
         crate::diagnostics::log!(
             "ai",
-            "Reply cut off at the output limit after {} input and {} output tokens",
+            "Reply cut off at the output limit after {} input, {} output{split}",
             u.input,
             u.output
         );
     }
+}
+
+/// What a reply cut off at the output limit had spent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct CutOff {
+    output: u64,
+    reasoning: u64,
+}
+
+impl CutOff {
+    /// Whether most of the output went on reasoning rather than the answer.
+    fn mostly_reasoning(&self) -> bool {
+        self.output > 0 && self.reasoning * 2 >= self.output
+    }
+}
+
+/// Whether a reply cut off at the limit is worth one more try: only when
+/// reasoning ate the output, nothing was retried yet, and the retry would
+/// differ from the request that failed.
+fn should_retry_cut_off(cut: CutOff, retried: bool, request_can_change: bool) -> bool {
+    !retried && request_can_change && cut.mostly_reasoning()
 }
 
 /// Reads Server-Sent Events, calling `f` with each event's data.
@@ -2534,7 +2729,7 @@ fn anthropic_stream(
     match stop_reason.as_deref() {
         Some("refusal") => Err(t!("Claude declined to merge this object.")),
         Some("max_tokens") => {
-            log_cut_off(Some(&usage));
+            log_cut_off(Some(&usage), None);
             Err(t!("The merged result was too long and got cut off."))
         }
         _ => parse_reply(reply, &text).map(|m| Merged {
@@ -2564,6 +2759,9 @@ fn openai_body(
     if caps.structured_output {
         body["response_format"] = json!({"type": "json_schema", "json_schema": {"name": "merge", "strict": true, "schema": schema(reply)}});
     }
+    if let Some(effort) = caps.reasoning {
+        body["reasoning"] = json!({"effort": effort});
+    }
     body
 }
 
@@ -2575,6 +2773,7 @@ fn merge_openai(
     system: &str,
     prompt: &str,
     max_tokens: u64,
+    retry_tokens: u64,
     reply: Reply,
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
@@ -2586,6 +2785,11 @@ fn merge_openai(
     }
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let mut caps = Capabilities::full(model);
+    // Only OpenRouter documents `reasoning`; other servers get nothing, since
+    // an unknown field is a hard error on some of them.
+    caps.reasoning = is_openrouter(base_url).then_some(REASONING_EFFORT);
+    let mut max_tokens = max_tokens;
+    let mut retried = false;
     loop {
         let body = openai_body(model, system, prompt, max_tokens, reply, caps);
         let mut response = with_backoff(cancel, on, || {
@@ -2602,7 +2806,7 @@ fn merge_openai(
         let status = response.status().as_u16();
         if status != 200 {
             let reply: Value = response.body_mut().read_json().unwrap_or(Value::Null);
-            if (caps.structured_output || caps.stream_options)
+            if (caps.structured_output || caps.stream_options || caps.reasoning.is_some())
                 && is_unsupported_param_error(status, &reply)
             {
                 caps = Capabilities::minimal();
@@ -2610,12 +2814,35 @@ fn merge_openai(
             }
             return Err(http_error("The AI provider", status, &reply));
         }
-        return openai_stream(
+        let mut cut = None;
+        let result = openai_stream_counted(
             stream_reader(response.into_body(), cancel),
             reply,
             cancel,
             on,
+            &mut cut,
         );
+        let Some(cut) = cut else {
+            return result;
+        };
+        let can_change = caps.reasoning.is_some() || retry_tokens > max_tokens;
+        if should_retry_cut_off(cut, retried, can_change) {
+            retried = true;
+            max_tokens = max_tokens.max(retry_tokens);
+            if caps.reasoning.is_some() {
+                caps.reasoning = Some(RETRY_REASONING_EFFORT);
+            }
+            on(Progress::Thinking(
+                "\nThe model spent its output limit reasoning; trying once more with less reasoning.\n"
+                    .into(),
+            ));
+            continue;
+        }
+        return Err(if cut.mostly_reasoning() {
+            t!("The merged result was too long and got cut off while the model was still reasoning.")
+        } else {
+            t!("The merged result was too long and got cut off.")
+        });
     }
 }
 
@@ -2637,11 +2864,24 @@ fn split_think(raw: &str) -> (&str, &str) {
     }
 }
 
+#[cfg(test)]
 fn openai_stream(
+    reader: impl BufRead,
+    reply: Reply,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Merged, String> {
+    openai_stream_counted(reader, reply, cancel, on, &mut None)
+}
+
+/// Like [`openai_stream`], and when the reply is cut off at the output limit
+/// sets `cut` to what it had spent.
+fn openai_stream_counted(
     mut reader: impl BufRead,
     reply: Reply,
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
+    cut: &mut Option<CutOff>,
 ) -> Result<Merged, String> {
     // Some servers ignore `stream` and send a single JSON reply.
     let first = reader
@@ -2671,6 +2911,7 @@ fn openai_stream(
     let mut thinking_total = 0;
     let mut finish = None;
     let mut usage = None;
+    let mut reported_reasoning = None;
     read_sse(reader, cancel, |data| {
         if data.trim() == "[DONE]" {
             return Ok(());
@@ -2682,6 +2923,7 @@ fn openai_stream(
         }
         if chunk["usage"].is_object() {
             usage = openai_usage(&chunk["usage"]);
+            reported_reasoning = reasoning_tokens(&chunk["usage"]);
         }
         let choice = &chunk["choices"][0];
         if let Some(reason) = choice["finish_reason"].as_str() {
@@ -2714,12 +2956,28 @@ fn openai_stream(
     })?;
     match finish.as_deref() {
         Some("length") => {
-            log_cut_off(usage.as_ref());
+            let answer = split_think(&raw).1.len();
+            // About four bytes a token when the provider doesn't count them.
+            let estimate = |bytes: usize| (bytes as u64).div_ceil(4);
+            let spent = CutOff {
+                output: usage
+                    .as_ref()
+                    .map_or(estimate(thinking_total + answer), |u| u.output),
+                reasoning: reported_reasoning.unwrap_or(estimate(thinking_total)),
+            };
+            log_cut_off(usage.as_ref(), Some(spent.reasoning));
+            *cut = Some(spent);
             Err(t!("The merged result was too long and got cut off."))
         }
         Some("content_filter") => Err(t!("The model declined to merge this object.")),
         _ => parse_reply(reply, split_think(&raw).1).map(|m| Merged { usage, ..m }),
     }
+}
+
+/// The reasoning tokens a provider counted inside the completion, when it says.
+fn reasoning_tokens(u: &Value) -> Option<u64> {
+    u.pointer("/completion_tokens_details/reasoning_tokens")
+        .and_then(Value::as_u64)
 }
 
 fn openai_usage(u: &Value) -> Option<Usage> {
@@ -3053,7 +3311,7 @@ fn parse_openai(status: u16, reply: &Value) -> Result<Merged, String> {
     match choice["finish_reason"].as_str() {
         Some("length") => {
             let usage = openai_usage(&reply["usage"]);
-            log_cut_off(usage.as_ref());
+            log_cut_off(usage.as_ref(), reasoning_tokens(&reply["usage"]));
             return Err(t!("The merged result was too long and got cut off."));
         }
         Some("content_filter") => return Err(t!("The model declined to merge this object.")),
@@ -4105,7 +4363,136 @@ mod tests {
             model: "m".into(),
             api_key: String::new(),
         };
-        assert!(output_budget(&provider, "sys", "tiny").unwrap() >= 8192);
+        let budget = output_budget(&provider, "sys", "tiny").unwrap();
+        assert!(budget.tokens >= 8192 + 24_000);
+    }
+
+    fn version_block(chars: usize) -> String {
+        format!("\n<mod-abcd1234 name=\"M\" file=\"m.txt\">\n{}\n</mod-abcd1234>\n", "x".repeat(chars))
+    }
+
+    const OPEN_LIMITS: Limits = Limits {
+        max_input: 115_000,
+        max_output: 65_536,
+        context: None,
+    };
+
+    #[test]
+    fn budget_is_the_answer_plus_reasoning_room() {
+        // 3000 chars is 1000 tokens: the answer floor of 8192 applies.
+        let small = budget_for(OPEN_LIMITS, "m", "sys", &version_block(3000)).unwrap();
+        assert_eq!(small.tokens, 8192 + 24_000);
+        // About 10000 tokens: that, a quarter more, and 1024 for the answer.
+        let big = budget_for(OPEN_LIMITS, "m", "sys", &version_block(30_000)).unwrap();
+        assert_eq!(big.tokens, 13_540 + 24_000);
+    }
+
+    #[test]
+    fn budget_is_capped_by_the_output_limit_and_the_window() {
+        let capped = Limits { max_output: 20_000, ..OPEN_LIMITS };
+        let b = budget_for(capped, "m", "sys", &version_block(3000)).unwrap();
+        assert_eq!((b.tokens, b.retry_tokens), (20_000, 20_000));
+        // 30000 chars of input is ~10000 tokens, leaving 12000 of a 22000 window.
+        let windowed = Limits { context: Some(22_000), ..OPEN_LIMITS };
+        let b = budget_for(windowed, "m", "", &version_block(30_000)).unwrap();
+        assert_eq!(b.tokens, 22_000 - tokens(&version_block(30_000)));
+    }
+
+    #[test]
+    fn prompts_without_versions_keep_the_half_prompt_estimate() {
+        let prompt = "y".repeat(60_000);
+        let b = budget_for(OPEN_LIMITS, "m", "", &prompt).unwrap();
+        assert_eq!(b.tokens, 10_000 + 8192 + 24_000);
+    }
+
+    #[test]
+    fn reads_openrouter_limits_from_the_model_list() {
+        let list = json!({"data": [
+            {"id": "vendor/reasoner", "context_length": 131072,
+             "top_provider": {"max_completion_tokens": 65536}},
+            {"id": "vendor/unstated", "context_length": 32000,
+             "top_provider": {"max_completion_tokens": null}},
+            {"id": "vendor/no-context"}
+        ]});
+        let limits = listed_limits(&list);
+        assert_eq!(
+            limits["vendor/reasoner"],
+            Limits { max_input: 114_688, max_output: 65_536, context: Some(131_072) }
+        );
+        assert_eq!(limits["vendor/unstated"].max_output, 32_000);
+        assert!(!limits.contains_key("vendor/no-context"));
+    }
+
+    #[test]
+    fn reasoning_effort_is_sent_only_when_enabled() {
+        let mut caps = Capabilities::full("m");
+        caps.reasoning = Some("medium");
+        let body = openai_body("m", "s", "p", 100, Reply::Merge, caps);
+        assert_eq!(body["reasoning"], json!({"effort": "medium"}));
+        let plain = openai_body("m", "s", "p", 100, Reply::Merge, Capabilities::full("m"));
+        assert!(plain.get("reasoning").is_none());
+        assert!(is_unsupported_param_error(
+            400,
+            &json!({"error": {"message": "Unsupported parameter: reasoning"}})
+        ));
+    }
+
+    #[test]
+    fn retries_a_cut_off_only_when_reasoning_ate_the_output() {
+        let thinking = CutOff { output: 20_000, reasoning: 19_000 };
+        let answering = CutOff { output: 20_000, reasoning: 2_000 };
+        assert!(should_retry_cut_off(thinking, false, true));
+        assert!(!should_retry_cut_off(thinking, true, true), "only once");
+        assert!(!should_retry_cut_off(thinking, false, false), "nothing to change");
+        assert!(!should_retry_cut_off(answering, false, true));
+    }
+
+    #[test]
+    fn a_reasoning_cut_off_is_retried_with_the_full_budget() {
+        use std::io::Write;
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen = calls.clone();
+        let (url, _) = serve(move |mut stream| {
+            read_request(&mut stream);
+            let body = if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                "data: {\"choices\":[{\"delta\":{\"reasoning\":\"hmm\"},\"finish_reason\":\"length\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":900,\"completion_tokens_details\":{\"reasoning_tokens\":900}}}\n\ndata: [DONE]\n\n".to_owned()
+            } else {
+                let answer = json!({"script": "a = {}", "notes": "ok"}).to_string();
+                let chunk = json!({"choices": [{"delta": {"content": answer}}]});
+                format!("data: {chunk}\n\ndata: [DONE]\n\n")
+            };
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let merged = merge_openai(&url, "m", "", "sys", "prompt", 1000, 4000, Reply::Merge, None, &mut |_| {}).unwrap();
+        assert_eq!(merged.script, "a = {}");
+        assert_eq!(calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn a_reasoning_cut_off_that_stays_cut_off_says_so() {
+        use std::io::Write;
+        let (url, _) = serve(|mut stream| {
+            read_request(&mut stream);
+            let body = "data: {\"choices\":[{\"delta\":{\"reasoning\":\"hmm\"},\"finish_reason\":\"length\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":900,\"completion_tokens_details\":{\"reasoning_tokens\":900}}}\n\ndata: [DONE]\n\n";
+            write!(
+                stream,
+                "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len()
+            )
+            .unwrap();
+        });
+        let provider = Provider::OpenAiCompatible {
+            base_url: url,
+            model: "reasoner-x".into(),
+            api_key: String::new(),
+        };
+        let err = complete(&provider, "sys", "prompt", &mut |_| {}).unwrap_err();
+        assert!(err.contains("reasoner-x") && err.contains("thinking"), "{err}");
     }
 
     #[test]
@@ -4749,7 +5136,7 @@ mod tests {
         });
 
         for _ in 0..2 {
-            let merged = merge_openai(&url, "m", "", "sys", "prompt", 1000, Reply::Merge, None, &mut |_| {}).unwrap();
+            let merged = merge_openai(&url, "m", "", "sys", "prompt", 1000, 1000, Reply::Merge, None, &mut |_| {}).unwrap();
             assert_eq!(merged.script, "x = 1");
         }
 
@@ -4782,7 +5169,7 @@ mod tests {
             PADDING,
         );
 
-        let err = merge_openai(&url, "m", "", "sys", "prompt", 1000, Reply::Merge, None, &mut |_| {}).unwrap_err();
+        let err = merge_openai(&url, "m", "", "sys", "prompt", 1000, 1000, Reply::Merge, None, &mut |_| {}).unwrap_err();
 
         assert_eq!(err, "The AI provider's reply is longer than 32 MiB, so it was cut off.");
     }
@@ -4795,7 +5182,7 @@ mod tests {
             SPACES,
         );
 
-        let err = merge_openai(&url, "m", "", "sys", "prompt", 1000, Reply::Merge, None, &mut |_| {}).unwrap_err();
+        let err = merge_openai(&url, "m", "", "sys", "prompt", 1000, 1000, Reply::Merge, None, &mut |_| {}).unwrap_err();
 
         assert_eq!(err, "The AI provider's reply is longer than 32 MiB, so it was cut off.");
     }
@@ -4880,7 +5267,7 @@ mod tests {
         };
         let mut thinking = Vec::new();
 
-        let err = merge_openai(&url, "m", "", "sys", "prompt", 1000, Reply::Merge, Some(&token), &mut |p| {
+        let err = merge_openai(&url, "m", "", "sys", "prompt", 1000, 1000, Reply::Merge, Some(&token), &mut |p| {
             if let Progress::Thinking(t) = p {
                 thinking.push(t);
                 seen.send(()).unwrap();

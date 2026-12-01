@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.0.3\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-01 16:07+0000\n"
+"POT-Creation-Date: 2026-12-01 16:27+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -46,12 +46,20 @@ msgstr ""
 msgid "This merge is too large for {model} (~{tokens} input tokens, limit {limit}); try splitting it into individual objects or merging two versions at a time."
 msgstr ""
 
-#: core/src/merge/ai.rs core/src/merge/ai.rs core/src/merge/ai.rs core/src/merge/ai.rs
+#: core/src/merge/ai.rs core/src/merge/ai.rs core/src/merge/ai.rs core/src/merge/ai.rs core/src/merge/ai.rs
 msgid "The merged result was too long and got cut off."
 msgstr ""
 
 #: core/src/merge/ai.rs
 msgid "{model} hit its output limit before finishing the merge. Try again, choose a model with a larger output limit, or merge this object by hand."
+msgstr ""
+
+#: core/src/merge/ai.rs core/src/merge/ai.rs
+msgid "The merged result was too long and got cut off while the model was still reasoning."
+msgstr ""
+
+#: core/src/merge/ai.rs
+msgid "{model} spent its output limit thinking and didn't finish the merge. Try again, pick a non-reasoning or larger model, or merge this object by hand."
 msgstr ""
 
 #: core/src/merge/ai.rs
