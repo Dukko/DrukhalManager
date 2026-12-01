@@ -114,13 +114,20 @@ jobs:
           name: DrukhalManager-windows-installer
       - name: Zip
         run: cd bundle && zip -qr9 ../DrukhalManager-windows-x64.zip DrukhalManager
+      # The app verifies downloads against <asset>.sha256 (sha256sum format).
+      - name: Checksums
+        run: |
+          sha256sum DrukhalManager-windows-x64.zip > DrukhalManager-windows-x64.zip.sha256
+          sha256sum DrukhalManager-setup-x64.exe > DrukhalManager-setup-x64.exe.sha256
       # The Flatpak release workflow creates the release with its notes;
       # wait for it rather than create one without them.
       - name: Attach the zip and the installer to the release
         run: |
           for _ in $(seq 60); do
             if gh release view "$TAG" >/dev/null 2>&1; then
-              gh release upload "$TAG" DrukhalManager-windows-x64.zip DrukhalManager-setup-x64.exe --clobber
+              gh release upload "$TAG" \
+                DrukhalManager-windows-x64.zip DrukhalManager-windows-x64.zip.sha256 \
+                DrukhalManager-setup-x64.exe DrukhalManager-setup-x64.exe.sha256 --clobber
               exit 0
             fi
             sleep 30

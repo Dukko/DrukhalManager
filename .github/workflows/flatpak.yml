@@ -99,8 +99,10 @@ jobs:
           TAG: ${{ inputs.tag || github.ref_name }}
           PRERELEASE: ${{ steps.kind.outputs.prerelease }}
         run: |
+          # The app verifies downloads against <asset>.sha256 (sha256sum format).
+          sha256sum DrukhalManager.flatpak > DrukhalManager.flatpak.sha256
           if gh release view "$TAG" >/dev/null 2>&1; then
-            gh release upload "$TAG" DrukhalManager.flatpak --clobber
+            gh release upload "$TAG" DrukhalManager.flatpak DrukhalManager.flatpak.sha256 --clobber
           else
             # The notes the app shows when offering this update, from the
             # <release> written for it in the metainfo.
@@ -108,9 +110,9 @@ jobs:
             kind=()
             if [ "$PRERELEASE" = true ]; then kind=(--prerelease); fi
             if [ -s "$RUNNER_TEMP/notes.md" ]; then
-              gh release create "$TAG" DrukhalManager.flatpak --verify-tag "${kind[@]}" --notes-file "$RUNNER_TEMP/notes.md"
+              gh release create "$TAG" DrukhalManager.flatpak DrukhalManager.flatpak.sha256 --verify-tag "${kind[@]}" --notes-file "$RUNNER_TEMP/notes.md"
             else
-              gh release create "$TAG" DrukhalManager.flatpak --verify-tag "${kind[@]}" --generate-notes
+              gh release create "$TAG" DrukhalManager.flatpak DrukhalManager.flatpak.sha256 --verify-tag "${kind[@]}" --generate-notes
             fi
           fi
 
