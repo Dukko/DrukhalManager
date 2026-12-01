@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.3" date="2026-12-01">
+      <description>
+        <p>Install updates from inside the app, a more readable conflict comparison, and a fix for start screen message conflicts.</p>
+        <ul>
+          <li>Fixed: start screen messages were shown as a single conflict across every mod that adds them (a 3.0.2 regression); now only a file that two mods ship under the same name is a conflict</li>
+          <li>The conflict comparison stays readable with many mods: mod columns scroll sideways, the merge draft stays in view, and a Keep… menu replaces the buttons when more than four mods are involved</li>
+          <li>Install DrukhalManager updates from inside the app: the Windows installer and zip download, check and install the new version and restart; Linux packages show the update command and can open it in a terminal; the Flatpak installs through Flatpak as before</li>
+          <li>Release downloads are published with SHA-256 checksums</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.2" date="2026-12-01">
       <description>
         <p>Delete local mods from the app, pick collection files with the system file dialog, and conflict rules that follow Irony Mod Manager.</p>
