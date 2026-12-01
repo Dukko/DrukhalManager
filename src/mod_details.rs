@@ -31,6 +31,8 @@ pub enum Message {
     Down,
     Folder,
     Workshop,
+    /// Ask to delete a local mod.
+    Delete,
     /// A problem's fix: order the mods after what they depend on.
     SortDependencies,
     /// A problem's fix: enable or open what the mod requires.
@@ -222,14 +224,18 @@ pub fn inspector<'a>(
     };
     let alias_hint = if m.descriptor.name.trim().is_empty() { t!("Name, as the mod doesn't give one") } else { tf!("Name shown instead of “{name}”", name = real_name(library, i)) };
     let alias_saved = !alias.is_empty();
-    let actions = row![
+    let mut actions = row![
         quiet(t!("Up"), icons::UP, pos.filter(|&p| p > 0).map(|_| Message::Up)),
         quiet(t!("Down"), icons::DOWN_ARROW, pos.filter(|&p| p + 1 < library.state.enabled.len()).map(|_| Message::Down)),
         quiet(t!("Folder"), icons::FOLDER, m.content.is_some().then_some(Message::Folder)),
         quiet(t!("Workshop"), icons::LINK, m.descriptor.remote_file_id.map(|_| Message::Workshop)),
-        button(text(if alias_saved { t!("Save name") } else { t!("Use the mod's name") }).size(12)).padding([8, 12]).on_press(Message::SaveAlias).style(move |_, s| pill(p.secondary, p.on_window, s)),
-    ]
-    .spacing(8)
+    ];
+    if mods::remove::can_delete(m) {
+        actions = actions.push(button(row![icon(icons::TRASH, 16, p.error), text(t!("Delete…")).size(13).color(c(p.error))].spacing(6).align_y(iced::Center)).padding([8, 14]).on_press(Message::Delete).style(move |_, s| ghost(p.error, s)));
+    }
+    let actions = actions
+        .push(button(text(if alias_saved { t!("Save name") } else { t!("Use the mod's name") }).size(12)).padding([8, 12]).on_press(Message::SaveAlias).style(move |_, s| pill(p.secondary, p.on_window, s)))
+        .spacing(8)
     .align_y(iced::Center)
     .wrap()
     .vertical_spacing(8);
@@ -256,7 +262,7 @@ pub fn inspector<'a>(
                 thumbnails.rounded(m, 80, p, 6.0),
                 column![
                     text(if m.source == Source::Workshop { t!("WORKSHOP") } else { t!("LOCAL") }).size(11).color(c(p.accent)),
-                    text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str)).font(DISPLAY).size(26),
+                    text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str)).font(DISPLAY).size(20),
                     text(subtitle).size(12).color(c(p.muted)),
                     text(when.join(" · ")).size(12).color(c(p.muted)),
                 ]

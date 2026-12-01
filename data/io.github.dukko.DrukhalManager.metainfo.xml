@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.0.2" date="2026-12-01">
+      <description>
+        <p>Delete local mods from the app, pick collection files with the system file dialog, and conflict rules that follow Irony Mod Manager.</p>
+        <ul>
+          <li>Delete local mods from the app: a confirmation lists the descriptor and folder, and they move to the backups folder so they can be recovered (Workshop mods are left to Steam)</li>
+          <li>Import a collection file with the system file picker</li>
+          <li>The mod name in the details panel is smaller</li>
+          <li>Conflict folder rules now follow Irony Mod Manager's: strategic_resources and start_screen_messages keep the first definition loaded (start screen message conflicts are now reported), scripted_loc and ambient_objects let the last one win</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.0.1" date="2026-11-30">
       <description>
         <p>A friendlier, rounder look, better behaviour in narrow windows and a small reward for finishing your conflicts.</p>

@@ -695,6 +695,16 @@ mod tests {
     }
 
     #[test]
+    fn applying_a_collection_that_lists_a_deleted_mod_neither_enables_nor_saves_it() {
+        let mut s = state(&[0]);
+
+        let missing = s.set_enabled_ids(&["mod/deleted.mod".into(), "mod/2.mod".into()]);
+
+        assert_eq!(missing, ["mod/deleted.mod"]);
+        assert_eq!(s.enabled_ids(), ["mod/2.mod"]);
+    }
+
+    #[test]
     fn reloading_keeps_the_order_and_disables_new_mods() {
         let mut s = state(&[2, 0]);
         for m in &mut s.mods {

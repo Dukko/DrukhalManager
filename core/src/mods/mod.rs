@@ -12,6 +12,7 @@ pub mod repair;
 pub mod game_update;
 pub mod last_session;
 pub mod patches;
+pub mod remove;
 pub mod requirements;
 pub mod saves;
 pub mod smart_sort;

@@ -762,6 +762,34 @@ impl Library {
         Ok(reload_summary(&added, &synced.updated, &removed, &restored))
     }
 
+    /// Takes in the outcome of deleting a local mod (its descriptor and
+    /// folder moved to the backups folder): the mods are read again once
+    /// anything changed. Returns what to tell the player.
+    pub fn deleted(&mut self, name: &str, result: Result<mods::remove::Removed, String>) -> Result<String, String> {
+        let removed = result.map_err(|e| tf!("Could not delete {name}: {error}", name = name, error = e))?;
+        diagnostics::log!("mods", "Deleted {name}");
+        let reloaded = self.reload_mods();
+        let folder = removed.backup.as_ref().map(|dir| dir.display().to_string()).unwrap_or_default();
+        let mut problems = Vec::new();
+        if let Some(error) = &removed.load_order_error {
+            problems.push(if folder.is_empty() {
+                tf!("Could not remove {name} from the load order: {error}", name = name, error = error)
+            } else {
+                tf!("Moved {name} to {folder}, but the load order could not be updated: {error}", name = name, folder = &folder, error = error)
+            });
+        }
+        if let Some(path) = &removed.leftover {
+            problems.push(tf!("Copied {name} to {folder}, but the original could not be fully removed: {path}", name = name, folder = &folder, path = path.display()));
+        }
+        if let Err(error) = reloaded {
+            problems.push(error);
+        }
+        if !problems.is_empty() {
+            return Err(problems.join("; "));
+        }
+        Ok(if folder.is_empty() { tf!("Removed {name} from the load order", name = name) } else { tf!("Deleted {name}. A copy is in {folder}", name = name, folder = folder) })
+    }
+
     /// Where the active collection's merged patch moves to: the Extra Mod
     /// Folder, or back to the game's mod folder if it's there already.
     pub fn plan_patch_move(&mut self) -> Result<(Target, Target), String> {
