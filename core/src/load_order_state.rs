@@ -22,6 +22,7 @@ pub struct State {
     pub revision: u64,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
+    histories: std::collections::HashMap<String, (Vec<Snapshot>, Vec<Snapshot>)>,
 }
 
 impl State {
@@ -37,6 +38,7 @@ impl State {
             revision: 0,
             undo: Vec::new(),
             redo: Vec::new(),
+            histories: std::collections::HashMap::new(),
         };
         // A saved order with the patch elsewhere gets fixed on the next save.
         state.dirty = state.pin_patch();
@@ -100,6 +102,20 @@ impl State {
 
     pub fn can_redo(&self) -> bool {
         !self.redo.is_empty()
+    }
+
+    /// Saves the current undo/redo history under `from` and loads `to`'s
+    /// history for this session, so switching collections doesn't mix them.
+    pub fn switch_history(&mut self, from: &str, to: &str) {
+        if from == to {
+            return;
+        }
+        let current = (std::mem::take(&mut self.undo), std::mem::take(&mut self.redo));
+        self.histories.insert(from.to_owned(), current);
+        if let Some((undo, redo)) = self.histories.remove(to) {
+            self.undo = undo;
+            self.redo = redo;
+        }
     }
 
     /// Keeps the merged patch at the very end of the load order: its merged
@@ -187,8 +203,21 @@ impl State {
     /// load order, keeping their order among themselves, as one undoable
     /// change. Returns whether the order changed.
     pub fn move_many(&mut self, indices: &[usize], to_top: bool) -> bool {
+        self.move_group(indices, if to_top { 0 } else { self.enabled.len() })
+    }
+
+    /// Moves the enabled ones of `indices` in front of slot `before`
+    /// (`0..=enabled.len()`), keeping their relative order, as one undoable
+    /// change. Returns whether the order changed.
+    pub fn move_group(&mut self, indices: &[usize], before: usize) -> bool {
+        let clamped = before.min(self.enabled.len());
+        let shift = self.enabled[..clamped].iter().filter(|i| indices.contains(i)).count();
         let (picked, rest): (Vec<usize>, Vec<usize>) = self.enabled.iter().partition(|i| indices.contains(i));
-        let sorted = if to_top { [picked, rest].concat() } else { [rest, picked].concat() };
+        if picked.is_empty() {
+            return false;
+        }
+        let insert_at = (clamped - shift).min(rest.len());
+        let sorted = [&rest[..insert_at], &picked[..], &rest[insert_at..]].concat();
         self.reorder(sorted)
     }
 
@@ -296,9 +325,21 @@ impl State {
         self.revision += 1;
     }
 
-    /// Replaces the load order with `ids`; returns those not installed.
+    /// Replaces the load order with `ids` as an undoable change; returns those
+    /// not installed.
     pub fn set_enabled_ids(&mut self, ids: &[String]) -> Vec<String> {
         self.checkpoint();
+        self.apply_enabled_ids(ids)
+    }
+
+    /// Replaces the load order with `ids` without recording an undo step
+    /// (for loading another collection's saved order); returns those not
+    /// installed.
+    pub fn replace_enabled_ids(&mut self, ids: &[String]) -> Vec<String> {
+        self.apply_enabled_ids(ids)
+    }
+
+    fn apply_enabled_ids(&mut self, ids: &[String]) -> Vec<String> {
         let index: std::collections::HashMap<&str, usize> = self
             .mods
             .iter()
@@ -737,5 +778,34 @@ mod tests {
         s.reload(mods);
         assert_eq!(s.enabled_ids(), ["mod/0.mod"]);
         assert!(s.dirty);
+    }
+
+    #[test]
+    fn switching_history_isolates_collections() {
+        let mut s = state(&[0, 1, 2]);
+        s.move_to(0, 2);
+        assert!(s.can_undo());
+
+        s.switch_history("Default", "Ironman");
+        s.replace_enabled_ids(&["mod/2.mod".into(), "mod/0.mod".into()]);
+        assert!(!s.can_undo(), "new collection starts with no undo history");
+
+        s.switch_history("Ironman", "Default");
+        s.replace_enabled_ids(&["mod/1.mod".into(), "mod/2.mod".into(), "mod/0.mod".into()]);
+        assert!(s.undo());
+        assert_eq!(s.enabled_ids(), ["mod/0.mod", "mod/1.mod", "mod/2.mod"]);
+    }
+
+    #[test]
+    fn move_group_keeps_relative_order_in_one_undo_step() {
+        let mut s = state(&[0, 1, 2, 3]);
+        assert!(s.move_group(&[0, 2], 4));
+        assert_eq!(s.enabled_ids(), ["mod/1.mod", "mod/3.mod", "mod/0.mod", "mod/2.mod"]);
+        assert!(s.move_group(&[0, 2], 0));
+        assert_eq!(s.enabled_ids(), ["mod/0.mod", "mod/2.mod", "mod/1.mod", "mod/3.mod"]);
+        assert!(s.undo());
+        assert_eq!(s.enabled_ids(), ["mod/1.mod", "mod/3.mod", "mod/0.mod", "mod/2.mod"]);
+        assert!(s.undo());
+        assert_eq!(s.enabled_ids(), ["mod/0.mod", "mod/1.mod", "mod/2.mod", "mod/3.mod"]);
     }
 }

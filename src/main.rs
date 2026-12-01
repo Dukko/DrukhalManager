@@ -845,6 +845,24 @@ impl App {
                         return self.update(Message::Mods(message));
                     }
                 }
+                if self.top_layer() == Layer::Page
+                    && self.mode == Mode::Mods
+                    && self.mods.overlay(&self.library, &self.palette).is_none()
+                    && modifiers.alt()
+                    && !modifiers.command()
+                {
+                    use mods_view::Move;
+                    let dir = match key.as_ref() {
+                        keyboard::Key::Named(keyboard::key::Named::ArrowUp) => Some(Move::Up),
+                        keyboard::Key::Named(keyboard::key::Named::ArrowDown) => Some(Move::Down),
+                        keyboard::Key::Named(keyboard::key::Named::Home) => Some(Move::Top),
+                        keyboard::Key::Named(keyboard::key::Named::End) => Some(Move::Bottom),
+                        _ => None,
+                    };
+                    if let Some(dir) = dir {
+                        return self.update(Message::Mods(mods_view::Message::MoveSelected(dir)));
+                    }
+                }
             }
             Message::ApiKeyLoaded(found) => {
                 let Some((found, problem)) = found else { return Task::none() };

@@ -200,9 +200,11 @@ impl Library {
         if self.state.dirty {
             self.save()?;
         }
+        let previous = self.collections.active.clone();
         self.collections.active = name.to_owned();
         let mods = self.collections.active().mods.clone();
-        let missing = self.state.set_enabled_ids(&mods);
+        self.state.switch_history(&previous, name);
+        let missing = self.state.replace_enabled_ids(&mods);
         let saved = self.save()?;
         self.recheck();
         self.open_patch();
@@ -890,9 +892,15 @@ impl Library {
     /// (frozen copies, a merge): the load order before that change must not
     /// be written back into it.
     pub fn activate_collection(&mut self, name: &str) -> Result<String, String> {
+        let previous = self.collections.active.clone();
         self.collections.active = name.to_owned();
         let mods = self.collections.active().mods.clone();
-        let missing = self.state.set_enabled_ids(&mods);
+        let missing = if previous != name {
+            self.state.switch_history(&previous, name);
+            self.state.replace_enabled_ids(&mods)
+        } else {
+            self.state.set_enabled_ids(&mods)
+        };
         self.save_collections()?;
         let saved = self.save()?;
         self.recheck();

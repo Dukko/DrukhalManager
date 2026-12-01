@@ -168,6 +168,14 @@ fn credit_errors(log: &std::path::Path, mods: &[error_log::LogMod]) -> HashMap<S
 /// The mod search field, so Ctrl+F can focus it.
 pub const SEARCH_INPUT: &str = "mod-search";
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Move {
+    Up,
+    Down,
+    Top,
+    Bottom,
+}
+
 #[derive(Debug, Clone)]
 pub enum Message {
     View(View),
@@ -204,6 +212,8 @@ pub enum Message {
     DragOver(usize, f32),
     /// The mouse button came up anywhere; the app sends this.
     DragEnd,
+    /// Keyboard reorder of the selected mod(s) (`Alt+Up`/`Down`/`Home`/`End`).
+    MoveSelected(Move),
     Save,
     Undo,
     Redo,
@@ -598,7 +608,12 @@ impl State {
             }
             Message::Details(m) => self.details(library, m),
             Message::DragStart(pos) => {
-                self.selected = library.state.enabled.get(pos).copied();
+                if let Some(i) = library.state.enabled.get(pos).copied() {
+                    self.selected = Some(i);
+                    if !self.bulk.contains(i) {
+                        self.bulk.clear();
+                    }
+                }
                 self.drag = Some(Drag { from: pos, over: None });
                 None
             }
@@ -610,21 +625,23 @@ impl State {
             }
             Message::DragEnd => {
                 if let Some(Drag { from, over: Some((target, below)) }) = self.drag.take() {
-                    let id = library.state.enabled.get(from).map(|&i| library.state.mods[i].id.clone());
-                    library.state.move_enabled(from, if below { target + 1 } else { target });
-                    // Smart Sort keeps it where the player put it.
-                    if let Some(id) = id.filter(|id| !drukhal_core::merge::patch::is_patch(id)) {
-                        let at = library.state.enabled.iter().position(|&i| library.state.mods[i].id == id);
-                        let above = at.and_then(|at| at.checked_sub(1)).map(|above| library.state.mods[library.state.enabled[above]].id.clone());
-                        smart_sort::place_by_hand(&mut library.settings.placed_below, &id, above.as_deref());
-                        library.save_settings().err().map(|e| (e, true))
-                    } else {
+                    let drop_before = if below { target + 1 } else { target };
+                    let group = self.drag_group(library, from);
+                    if group.len() > 1 {
+                        if library.state.move_group(&group, drop_before) {
+                            library.recheck();
+                        }
                         None
+                    } else {
+                        let id = library.state.enabled.get(from).map(|&i| library.state.mods[i].id.clone());
+                        library.state.move_enabled(from, drop_before);
+                        id.and_then(|id| record_manual_placement(library, &id))
                     }
                 } else {
                     None
                 }
             }
+            Message::MoveSelected(dir) => self.move_selected(library, dir),
             Message::Save => done(library.save()),
             Message::Undo => {
                 library.state.undo();
@@ -1479,7 +1496,7 @@ impl State {
         ]
         .spacing(12)
         .align_y(iced::Center);
-        let dragged = self.drag.is_some_and(|d| Some(d.from) == pos);
+        let dragged = self.is_dragged(library, i, pos);
         let row_button = button(content).width(Fill).padding([8, 10]).on_press(Message::Bulk(bulk_view::Message::Row(i))).style(move |_, s| {
             let mut st = ghost(fg, s);
             if dragged {
@@ -1510,6 +1527,68 @@ impl State {
             dismissed: self.dismissed.as_ref().map(|(id, name)| (*id, name.as_str())),
         };
         mod_details::inspector(library, &mut thumbnails, p, self.selected, &self.alias, &self.note, &extras).map(Message::Details)
+    }
+
+    fn drag_group(&self, library: &Library, from: usize) -> Vec<usize> {
+        let Some(&from_i) = library.state.enabled.get(from) else {
+            return Vec::new();
+        };
+        if !self.bulk.contains(from_i) || self.bulk.selected().len() <= 1 {
+            return Vec::new();
+        }
+        self.bulk.selected().iter().copied().filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id)).collect()
+    }
+
+    fn is_dragged(&self, library: &Library, i: usize, pos: Option<usize>) -> bool {
+        let Some(d) = self.drag else { return false };
+        if Some(d.from) == pos {
+            return true;
+        }
+        pos.is_some()
+            && self.bulk.contains(i)
+            && library.state.enabled.get(d.from).is_some_and(|&from_i| self.bulk.contains(from_i))
+    }
+
+    fn move_selected(&self, library: &mut Library, dir: Move) -> Option<(String, bool)> {
+        if !self.search.trim().is_empty() || self.filter != filter::View::All || self.view != View::LoadOrder {
+            return None;
+        }
+        let picked: Vec<usize> = if self.bulk.selected().len() > 1 {
+            self.bulk.selected().iter().copied().filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id)).collect()
+        } else {
+            self.selected.filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id)).into_iter().collect()
+        };
+        if picked.is_empty() {
+            return None;
+        }
+        let non_patch_len = library.state.enabled.iter().filter(|&&i| !drukhal_core::merge::patch::is_patch(&library.state.mods[i].id)).count();
+        let moved = match dir {
+            Move::Top => library.state.move_group(&picked, 0),
+            Move::Bottom => library.state.move_group(&picked, non_patch_len),
+            Move::Up => library
+                .state
+                .enabled
+                .iter()
+                .position(|i| picked.contains(i))
+                .filter(|&first| first > 0)
+                .is_some_and(|first| library.state.move_group(&picked, first - 1)),
+            Move::Down => library
+                .state
+                .enabled
+                .iter()
+                .rposition(|i| picked.contains(i))
+                .filter(|&last| last + 1 < non_patch_len)
+                .is_some_and(|last| library.state.move_group(&picked, last + 2)),
+        };
+        if !moved {
+            return None;
+        }
+        library.recheck();
+        if picked.len() == 1 {
+            let id = library.state.mods[picked[0]].id.clone();
+            return record_manual_placement(library, &id);
+        }
+        None
     }
 
     /// The load order the credited errors are, or are about to be, worked
@@ -1572,6 +1651,17 @@ impl State {
             Message::ZipsUnpacked,
         )
     }
+}
+
+/// Smart Sort keeps a hand-moved mod below the mod currently above it.
+fn record_manual_placement(library: &mut Library, id: &str) -> Option<(String, bool)> {
+    if drukhal_core::merge::patch::is_patch(id) {
+        return None;
+    }
+    let at = library.state.enabled.iter().position(|&i| library.state.mods[i].id == id);
+    let above = at.and_then(|at| at.checked_sub(1)).map(|above| library.state.mods[library.state.enabled[above]].id.clone());
+    smart_sort::place_by_hand(&mut library.settings.placed_below, id, above.as_deref());
+    library.save_settings().err().map(|e| (e, true))
 }
 
 /// Like a select-all checkbox: enables everything unless everything is
