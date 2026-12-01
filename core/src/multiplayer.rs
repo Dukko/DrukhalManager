@@ -19,7 +19,18 @@ pub const CHECKSUM_FOLDERS: &[&str] = &["common", "events", "map", "localisation
 /// Every folder of game content, for a report of all the game's files:
 /// a modified or corrupted file outside the checksum still shows.
 pub const CONTENT_FOLDERS: &[&str] = &[
-    "common", "events", "map", "localisation_synced", "localisation", "interface", "gfx", "fonts", "flags", "prescripted_countries", "sound", "music",
+    "common",
+    "events",
+    "map",
+    "localisation_synced",
+    "localisation",
+    "interface",
+    "gfx",
+    "fonts",
+    "flags",
+    "prescripted_countries",
+    "sound",
+    "music",
 ];
 
 const FORMAT: &str = "drukhal-multiplayer-report";
@@ -65,7 +76,11 @@ pub enum Build {
 impl Build {
     /// The build whose executable is `exe`.
     pub fn of(exe: &Path) -> Self {
-        if exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) { Self::Windows } else { Self::Linux }
+        if exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) {
+            Self::Windows
+        } else {
+            Self::Linux
+        }
     }
 
     pub fn describe(self) -> String {
@@ -79,7 +94,9 @@ impl Build {
 /// Why players on different builds may not be able to play together, and
 /// what helps.
 pub fn builds_differ() -> String {
-    t!("Players report that the native Linux build's checksum doesn't match the Windows build's, even with the same mods and files. Whoever runs the native Linux build can switch to the Windows build through Proton: in Steam, open Stellaris's Properties, and under Compatibility force a Proton version.")
+    t!(
+        "Players report that the native Linux build's checksum doesn't match the Windows build's, even with the same mods and files. Whoever runs the native Linux build can switch to the Windows build through Proton: in Steam, open Stellaris's Properties, and under Compatibility force a Proton version."
+    )
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -130,7 +147,15 @@ impl HashCache {
     /// The cache at `path`; empty if there is none or it can't be read.
     pub fn load(path: &Path) -> Self {
         let cache: Self = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
-        if cache.version == CACHE_VERSION { cache } else { Self { version: CACHE_VERSION, changed: true, ..Self::default() } }
+        if cache.version == CACHE_VERSION {
+            cache
+        } else {
+            Self {
+                version: CACHE_VERSION,
+                changed: true,
+                ..Self::default()
+            }
+        }
     }
 
     /// Writes the cache, if it changed, dropping files that are gone.
@@ -249,7 +274,11 @@ fn misnamed_folder(path: &str) -> bool {
 }
 
 fn hash_tree(root: &Path, files: Vec<String>, progress: &Progress, cache: &mut HashCache) -> Tree {
-    let mut tree = Tree { files: BTreeMap::new(), lf: BTreeMap::new(), case: Vec::new() };
+    let mut tree = Tree {
+        files: BTreeMap::new(),
+        lf: BTreeMap::new(),
+        case: Vec::new(),
+    };
     let mut named: HashMap<String, String> = HashMap::new();
     for f in files {
         let hash = cache.hash(&root.join(&f));
@@ -278,7 +307,14 @@ fn hash_tree(root: &Path, files: Vec<String>, progress: &Progress, cache: &mut H
 /// Builds the report, with all the game's content files or only the
 /// checksummed ones. Reads every file not in `cache`, so call off the main
 /// thread.
-pub fn report(game_dir: Option<&Path>, game_version: Option<&str>, all_game_files: bool, mods: &[ModInput], progress: &Progress, cache: &mut HashCache) -> Report {
+pub fn report(
+    game_dir: Option<&Path>,
+    game_version: Option<&str>,
+    all_game_files: bool,
+    mods: &[ModInput],
+    progress: &Progress,
+    cache: &mut HashCache,
+) -> Report {
     // Count every file first, so progress has a total.
     let folders = if all_game_files { CONTENT_FOLDERS } else { CHECKSUM_FOLDERS };
     let game_files = game_dir.map(|dir| list_tree(dir, Some(folders))).unwrap_or_default();
@@ -302,7 +338,13 @@ pub fn report(game_dir: Option<&Path>, game_version: Option<&str>, all_game_file
             .map(|(m, files)| {
                 let tree = m.root.as_deref().map(|r| hash_tree(r, files, progress, cache));
                 let (files, lf, case) = tree.map(|t| (t.files, t.lf, t.case)).unwrap_or_default();
-                ModReport { name: m.name.clone(), steam_id: m.steam_id, files, lf, case }
+                ModReport {
+                    name: m.name.clone(),
+                    steam_id: m.steam_id,
+                    files,
+                    lf,
+                    case,
+                }
             })
             .collect(),
     }
@@ -327,7 +369,9 @@ impl Report {
 
 /// Whether the game's multiplayer checksum covers `path`.
 pub fn in_checksum(path: &str) -> bool {
-    CHECKSUM_FOLDERS.iter().any(|f| path.len() > f.len() && path.starts_with(f) && path.as_bytes()[f.len()] == b'/')
+    CHECKSUM_FOLDERS
+        .iter()
+        .any(|f| path.len() > f.len() && path.starts_with(f) && path.as_bytes()[f.len()] == b'/')
 }
 
 /// Whether a mod folder changes files the game checksums, which turns off
@@ -404,7 +448,11 @@ fn diff_files((mine, mine_lf): Side, (theirs, theirs_lf): Side) -> Vec<FileDiff>
             Some(h) if h != hash => {
                 let lf = |hash: &String, lf: Option<&BTreeMap<String, String>>| lf.map(|lf| lf.get(path).unwrap_or(hash).clone());
                 let same_text = matches!((lf(hash, mine_lf), lf(h, theirs_lf)), (Some(a), Some(b)) if a == b);
-                out.push(if same_text { FileDiff::LineEndings(path.clone()) } else { FileDiff::Changed(path.clone()) });
+                out.push(if same_text {
+                    FileDiff::LineEndings(path.clone())
+                } else {
+                    FileDiff::Changed(path.clone())
+                });
             }
             Some(_) => {}
         }
@@ -441,7 +489,13 @@ pub fn compare(mine: &Report, theirs: &Report) -> Comparison {
         if mine.all_game_files == theirs.all_game_files {
             c.game_files = diff_files((&mine.game, lf(mine)), (&theirs.game, lf(theirs)));
         } else {
-            let checksummed = |r: &Report| r.game.iter().filter(|(p, _)| in_checksum(p)).map(|(p, h)| (p.clone(), h.clone())).collect::<BTreeMap<_, _>>();
+            let checksummed = |r: &Report| {
+                r.game
+                    .iter()
+                    .filter(|(p, _)| in_checksum(p))
+                    .map(|(p, h)| (p.clone(), h.clone()))
+                    .collect::<BTreeMap<_, _>>()
+            };
             c.game_files = diff_files((&checksummed(mine), lf(mine)), (&checksummed(theirs), lf(theirs)));
         }
     }
@@ -464,7 +518,13 @@ pub fn compare(mine: &Report, theirs: &Report) -> Comparison {
     if c.builds.is_some() {
         // Both players have the same mods' files, so either report shows them.
         let their_only = theirs.mods.iter().filter(|m| !my_keys.contains(&key(m)));
-        c.case = mine.mods.iter().chain(their_only).filter(|m| !m.case.is_empty()).map(|m| (m.name.clone(), m.case.clone())).collect();
+        c.case = mine
+            .mods
+            .iter()
+            .chain(their_only)
+            .filter(|m| !m.case.is_empty())
+            .map(|m| (m.name.clone(), m.case.clone()))
+            .collect();
     }
 
     // Order among the mods both have.
@@ -472,7 +532,11 @@ pub fn compare(mine: &Report, theirs: &Report) -> Comparison {
     their_order.sort_unstable();
     let their_rank: HashMap<usize, usize> = their_order.iter().enumerate().map(|(rank, p)| (*p, rank)).collect();
     if shared.iter().enumerate().any(|(i, (_, p))| their_rank[p] != i) {
-        c.order = shared.iter().enumerate().map(|(i, (name, p))| (name.clone(), i + 1, their_rank[p] + 1)).collect();
+        c.order = shared
+            .iter()
+            .enumerate()
+            .map(|(i, (name, p))| (name.clone(), i + 1, their_rank[p] + 1))
+            .collect();
     }
     c
 }
@@ -485,8 +549,21 @@ mod tests {
     fn tells_builds_apart() {
         assert_eq!(Build::of(Path::new("/g/stellaris")), Build::Linux);
         assert_eq!(Build::of(Path::new("/g/stellaris.exe")), Build::Windows);
-        let base = Report { format: FORMAT.into(), version: VERSION, game_version: None, all_game_files: false, build: Some(Build::Linux), game: BTreeMap::new(), line_endings: true, game_lf: BTreeMap::new(), mods: vec![] };
-        let proton = Report { build: Some(Build::Windows), ..base.clone() };
+        let base = Report {
+            format: FORMAT.into(),
+            version: VERSION,
+            game_version: None,
+            all_game_files: false,
+            build: Some(Build::Linux),
+            game: BTreeMap::new(),
+            line_endings: true,
+            game_lf: BTreeMap::new(),
+            mods: vec![],
+        };
+        let proton = Report {
+            build: Some(Build::Windows),
+            ..base.clone()
+        };
         assert_eq!(compare(&base, &proton).builds, Some((Build::Linux, Build::Windows)));
         assert!(compare(&base, &Report { build: None, ..base.clone() }).matches(), "older reports don't say");
         let json = proton.to_json();
@@ -499,12 +576,33 @@ mod tests {
         let root = std::env::temp_dir().join(format!("drukhal-mp-case-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (crlf, lf) = (root.join("crlf"), root.join("lf"));
-        write(&crlf, &[("common/a.txt", "a = {\r\n\tb = 1\r\n}\r\n"), ("common/c.txt", "c\r\n"), ("Common/Traits/t.txt", "t"), ("events/E.txt", "e"), ("events/e.txt", "e2"), ("common/inline_scripts/MECR/x.txt", "x"), ("gfx/Icons/i.dds", "i")]);
+        write(
+            &crlf,
+            &[
+                ("common/a.txt", "a = {\r\n\tb = 1\r\n}\r\n"),
+                ("common/c.txt", "c\r\n"),
+                ("Common/Traits/t.txt", "t"),
+                ("events/E.txt", "e"),
+                ("events/e.txt", "e2"),
+                ("common/inline_scripts/MECR/x.txt", "x"),
+                ("gfx/Icons/i.dds", "i"),
+            ],
+        );
         write(&lf, &[("common/a.txt", "a = {\n\tb = 1\n}\n"), ("common/c.txt", "other\n")]);
         let mut cache = HashCache::default();
-        let input = |name: &str, dir: &Path| ModInput { name: name.into(), steam_id: Some(1), root: Some(dir.to_owned()) };
-        let windows = Report { build: Some(Build::Windows), ..report(None, None, false, &[input("M", &crlf)], &Progress::default(), &mut cache) };
-        let linux = Report { build: Some(Build::Linux), ..report(None, None, false, &[input("M", &lf)], &Progress::default(), &mut cache) };
+        let input = |name: &str, dir: &Path| ModInput {
+            name: name.into(),
+            steam_id: Some(1),
+            root: Some(dir.to_owned()),
+        };
+        let windows = Report {
+            build: Some(Build::Windows),
+            ..report(None, None, false, &[input("M", &crlf)], &Progress::default(), &mut cache)
+        };
+        let linux = Report {
+            build: Some(Build::Linux),
+            ..report(None, None, false, &[input("M", &lf)], &Progress::default(), &mut cache)
+        };
 
         let files = &compare(&windows, &linux).mods[0].files;
         assert!(files.contains(&FileDiff::LineEndings("common/a.txt".into())), "{files:?}");
@@ -517,10 +615,24 @@ mod tests {
         assert_eq!(windows.mods[0].case, ["common/Traits/t.txt"]);
         assert!(misnamed_folder("common/Traits/t.txt") && !misnamed_folder("common/inline_scripts/MECR/x.txt") && !misnamed_folder("common/T.txt"));
         assert_eq!(compare(&windows, &linux).case, [("M".to_owned(), windows.mods[0].case.clone())]);
-        assert!(compare(&windows, &Report { build: Some(Build::Windows), ..linux.clone() }).case.is_empty(), "same build");
+        assert!(
+            compare(
+                &windows,
+                &Report {
+                    build: Some(Build::Windows),
+                    ..linux.clone()
+                }
+            )
+            .case
+            .is_empty(),
+            "same build"
+        );
 
         // A report from before line endings were recorded can't tell.
-        let old = Report { line_endings: false, ..linux.clone() };
+        let old = Report {
+            line_endings: false,
+            ..linux.clone()
+        };
         assert!(compare(&windows, &old).mods[0].files.contains(&FileDiff::Changed("common/a.txt".into())));
         let json = windows.to_json();
         assert!(json.contains("\"lf\"") && json.contains("\"case\""));
@@ -546,23 +658,49 @@ mod tests {
         // Their copy of mod B: an event changed, a texture changed, a file added.
         write(&b2, &[("events/b.txt", "b, newer"), ("gfx/b.dds", "2"), ("common/new.txt", "n")]);
 
-        let input = |name: &str, id: Option<u64>, root: &Path| ModInput { name: name.into(), steam_id: id, root: Some(root.to_path_buf()) };
+        let input = |name: &str, id: Option<u64>, root: &Path| ModInput {
+            name: name.into(),
+            steam_id: id,
+            root: Some(root.to_path_buf()),
+        };
         let progress = Progress::default();
         assert_eq!(progress.fraction(), None, "still counting");
         let mut cache = HashCache::default();
-        let mine = report(Some(&game), Some("v4.5.3"), false, &[input("A", Some(1), &a), input("B", Some(2), &b), input("Mine Only", None, &a)], &progress, &mut cache);
+        let mine = report(
+            Some(&game),
+            Some("v4.5.3"),
+            false,
+            &[input("A", Some(1), &a), input("B", Some(2), &b), input("Mine Only", None, &a)],
+            &progress,
+            &mut cache,
+        );
         // 2 game files, then A's 2, B's 2 and A's 2 again.
         assert_eq!((progress.done.load(Ordering::Relaxed), progress.total.load(Ordering::Relaxed)), (8, 8));
         assert_eq!(progress.fraction(), Some(1.0));
-        assert_eq!(mine.game.keys().collect::<Vec<_>>(), ["common/x.txt", "events/e.txt"], "only checksummed folders");
-        assert_eq!(mine.mods[0].files.keys().collect::<Vec<_>>(), ["common/a.txt", "gfx/a.dds"], "lowercased; root files skipped");
+        assert_eq!(
+            mine.game.keys().collect::<Vec<_>>(),
+            ["common/x.txt", "events/e.txt"],
+            "only checksummed folders"
+        );
+        assert_eq!(
+            mine.mods[0].files.keys().collect::<Vec<_>>(),
+            ["common/a.txt", "gfx/a.dds"],
+            "lowercased; root files skipped"
+        );
 
         let same = Report::from_json(&mine.to_json()).unwrap();
         assert!(compare(&mine, &same).matches());
 
         // They renamed A (same Workshop id), load B first, have another mod
         // and a different game version.
-        let mut theirs = report(Some(&game), Some("v4.5.4"), false, &[input("B", Some(2), &b2), input("A renamed", Some(1), &a), input("Theirs Only", Some(9), &a)], &Progress::default(), &mut cache);
+        let mut theirs = report(
+            Some(&game),
+            Some("v4.5.4"),
+            false,
+            &[input("B", Some(2), &b2), input("A renamed", Some(1), &a), input("Theirs Only", Some(9), &a)],
+            &Progress::default(),
+            &mut cache,
+        );
         theirs.game.insert("map/setup.txt".into(), "h".into());
         let c = compare(&mine, &theirs);
         assert!(!c.matches());
@@ -573,7 +711,14 @@ mod tests {
         assert_eq!(c.order, [("A".into(), 1, 2), ("B".into(), 2, 1)]);
         assert_eq!(c.mods.len(), 1);
         assert_eq!(c.mods[0].name, "B");
-        assert_eq!(c.mods[0].files, [FileDiff::OnlyTheirs("common/new.txt".into()), FileDiff::Changed("events/b.txt".into()), FileDiff::Changed("gfx/b.dds".into())]);
+        assert_eq!(
+            c.mods[0].files,
+            [
+                FileDiff::OnlyTheirs("common/new.txt".into()),
+                FileDiff::Changed("events/b.txt".into()),
+                FileDiff::Changed("gfx/b.dds".into())
+            ]
+        );
 
         // All the game's files: graphics too, compared with a report that
         // has them, and only the checksummed ones against one that hasn't.
@@ -601,8 +746,11 @@ mod tests {
         assert!(!changes_checksum(&root.join("gfx_only")), "only graphics, and an empty folder");
         assert!(in_checksum("common/new.txt") && !in_checksum("gfx/b.dds") && !in_checksum("common"));
         assert!(Report::from_json("{}").is_err());
-        assert!(Report::from_json(&mine.to_json().replace("\"version\": 1", "\"version\": 99")).unwrap_err().contains("newer"));
+        assert!(
+            Report::from_json(&mine.to_json().replace("\"version\": 1", "\"version\": 99"))
+                .unwrap_err()
+                .contains("newer")
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 }
-

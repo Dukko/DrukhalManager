@@ -84,7 +84,12 @@ struct Rule {
 }
 
 const fn rule(tag: &'static str, needles: &'static [&'static str], kind: Kind) -> Rule {
-    Rule { tag, needles, file: FileIs::Any, kind }
+    Rule {
+        tag,
+        needles,
+        file: FileIs::Any,
+        kind,
+    }
 }
 
 /// Matched in order after the text rules in `classify`; no match is a Problem.
@@ -123,7 +128,12 @@ const RULES: &[Rule] = &[
     rule("pdx_audio.cpp:1305", &[], Kind::Cosmetic),
     rule("assetfactory_audio.cpp:925", &[], Kind::Cosmetic),
     rule("assetfactory_audio.cpp:949", &[], Kind::Cosmetic),
-    Rule { tag: "persistent.cpp:41", needles: &[], file: FileIs::Graphics, kind: Kind::Cosmetic },
+    Rule {
+        tag: "persistent.cpp:41",
+        needles: &[],
+        file: FileIs::Graphics,
+        kind: Kind::Cosmetic,
+    },
     rule("dlc.cpp:346", &["Invalid supported_version"], Kind::Descriptor),
 ];
 
@@ -146,7 +156,12 @@ impl Kind {
         } else if removed_reason(message).is_some() {
             // Nothing is lost: the game removed this keyword and ignores it.
             return Kind::Removed;
-        } else if has(&["Missing modifier icon", "missing texture file", "Couldn't find texture file", "Error initialising texture"]) {
+        } else if has(&[
+            "Missing modifier icon",
+            "missing texture file",
+            "Couldn't find texture file",
+            "Error initialising texture",
+        ]) {
             return Kind::Cosmetic;
         }
         let Some((name, tag)) = source_tag(message) else {
@@ -187,7 +202,9 @@ impl Kind {
     pub fn explanation(self) -> String {
         match self {
             Kind::Problem => String::new(),
-            Kind::SavedDesign => t!("Some of your saved empires use civics, origins or planets from mods that aren't enabled. They only matter if you play those empires."),
+            Kind::SavedDesign => {
+                t!("Some of your saved empires use civics, origins or planets from mods that aren't enabled. They only matter if you play those empires.")
+            }
             Kind::Duplicate => t!("A mod defines something that already exists, and the game keeps one of them. The Conflicts page shows which."),
             Kind::Removed => t!("A mod sets something the game no longer has. The game skips it."),
             Kind::OtherMods => t!("A mod lists content from mods you don't have, such as resources in a panel. The game leaves it out."),
@@ -231,13 +248,34 @@ impl Report {
 
     /// Errors that aren't known to be harmless.
     pub fn problems(&self) -> usize {
-        self.groups.iter().flat_map(|g| &g.entries).filter(|e| e.kind == Kind::Problem).map(|e| e.count).sum()
+        self.groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .filter(|e| e.kind == Kind::Problem)
+            .map(|e| e.count)
+            .sum()
     }
 }
 
 /// Top-level folders of game content, plus `mod/` for descriptors.
-const ROOTS: &[&str] = &["common/", "events/", "gfx/", "interface/", "localisation/", "localization/", "map/", "prescripted_countries/", "flags/", "music/", "sound/", "fonts/", "mod/"];
-const EXTENSIONS: &[&str] = &[".txt", ".yml", ".gui", ".gfx", ".asset", ".mod", ".dds", ".png", ".tga", ".mesh", ".anim", ".shader", ".csv", ".wav", ".ogg", ".fnt"];
+const ROOTS: &[&str] = &[
+    "common/",
+    "events/",
+    "gfx/",
+    "interface/",
+    "localisation/",
+    "localization/",
+    "map/",
+    "prescripted_countries/",
+    "flags/",
+    "music/",
+    "sound/",
+    "fonts/",
+    "mod/",
+];
+const EXTENSIONS: &[&str] = &[
+    ".txt", ".yml", ".gui", ".gfx", ".asset", ".mod", ".dds", ".png", ".tga", ".mesh", ".anim", ".shader", ".csv", ".wav", ".ogg", ".fnt",
+];
 
 /// The first game-relative path in `line`. Paths may contain spaces and any
 /// characters, so they're found by their top-level folder and extension.
@@ -431,7 +469,10 @@ pub fn analyze(log: &str, mods: &[LogMod]) -> Report {
         let msg = message(line);
         let file = find_path(msg);
         // "Could not find files for mod: …/281990/<id>" names a workshop mod.
-        let by_steam = msg.rsplit_once("/281990/").and_then(|(_, id)| id.trim().parse::<u64>().ok()).and_then(|id| mods.iter().position(|m| m.steam_id == Some(id)));
+        let by_steam = msg
+            .rsplit_once("/281990/")
+            .and_then(|(_, id)| id.trim().parse::<u64>().ok())
+            .and_then(|id| mods.iter().position(|m| m.steam_id == Some(id)));
         let (target, label, no_file_errors) = match (by_steam, &file) {
             (Some(i), _) => (Some(i), String::new(), false),
             (None, Some(f)) => match owner(f) {
@@ -443,7 +484,13 @@ pub fn analyze(log: &str, mods: &[LogMod]) -> Report {
         let g = match groups.iter().position(|b| b.target == target && b.label == label) {
             Some(g) => g,
             None => {
-                groups.push(Building { target, label, no_file: no_file_errors, entries: Vec::new(), seen: HashMap::new() });
+                groups.push(Building {
+                    target,
+                    label,
+                    no_file: no_file_errors,
+                    entries: Vec::new(),
+                    seen: HashMap::new(),
+                });
                 groups.len() - 1
             }
         };
@@ -452,17 +499,43 @@ pub fn analyze(log: &str, mods: &[LogMod]) -> Report {
             Some(&e) => entries[e].count += 1,
             None => {
                 seen.insert(pattern(msg), entries.len());
-                entries.push(Entry { message: msg.to_owned(), count: 1, kind: Kind::classify(msg), reason: removed_reason(msg), file });
+                entries.push(Entry {
+                    message: msg.to_owned(),
+                    count: 1,
+                    kind: Kind::classify(msg),
+                    reason: removed_reason(msg),
+                    file,
+                });
             }
         }
     }
 
     let mut out: Vec<Group> = groups
         .into_iter()
-        .map(|Building { target, label, no_file, entries, .. }| match target {
-            Some(i) => Group { label: mods[i].name.clone(), mod_id: Some(mods[i].id.clone()), is_patch: mods[i].is_patch, no_file, entries },
-            None => Group { label, mod_id: None, is_patch: false, no_file, entries },
-        })
+        .map(
+            |Building {
+                 target,
+                 label,
+                 no_file,
+                 entries,
+                 ..
+             }| match target {
+                Some(i) => Group {
+                    label: mods[i].name.clone(),
+                    mod_id: Some(mods[i].id.clone()),
+                    is_patch: mods[i].is_patch,
+                    no_file,
+                    entries,
+                },
+                None => Group {
+                    label,
+                    mod_id: None,
+                    is_patch: false,
+                    no_file,
+                    entries,
+                },
+            },
+        )
         .collect();
     out.sort_by_key(|g| (!g.is_patch, g.mod_id.is_none(), g.no_file, std::cmp::Reverse(g.total())));
     for g in &mut out {
@@ -478,12 +551,30 @@ mod tests {
     #[test]
     fn finds_paths_in_every_style() {
         let cases = [
-            ("Portrait set 'machines' has invalid custom portrait 'x'. Lines '2-130', file 'common/portrait_sets/伞伞伞_drukhal_machines.txt'", Some("common/portrait_sets/伞伞伞_drukhal_machines.txt")),
-            ("Unknown key at ' file: common/portrait_categories/x.txt line: 15'", Some("common/portrait_categories/x.txt")),
-            ("Invalid supported_version in  file: mod/enclave modules.mod line: 7", Some("mod/enclave modules.mod")),
-            ("Couldn't find texture file: gfx/interface/system/IBS_map_frame_sb.dds.", Some("gfx/interface/system/IBS_map_frame_sb.dds")),
-            ("in file: \"common/solar_system_initializers/kosmian_star_systems.txt\" near line: 4", Some("common/solar_system_initializers/kosmian_star_systems.txt")),
-            ("Could not find files for mod: /home/u/SteamLibrary/steamapps/workshop/content/281990/1595876588", None),
+            (
+                "Portrait set 'machines' has invalid custom portrait 'x'. Lines '2-130', file 'common/portrait_sets/伞伞伞_drukhal_machines.txt'",
+                Some("common/portrait_sets/伞伞伞_drukhal_machines.txt"),
+            ),
+            (
+                "Unknown key at ' file: common/portrait_categories/x.txt line: 15'",
+                Some("common/portrait_categories/x.txt"),
+            ),
+            (
+                "Invalid supported_version in  file: mod/enclave modules.mod line: 7",
+                Some("mod/enclave modules.mod"),
+            ),
+            (
+                "Couldn't find texture file: gfx/interface/system/IBS_map_frame_sb.dds.",
+                Some("gfx/interface/system/IBS_map_frame_sb.dds"),
+            ),
+            (
+                "in file: \"common/solar_system_initializers/kosmian_star_systems.txt\" near line: 4",
+                Some("common/solar_system_initializers/kosmian_star_systems.txt"),
+            ),
+            (
+                "Could not find files for mod: /home/u/SteamLibrary/steamapps/workshop/content/281990/1595876588",
+                None,
+            ),
             ("Failed to find portrait selector holosphere_f_01", None),
         ];
         for (line, want) in cases {
@@ -508,12 +599,28 @@ mod tests {
     fn credits_errors_to_the_mod_whose_copy_loads() {
         let root = std::env::temp_dir().join(format!("drukhal-errorlog-{}", std::process::id()));
         let (a, b, patch) = (root.join("a"), root.join("b"), root.join("patch"));
-        for (dir, file) in [(&a, "common/x/shared.txt"), (&b, "common/x/shared.txt"), (&a, "events/a.txt"), (&patch, "common/x/fixed.txt"), (&a, "common/x/fixed.txt")] {
+        for (dir, file) in [
+            (&a, "common/x/shared.txt"),
+            (&b, "common/x/shared.txt"),
+            (&a, "events/a.txt"),
+            (&patch, "common/x/fixed.txt"),
+            (&a, "common/x/fixed.txt"),
+        ] {
             std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
             std::fs::write(dir.join(file), "").unwrap();
         }
-        let m = |id: &str, name: &str, dir: &Path, steam, is_patch| LogMod { id: id.into(), name: name.into(), root: Some(dir.to_path_buf()), steam_id: steam, is_patch };
-        let mods = [m("mod/ugc_1.mod", "A", &a, Some(1), false), m("mod/ugc_2.mod", "B", &b, Some(2), false), m("mod/patch.mod", "Patch", &patch, None, true)];
+        let m = |id: &str, name: &str, dir: &Path, steam, is_patch| LogMod {
+            id: id.into(),
+            name: name.into(),
+            root: Some(dir.to_path_buf()),
+            steam_id: steam,
+            is_patch,
+        };
+        let mods = [
+            m("mod/ugc_1.mod", "A", &a, Some(1), false),
+            m("mod/ugc_2.mod", "B", &b, Some(2), false),
+            m("mod/patch.mod", "Patch", &patch, None, true),
+        ];
         let log = "[05:42:45][x.cpp:1]: bad thing file: common/x/shared.txt line: 3\n\
                    [05:42:46][x.cpp:1]: bad thing file: common/x/shared.txt line: 3\n\
                    [05:42:46][y.cpp:2]: Unexpected token at file: events/a.txt line: 9\n\
@@ -524,10 +631,17 @@ mod tests {
         let r = analyze(log, &mods);
         assert_eq!(r.lines, 7);
         let summary: Vec<(&str, usize)> = r.groups.iter().map(|g| (g.label.as_str(), g.total())).collect();
-        assert_eq!(summary, [("Patch", 1), ("B", 3), ("A", 1), ("Base game or missing files", 1), ("Not tied to a file", 1)]);
+        assert_eq!(
+            summary,
+            [("Patch", 1), ("B", 3), ("A", 1), ("Base game or missing files", 1), ("Not tied to a file", 1)]
+        );
         assert_eq!(r.groups[1].entries[0].count, 2, "repeats are counted, not listed");
         let numbered = "[05:00:00][g.cpp:1]: Failed to read key in file: common/x/shared.txt line: 1\n[05:00:01][g.cpp:1]: Failed to read key in file: common/x/shared.txt line: 72\n";
-        assert_eq!(analyze(numbered, &mods).groups[0].entries.len(), 1, "errors differing only in numbers are one entry");
+        assert_eq!(
+            analyze(numbered, &mods).groups[0].entries.len(),
+            1,
+            "errors differing only in numbers are one entry"
+        );
         assert_eq!(r.mod_errors(), 5);
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -540,41 +654,125 @@ Supported Scopes: planet ship colony\n";
     const COMPILING: &str = "[15:28:13][metascript.cpp:166]: Compiling source for  failed for missing args: limit, has_owner, is_owned_by, has_planetary_ascension_tier, has_ground_combat, is_occupied_flag\n";
     const INVALID: &str = "[15:28:14][effect.cpp:100]: Script Error: Invalid scripted effect foo at file: common/scripted_effects/x.txt line: 3\n";
     const HARMLESS: &[(&str, Kind)] = &[
-        ("[15:27:50][texturehandler.cpp:66]: Texture Handler encountered missing texture file: gfx/interface/icons/traits/trait_pc_wet_cave_preference.dds", Kind::Cosmetic),
-        ("[15:27:59][reader.cpp:209]: Variable name max_tradition_trees is already taken.  file: common/scripted_variables/07_scripted_variables_machine_age.txt line: 47", Kind::Duplicate),
-        ("[15:28:07][empire_design.cpp:516]: Invalid government civic KC_WeaponManufacturers for empire Nomadic Alvanian, bad savegame?", Kind::SavedDesign),
-        ("[15:28:07][parser_util.h:48]: Failed to read key reference 'pc_pd_crag' from database 'common/planet_classes' at ' file: user_empire_designs_v3.4.txt line: 424'", Kind::SavedDesign),
-        ("Economic Category: ships. 'triggered_cost_modifier' #3 generates 'add' modifiers that is never used from script", Kind::Unused),
-        ("Object with key: starbases already exists, using the one at  file: common/economic_categories/~~~modifiers_fix_categories.txt line: 1", Kind::Duplicate),
-        ("Missing modifier icon \"gfx/interface/icons/modifiers/mod_unity_logistics_add.dds\"", Kind::Cosmetic),
+        (
+            "[15:27:50][texturehandler.cpp:66]: Texture Handler encountered missing texture file: gfx/interface/icons/traits/trait_pc_wet_cave_preference.dds",
+            Kind::Cosmetic,
+        ),
+        (
+            "[15:27:59][reader.cpp:209]: Variable name max_tradition_trees is already taken.  file: common/scripted_variables/07_scripted_variables_machine_age.txt line: 47",
+            Kind::Duplicate,
+        ),
+        (
+            "[15:28:07][empire_design.cpp:516]: Invalid government civic KC_WeaponManufacturers for empire Nomadic Alvanian, bad savegame?",
+            Kind::SavedDesign,
+        ),
+        (
+            "[15:28:07][parser_util.h:48]: Failed to read key reference 'pc_pd_crag' from database 'common/planet_classes' at ' file: user_empire_designs_v3.4.txt line: 424'",
+            Kind::SavedDesign,
+        ),
+        (
+            "Economic Category: ships. 'triggered_cost_modifier' #3 generates 'add' modifiers that is never used from script",
+            Kind::Unused,
+        ),
+        (
+            "Object with key: starbases already exists, using the one at  file: common/economic_categories/~~~modifiers_fix_categories.txt line: 1",
+            Kind::Duplicate,
+        ),
+        (
+            "Missing modifier icon \"gfx/interface/icons/modifiers/mod_unity_logistics_add.dds\"",
+            Kind::Cosmetic,
+        ),
     ];
 
     #[test]
     fn recalibrated_kinds_on_a_real_log() {
         let cases: &[(&str, Kind)] = &[
-            ("[strategic_resources_gui_group.cpp:438]: Failed to read key reference sr_latinum from database  file: interface/resource_groups/tb_extras_group.txt line: 14", Kind::OtherMods),
-            ("[eventmanager.cpp:427]: an event with id [ancrel.4011] already exists!  file: events/ancrel.txt", Kind::Duplicate),
-            ("[pdx_entity.cpp:2559]: Duplicate of perdition_beam_windup_entity added to entity system", Kind::Cosmetic),
-            ("[resolution.cpp:108]: Missing localization for resolution: resolution_prime_directive", Kind::Text),
-            ("[resolution.cpp:112]: Missing localization for resolution: resolution_prime_directive_desc", Kind::Text),
-            ("[graphics.cpp:520]: a 3d-type with the name \"shroud_rays_mesh\" already exists!", Kind::Cosmetic),
-            ("[projectile_graphics_data.cpp:460]: An item with name \"ion_cannon\" already exists!  file: gfx/projectiles/x.txt", Kind::Cosmetic),
+            (
+                "[strategic_resources_gui_group.cpp:438]: Failed to read key reference sr_latinum from database  file: interface/resource_groups/tb_extras_group.txt line: 14",
+                Kind::OtherMods,
+            ),
+            (
+                "[eventmanager.cpp:427]: an event with id [ancrel.4011] already exists!  file: events/ancrel.txt",
+                Kind::Duplicate,
+            ),
+            (
+                "[pdx_entity.cpp:2559]: Duplicate of perdition_beam_windup_entity added to entity system",
+                Kind::Cosmetic,
+            ),
+            (
+                "[resolution.cpp:108]: Missing localization for resolution: resolution_prime_directive",
+                Kind::Text,
+            ),
+            (
+                "[resolution.cpp:112]: Missing localization for resolution: resolution_prime_directive_desc",
+                Kind::Text,
+            ),
+            (
+                "[graphics.cpp:520]: a 3d-type with the name \"shroud_rays_mesh\" already exists!",
+                Kind::Cosmetic,
+            ),
+            (
+                "[projectile_graphics_data.cpp:460]: An item with name \"ion_cannon\" already exists!  file: gfx/projectiles/x.txt",
+                Kind::Cosmetic,
+            ),
             ("[modifier.cpp:3279]: Missing modifier localization: resolution_custodian_x", Kind::Text),
-            ("[modifier.cpp:2250]: mod_country_trade_cost_mult modifier is used but not localized!", Kind::Text),
-            ("[federation_law.cpp:329]: Federation law category 'a', is already set for law 'b'. Trying to set 'c'", Kind::Problem),
-            ("[localization_util.cpp:26]: Missing localization key [edict_x_tooltip] for custom tooltip at  file: common/edicts/x.txt", Kind::Text),
+            (
+                "[modifier.cpp:2250]: mod_country_trade_cost_mult modifier is used but not localized!",
+                Kind::Text,
+            ),
+            (
+                "[federation_law.cpp:329]: Federation law category 'a', is already set for law 'b'. Trying to set 'c'",
+                Kind::Problem,
+            ),
+            (
+                "[localization_util.cpp:26]: Missing localization key [edict_x_tooltip] for custom tooltip at  file: common/edicts/x.txt",
+                Kind::Text,
+            ),
             ("[policy.cpp:21]: Missing Policy Localization Key: emex_logistics_default_name", Kind::Text),
-            ("[ship_design_templates.cpp:150]: Component template key used multiple times: AFTERBURNER_1", Kind::Duplicate),
-            ("[pdx_entity.cpp:135]: Couldn't find particle 3D object \"astral_rift_particle\" (or it is not of 'pdxparticle' type)", Kind::Cosmetic),
-            ("[trigger.cpp:242]: A trigger with id = \"amoeba.x2.trigger.11\" already exist. id has to be unique", Kind::Duplicate),
-            ("[dlc.cpp:346]: Invalid supported_version in  file: mod/ugc_1142142725.mod line: 10", Kind::Descriptor),
-            ("[job_type.cpp:31]: Missing job Localization Key: job_xeno_zoo_animal_infernal_nascent", Kind::Text),
-            ("[prescripted_systems.cpp:968]: An initializer called \"Zrocursor_system\" already exists.", Kind::Duplicate),
-            ("[pdx_entity.cpp:266]: cetana_01_titan_mid_entity.death uses [animation = death] but the entity does not have an animated mesh!", Kind::Cosmetic),
-            ("[portraits.cpp:623]: Character texture 'gfx/x.tga', mentioned at 'common/y.txt', has a problem", Kind::Cosmetic),
-            ("[meantimetohappen.cpp:375]: script_value/weight field: missing specified localization key: is_ai", Kind::Text),
-            ("[assetfactory_common.cpp:217]: invalid curve. Expected pairs of timestamps and values.  file: gfx/particles/x.asset", Kind::Cosmetic),
-            ("[effect.cpp:161]: An effect with id = \"colony.180.effect.1\" already exist. id has to be unique", Kind::Duplicate),
+            (
+                "[ship_design_templates.cpp:150]: Component template key used multiple times: AFTERBURNER_1",
+                Kind::Duplicate,
+            ),
+            (
+                "[pdx_entity.cpp:135]: Couldn't find particle 3D object \"astral_rift_particle\" (or it is not of 'pdxparticle' type)",
+                Kind::Cosmetic,
+            ),
+            (
+                "[trigger.cpp:242]: A trigger with id = \"amoeba.x2.trigger.11\" already exist. id has to be unique",
+                Kind::Duplicate,
+            ),
+            (
+                "[dlc.cpp:346]: Invalid supported_version in  file: mod/ugc_1142142725.mod line: 10",
+                Kind::Descriptor,
+            ),
+            (
+                "[job_type.cpp:31]: Missing job Localization Key: job_xeno_zoo_animal_infernal_nascent",
+                Kind::Text,
+            ),
+            (
+                "[prescripted_systems.cpp:968]: An initializer called \"Zrocursor_system\" already exists.",
+                Kind::Duplicate,
+            ),
+            (
+                "[pdx_entity.cpp:266]: cetana_01_titan_mid_entity.death uses [animation = death] but the entity does not have an animated mesh!",
+                Kind::Cosmetic,
+            ),
+            (
+                "[portraits.cpp:623]: Character texture 'gfx/x.tga', mentioned at 'common/y.txt', has a problem",
+                Kind::Cosmetic,
+            ),
+            (
+                "[meantimetohappen.cpp:375]: script_value/weight field: missing specified localization key: is_ai",
+                Kind::Text,
+            ),
+            (
+                "[assetfactory_common.cpp:217]: invalid curve. Expected pairs of timestamps and values.  file: gfx/particles/x.asset",
+                Kind::Cosmetic,
+            ),
+            (
+                "[effect.cpp:161]: An effect with id = \"colony.180.effect.1\" already exist. id has to be unique",
+                Kind::Duplicate,
+            ),
             ("[pdx_audio_util.cpp:169]: Could not find sound file sound/x.wav", Kind::Cosmetic),
             ("[pdx_audio_sdl.cpp:1211]: Default sound file sound/x.wav does not exist", Kind::Cosmetic),
             ("[pdx_audio_sdl.cpp:1238]: No valid sound files for sound x", Kind::Cosmetic),
@@ -583,15 +781,33 @@ Supported Scopes: planet ship colony\n";
             ("[pdx_audio.cpp:1200]: Missing sound effect: x", Kind::Cosmetic),
             ("[pdx_audio.cpp:1305]: SoundEffect 'x' already has category y", Kind::Cosmetic),
             ("[assetfactory_audio.cpp:925]: SoundEffect 'x' something", Kind::Cosmetic),
-            ("[assetfactory_audio.cpp:949]: SoundEffect 'x' does not have a category assigned", Kind::Cosmetic),
-            ("[persistent.cpp:41]: Error: \"Unknown thing\" in file: \"gfx/models/x.asset\" near line: 3", Kind::Cosmetic),
-            ("[persistent.cpp:41]: Error: \"Unknown thing\" in file: \"sound/x.txt\" near line: 3", Kind::Cosmetic),
-            ("[persistent.cpp:41]: Error: \"Unknown thing\" in file: \"common/x/y.txt\" near line: 3", Kind::Problem),
-            ("[persistent.cpp:41]: Error: \"Unknown thing\" in file: \"events/y.txt\" near line: 3", Kind::Problem),
+            (
+                "[assetfactory_audio.cpp:949]: SoundEffect 'x' does not have a category assigned",
+                Kind::Cosmetic,
+            ),
+            (
+                "[persistent.cpp:41]: Error: \"Unknown thing\" in file: \"gfx/models/x.asset\" near line: 3",
+                Kind::Cosmetic,
+            ),
+            (
+                "[persistent.cpp:41]: Error: \"Unknown thing\" in file: \"sound/x.txt\" near line: 3",
+                Kind::Cosmetic,
+            ),
+            (
+                "[persistent.cpp:41]: Error: \"Unknown thing\" in file: \"common/x/y.txt\" near line: 3",
+                Kind::Problem,
+            ),
+            (
+                "[persistent.cpp:41]: Error: \"Unknown thing\" in file: \"events/y.txt\" near line: 3",
+                Kind::Problem,
+            ),
             ("[localize.cpp:1975]: Localization file 'x.yml' should be in in utf-8-bom encoding", Kind::Text),
             ("[localization_reader.cpp:83]: Missing UTF8 BOM in localisation/x.yml", Kind::Text),
             // Must stay problems.
-            ("[parser_deferred_database_objects.cpp:84]: Failed to read key reference foo from database 'common/x' file: common/y.txt line: 3", Kind::Problem),
+            (
+                "[parser_deferred_database_objects.cpp:84]: Failed to read key reference foo from database 'common/x' file: common/y.txt line: 3",
+                Kind::Problem,
+            ),
             ("[modifier.cpp:4256]: Invalid modifier foo", Kind::Problem),
             ("[trigger_impl.cpp:100]: Invalid trigger foo", Kind::Problem),
             ("[trigger.cpp:300]: Something else about a trigger", Kind::Problem),
@@ -616,7 +832,10 @@ Supported Scopes: planet ship colony\n";
         let lines = joined(&log);
         assert_eq!(lines.len(), 3);
         assert!(lines[0].contains("common/technology/ui_tech_ascension_theory_repeatable.txt"));
-        assert_eq!(find_path(message(&lines[0])).as_deref(), Some("common/technology/ui_tech_ascension_theory_repeatable.txt"));
+        assert_eq!(
+            find_path(message(&lines[0])).as_deref(),
+            Some("common/technology/ui_tech_ascension_theory_repeatable.txt")
+        );
         assert!(lines[1].ends_with("Supported Scopes: planet ship colony"));
         assert_eq!(analyze(&log, &[]).lines, 3);
     }

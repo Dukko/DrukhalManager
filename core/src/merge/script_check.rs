@@ -17,9 +17,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 
+use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use flate2::Compression;
 use serde::{Deserialize, Serialize};
 
 use super::conflicts::{self, ObjectConflict, Report};
@@ -262,7 +262,13 @@ fn walk_nodes<'a>(anchors: &HashMap<String, Ctx>, known: &Known, nodes: &'a [Nod
         // The keys of a switch are case labels, which can be any value, and
         // its `trigger`, which is a parameter.
         if anchor != "switch" {
-            f(&Visit { anchor, ctx, key, line: node.line, node });
+            f(&Visit {
+                anchor,
+                ctx,
+                key,
+                line: node.line,
+                node,
+            });
         }
         // The arguments of an inline script belong to that script.
         if key == "inline_script" {
@@ -285,7 +291,9 @@ fn walk_file(anchors: &HashMap<String, Ctx>, known: &Known, rel: &str, text: &st
 fn walk_parsed(anchors: &HashMap<String, Ctx>, known: &Known, rel: &str, nodes: &[Node], f: &mut dyn FnMut(&Visit<'_>)) {
     let Some((anchor, ctx)) = start(rel) else { return };
     for node in nodes {
-        let (Some(key), Some(kids)) = (node.key.as_deref(), &node.kids) else { continue };
+        let (Some(key), Some(kids)) = (node.key.as_deref(), &node.kids) else {
+            continue;
+        };
         if key.starts_with('@') {
             continue;
         }
@@ -474,10 +482,7 @@ pub fn load_scripted_params(roots: &[&Path]) -> Arc<ScriptedParams> {
 /// Whether a category represents top-level definitions of scripted effects or triggers.
 pub fn is_scripted_definitions_category(category: &str) -> bool {
     let lower = category.to_ascii_lowercase();
-    lower.starts_with("common/scripted_effects")
-        || lower.starts_with("common/scripted_triggers")
-        || lower == "scripted_effects"
-        || lower == "scripted_triggers"
+    lower.starts_with("common/scripted_effects") || lower.starts_with("common/scripted_triggers") || lower == "scripted_effects" || lower == "scripted_triggers"
 }
 
 /// Finds any undeclared child blocks `X = { ... }` passed inside calls to scripted effects or triggers.
@@ -485,11 +490,7 @@ pub fn is_scripted_definitions_category(category: &str) -> bool {
 /// `common/scripted_triggers`), top-level nodes are treated as the definitions themselves: their
 /// child blocks are effect/trigger statements and control structures (such as `if` or `switch`),
 /// not call arguments.
-pub fn find_undeclared_scripted_effect_blocks(
-    text: &str,
-    params: &ScriptedParams,
-    is_definitions: bool,
-) -> Vec<UndeclaredBlock> {
+pub fn find_undeclared_scripted_effect_blocks(text: &str, params: &ScriptedParams, is_definitions: bool) -> Vec<UndeclaredBlock> {
     if params.is_empty() {
         return Vec::new();
     }
@@ -499,18 +500,11 @@ pub fn find_undeclared_scripted_effect_blocks(
     violations
 }
 
-fn check_nodes(
-    nodes: &[Node],
-    params: &ScriptedParams,
-    is_definitions: bool,
-    out: &mut Vec<UndeclaredBlock>,
-) {
+fn check_nodes(nodes: &[Node], params: &ScriptedParams, is_definitions: bool, out: &mut Vec<UndeclaredBlock>) {
     for node in nodes {
         // Only check for undeclared parameter blocks if this node is a CALL,
         // not a top-level scripted effect / trigger definition.
-        if !is_definitions
-            && let Some(key) = &node.key
-        {
+        if !is_definitions && let Some(key) = &node.key {
             let key_lower = key.to_ascii_lowercase();
             if let Some(declared) = params.get(&key_lower)
                 && let Some(kids) = &node.kids
@@ -541,11 +535,7 @@ fn check_nodes(
 /// Strips any undeclared child blocks `X = { ... }` inside scripted effect or trigger calls,
 /// preserving formatting, indentation, and comments of all other lines.
 #[cfg(test)]
-pub fn strip_undeclared_scripted_effect_blocks(
-    text: &str,
-    params: &ScriptedParams,
-    is_definitions: bool,
-) -> String {
+pub fn strip_undeclared_scripted_effect_blocks(text: &str, params: &ScriptedParams, is_definitions: bool) -> String {
     let violations = find_undeclared_scripted_effect_blocks(text, params, is_definitions);
     if violations.is_empty() {
         return text.to_owned();
@@ -647,13 +637,28 @@ fn strip_block_at_line(text: &str, target_line: usize, key: &str) -> String {
 pub fn known(docs: &Docs, roots: &[&Path]) -> Known {
     let mut effects: HashSet<String> = docs.effects.keys().cloned().collect();
     let mut triggers: HashSet<String> = docs.triggers.keys().cloned().collect();
-    let effect_iters = effects.iter().filter(|n| ["every_", "random_", "ordered_"].iter().any(|p| n.starts_with(p))).cloned().collect();
-    let trigger_iters = triggers.iter().filter(|n| ["any_", "count_"].iter().any(|p| n.starts_with(p))).cloned().collect();
+    let effect_iters = effects
+        .iter()
+        .filter(|n| ["every_", "random_", "ordered_"].iter().any(|p| n.starts_with(p)))
+        .cloned()
+        .collect();
+    let trigger_iters = triggers
+        .iter()
+        .filter(|n| ["any_", "count_"].iter().any(|p| n.starts_with(p)))
+        .cloned()
+        .collect();
     for root in roots {
         scripted_names(root, "scripted_effects", &mut effects);
         scripted_names(root, "scripted_triggers", &mut triggers);
     }
-    Known { effects, triggers, scopes: docs.scopes.clone(), modifiers: docs.modifiers.clone(), effect_iters, trigger_iters }
+    Known {
+        effects,
+        triggers,
+        scopes: docs.scopes.clone(),
+        modifiers: docs.modifiers.clone(),
+        effect_iters,
+        trigger_iters,
+    }
 }
 
 /// How the children of an anchor split, among those visited with no context.
@@ -759,10 +764,28 @@ pub fn learn(game_dir: &Path, docs: &Docs, version: &str) -> Context {
         anchors.entry(anchor).or_insert(ctx);
     }
     if anchors == first {
-        return Context { version: version.to_owned(), anchors, allowed, seen, used, events, event_templates }.indexed();
+        return Context {
+            version: version.to_owned(),
+            anchors,
+            allowed,
+            seen,
+            used,
+            events,
+            event_templates,
+        }
+        .indexed();
     }
     let (_, allowed) = pass(&anchors, true);
-    Context { version: version.to_owned(), anchors, allowed, seen, used, events, event_templates }.indexed()
+    Context {
+        version: version.to_owned(),
+        anchors,
+        allowed,
+        seen,
+        used,
+        events,
+        event_templates,
+    }
+    .indexed()
 }
 
 /// Part of the saved context's name. Bump whenever learn() or the Context
@@ -770,7 +793,10 @@ pub fn learn(game_dir: &Path, docs: &Docs, version: &str) -> Context {
 const CONTEXT_RULES: u32 = 3;
 
 fn context_path(cache_dir: &Path, version: &str) -> PathBuf {
-    let safe: String = version.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' }).collect();
+    let safe: String = version
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
     cache_dir.join(format!("script-context-r{CONTEXT_RULES}-{safe}.json.gz"))
 }
 
@@ -857,8 +883,16 @@ pub fn check_text(context: &Context, known: &Known, rel_path: &str, text: &str) 
 /// Uncertain findings (`Unsure`, `Elsewhere`) don't count.
 pub fn introduced_names(context: &Context, known: &Known, rel_path: &str, before: &str, after: &str) -> Vec<String> {
     let certain = |p: &Problem| matches!(p, Problem::Unknown | Problem::WrongKind | Problem::Capitalisation);
-    let had: HashSet<(String, Ctx, Problem)> = check_text(context, known, rel_path, before).into_iter().filter(|(_, _, _, p)| certain(p)).map(|(_, name, ctx, p)| (name, ctx, p)).collect();
-    let mut added: Vec<String> = check_text(context, known, rel_path, after).into_iter().filter(|(_, name, ctx, p)| certain(p) && !had.contains(&(name.clone(), *ctx, *p))).map(|(_, name, _, _)| name).collect();
+    let had: HashSet<(String, Ctx, Problem)> = check_text(context, known, rel_path, before)
+        .into_iter()
+        .filter(|(_, _, _, p)| certain(p))
+        .map(|(_, name, ctx, p)| (name, ctx, p))
+        .collect();
+    let mut added: Vec<String> = check_text(context, known, rel_path, after)
+        .into_iter()
+        .filter(|(_, name, ctx, p)| certain(p) && !had.contains(&(name.clone(), *ctx, *p)))
+        .map(|(_, name, _, _)| name)
+        .collect();
     added.sort();
     added.dedup();
     added
@@ -881,7 +915,10 @@ pub fn reference_names(error: &str, file: &str, flagged: impl IntoIterator<Item 
 }
 
 fn check_parsed(context: &Context, known: &Known, rel_path: &str, nodes: &[Node]) -> Vec<(usize, String, Ctx, Problem)> {
-    check_shaped(context, known, rel_path, nodes).into_iter().map(|(line, name, ctx, problem, _)| (line, name, ctx, problem)).collect()
+    check_shaped(context, known, rel_path, nodes)
+        .into_iter()
+        .map(|(line, name, ctx, problem, _)| (line, name, ctx, problem))
+        .collect()
 }
 
 /// As [`check_parsed`], also saying whether each use is shaped like a call.
@@ -963,12 +1000,16 @@ fn event_definitions(rel: &str, nodes: &[Node], ids: &mut HashSet<String>, inlin
         return;
     }
     for node in nodes {
-        let (Some(key), Some(kids)) = (node.key.as_deref(), &node.kids) else { continue };
+        let (Some(key), Some(kids)) = (node.key.as_deref(), &node.kids) else {
+            continue;
+        };
         if key.eq_ignore_ascii_case("inline_script") {
             let mut script = None;
             let mut params = HashMap::new();
             for kid in kids {
-                let (Some(k), Some(v)) = (kid.key.as_deref(), kid.value.as_deref()) else { continue };
+                let (Some(k), Some(v)) = (kid.key.as_deref(), kid.value.as_deref()) else {
+                    continue;
+                };
                 if k.eq_ignore_ascii_case("script") {
                     script = Some(v.replace('\\', "/").to_lowercase());
                 } else {
@@ -980,7 +1021,10 @@ fn event_definitions(rel: &str, nodes: &[Node], ids: &mut HashSet<String>, inlin
             }
             continue;
         }
-        let id = kids.iter().find(|k| k.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("id"))).and_then(|k| k.value.as_deref());
+        let id = kids
+            .iter()
+            .find(|k| k.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("id")))
+            .and_then(|k| k.value.as_deref());
         if let Some(id) = id.and_then(event_id) {
             ids.insert(id);
         }
@@ -1008,7 +1052,11 @@ fn event_references(rel: &str, nodes: &[Node], out: &mut Vec<(usize, String)>) {
             let Some(kids) = &node.kids else { continue };
             let key = node.key.as_deref().unwrap_or("").to_lowercase();
             if key == "events" {
-                out.extend(kids.iter().filter(|k| k.key.is_none()).filter_map(|k| Some((k.line, event_id(k.value.as_deref()?)?))));
+                out.extend(
+                    kids.iter()
+                        .filter(|k| k.key.is_none())
+                        .filter_map(|k| Some((k.line, event_id(k.value.as_deref()?)?))),
+                );
             } else if key == "random_events" {
                 out.extend(kids.iter().filter_map(|k| Some((k.line, event_id(k.value.as_deref()?)?))));
             } else if key.ends_with("event") && !top {
@@ -1084,7 +1132,11 @@ fn used_object(report: &Report, position: usize, file: &str, text: &str, line: u
         && let Some(definitions) = report.defined.get(&(category.clone(), key.clone()))
         && definitions.len() > 1
     {
-        let conflict = ObjectConflict { category: category.clone(), key: key.clone(), definitions: definitions.clone() };
+        let conflict = ObjectConflict {
+            category: category.clone(),
+            key: key.clone(),
+            definitions: definitions.clone(),
+        };
         if let Some((winner, _)) = conflict.winner()
             && conflict.definitions[winner].mod_position != position
         {
@@ -1120,7 +1172,10 @@ fn interface_files(root: &Path) -> Vec<String> {
 
 fn starts_with_bom(path: &Path) -> bool {
     let mut start = [0u8; 3];
-    std::fs::File::open(path).and_then(|mut f| std::io::Read::read_exact(&mut f, &mut start)).is_ok() && start == BOM
+    std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut start))
+        .is_ok()
+        && start == BOM
 }
 
 /// Folders whose files the game fails to read when they start with a BOM.
@@ -1178,7 +1233,10 @@ pub fn fix_bom(root: &Path, file: &str, mod_id: &str, mod_name: &str, game_dir: 
     };
     file_merge::validate(&file_merge::category(file), &String::from_utf8_lossy(rest))?;
     let prints = file_prints(file, game_dir, &[(mod_id.to_owned(), mod_name.to_owned(), root.to_path_buf())]);
-    Ok(BomFix { contents: rest.to_vec(), prints })
+    Ok(BomFix {
+        contents: rest.to_vec(),
+        prints,
+    })
 }
 
 /// What one file of a mod adds to the check.
@@ -1200,7 +1258,9 @@ fn check_file(context: &Context, known: &Known, report: &Report, position: usize
     let bytes = std::fs::read(root.join(file)).ok()?;
     let bom = bytes.starts_with(&BOM);
     let text = String::from_utf8_lossy(&bytes).into_owned();
-    let Ok(nodes) = script::parse_lines(&text) else { return bom.then(|| Checked { bom, ..Checked::default() }) };
+    let Ok(nodes) = script::parse_lines(&text) else {
+        return bom.then(|| Checked { bom, ..Checked::default() });
+    };
     let mut used = HashSet::new();
     collect_used(known, file, &nodes, &mut used);
     let mut events = HashSet::new();
@@ -1217,24 +1277,63 @@ fn check_file(context: &Context, known: &Known, report: &Report, position: usize
     let mut found = Vec::new();
     let mut objects = Objects::default();
     for (line, name, ctx, problem, call) in check_shaped(context, known, file, &nodes) {
-        let Some(object) = used_object(report, position, file, &text, line, &mut objects) else { continue };
-        found.push(Finding { mod_position: position, file: file.to_owned(), line, name, ctx, problem, object, unused: false, call, siblings: Vec::new() });
+        let Some(object) = used_object(report, position, file, &text, line, &mut objects) else {
+            continue;
+        };
+        found.push(Finding {
+            mod_position: position,
+            file: file.to_owned(),
+            line,
+            name,
+            ctx,
+            problem,
+            object,
+            unused: false,
+            call,
+            siblings: Vec::new(),
+        });
     }
-    Some(Checked { bom, used, events, inline, template, fires, found })
+    Some(Checked {
+        bom,
+        used,
+        events,
+        inline,
+        template,
+        fires,
+        found,
+    })
 }
 
 /// `patch` is the merged patch's folder: it loads after every mod, so a
 /// file it holds at the same path replaces the mods' copies. `logged_boms`
 /// are the files, lowercased, the game's error log says it couldn't read
 /// because of a BOM; see [`crate::paradox::error_log::bom_files`].
-pub fn check_mods(context: &Context, known: &Known, roots: &[Option<PathBuf>], report: &Report, patch: Option<&Path>, logged_boms: &HashMap<String, Vec<usize>>) -> Vec<Finding> {
+pub fn check_mods(
+    context: &Context,
+    known: &Known,
+    roots: &[Option<PathBuf>],
+    report: &Report,
+    patch: Option<&Path>,
+    logged_boms: &HashMap<String, Vec<usize>>,
+) -> Vec<Finding> {
     let mut patched: HashSet<String> = HashSet::new();
     if let Some(patch) = patch {
         let mut files = Vec::new();
         let _ = conflicts::walk(patch, patch, &mut files);
         patched.extend(files.iter().map(|f| f.to_lowercase()));
     }
-    let bom_finding = |position: usize, file: &str| Finding { mod_position: position, file: file.to_owned(), line: 1, name: file.to_owned(), ctx: Ctx::Effect, problem: Problem::Bom, object: None, unused: false, call: false, siblings: Vec::new() };
+    let bom_finding = |position: usize, file: &str| Finding {
+        mod_position: position,
+        file: file.to_owned(),
+        line: 1,
+        name: file.to_owned(),
+        ctx: Ctx::Effect,
+        problem: Problem::Bom,
+        object: None,
+        unused: false,
+        call: false,
+        siblings: Vec::new(),
+    };
     let files: Vec<Vec<String>> = roots.iter().map(|root| root.as_deref().map(all_files).unwrap_or_default()).collect();
     let mut last: HashMap<String, usize> = HashMap::new();
     for (position, files) in files.iter().enumerate() {
@@ -1245,7 +1344,12 @@ pub fn check_mods(context: &Context, known: &Known, roots: &[Option<PathBuf>], r
     let mut work: Vec<(usize, &Path, &str)> = Vec::new();
     for (position, (root, files)) in roots.iter().zip(&files).enumerate() {
         let Some(root) = root else { continue };
-        work.extend(files.iter().filter(|file| last.get(&file.to_lowercase()) == Some(&position)).map(|file| (position, root.as_path(), file.as_str())));
+        work.extend(
+            files
+                .iter()
+                .filter(|file| last.get(&file.to_lowercase()) == Some(&position))
+                .map(|file| (position, root.as_path(), file.as_str())),
+        );
     }
     // Files are checked on several threads and merged in the order of `work`,
     // so a later mod's inline script still replaces an earlier one's.
@@ -1267,7 +1371,10 @@ pub fn check_mods(context: &Context, known: &Known, roots: &[Option<PathBuf>], r
                 })
             })
             .collect();
-        workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+        workers
+            .into_iter()
+            .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+            .collect()
     });
     checked.sort_by_key(|(index, _)| *index);
     let mut found = Vec::new();
@@ -1300,7 +1407,9 @@ pub fn check_mods(context: &Context, known: &Known, roots: &[Option<PathBuf>], r
     }
     for (position, (root, files)) in roots.iter().zip(&interface).enumerate() {
         let Some(root) = root else { continue };
-        for file in files.iter().filter(|file| last_interface.get(&file.to_lowercase()) == Some(&position) && !patched.contains(&file.to_lowercase()) && game_fails_on_bom(root, file, logged_boms)) {
+        for file in files.iter().filter(|file| {
+            last_interface.get(&file.to_lowercase()) == Some(&position) && !patched.contains(&file.to_lowercase()) && game_fails_on_bom(root, file, logged_boms)
+        }) {
             if starts_with_bom(&root.join(file)) {
                 found.push(bom_finding(position, file));
             }
@@ -1331,8 +1440,12 @@ pub fn check_mods(context: &Context, known: &Known, roots: &[Option<PathBuf>], r
             continue;
         }
         let Some(root) = &roots[position] else { continue };
-        let (text, objects) = texts.entry((position, file.clone())).or_insert_with(|| (read_text(&root.join(&file)).unwrap_or_default(), Objects::default()));
-        let Some(object) = used_object(report, position, &file, text, line, objects) else { continue };
+        let (text, objects) = texts
+            .entry((position, file.clone()))
+            .or_insert_with(|| (read_text(&root.join(&file)).unwrap_or_default(), Objects::default()));
+        let Some(object) = used_object(report, position, &file, text, line, objects) else {
+            continue;
+        };
         let (problem, siblings) = match by_namespace.get(namespace(&id)) {
             Some(ids) => {
                 let mut ids: Vec<&str> = ids.clone();
@@ -1341,11 +1454,24 @@ pub fn check_mods(context: &Context, known: &Known, roots: &[Option<PathBuf>], r
             }
             None => (Problem::Elsewhere, Vec::new()),
         };
-        found.push(Finding { mod_position: position, file, line, name: id, ctx: Ctx::Effect, problem, object, unused: false, call: false, siblings });
+        found.push(Finding {
+            mod_position: position,
+            file,
+            line,
+            name: id,
+            ctx: Ctx::Effect,
+            problem,
+            object,
+            unused: false,
+            call: false,
+            siblings,
+        });
     }
     for finding in &mut found {
         finding.unused = finding.object.as_ref().is_some_and(|(category, key)| {
-            let scripted = ["common/scripted_effects", "common/scripted_triggers"].iter().any(|folder| category == folder || category.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/')));
+            let scripted = ["common/scripted_effects", "common/scripted_triggers"]
+                .iter()
+                .any(|folder| category == folder || category.strip_prefix(folder).is_some_and(|rest| rest.starts_with('/')));
             scripted && !used.contains(key)
         });
     }
@@ -1379,8 +1505,28 @@ mod tests {
     fn docs() -> Docs {
         let map = |names: &[&str]| names.iter().map(|n| ((*n).to_owned(), DocEntry { text: format!("{n} - doc") })).collect();
         Docs {
-            effects: map(&["every_owned_planet", "random_owned_planet", "add_modifier", "set_flag", "add_resource", "create_message", "country_event", "random_list", "switch", "custom_tooltip"]),
-            triggers: map(&["any_owned_planet", "is_capital", "has_technology", "has_flag", "has_job_type", "is_nomadic", "has_trait", "switch"]),
+            effects: map(&[
+                "every_owned_planet",
+                "random_owned_planet",
+                "add_modifier",
+                "set_flag",
+                "add_resource",
+                "create_message",
+                "country_event",
+                "random_list",
+                "switch",
+                "custom_tooltip",
+            ]),
+            triggers: map(&[
+                "any_owned_planet",
+                "is_capital",
+                "has_technology",
+                "has_flag",
+                "has_job_type",
+                "is_nomadic",
+                "has_trait",
+                "switch",
+            ]),
             scopes: ["owner", "capital_scope"].iter().map(|s| (*s).to_owned()).collect(),
             modifiers: ["pop_happiness"].iter().map(|s| (*s).to_owned()).collect(),
         }
@@ -1395,7 +1541,12 @@ mod tests {
         write(
             &game,
             &[
-                ("events/a.txt", &format!("namespace = a\ncountry_event = {{ id = a.1 trigger = {{ {trigger} }} immediate = {{ {immediate} every_owned_planet = {{ limit = {{ is_capital = yes }} add_modifier = {{ modifier = m days = 5 }} }} }} }}")),
+                (
+                    "events/a.txt",
+                    &format!(
+                        "namespace = a\ncountry_event = {{ id = a.1 trigger = {{ {trigger} }} immediate = {{ {immediate} every_owned_planet = {{ limit = {{ is_capital = yes }} add_modifier = {{ modifier = m days = 5 }} }} }} }}"
+                    ),
+                ),
                 ("common/buildings/b.txt", "x = { potential = { has_technology = t } }"),
             ],
         );
@@ -1456,7 +1607,9 @@ mod tests {
         let found = check(&event("add_modifier = { modifier = m something_else = 1 }"));
         assert_eq!(found, vec![]);
 
-        let found = check(&event("$PARAM$ = yes @var = 5 owner = { set_flag = x } 5 = { set_flag = y } add_resource = { energy = 1 } if = { limit = { NOT = { has_flag = a } } set_flag = z } pop_happiness = 1"));
+        let found = check(&event(
+            "$PARAM$ = yes @var = 5 owner = { set_flag = x } 5 = { set_flag = y } add_resource = { energy = 1 } if = { limit = { NOT = { has_flag = a } } set_flag = z } pop_happiness = 1",
+        ));
         assert_eq!(found, vec![]);
 
         // Triggers in a trigger block, effects used there.
@@ -1471,7 +1624,13 @@ mod tests {
     #[test]
     fn random_list_options_have_their_own_settings() {
         let game = game("random-list");
-        write(&game, &[("common/scripted_effects/v.txt", "vanilla_effect = { random_list = { 30 = { modifier = { factor = 2 has_flag = a } set_flag = a } 70 = { set_flag = b } } }")]);
+        write(
+            &game,
+            &[(
+                "common/scripted_effects/v.txt",
+                "vanilla_effect = { random_list = { 30 = { modifier = { factor = 2 has_flag = a } set_flag = a } 70 = { set_flag = b } } }",
+            )],
+        );
         let docs = docs();
         let context = learn(&game, &docs, "4.0");
         let known = known(&docs, &[&game]);
@@ -1487,18 +1646,31 @@ mod tests {
         let event = |inner: &str| format!("country_event = {{ id = m.1 immediate = {{ {inner} }} }}");
         let before = event("every_system_colony = { }");
         // Keeping the name the mod already had is fine.
-        assert_eq!(introduced_names(&context, &known, "events/m.txt", &before, &event("every_system_colony = { } set_flag = x")), Vec::<String>::new());
+        assert_eq!(
+            introduced_names(&context, &known, "events/m.txt", &before, &event("every_system_colony = { } set_flag = x")),
+            Vec::<String>::new()
+        );
         // Fixing it is fine too.
-        assert_eq!(introduced_names(&context, &known, "events/m.txt", &before, &event("set_flag = x")), Vec::<String>::new());
+        assert_eq!(
+            introduced_names(&context, &known, "events/m.txt", &before, &event("set_flag = x")),
+            Vec::<String>::new()
+        );
         // A new unknown name, and a trigger used as an effect, are not.
         let worse = event("every_system_colony = { } invented_effect = yes has_flag = x");
-        assert_eq!(introduced_names(&context, &known, "events/m.txt", &before, &worse), ["has_flag", "invented_effect"]);
+        assert_eq!(
+            introduced_names(&context, &known, "events/m.txt", &before, &worse),
+            ["has_flag", "invented_effect"]
+        );
         let _ = std::fs::remove_dir_all(game);
     }
 
     #[test]
     fn reference_names_come_from_the_error_and_the_findings() {
-        let names = reference_names("Unexpected token: has_job_x, near line: 4 file: common/scripted_effects/m.txt", "common/scripted_effects/m.txt", ["every_system_colony".to_owned(), "has_job_x".to_owned()]);
+        let names = reference_names(
+            "Unexpected token: has_job_x, near line: 4 file: common/scripted_effects/m.txt",
+            "common/scripted_effects/m.txt",
+            ["every_system_colony".to_owned(), "has_job_x".to_owned()],
+        );
         assert_eq!(names, ["every_system_colony", "has_job_x"]);
     }
 
@@ -1508,8 +1680,14 @@ mod tests {
         write(
             &game,
             &[
-                ("common/scripted_effects/v.txt", "vanilla_effect = { random_list = { 30 = { modifier = { factor = 2 } set_flag = a } 70 = { set_flag = b } } }"),
-                ("events/v.txt", "country_event = { id = v.1 immediate = { switch = { trigger = has_authority auth_democratic = { add_modifier = { modifier = m } } default = { } } } }"),
+                (
+                    "common/scripted_effects/v.txt",
+                    "vanilla_effect = { random_list = { 30 = { modifier = { factor = 2 } set_flag = a } 70 = { set_flag = b } } }",
+                ),
+                (
+                    "events/v.txt",
+                    "country_event = { id = v.1 immediate = { switch = { trigger = has_authority auth_democratic = { add_modifier = { modifier = m } } default = { } } } }",
+                ),
             ],
         );
         let docs = docs();
@@ -1523,7 +1701,12 @@ mod tests {
         assert_eq!(names(&found), [("every_system_colony", Ctx::Effect, Problem::Unknown)]);
         let found = check_text(&context, &known, "events/m.txt", &event("random_list = { 50 = { modifier = { factor = 0 } } }"));
         assert_eq!(found, vec![]);
-        let found = check_text(&context, &known, "events/m.txt", &event("if = { limit = { is_capital = yes } add_modifier = { modifier = m } }"));
+        let found = check_text(
+            &context,
+            &known,
+            "events/m.txt",
+            &event("if = { limit = { is_capital = yes } add_modifier = { modifier = m } }"),
+        );
         assert_eq!(found, vec![]);
         let _ = std::fs::remove_dir_all(game);
     }
@@ -1567,24 +1750,35 @@ mod tests {
     #[test]
     fn missing_events_are_findings() {
         let game = game("events");
-        write(&game, &[("events/g.txt", "namespace = g\ncountry_event = { id = g.1 }\ncountry_event = { id = g.2 }")]);
+        write(
+            &game,
+            &[("events/g.txt", "namespace = g\ncountry_event = { id = g.1 }\ncountry_event = { id = g.2 }")],
+        );
         let docs = docs();
         let context = learn(&game, &docs, "test");
         assert!(context.events.contains("g.1"));
         let mod_root = temp("events-mod");
         write(
             &mod_root,
-            &[
-                ("events/m.txt", "namespace = m\ncountry_event = { id = m.1 immediate = { country_event = { id = g.3 } country_event = { id = g.02 } country_event = { id = m.1 } country_event = { id = other_mod.5 } } }"),
-            ],
+            &[(
+                "events/m.txt",
+                "namespace = m\ncountry_event = { id = m.1 immediate = { country_event = { id = g.3 } country_event = { id = g.02 } country_event = { id = m.1 } country_event = { id = other_mod.5 } } }",
+            )],
         );
         let known = known(&docs, &[&game, &mod_root]);
         let found = check_mods(&context, &known, &[Some(mod_root.clone())], &Report::default(), None, &HashMap::new());
-        let events: Vec<(&str, Problem)> = found.iter().filter(|f| matches!(f.problem, Problem::NoEvent | Problem::Elsewhere)).map(|f| (f.name.as_str(), f.problem)).collect();
+        let events: Vec<(&str, Problem)> = found
+            .iter()
+            .filter(|f| matches!(f.problem, Problem::NoEvent | Problem::Elsewhere))
+            .map(|f| (f.name.as_str(), f.problem))
+            .collect();
         assert_eq!(events, [("g.3", Problem::NoEvent), ("other_mod.5", Problem::Elsewhere)]);
         assert_eq!(found.iter().find(|f| f.name == "g.3").unwrap().siblings, ["g.1", "g.2"]);
         assert_eq!(found[0].object, Some(("events".to_owned(), "m.1".to_owned())));
-        assert_eq!(fired_events("events/m.txt", "country_event = { id = m.9 immediate = { ship_event = { id = g.1 } } }"), ["g.1"]);
+        assert_eq!(
+            fired_events("events/m.txt", "country_event = { id = m.9 immediate = { ship_event = { id = g.1 } } }"),
+            ["g.1"]
+        );
         let _ = std::fs::remove_dir_all(game);
         let _ = std::fs::remove_dir_all(mod_root);
     }
@@ -1592,7 +1786,13 @@ mod tests {
     #[test]
     fn inline_script_arguments_and_random_lists_anywhere() {
         let game = game("inline");
-        write(&game, &[("common/scripted_effects/v.txt", "vanilla_effect = { random_list = { 30 = { modifier = { factor = 2 } set_flag = a } 70 = { set_flag = b } } }")]);
+        write(
+            &game,
+            &[(
+                "common/scripted_effects/v.txt",
+                "vanilla_effect = { random_list = { 30 = { modifier = { factor = 2 } set_flag = a } 70 = { set_flag = b } } }",
+            )],
+        );
         let docs = docs();
         let context = learn(&game, &docs, "4.0");
         let known = known(&docs, &[&game]);
@@ -1611,7 +1811,13 @@ mod tests {
     fn names_vanilla_uses_elsewhere_are_unsure() {
         let game = game("unsure");
         // `species_class` is only ever a parameter of an effect in vanilla.
-        write(&game, &[("common/scripted_effects/c.txt", "y = { create_message = { species_class = x } }"), ("common/buildings/top.txt", "top_object_name = { cost = 1 }")]);
+        write(
+            &game,
+            &[
+                ("common/scripted_effects/c.txt", "y = { create_message = { species_class = x } }"),
+                ("common/buildings/top.txt", "top_object_name = { cost = 1 }"),
+            ],
+        );
         let docs = docs();
         let context = learn(&game, &docs, "4.0");
         let known = known(&docs, &[&game]);
@@ -1619,7 +1825,13 @@ mod tests {
         assert!(!context.seen.contains("top_object_name") && !context.allowed.values().any(|keys| keys.contains("species_class")));
         let text = "country_event = { id = m.1 immediate = { species_class = x every_system_colony = { } } }";
         let found = check_text(&context, &known, "events/m.txt", text);
-        assert_eq!(names(&found), [("species_class", Ctx::Effect, Problem::Unsure), ("every_system_colony", Ctx::Effect, Problem::Unknown)]);
+        assert_eq!(
+            names(&found),
+            [
+                ("species_class", Ctx::Effect, Problem::Unsure),
+                ("every_system_colony", Ctx::Effect, Problem::Unknown)
+            ]
+        );
         // The tier survives the saved copy.
         let cache = temp("unsure-cache");
         ensure_context(&cache, &game, &docs, "4.0");
@@ -1650,7 +1862,10 @@ mod tests {
         let found = check_mods(&context, &known, &[Some(root.clone())], &Report::default(), None, &HashMap::new());
         let _ = std::fs::remove_dir_all(game);
         let _ = std::fs::remove_dir_all(root);
-        found.into_iter().map(|f| (f.object.map(|(_, key)| key).unwrap_or_default(), f.unused)).collect()
+        found
+            .into_iter()
+            .map(|f| (f.object.map(|(_, key)| key).unwrap_or_default(), f.unused))
+            .collect()
     }
 
     #[test]
@@ -1662,7 +1877,10 @@ mod tests {
         assert_eq!(unused_in("unused-called", &[dead, call]), [("dead_fx".to_owned(), false)]);
 
         let trigger = ("common/scripted_triggers/t.txt", "my_trg = { bogus_trigger_word = yes }");
-        let switch = ("events/e.txt", "country_event = { id = e.1 immediate = { switch = { trigger = my_trg a = { } } } }");
+        let switch = (
+            "events/e.txt",
+            "country_event = { id = e.1 immediate = { switch = { trigger = my_trg a = { } } } }",
+        );
         assert_eq!(unused_in("unused-switch", &[trigger, switch]), [("my_trg".to_owned(), false)]);
         assert_eq!(unused_in("unused-trigger", &[trigger]), [("my_trg".to_owned(), true)]);
 
@@ -1680,7 +1898,13 @@ mod tests {
     #[test]
     fn scripted_names_vanilla_calls_are_used() {
         let game = game("unused-vanilla");
-        write(&game, &[("common/scripted_effects/v.txt", "vanilla_fx = { set_flag = a }"), ("events/v.txt", "country_event = { id = v.1 immediate = { vanilla_fx = yes } }")]);
+        write(
+            &game,
+            &[
+                ("common/scripted_effects/v.txt", "vanilla_fx = { set_flag = a }"),
+                ("events/v.txt", "country_event = { id = v.1 immediate = { vanilla_fx = yes } }"),
+            ],
+        );
         let docs = docs();
         let context = learn(&game, &docs, "4.0");
         assert!(context.used.contains("vanilla_fx"));
@@ -1703,10 +1927,22 @@ mod tests {
         };
         let elsewhere = |n: &str| (n.to_owned(), Problem::Elsewhere);
         let unknown = |n: &str| (n.to_owned(), Problem::Unknown);
-        assert_eq!(problems("else-yes", call("foo_trg = yes", "foo_trg = no")), [elsewhere("foo_trg"), elsewhere("foo_trg")]);
-        assert_eq!(problems("else-mixed", call("foo_trg = yes", "foo_trg = miner")), [unknown("foo_trg"), unknown("foo_trg")]);
-        assert_eq!(problems("else-block", call("fx = { PARAM = 1 OTHER_2 = x }", "set_flag = a")), [elsewhere("fx")]);
-        assert_eq!(problems("else-iterator", call("every_system_colony = { limit = { } }", "set_flag = a")), [unknown("every_system_colony")]);
+        assert_eq!(
+            problems("else-yes", call("foo_trg = yes", "foo_trg = no")),
+            [elsewhere("foo_trg"), elsewhere("foo_trg")]
+        );
+        assert_eq!(
+            problems("else-mixed", call("foo_trg = yes", "foo_trg = miner")),
+            [unknown("foo_trg"), unknown("foo_trg")]
+        );
+        assert_eq!(
+            problems("else-block", call("fx = { PARAM = 1 OTHER_2 = x }", "set_flag = a")),
+            [elsewhere("fx")]
+        );
+        assert_eq!(
+            problems("else-iterator", call("every_system_colony = { limit = { } }", "set_flag = a")),
+            [unknown("every_system_colony")]
+        );
         assert_eq!(problems("else-empty", call("fx = { }", "set_flag = a")), [unknown("fx")]);
     }
 
@@ -1719,17 +1955,31 @@ mod tests {
             &[
                 ("common/scripted_triggers/x.txt", "my_trigger = { is_capital = yes }\n@var = 1"),
                 ("common/scripted_effects/y.txt", "my_effect = { set_flag = a my_trigger = yes }"),
-                ("events/e.txt", "country_event = { id = e.1 trigger = { my_trigger = yes } immediate = { my_effect = yes } }"),
+                (
+                    "events/e.txt",
+                    "country_event = { id = e.1 trigger = { my_trigger = yes } immediate = { my_effect = yes } }",
+                ),
             ],
         );
         let docs = docs();
         let before = known(&docs, &[&game]);
-        assert_eq!(check_text(&context, &before, "events/e.txt", &std::fs::read_to_string(root.join("events/e.txt")).unwrap()).len(), 2);
+        assert_eq!(
+            check_text(&context, &before, "events/e.txt", &std::fs::read_to_string(root.join("events/e.txt")).unwrap()).len(),
+            2
+        );
         let after = known(&docs, &[&game, &root]);
         assert!(after.triggers.contains("my_trigger") && after.effects.contains("my_effect") && !after.triggers.contains("@var"));
-        assert_eq!(check_text(&context, &after, "events/e.txt", &std::fs::read_to_string(root.join("events/e.txt")).unwrap()), vec![]);
+        assert_eq!(
+            check_text(&context, &after, "events/e.txt", &std::fs::read_to_string(root.join("events/e.txt")).unwrap()),
+            vec![]
+        );
         // The scripted effect body is checked as effects: my_trigger there is a trigger.
-        let found = check_text(&context, &after, "common/scripted_effects/y.txt", &std::fs::read_to_string(root.join("common/scripted_effects/y.txt")).unwrap());
+        let found = check_text(
+            &context,
+            &after,
+            "common/scripted_effects/y.txt",
+            &std::fs::read_to_string(root.join("common/scripted_effects/y.txt")).unwrap(),
+        );
         assert_eq!(names(&found), [("my_trigger", Ctx::Effect, Problem::WrongKind)]);
         let _ = std::fs::remove_dir_all(game);
         let _ = std::fs::remove_dir_all(root);
@@ -1746,7 +1996,10 @@ mod tests {
         let roots = [Some(first.clone()), Some(second.clone()), Some(third.clone()), None];
         let found = check_mods(&context, &known, &roots, &Report::default(), None, &HashMap::new());
         assert_eq!(found.len(), 1);
-        assert_eq!((found[0].mod_position, found[0].file.as_str(), found[0].line, found[0].name.as_str()), (0, "events/f.txt", 1, "every_system_colony"));
+        assert_eq!(
+            (found[0].mod_position, found[0].file.as_str(), found[0].line, found[0].name.as_str()),
+            (0, "events/f.txt", 1, "every_system_colony")
+        );
         assert_eq!(found[0].object, Some(("events".to_owned(), "o.1".to_owned())));
         for dir in [game, first, second, third] {
             let _ = std::fs::remove_dir_all(dir);
@@ -1761,7 +2014,19 @@ mod tests {
         write(&first, &[("events/a_first.txt", bad)]);
         write(&second, &[("events/b_second.txt", bad)]);
         let mut report = Report::default();
-        report.defined.insert(("events".into(), "w.1".into()), vec![Definition { mod_position: 0, file: "events/a_first.txt".into() }, Definition { mod_position: 1, file: "events/b_second.txt".into() }]);
+        report.defined.insert(
+            ("events".into(), "w.1".into()),
+            vec![
+                Definition {
+                    mod_position: 0,
+                    file: "events/a_first.txt".into(),
+                },
+                Definition {
+                    mod_position: 1,
+                    file: "events/b_second.txt".into(),
+                },
+            ],
+        );
         let roots = [Some(first.clone()), Some(second.clone())];
         let found = check_mods(&context, &known, &roots, &report, None, &HashMap::new());
         // Events keep the first definition they read.
@@ -1800,16 +2065,45 @@ mod tests {
                 roots.push(Some(root));
             }
         }
-        let context = Context { version: "survey".into(), anchors: HashMap::new(), allowed: HashMap::new(), seen: HashSet::new(), used: HashSet::new(), events: HashSet::new(), event_templates: HashMap::new() };
-        let known = Known { effects: HashSet::new(), triggers: HashSet::new(), scopes: HashSet::new(), modifiers: HashSet::new(), effect_iters: HashSet::new(), trigger_iters: HashSet::new() };
+        let context = Context {
+            version: "survey".into(),
+            anchors: HashMap::new(),
+            allowed: HashMap::new(),
+            seen: HashSet::new(),
+            used: HashSet::new(),
+            events: HashSet::new(),
+            event_templates: HashMap::new(),
+        };
+        let known = Known {
+            effects: HashSet::new(),
+            triggers: HashSet::new(),
+            scopes: HashSet::new(),
+            modifiers: HashSet::new(),
+            effect_iters: HashSet::new(),
+            trigger_iters: HashSet::new(),
+        };
         let started = std::time::Instant::now();
-        let log = std::fs::read(crate::paradox::error_log::path(&user)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-        let found = check_mods(&context, &known, &roots, &Report::default(), patch.as_deref(), &crate::paradox::error_log::bom_files(&log));
+        let log = std::fs::read(crate::paradox::error_log::path(&user))
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
+        let found = check_mods(
+            &context,
+            &known,
+            &roots,
+            &Report::default(),
+            patch.as_deref(),
+            &crate::paradox::error_log::bom_files(&log),
+        );
         println!("check_mods over {} mods took {} ms", roots.len(), started.elapsed().as_millis());
         for f in found.iter().filter(|f| f.problem == Problem::Bom) {
             let root = roots[f.mod_position].as_ref().unwrap();
             let fixed = fix_bom(root, &f.file, &ids[f.mod_position], &names[f.mod_position], None);
-            println!("BOM {} : {} -> fix {}", names[f.mod_position], f.file, fixed.map_or_else(|e| format!("rejected: {e}"), |fix| format!("ok, {} bytes", fix.contents.len())));
+            println!(
+                "BOM {} : {} -> fix {}",
+                names[f.mod_position],
+                f.file,
+                fixed.map_or_else(|e| format!("rejected: {e}"), |fix| format!("ok, {} bytes", fix.contents.len()))
+            );
         }
     }
 
@@ -1822,7 +2116,11 @@ mod tests {
     }
 
     fn bom_files(found: &[Finding]) -> Vec<(usize, &str)> {
-        found.iter().filter(|f| f.problem == Problem::Bom).map(|f| (f.mod_position, f.file.as_str())).collect()
+        found
+            .iter()
+            .filter(|f| f.problem == Problem::Bom)
+            .map(|f| (f.mod_position, f.file.as_str()))
+            .collect()
     }
 
     #[test]
@@ -1967,11 +2265,18 @@ mod tests {
             let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
             dirs.sort();
             for root in dirs {
-                let name = std::fs::read_to_string(root.join("descriptor.mod")).ok().and_then(|s| Descriptor::parse(&s).ok()).map_or_else(|| root.display().to_string(), |d| d.name);
+                let name = std::fs::read_to_string(root.join("descriptor.mod"))
+                    .ok()
+                    .and_then(|s| Descriptor::parse(&s).ok())
+                    .map_or_else(|| root.display().to_string(), |d| d.name);
                 mods.push((name, root));
             }
         }
-        let enabled = if mods.is_empty() { DlcLoad::read(&user).unwrap().enabled_mods } else { Vec::new() };
+        let enabled = if mods.is_empty() {
+            DlcLoad::read(&user).unwrap().enabled_mods
+        } else {
+            Vec::new()
+        };
         for entry in enabled {
             if entry.contains("drukhal_merged_patch") {
                 continue;
@@ -2004,9 +2309,19 @@ mod tests {
         let mut dead = Vec::new();
         for file in all_files(&game) {
             let Some(text) = read_text(&game.join(&file)) else { continue };
-            dead.extend(fired_events(&file, &text).into_iter().filter(|id| !context.events.contains(id)).map(|id| format!("{file}: {id}")));
+            dead.extend(
+                fired_events(&file, &text)
+                    .into_iter()
+                    .filter(|id| !context.events.contains(id))
+                    .map(|id| format!("{file}: {id}")),
+            );
         }
-        println!("{} game events, {} game inline scripts define events; the game fires {} it doesn't define: {dead:?}", context.events.len(), context.event_templates.len(), dead.len());
+        println!(
+            "{} game events, {} game inline scripts define events; the game fires {} it doesn't define: {dead:?}",
+            context.events.len(),
+            context.event_templates.len(),
+            dead.len()
+        );
 
         let mut common: BTreeMap<(String, String), (usize, String)> = BTreeMap::new();
         let mut total = 0;
@@ -2036,7 +2351,8 @@ mod tests {
         let timed = std::time::Instant::now();
         let roots: Vec<Option<PathBuf>> = mods.iter().map(|(_, root)| Some(root.clone())).collect();
         let found = check_mods(&context, &known, &roots, &Report::default(), None, &HashMap::new());
-        println!("check_mods took {} ms", timed.elapsed().as_millis());        for (position, (name, _)) in mods.iter().enumerate() {
+        println!("check_mods took {} ms", timed.elapsed().as_millis());
+        for (position, (name, _)) in mods.iter().enumerate() {
             let here: Vec<&Finding> = found.iter().filter(|f| f.mod_position == position).collect();
             if here.is_empty() {
                 continue;
@@ -2044,7 +2360,10 @@ mod tests {
             let unused = here.iter().filter(|f| f.unused).count();
             let unsure = here.iter().filter(|f| !f.unused && f.problem == Problem::Unsure).count();
             let elsewhere = here.iter().filter(|f| !f.unused && f.problem == Problem::Elsewhere).count();
-            println!("{:5} live, {unused:5} unused, {unsure:5} unsure, {elsewhere:5} elsewhere  {name}", here.len() - unused - unsure - elsewhere);
+            println!(
+                "{:5} live, {unused:5} unused, {unsure:5} unsure, {elsewhere:5} elsewhere  {name}",
+                here.len() - unused - unsure - elsewhere
+            );
         }
         let mut elsewhere: BTreeMap<&str, usize> = BTreeMap::new();
         for finding in found.iter().filter(|f| f.problem == Problem::Elsewhere) {
@@ -2055,7 +2374,15 @@ mod tests {
         }
         for f in found.iter().filter(|f| f.problem == Problem::NoEvent) {
             let shown: Vec<&str> = f.siblings.iter().take(8).map(String::as_str).collect();
-            println!("NO EVENT {}{} {}:{} {} (namespace has {}: {shown:?})", mods[f.mod_position].0, if f.unused { " [unused]" } else { "" }, f.file, f.line, f.name, f.siblings.len());
+            println!(
+                "NO EVENT {}{} {}:{} {} (namespace has {}: {shown:?})",
+                mods[f.mod_position].0,
+                if f.unused { " [unused]" } else { "" },
+                f.file,
+                f.line,
+                f.name,
+                f.siblings.len()
+            );
         }
     }
 

@@ -19,15 +19,15 @@ use drukhal_core::merge::patch::{Print, VANILLA};
 use drukhal_core::merge::scan::Analysis;
 use drukhal_core::merge::script_check::{self, Context, Ctx, Finding, Known, Problem};
 use drukhal_core::merge::source::{self, Source};
-use drukhal_core::paradox::script_docs::{self, Docs};
-use drukhal_core::paradox::error_log;
 use drukhal_core::merge_dialog;
-use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_input, text_editor};
+use drukhal_core::paradox::error_log;
+use drukhal_core::paradox::script_docs::{self, Docs};
+use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input};
 use iced::{Background, Border, Color, Element, Fill, Task};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, alpha, c, chip, filled_chip, field, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
 use crate::tool_ui::{banner, code_pane, note, placeholder};
 
 /// One object of one mod with its findings.
@@ -130,7 +130,10 @@ pub struct Data {
 
 impl std::fmt::Debug for Data {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Data").field("findings", &self.findings.len()).field("mods", &self.groups.len()).finish()
+        f.debug_struct("Data")
+            .field("findings", &self.findings.len())
+            .field("mods", &self.groups.len())
+            .finish()
     }
 }
 
@@ -221,7 +224,6 @@ pub struct FixResult {
 
 pub type Notice = Option<(String, bool)>;
 
-
 impl State {
     pub fn new() -> Self {
         Self {
@@ -287,7 +289,11 @@ impl State {
         let game = library.game.clone();
         let patch = library.patch_target().root(&library.user_dir);
         Task::perform(
-            async move { tokio::task::spawn_blocking(move || build(&analysis, &user_dir, game.as_ref(), patch.as_path())).await.ok() },
+            async move {
+                tokio::task::spawn_blocking(move || build(&analysis, &user_dir, game.as_ref(), patch.as_path()))
+                    .await
+                    .ok()
+            },
             |data| Message::Loaded(data.unwrap_or_else(|| Err(t!("The script check failed"))).map(Arc::new)),
         )
     }
@@ -353,7 +359,12 @@ impl State {
                 match result {
                     Ok(fixed) => {
                         self.error = None;
-                        self.review = Some(Review { content: text_editor::Content::with_text(&fixed.script), notes: fixed.notes, problem: fixed.problem, confirmed: false });
+                        self.review = Some(Review {
+                            content: text_editor::Content::with_text(&fixed.script),
+                            notes: fixed.notes,
+                            problem: fixed.problem,
+                            confirmed: false,
+                        });
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -487,7 +498,9 @@ impl State {
     }
 
     fn fix_ai(&mut self, library: &Library) -> Task<Message> {
-        let Some((data, _group, object)) = self.open_object() else { return Task::none() };
+        let Some((data, _group, object)) = self.open_object() else {
+            return Task::none();
+        };
         if self.busy {
             return Task::none();
         }
@@ -520,12 +533,20 @@ impl State {
                     let settings = settings.with_keyring().settings;
                     let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
                     ai::set_instructions(&settings.ai_instructions);
-                    let mod_copy = Source { label: mod_name, file: file.clone(), text: mod_text };
+                    let mod_copy = Source {
+                        label: mod_name,
+                        file: file.clone(),
+                        text: mod_text,
+                    };
                     let problems = problems_for_model(&findings);
                     // Names that may come from a mod that isn't installed.
                     let leave: HashSet<String> = all.iter().filter(|f| f.problem == Problem::Elsewhere).map(|f| f.name.clone()).collect();
                     // For missing events: each namespace's events that do exist.
-                    let namespaces: HashMap<String, Vec<String>> = findings.iter().filter(|f| f.problem == Problem::NoEvent).filter_map(|f| Some((f.name.rsplit_once('.')?.0.to_owned(), f.siblings.clone()))).collect();
+                    let namespaces: HashMap<String, Vec<String>> = findings
+                        .iter()
+                        .filter(|f| f.problem == Problem::NoEvent)
+                        .filter_map(|f| Some((f.name.rsplit_once('.')?.0.to_owned(), f.siblings.clone())))
+                        .collect();
                     let mut names: Vec<String> = findings.iter().map(|f| f.name.clone()).collect();
                     names.sort();
                     names.dedup();
@@ -534,10 +555,17 @@ impl State {
                     let reference = docs.reference(&names_ref, 6000);
                     let check = |text: &str| -> Result<String, String> {
                         let script = merge_dialog::validate(&category, &key, text)?;
-                        let remaining: Vec<_> = script_check::check_text(&context, &known, &file, &script).into_iter().filter(|(_, name, _, problem)| *problem != Problem::Unsure && !leave.contains(name)).collect();
+                        let remaining: Vec<_> = script_check::check_text(&context, &known, &file, &script)
+                            .into_iter()
+                            .filter(|(_, name, _, problem)| *problem != Problem::Unsure && !leave.contains(name))
+                            .collect();
                         let mut events: Vec<String> = script_check::fired_events(&file, &script)
                             .into_iter()
-                            .filter(|id| id.rsplit_once('.').and_then(|(namespace, _)| namespaces.get(namespace)).is_some_and(|ids| !ids.contains(id)))
+                            .filter(|id| {
+                                id.rsplit_once('.')
+                                    .and_then(|(namespace, _)| namespaces.get(namespace))
+                                    .is_some_and(|ids| !ids.contains(id))
+                            })
                             .collect();
                         events.sort();
                         events.dedup();
@@ -552,13 +580,28 @@ impl State {
                         words.dedup();
                         Err(format!("it still uses names the current game doesn't have: {}", words.join(", ")))
                     };
-                    let checked = ai::fix_script_checked_cancellable(&provider, &category, &key, &mod_copy, game.as_ref(), &problems, &reference, &check, Some(&job_cancel), &mut |_| {})?;
+                    let checked = ai::fix_script_checked_cancellable(
+                        &provider,
+                        &category,
+                        &key,
+                        &mod_copy,
+                        game.as_ref(),
+                        &problems,
+                        &reference,
+                        &check,
+                        Some(&job_cancel),
+                        &mut |_| {},
+                    )?;
                     let problem = checked.script.as_ref().err().cloned();
                     let script = match &checked.script {
                         Ok(script) => script.clone(),
                         Err(_) => checked.merged.script.clone(),
                     };
-                    Ok(FixResult { script, notes: checked.merged.notes, problem })
+                    Ok(FixResult {
+                        script,
+                        notes: checked.merged.notes,
+                        problem,
+                    })
                 })
                 .await
                 .unwrap_or_else(|_| Err(t!("The fix failed")))
@@ -609,7 +652,10 @@ impl State {
         let name = data.names.get(position).cloned().unwrap_or_default();
         match script_check::fix_bom(root, file, &id, &name, Some(&data.game_dir)) {
             Ok(fix) => match library.save_file_merge(file, &fix.contents, fix.prints) {
-                Ok(_) => Some((tf!("Saved a copy of {file} without the byte-order mark to the merged patch", file = file), false)),
+                Ok(_) => Some((
+                    tf!("Saved a copy of {file} without the byte-order mark to the merged patch", file = file),
+                    false,
+                )),
                 Err(e) => Some((e, true)),
             },
             Err(e) => Some((e, true)),
@@ -635,7 +681,14 @@ impl State {
         let settings = library.settings.clone();
         let cancel = CancelToken::new();
         let job_cancel = cancel.clone();
-        self.report = Some(ReportSheet { name: name.clone(), text: String::new(), running: true, stopping: false, error: None, cancel: Some(cancel) });
+        self.report = Some(ReportSheet {
+            name: name.clone(),
+            text: String::new(),
+            running: true,
+            stopping: false,
+            error: None,
+            cancel: Some(cancel),
+        });
         self.report_cancel = self.report.as_ref().and_then(|sheet| sheet.cancel.clone());
         Task::perform(
             async move {
@@ -665,31 +718,58 @@ impl State {
 
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let Some(data) = &self.data else {
-            let title = if self.loading { t!("Checking your mods' scripts…") } else { t!("Script Check") };
-            let about = self.error.clone().unwrap_or_else(|| t!("Scan the load order to check the effects, triggers and events your mods use."));
+            let title = if self.loading {
+                t!("Checking your mods' scripts…")
+            } else {
+                t!("Script Check")
+            };
+            let about = self
+                .error
+                .clone()
+                .unwrap_or_else(|| t!("Scan the load order to check the effects, triggers and events your mods use."));
             return placeholder(p, title, about);
         };
         let intro = {
-            let mut intro = t!("These scripts use effects, triggers or scopes this version of Stellaris doesn't have, or fire events nothing defines. The game skips them without saying so, so the features they belong to quietly stop working.");
+            let mut intro = t!(
+                "These scripts use effects, triggers or scopes this version of Stellaris doesn't have, or fire events nothing defines. The game skips them without saying so, so the features they belong to quietly stop working."
+            );
             if data.docs_outdated {
                 intro.push_str("\n\n");
-                intro.push_str(&t!("The game's script documentation is from before its last update. Start Stellaris once to refresh it, then rescan."));
+                intro.push_str(&t!(
+                    "The game's script documentation is from before its last update. Start Stellaris once to refresh it, then rescan."
+                ));
             }
             intro
         };
         let ignored = library.settings.ignored.iter().filter(|key| key.starts_with(IGNORE_PREFIX)).count();
         let ignored_toggle = button(
-            row![icon(icons::HIDE, 14, p.muted), text(if self.show_ignored { t!("Hide ignored") } else { t!("Show ignored") }).size(12)].spacing(6).align_y(iced::Center),
+            row![
+                icon(icons::HIDE, 14, p.muted),
+                text(if self.show_ignored { t!("Hide ignored") } else { t!("Show ignored") }).size(12)
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
         )
         .padding([6, 10])
         .on_press(Message::ToggleIgnored)
         .style(move |_, s| pill(p.container_high, p.on_window, s));
         let head = row![
             text(t!("Script Problems")).size(20),
-            if ignored > 0 { chip(tnf!("{count} ignored", "{count} ignored", count = ignored), p.muted) } else { space().into() },
+            if ignored > 0 {
+                chip(tnf!("{count} ignored", "{count} ignored", count = ignored), p.muted)
+            } else {
+                space().into()
+            },
             ignored_toggle,
             space().width(Fill),
-            text(tnf!("{count} problem in {mods}", "{count} problems in {mods}", count = data.findings.len(), mods = tnf!("{count} mod", "{count} mods", count = data.groups.len()))).size(12).color(c(p.muted)),
+            text(tnf!(
+                "{count} problem in {mods}",
+                "{count} problems in {mods}",
+                count = data.findings.len(),
+                mods = tnf!("{count} mod", "{count} mods", count = data.groups.len())
+            ))
+            .size(12)
+            .color(c(p.muted)),
         ]
         .spacing(8)
         .align_y(iced::Center);
@@ -722,25 +802,35 @@ impl State {
             if mod_ignored && !self.show_ignored {
                 continue;
             }
-            if !matches(&mod_name) && !group.objects.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file)) && !group.boms.iter().any(|f| matches(&f.file)) {
+            if !matches(&mod_name)
+                && !group.objects.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file))
+                && !group.boms.iter().any(|f| matches(&f.file))
+            {
                 continue;
             }
             let reportable = group.reportable();
             let report: Element<'a, Message> = if reportable.is_empty() {
                 space().into()
             } else {
-                button(row![icon(icons::AI, 15, p.on_window), text(t!("Write Bug Report")).size(12)].spacing(6).align_y(iced::Center))
-                    .padding([6, 10])
-                    .on_press(Message::Report(gi))
-                    .style(move |_, s| pill(p.container_high, p.on_window, s))
-                    .into()
+                button(
+                    row![icon(icons::AI, 15, p.on_window), text(t!("Write Bug Report")).size(12)]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                )
+                .padding([6, 10])
+                .on_press(Message::Report(gi))
+                .style(move |_, s| pill(p.container_high, p.on_window, s))
+                .into()
             };
             let header_ignore = ignore_button(
                 if mod_ignored { t!("Stop ignoring this mod") } else { t!("Ignore this mod") },
                 this_mod.clone(),
                 mod_ignored,
             );
-            let header: Element<'a, Message> = row![text(mod_name.clone()).size(15).width(Fill), header_ignore, report].spacing(8).align_y(iced::Center).into();
+            let header: Element<'a, Message> = row![text(mod_name.clone()).size(15).width(Fill), header_ignore, report]
+                .spacing(8)
+                .align_y(iced::Center)
+                .into();
             let mut rows = column![header].spacing(2);
             for (oi, object) in group.objects.iter().enumerate() {
                 if !(matches(&object.key) || matches(&object.category) || matches(&object.file)) {
@@ -764,7 +854,9 @@ impl State {
                 };
                 let open_button = button(
                     row![
-                        column![text(object.key.as_str()).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))].spacing(3).width(Fill),
+                        column![text(object.key.as_str()).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))]
+                            .spacing(3)
+                            .width(Fill),
                         mark,
                         icon(icons::NEXT, 14, p.muted),
                     ]
@@ -795,11 +887,17 @@ impl State {
                 let save: Element<'a, Message> = if ignored || fixed {
                     space().into()
                 } else {
-                    button(text(t!("Save Fixed Copy")).size(12)).padding([6, 12]).on_press(Message::SaveBom(f.mod_position, f.file.clone())).style(move |_, s| pill(p.container_high, p.on_window, s)).into()
+                    button(text(t!("Save Fixed Copy")).size(12))
+                        .padding([6, 12])
+                        .on_press(Message::SaveBom(f.mod_position, f.file.clone()))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s))
+                        .into()
                 };
                 rows = rows.push(
                     row![
-                        column![text(f.file.as_str()).font(MONO).size(12), text(describe(f)).size(11).color(c(p.muted))].spacing(3).width(Fill),
+                        column![text(f.file.as_str()).font(MONO).size(12), text(describe(f)).size(11).color(c(p.muted))]
+                            .spacing(3)
+                            .width(Fill),
                         save,
                         ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
                     ]
@@ -827,62 +925,114 @@ impl State {
             }
             let toggle = |label: String, open: bool, message: Message| -> Element<'a, Message> {
                 let glyph = if open { icons::DOWN_ARROW } else { icons::NEXT };
-                button(row![icon(glyph, 12, p.muted), text(label).size(11).color(c(p.muted)), space().width(Fill)].spacing(6).align_y(iced::Center)).width(Fill).padding([4, 6]).on_press(message).style(move |_, s| ghost(p.on_window, s)).into()
+                button(
+                    row![icon(glyph, 12, p.muted), text(label).size(11).color(c(p.muted)), space().width(Fill)]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                )
+                .width(Fill)
+                .padding([4, 6])
+                .on_press(message)
+                .style(move |_, s| ghost(p.on_window, s))
+                .into()
             };
-            let visible_dead: Vec<_> = group.dead.iter().filter(|o| {
-                let key = object_ignore_key(mod_id, &o.category, &o.key);
-                !is_ignored(library, &key) || self.show_ignored
-            }).collect();
+            let visible_dead: Vec<_> = group
+                .dead
+                .iter()
+                .filter(|o| {
+                    let key = object_ignore_key(mod_id, &o.category, &o.key);
+                    !is_ignored(library, &key) || self.show_ignored
+                })
+                .collect();
             if !visible_dead.is_empty() {
-                rows = rows.push(toggle(tf!("Not used · {count}", count = visible_dead.len()), self.show_dead, Message::ToggleDead));
+                rows = rows.push(toggle(
+                    tf!("Not used · {count}", count = visible_dead.len()),
+                    self.show_dead,
+                    Message::ToggleDead,
+                ));
                 if self.show_dead {
                     for object in visible_dead {
                         let key = object_ignore_key(mod_id, &object.category, &object.key);
                         let ignored = is_ignored(library, &key);
                         let problems = tnf!("{count} problem", "{count} problems", count = object.findings.len());
                         rows = rows.push(row![
-                            text(tf!("{key} · {problems}", key = object.key.as_str(), problems = problems)).font(MONO).size(11).color(c(p.muted)).width(Fill),
+                            text(tf!("{key} · {problems}", key = object.key.as_str(), problems = problems))
+                                .font(MONO)
+                                .size(11)
+                                .color(c(p.muted))
+                                .width(Fill),
                             ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
                         ]);
                     }
                 }
             }
-            let visible_elsewhere: Vec<_> = group.elsewhere.iter().filter(|f| !is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored).collect();
+            let visible_elsewhere: Vec<_> = group
+                .elsewhere
+                .iter()
+                .filter(|f| !is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored)
+                .collect();
             if !visible_elsewhere.is_empty() {
-                rows = rows.push(toggle(tf!("Probably from another mod · {count}", count = visible_elsewhere.len()), self.show_elsewhere, Message::ToggleElsewhere));
+                rows = rows.push(toggle(
+                    tf!("Probably from another mod · {count}", count = visible_elsewhere.len()),
+                    self.show_elsewhere,
+                    Message::ToggleElsewhere,
+                ));
                 if self.show_elsewhere {
                     for f in visible_elsewhere {
                         let key = finding_ignore_key(mod_id, f);
                         let ignored = is_ignored(library, &key);
                         rows = rows.push(row![
-                            text(format!("{}:{} · {}", f.file, f.line, f.name)).font(MONO).size(11).color(c(p.muted)).width(Fill),
+                            text(format!("{}:{} · {}", f.file, f.line, f.name))
+                                .font(MONO)
+                                .size(11)
+                                .color(c(p.muted))
+                                .width(Fill),
                             ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
                         ]);
                     }
                 }
             }
-            let visible_less: Vec<_> = group.less.iter().filter(|f| !is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored).collect();
+            let visible_less: Vec<_> = group
+                .less
+                .iter()
+                .filter(|f| !is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored)
+                .collect();
             if !visible_less.is_empty() {
-                rows = rows.push(toggle(tf!("Less certain · {count}", count = visible_less.len()), self.show_less, Message::ToggleLess));
+                rows = rows.push(toggle(
+                    tf!("Less certain · {count}", count = visible_less.len()),
+                    self.show_less,
+                    Message::ToggleLess,
+                ));
                 if self.show_less {
                     for f in visible_less {
                         let key = finding_ignore_key(mod_id, f);
                         let ignored = is_ignored(library, &key);
                         rows = rows.push(row![
-                            text(format!("{}:{} · {}", f.file, f.line, f.name)).font(MONO).size(11).color(c(p.muted)).width(Fill),
+                            text(format!("{}:{} · {}", f.file, f.line, f.name))
+                                .font(MONO)
+                                .size(11)
+                                .color(c(p.muted))
+                                .width(Fill),
                             ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
                         ]);
                     }
                 }
             }
-            list = list.push(container(column![rows].spacing(2)).padding(10).style(move |_| surface(p.container, p.on_window, 28.0)));
+            list = list.push(
+                container(column![rows].spacing(2))
+                    .padding(10)
+                    .style(move |_| surface(p.container, p.on_window, 28.0)),
+            );
         }
         if data.groups.iter().all(|g| g.empty()) {
             list = list.push(text(t!("Nothing found: the scripts use only names this game has.")).size(13).color(c(p.muted)));
         }
         container(
             column![
-                text_input(&t!("Search mods, objects and files"), &self.search).on_input(Message::Search).padding([8, 12]).style(move |_, _| field(p, 999.0, false)),
+                text_input(&t!("Search mods, objects and files"), &self.search)
+                    .on_input(Message::Search)
+                    .padding([8, 12])
+                    .style(move |_, _| field(p, 999.0, false)),
                 scrollable(list).height(Fill),
             ]
             .spacing(10),
@@ -896,22 +1046,41 @@ impl State {
 
     fn detail<'a>(&'a self, library: &'a Library, p: &'a Palette, data: &'a Data) -> Element<'a, Message> {
         let Some((_data, group, object)) = self.open_object() else {
-            return placeholder(p, t!("Pick an object on the left"), t!("Each row lists the problems in one object or file. Fixing one saves your corrected copy to the merged patch."));
+            return placeholder(
+                p,
+                t!("Pick an object on the left"),
+                t!("Each row lists the problems in one object or file. Fixing one saves your corrected copy to the merged patch."),
+            );
         };
         let mod_name = data.names.get(group.position).cloned().unwrap_or_default();
         let fixed = library.merged(&object.category, &object.key);
         let head = row![
-            column![text(object.category.as_str()).size(12).color(c(p.accent)), text(object.key.as_str()).font(MONO).size(22)].spacing(2).width(Fill),
+            column![
+                text(object.category.as_str()).size(12).color(c(p.accent)),
+                text(object.key.as_str()).font(MONO).size(22)
+            ]
+            .spacing(2)
+            .width(Fill),
             chip(mod_name.clone(), p.accent),
-            if fixed { filled_chip(t!("Fixed in the merged patch"), p.success, p.on_window) } else { space().into() },
-            button(text(t!("Back")).size(12)).padding([6, 12]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
+            if fixed {
+                filled_chip(t!("Fixed in the merged patch"), p.success, p.on_window)
+            } else {
+                space().into()
+            },
+            button(text(t!("Back")).size(12))
+                .padding([6, 12])
+                .on_press(Message::Close)
+                .style(move |_, s| ghost(p.on_window, s)),
         ]
         .spacing(8)
         .align_y(iced::Center)
         .padding([0, 4]);
         let described = column(object.findings.iter().map(|f| text(describe(f)).size(12).color(c(p.muted)).into())).spacing(3);
         let Some(mod_text) = &self.mod_text else {
-            return column![head, note(p, t!("The mod's copy couldn't be read, so it can't be fixed here."), p.warning)].spacing(12).width(Fill).into();
+            return column![head, note(p, t!("The mod's copy couldn't be read, so it can't be fixed here."), p.warning)]
+                .spacing(12)
+                .width(Fill)
+                .into();
         };
         let body: Element<'a, Message> = match &self.review {
             Some(review) => {
@@ -924,12 +1093,24 @@ impl State {
                     .height(Fill)
                     .style(move |_, _| text_editor::Style {
                         background: Background::Color(c(p.window)),
-                        border: Border { radius: 20.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+                        border: Border {
+                            radius: 20.0.into(),
+                            width: 1.0,
+                            color: alpha(p.outline, 0.4),
+                        },
                         placeholder: c(p.muted),
                         value: c(p.on_window),
                         selection: c(p.secondary),
                     });
-                row![container(left).width(iced::Length::FillPortion(1)), column![text(t!("Fixed copy")).size(14), container(right).height(Fill)].spacing(8).width(iced::Length::FillPortion(1))].spacing(12).height(Fill).into()
+                row![
+                    container(left).width(iced::Length::FillPortion(1)),
+                    column![text(t!("Fixed copy")).size(14), container(right).height(Fill)]
+                        .spacing(8)
+                        .width(iced::Length::FillPortion(1))
+                ]
+                .spacing(12)
+                .height(Fill)
+                .into()
             }
             None => code_pane(p, mod_name.clone(), object.file.clone(), mod_text, Fill),
         };
@@ -942,9 +1123,15 @@ impl State {
         let rejected = self.review.as_ref().and_then(|review| review.problem.clone());
         if let Some(problem) = &rejected {
             let message = if self.review.as_ref().is_some_and(|r| r.confirmed) {
-                tf!("The model's result failed validation: {problem}. You chose to use it anyway: check it before saving.", problem = problem.as_str())
+                tf!(
+                    "The model's result failed validation: {problem}. You chose to use it anyway: check it before saving.",
+                    problem = problem.as_str()
+                )
             } else {
-                tf!("The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it and try again.", problem = problem.as_str())
+                tf!(
+                    "The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it and try again.",
+                    problem = problem.as_str()
+                )
             };
             notes = notes.push(note(p, message, p.error));
         }
@@ -954,28 +1141,63 @@ impl State {
         let actions: Element<'a, Message> = match &self.review {
             Some(review) => {
                 let mut buttons = row![
-                    button(text(t!("Discard")).size(13)).padding([10, 16]).on_press(Message::Discard).style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Discard")).size(13))
+                        .padding([10, 16])
+                        .on_press(Message::Discard)
+                        .style(move |_, s| ghost(p.on_window, s)),
                     space().width(Fill),
                 ];
                 if rejected.is_some() && !review.confirmed {
-                    buttons = buttons.push(button(text(t!("Use It Anyway")).size(13)).padding([10, 16]).on_press(Message::UseAnyway).style(move |_, s| pill(p.warning, p.on_window, s)));
+                    buttons = buttons.push(
+                        button(text(t!("Use It Anyway")).size(13))
+                            .padding([10, 16])
+                            .on_press(Message::UseAnyway)
+                            .style(move |_, s| pill(p.warning, p.on_window, s)),
+                    );
                 }
-                buttons = buttons.push(button(text(t!("Save to Merged Patch")).size(13)).padding([10, 18]).on_press(Message::Save).style(move |_, s| pill(p.accent, p.on_accent, s)));
+                buttons = buttons.push(
+                    button(text(t!("Save to Merged Patch")).size(13))
+                        .padding([10, 18])
+                        .on_press(Message::Save)
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                );
                 buttons.spacing(8).align_y(iced::Center).into()
             }
             None => row![
-                button(row![icon(icons::AI, 18, p.on_accent), text(if self.busy { if self.stopping { t!("Stopping…") } else { t!("Fixing…") } } else { t!("Fix with AI") }).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center))
-                    .padding([10, 18])
-                    .on_press_maybe((!self.busy).then_some(Message::FixAi))
-                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
-                button(text(t!("Edit by Hand")).size(13)).padding([10, 16]).on_press_maybe((!self.busy).then_some(Message::Edit)).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                button(text(t!("Stop")).size(13)).padding([10, 16]).on_press_maybe(self.busy.then_some(Message::StopFix)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(
+                    row![
+                        icon(icons::AI, 18, p.on_accent),
+                        text(if self.busy {
+                            if self.stopping { t!("Stopping…") } else { t!("Fixing…") }
+                        } else {
+                            t!("Fix with AI")
+                        })
+                        .size(14)
+                        .color(c(p.on_accent))
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center)
+                )
+                .padding([10, 18])
+                .on_press_maybe((!self.busy).then_some(Message::FixAi))
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                button(text(t!("Edit by Hand")).size(13))
+                    .padding([10, 16])
+                    .on_press_maybe((!self.busy).then_some(Message::Edit))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(text(t!("Stop")).size(13))
+                    .padding([10, 16])
+                    .on_press_maybe(self.busy.then_some(Message::StopFix))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
             ]
             .spacing(8)
             .align_y(iced::Center)
             .into(),
         };
-        let actions = container(actions).padding(12).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0));
+        let actions = container(actions)
+            .padding(12)
+            .width(Fill)
+            .style(move |_| surface(p.container_high, p.on_window, 28.0));
         column![head, described, body, notes, actions].spacing(12).width(Fill).into()
     }
 
@@ -999,13 +1221,24 @@ impl State {
         let card = container(
             column![
                 text(tf!("Bug Report for {name}", name = sheet.name.as_str())).size(20),
-                text(t!("The AI writes a report you can copy and send to the mod's author. Check it before posting.")).size(13).color(c(p.muted)),
+                text(t!("The AI writes a report you can copy and send to the mod's author. Check it before posting."))
+                    .size(13)
+                    .color(c(p.muted)),
                 body,
                 row![
                     space().width(Fill),
-                    button(text(if sheet.stopping { t!("Stopping…") } else { t!("Stop") }).size(14)).padding([10, 18]).on_press_maybe((sheet.running && !sheet.stopping).then_some(Message::StopReport)).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                    button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::CloseReport).style(move |_, s| ghost(p.on_window, s)),
-                    button(text(t!("Copy Report")).size(14)).padding([10, 18]).on_press_maybe((!sheet.running && !sheet.text.trim().is_empty()).then_some(Message::CopyReport)).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    button(text(if sheet.stopping { t!("Stopping…") } else { t!("Stop") }).size(14))
+                        .padding([10, 18])
+                        .on_press_maybe((sheet.running && !sheet.stopping).then_some(Message::StopReport))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Close")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::CloseReport)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Copy Report")).size(14))
+                        .padding([10, 18])
+                        .on_press_maybe((!sheet.running && !sheet.text.trim().is_empty()).then_some(Message::CopyReport))
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
                 ]
                 .spacing(8),
             ]
@@ -1015,7 +1248,11 @@ impl State {
         .width(820)
         .height(620)
         .style(move |_| surface(p.container_high, p.on_window, 28.0));
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::CloseReport);
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::CloseReport);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 }
@@ -1024,7 +1261,9 @@ impl State {
 /// `Err` explains why the check can't run.
 fn build(analysis: &Analysis, user_dir: &Path, game: Option<&drukhal_core::paradox::game::GameInstall>, patch: &Path) -> Result<Data, String> {
     let Some(game) = game else {
-        return Err(t!("Stellaris wasn't found, so its script documentation can't be read. Set where it is in Preferences."));
+        return Err(t!(
+            "Stellaris wasn't found, so its script documentation can't be read. Set where it is in Preferences."
+        ));
     };
     let Some(docs) = script_docs::load(user_dir) else {
         return Err(t!("Stellaris writes its script documentation when it starts. Start it once, then rescan."));
@@ -1036,7 +1275,9 @@ fn build(analysis: &Analysis, user_dir: &Path, game: Option<&drukhal_core::parad
     folders.extend(analysis.roots.iter().flatten().map(PathBuf::as_path));
     let known = script_check::known(&docs, &folders);
     script_check::load_scripted_params(&folders);
-    let log = std::fs::read(error_log::path(user_dir)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+    let log = std::fs::read(error_log::path(user_dir))
+        .map(|b| String::from_utf8_lossy(&b).into_owned())
+        .unwrap_or_default();
     let findings = script_check::check_mods(&context, &known, &analysis.roots, &analysis.report, Some(patch), &error_log::bom_files(&log));
     let groups = group(&findings);
     Ok(Data {
@@ -1066,7 +1307,18 @@ fn group(findings: &[Finding]) -> Vec<ModGroup> {
         match &finding.object {
             Some((category, key)) => {
                 let id = (finding.mod_position, category.clone(), key.clone(), finding.file.clone());
-                objects.entry(id).or_insert_with(|| ObjectGroup { position: finding.mod_position, category: category.clone(), key: key.clone(), file: finding.file.clone(), findings: Vec::new(), unused: false }).findings.push(finding.clone());
+                objects
+                    .entry(id)
+                    .or_insert_with(|| ObjectGroup {
+                        position: finding.mod_position,
+                        category: category.clone(),
+                        key: key.clone(),
+                        file: finding.file.clone(),
+                        findings: Vec::new(),
+                        unused: false,
+                    })
+                    .findings
+                    .push(finding.clone());
             }
             None if finding.problem == Problem::Bom => boms.entry(finding.mod_position).or_default().push(finding.clone()),
             None if finding.problem == Problem::Unsure => less.entry(finding.mod_position).or_default().push(finding.clone()),
@@ -1088,7 +1340,14 @@ fn group(findings: &[Finding]) -> Vec<ModGroup> {
             }
         }
     }
-    let mut positions: Vec<usize> = certain.iter().map(|o| o.position).chain(loose.keys().copied()).chain(boms.keys().copied()).chain(less.keys().copied()).chain(elsewhere.keys().copied()).collect();
+    let mut positions: Vec<usize> = certain
+        .iter()
+        .map(|o| o.position)
+        .chain(loose.keys().copied())
+        .chain(boms.keys().copied())
+        .chain(less.keys().copied())
+        .chain(elsewhere.keys().copied())
+        .collect();
     positions.sort_unstable();
     positions.dedup();
     let mut groups: Vec<ModGroup> = positions
@@ -1115,11 +1374,23 @@ fn describe(f: &Finding) -> String {
         (Problem::Unknown, Ctx::Trigger) => tf!("Line {line}: {name} isn't a trigger this game has", line = f.line, name = &f.name),
         (Problem::WrongKind, Ctx::Effect) => tf!("Line {line}: {name} is a trigger, used where an effect belongs", line = f.line, name = &f.name),
         (Problem::WrongKind, Ctx::Trigger) => tf!("Line {line}: {name} is an effect, used where a trigger belongs", line = f.line, name = &f.name),
-        (Problem::Elsewhere, _) => tf!("Line {line}: {name} looks like it comes from another mod, and no installed mod defines it", line = f.line, name = &f.name),
-        (Problem::Unsure, _) => tf!("Line {line}: {name} isn't a setting this kind of block takes in the base game", line = f.line, name = &f.name),
+        (Problem::Elsewhere, _) => tf!(
+            "Line {line}: {name} looks like it comes from another mod, and no installed mod defines it",
+            line = f.line,
+            name = &f.name
+        ),
+        (Problem::Unsure, _) => tf!(
+            "Line {line}: {name} isn't a setting this kind of block takes in the base game",
+            line = f.line,
+            name = &f.name
+        ),
         (Problem::Capitalisation, _) => tf!("Line {line}: {name} has the wrong capitalisation", line = f.line, name = &f.name),
         (Problem::Bom, _) => t!("Starts with a byte-order mark (BOM); the game can't read the first entry and misreads the rest"),
-        (Problem::NoEvent, _) => tf!("Line {line}: fires the event {name}, which neither the game nor an enabled mod has, so nothing happens", line = f.line, name = &f.name),
+        (Problem::NoEvent, _) => tf!(
+            "Line {line}: fires the event {name}, which neither the game nor an enabled mod has, so nothing happens",
+            line = f.line,
+            name = &f.name
+        ),
     }
 }
 
@@ -1177,7 +1448,13 @@ fn report_problems(roots: &[Option<PathBuf>], findings: &[Finding]) -> (Vec<ai::
             Some(index) => index,
             None => {
                 let code = line_of(roots, finding, &mut cache);
-                groups.push(Group { file: finding.file.clone(), object, problem, lines: Vec::new(), code });
+                groups.push(Group {
+                    file: finding.file.clone(),
+                    object,
+                    problem,
+                    lines: Vec::new(),
+                    code,
+                });
                 groups.len() - 1
             }
         };
@@ -1197,7 +1474,13 @@ fn report_problems(roots: &[Option<PathBuf>], findings: &[Finding]) -> (Vec<ai::
         .map(|g| {
             let mut lines = g.lines;
             lines.sort_unstable();
-            ai::ReportProblem { file: g.file, lines, object: g.object, problem: g.problem, code: g.code }
+            ai::ReportProblem {
+                file: g.file,
+                lines,
+                object: g.object,
+                problem: g.problem,
+                code: g.code,
+            }
         })
         .collect();
     problems.sort_by(|a, b| a.file.cmp(&b.file).then_with(|| a.lines.first().cmp(&b.lines.first())));
@@ -1219,7 +1502,10 @@ fn problem_text(f: &Finding) -> String {
         Problem::Unsure => format!("`{}` isn't a setting this kind of block takes in the base game, which may be fine", f.name),
         Problem::Capitalisation => format!("`{}` has the wrong capitalisation; the game's names are lowercase", f.name),
         Problem::Bom => "the file starts with a byte-order mark, which the game can't read".to_owned(),
-        Problem::NoEvent => format!("it fires the event `{}`, which neither the game nor an enabled mod defines, so nothing happens", f.name),
+        Problem::NoEvent => format!(
+            "it fires the event `{}`, which neither the game nor an enabled mod defines, so nothing happens",
+            f.name
+        ),
     }
 }
 
@@ -1238,7 +1524,10 @@ fn line_of(roots: &[Option<PathBuf>], finding: &Finding, cache: &mut HashMap<(us
 /// The mod's declared version and the game version it supports, when its
 /// descriptor is next to its files.
 fn descriptor_versions(roots: &[Option<PathBuf>], position: usize) -> (Option<String>, Option<String>) {
-    let text = roots.get(position).and_then(Option::as_ref).and_then(|root| std::fs::read_to_string(root.join("descriptor.mod")).ok());
+    let text = roots
+        .get(position)
+        .and_then(Option::as_ref)
+        .and_then(|root| std::fs::read_to_string(root.join("descriptor.mod")).ok());
     let Some(descriptor) = text.and_then(|text| drukhal_core::mods::Descriptor::parse(&text).ok()) else {
         return (None, None);
     };
@@ -1258,7 +1547,18 @@ mod tests {
     use super::*;
 
     fn finding(position: usize, name: &str, problem: Problem, object: Option<(&str, &str)>) -> Finding {
-        Finding { mod_position: position, file: "common/x/a.txt".into(), line: 3, name: name.into(), ctx: Ctx::Effect, problem, object: object.map(|(c, k)| (c.to_owned(), k.to_owned())), unused: false, call: false, siblings: Vec::new() }
+        Finding {
+            mod_position: position,
+            file: "common/x/a.txt".into(),
+            line: 3,
+            name: name.into(),
+            ctx: Ctx::Effect,
+            problem,
+            object: object.map(|(c, k)| (c.to_owned(), k.to_owned())),
+            unused: false,
+            call: false,
+            siblings: Vec::new(),
+        }
     }
 
     #[test]
@@ -1303,7 +1603,18 @@ mod tests {
     fn reportable_leaves_out_dead_objects() {
         let mut f = finding(0, "gone", Problem::Unknown, Some(("common/x", "a")));
         f.unused = true;
-        let group = ModGroup { position: 0, dead: vec![ObjectGroup { position: 0, category: "common/x".into(), key: "a".into(), file: f.file.clone(), findings: vec![f], unused: true }], ..Default::default() };
+        let group = ModGroup {
+            position: 0,
+            dead: vec![ObjectGroup {
+                position: 0,
+                category: "common/x".into(),
+                key: "a".into(),
+                file: f.file.clone(),
+                findings: vec![f],
+                unused: true,
+            }],
+            ..Default::default()
+        };
         assert!(group.reportable().is_empty());
     }
 }

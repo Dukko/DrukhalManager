@@ -72,8 +72,16 @@ pub fn read(path: &Path) -> io::Result<Bundle> {
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not a collection shared with its merged patch"))?
         .read_to_string(&mut json)?;
     let collection = serde_json::from_str(&json).map_err(io::Error::other)?;
-    let patch_files = zip.file_names().filter_map(Result::ok).filter(|n| n.starts_with(PATCH) && !n.ends_with('/')).count();
-    Ok(Bundle { path: path.to_owned(), collection, patch_files })
+    let patch_files = zip
+        .file_names()
+        .filter_map(Result::ok)
+        .filter(|n| n.starts_with(PATCH) && !n.ends_with('/'))
+        .count();
+    Ok(Bundle {
+        path: path.to_owned(),
+        collection,
+        patch_files,
+    })
 }
 
 /// Makes the bundle's patch the patch `target` in `user_dir`, after backing
@@ -89,7 +97,9 @@ pub fn install_patch(bundle: &Bundle, user_dir: &Path, target: &Target, backup_d
             let mut entry = zip.by_index(i).map_err(io::Error::other)?;
             // Entries with `..` or absolute paths would land outside it.
             let Some(name) = entry.enclosed_name() else { continue };
-            let Ok(relative) = name.strip_prefix(PATCH.trim_end_matches('/')) else { continue };
+            let Ok(relative) = name.strip_prefix(PATCH.trim_end_matches('/')) else {
+                continue;
+            };
             if entry.is_dir() || relative.as_os_str().is_empty() {
                 continue;
             }
@@ -123,7 +133,16 @@ mod tests {
         std::fs::create_dir_all(patch.join("common/buildings")).unwrap();
         std::fs::write(patch.join("descriptor.mod"), "name=\"DrukhalManager Merged Patch\"\n").unwrap();
         std::fs::write(patch.join("common/buildings/zz_merged.txt"), "a = {}").unwrap();
-        let shared = Shared { format: 1, name: "Main".into(), mods: vec![SharedMod { name: "A".into(), steam_id: Some(1), id: "mod/ugc_1.mod".into(), note: None }] };
+        let shared = Shared {
+            format: 1,
+            name: "Main".into(),
+            mods: vec![SharedMod {
+                name: "A".into(),
+                steam_id: Some(1),
+                id: "mod/ugc_1.mod".into(),
+                note: None,
+            }],
+        };
         let path = root.join("Main.zip");
         assert_eq!(export(&path, &shared, &mine, &patch::test_target()).unwrap(), 2);
 
@@ -161,14 +180,19 @@ mod tests {
         zip.start_file(format!("{PATCH}descriptor.mod"), options).unwrap();
         zip.write_all(b"name=\"evil\"\n").unwrap();
         zip.start_file(format!("{PATCH}drukhal_merges.json"), options).unwrap();
-        zip.write_all(br#"{"merges":[{"category":"events","key":"k","script":"","sources":[],"file":"../../x.txt"}]}"#).unwrap();
+        zip.write_all(br#"{"merges":[{"category":"events","key":"k","script":"","sources":[],"file":"../../x.txt"}]}"#)
+            .unwrap();
         zip.finish().unwrap();
 
         let bundle = read(&path).unwrap();
         let error = install_patch(&bundle, &user, &patch::test_target(), &root.join("backups")).unwrap_err();
 
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-        assert_eq!(std::fs::read_to_string(theirs_patch.join("descriptor.mod")).unwrap(), "name=\"old\"\n", "their patch is untouched");
+        assert_eq!(
+            std::fs::read_to_string(theirs_patch.join("descriptor.mod")).unwrap(),
+            "name=\"old\"\n",
+            "their patch is untouched"
+        );
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -130,7 +130,10 @@ impl NoteSuggestion<'_> {
         if let Some(notes) = self.ai_notes {
             out.push_str(&format!("### What Fix with AI suggested\n\n{}\n\n", notes.trim()));
         }
-        out.push_str(&format!("Checked by DrukhalManager: `{}` appears nowhere in this game's script files.", self.keyword));
+        out.push_str(&format!(
+            "Checked by DrukhalManager: `{}` appears nowhere in this game's script files.",
+            self.keyword
+        ));
         out
     }
 }
@@ -196,7 +199,14 @@ mod tests {
 
     #[test]
     fn note_body_has_the_evidence() {
-        let mut s = NoteSuggestion { keyword: "every_system_colony", error: "Invalid scripted effect: every_system_colony", mod_name: Some("Mod"), game_version: "4.0", app_version: "1.1.0", ai_notes: None };
+        let mut s = NoteSuggestion {
+            keyword: "every_system_colony",
+            error: "Invalid scripted effect: every_system_colony",
+            mod_name: Some("Mod"),
+            game_version: "4.0",
+            app_version: "1.1.0",
+            ai_notes: None,
+        };
         let body = s.body();
         assert!(body.contains("every_system_colony"));
         assert!(body.contains("```\nInvalid scripted effect"));
@@ -209,7 +219,12 @@ mod tests {
 
     #[test]
     fn harmless_title_is_short() {
-        let h = HarmlessSuggestion { pattern: &"p".repeat(100), mod_name: None, game_version: "unknown", app_version: "1.1.0" };
+        let h = HarmlessSuggestion {
+            pattern: &"p".repeat(100),
+            mod_name: None,
+            game_version: "unknown",
+            app_version: "1.1.0",
+        };
         assert_eq!(h.title().len(), "Harmless error: ".len() + 60);
         assert!(h.body().contains("isn't a real problem"));
     }

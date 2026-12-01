@@ -52,7 +52,9 @@ pub fn sync(user_dir: &Path, backup_dir: &Path, playset: &str, mods: &[PlaysetMo
 
 fn busy_message(e: rusqlite::Error) -> String {
     match e {
-        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::DatabaseBusy => "the Paradox Launcher is using its database; close it and save again".to_owned(),
+        rusqlite::Error::SqliteFailure(f, _) if f.code == rusqlite::ErrorCode::DatabaseBusy => {
+            "the Paradox Launcher is using its database; close it and save again".to_owned()
+        }
         e => e.to_string(),
     }
 }
@@ -87,7 +89,12 @@ pub fn rename(user_dir: &Path, from: &str, to: &str) -> Result<(), String> {
     }
     let db = Connection::open(&path).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(3)).map_err(|e| e.to_string())?;
-    db.execute("UPDATE playsets SET name = ?2, updatedOn = ?3 WHERE name = ?1 AND isRemoved = 0", params![from, to, now_ms()]).map(|_| ()).map_err(busy_message)
+    db.execute(
+        "UPDATE playsets SET name = ?2, updatedOn = ?3 WHERE name = ?1 AND isRemoved = 0",
+        params![from, to, now_ms()],
+    )
+    .map(|_| ())
+    .map_err(busy_message)
 }
 
 fn now_ms() -> i64 {
@@ -101,7 +108,12 @@ fn backup(db: &Connection, dir: &Path) -> rusqlite::Result<()> {
     db.execute("VACUUM INTO ?1", [target.to_string_lossy()])?;
 
     let mut backups: Vec<PathBuf> = std::fs::read_dir(dir)
-        .map(|entries| entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("launcher-v2-"))).collect())
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok().map(|e| e.path()))
+                .filter(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("launcher-v2-")))
+                .collect()
+        })
         .unwrap_or_default();
     backups.sort();
     for old in backups.iter().rev().skip(BACKUPS_KEPT) {
@@ -116,11 +128,17 @@ fn write(db: &mut Connection, playset_name: &str, mods: &[PlaysetMod]) -> rusqli
 
     let mut ids = Vec::new();
     for m in mods {
-        let mut id: Option<String> = tx.query_row("SELECT id FROM mods WHERE gameRegistryId = ?1", [&m.registry_id], |r| r.get(0)).optional()?;
+        let mut id: Option<String> = tx
+            .query_row("SELECT id FROM mods WHERE gameRegistryId = ?1", [&m.registry_id], |r| r.get(0))
+            .optional()?;
         if id.is_none()
             && let Some(steam_id) = m.steam_id
         {
-            id = tx.query_row("SELECT id FROM mods WHERE steamId = ?1 AND source = 'steam'", [steam_id.to_string()], |r| r.get(0)).optional()?;
+            id = tx
+                .query_row("SELECT id FROM mods WHERE steamId = ?1 AND source = 'steam'", [steam_id.to_string()], |r| {
+                    r.get(0)
+                })
+                .optional()?;
         }
         if id.is_none()
             && m.steam_id.is_none()
@@ -141,7 +159,9 @@ fn write(db: &mut Connection, playset_name: &str, mods: &[PlaysetMod]) -> rusqli
         }
     }
 
-    let playset: Option<String> = tx.query_row("SELECT id FROM playsets WHERE name = ?1 AND isRemoved = 0", [playset_name], |r| r.get(0)).optional()?;
+    let playset: Option<String> = tx
+        .query_row("SELECT id FROM playsets WHERE name = ?1 AND isRemoved = 0", [playset_name], |r| r.get(0))
+        .optional()?;
     let playset = match playset {
         Some(id) => {
             tx.execute("UPDATE playsets SET updatedOn = ?2 WHERE id = ?1", params![id, now_ms()])?;
@@ -149,14 +169,20 @@ fn write(db: &mut Connection, playset_name: &str, mods: &[PlaysetMod]) -> rusqli
         }
         None => {
             let id = uuid::Uuid::new_v4().to_string();
-            tx.execute("INSERT INTO playsets (id, name, isActive, loadOrder, createdOn) VALUES (?1, ?2, 0, 'custom', ?3)", params![id, playset_name, now_ms()])?;
+            tx.execute(
+                "INSERT INTO playsets (id, name, isActive, loadOrder, createdOn) VALUES (?1, ?2, 0, 'custom', ?3)",
+                params![id, playset_name, now_ms()],
+            )?;
             id
         }
     };
     tx.execute("UPDATE playsets SET isActive = (id = ?1)", [&playset])?;
     tx.execute("DELETE FROM playsets_mods WHERE playsetId = ?1", [&playset])?;
     for (position, id) in ids.iter().enumerate() {
-        tx.execute("INSERT INTO playsets_mods (playsetId, modId, enabled, position) VALUES (?1, ?2, 1, ?3)", params![playset, id, position as i64])?;
+        tx.execute(
+            "INSERT INTO playsets_mods (playsetId, modId, enabled, position) VALUES (?1, ?2, 1, ?3)",
+            params![playset, id, position as i64],
+        )?;
     }
     tx.commit()?;
     Ok(synced)
@@ -179,7 +205,14 @@ mod tests {
         INSERT INTO playsets (id, name, isActive, createdOn) VALUES ('irony', 'IronyModManager', 1, 0);";
 
     fn playset_mod(registry_id: &str, steam_id: Option<u64>, dir: Option<&str>) -> PlaysetMod {
-        PlaysetMod { registry_id: registry_id.into(), steam_id, name: registry_id.into(), dir: dir.map(PathBuf::from), tags: vec!["Fixes".into()], supported_version: "v4.5.*".into() }
+        PlaysetMod {
+            registry_id: registry_id.into(),
+            steam_id,
+            name: registry_id.into(),
+            dir: dir.map(PathBuf::from),
+            tags: vec!["Fixes".into()],
+            supported_version: "v4.5.*".into(),
+        }
     }
 
     #[test]
@@ -195,13 +228,25 @@ mod tests {
             playset_mod("mod/ugc_999.mod", Some(999), None),
         ];
         let synced = sync(&dir, &dir.join("backups"), "DrukhalManager", &mods).unwrap().unwrap();
-        assert_eq!(synced, Synced { missing: vec!["mod/ugc_999.mod".into()], registered: vec!["mod/patch.mod".into()] });
+        assert_eq!(
+            synced,
+            Synced {
+                missing: vec!["mod/ugc_999.mod".into()],
+                registered: vec!["mod/patch.mod".into()]
+            }
+        );
         // Saving again reuses the playset and the registered mod.
         let synced = sync(&dir, &dir.join("backups"), "DrukhalManager", &mods[1..3]).unwrap().unwrap();
         assert_eq!(synced, Synced::default());
 
         let db = Connection::open(dir.join(FILE_NAME)).unwrap();
-        let active: Vec<(String, bool)> = db.prepare("SELECT name, isActive FROM playsets ORDER BY name").unwrap().query_map([], |r| Ok((r.get(0)?, r.get(1)?))).unwrap().map(Result::unwrap).collect();
+        let active: Vec<(String, bool)> = db
+            .prepare("SELECT name, isActive FROM playsets ORDER BY name")
+            .unwrap()
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .map(Result::unwrap)
+            .collect();
         assert_eq!(active, [("DrukhalManager".to_owned(), true), ("IronyModManager".to_owned(), false)]);
         let order: Vec<String> = db
             .prepare("SELECT pm.modId FROM playsets_mods pm JOIN playsets p ON p.id = pm.playsetId WHERE p.name = 'DrukhalManager' ORDER BY position")
@@ -211,13 +256,25 @@ mod tests {
             .map(Result::unwrap)
             .collect();
         assert_eq!(order, ["m2", "m1"]);
-        let local: i64 = db.query_row("SELECT count(*) FROM mods WHERE source = 'local' AND gameRegistryId = 'mod/patch.mod'", [], |r| r.get(0)).unwrap();
+        let local: i64 = db
+            .query_row(
+                "SELECT count(*) FROM mods WHERE source = 'local' AND gameRegistryId = 'mod/patch.mod'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
         assert_eq!(local, 1);
         assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 2);
         drop(db);
 
         let listed = playsets(&dir).unwrap();
-        assert_eq!(listed, [("DrukhalManager".to_owned(), vec!["mod/old_name.mod".to_owned(), "mod/ugc_111.mod".to_owned()]), ("IronyModManager".to_owned(), vec![])]);
+        assert_eq!(
+            listed,
+            [
+                ("DrukhalManager".to_owned(), vec!["mod/old_name.mod".to_owned(), "mod/ugc_111.mod".to_owned()]),
+                ("IronyModManager".to_owned(), vec![])
+            ]
+        );
         rename(&dir, "DrukhalManager", "DrukhalManager – Renamed").unwrap();
         assert_eq!(playsets(&dir).unwrap()[0].0, "DrukhalManager – Renamed");
 

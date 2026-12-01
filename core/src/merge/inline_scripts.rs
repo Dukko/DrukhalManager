@@ -60,7 +60,6 @@ impl InlineGroup {
     }
 }
 
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct InlineScriptComparison {
     pub left: InlineScriptFile,
@@ -137,7 +136,11 @@ fn collect_from_entries(entries: &[Entry], push: &mut impl FnMut(&str)) {
                         Value::Scalar(s) => push(s),
                         Value::Block(inner) => {
                             for sub in inner {
-                                if let Entry::Assign { key: k, value: Value::Scalar(s), .. } = sub
+                                if let Entry::Assign {
+                                    key: k,
+                                    value: Value::Scalar(s),
+                                    ..
+                                } = sub
                                     && k.eq_ignore_ascii_case("script")
                                 {
                                     push(s);
@@ -188,11 +191,13 @@ pub fn read_inline_script(roots: &[(&str, &Path)], script_name: &str) -> Option<
             && let Ok(bytes) = std::fs::read(&path)
         {
             let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned();
-            let path = path
-                .strip_prefix(root)
-                .map(crate::platform::game_path)
-                .unwrap_or(rel_file);
-            return Some(InlineScriptFile { name, path, source_label: label.to_owned(), text });
+            let path = path.strip_prefix(root).map(crate::platform::game_path).unwrap_or(rel_file);
+            return Some(InlineScriptFile {
+                name,
+                path,
+                source_label: label.to_owned(),
+                text,
+            });
         }
     }
     None
@@ -237,10 +242,7 @@ pub fn find_comparisons(left_text: &str, left_roots: &[(&str, &Path)], right_tex
 
     // 2. Replaced scripts.
     for (l_name, r_name) in replaced_call_pairs(left_text, right_text) {
-        if let (Some(l), Some(r)) = (
-            read_inline_script(left_roots, &l_name),
-            read_inline_script(right_roots, &r_name),
-        ) {
+        if let (Some(l), Some(r)) = (read_inline_script(left_roots, &l_name), read_inline_script(right_roots, &r_name)) {
             comparisons.push(InlineScriptComparison { left: l, right: r });
         }
     }
@@ -286,21 +288,14 @@ pub fn replaced_call_pairs(left_text: &str, right_text: &str) -> Vec<(String, St
         }
     }
     matched.sort_by_key(|(li, _, _)| *li);
-    matched
-        .into_iter()
-        .map(|(_, left, right)| (left, right))
-        .collect()
+    matched.into_iter().map(|(_, left, right)| (left, right)).collect()
 }
 
 /// The relative file a script name is stored att name is stored at, refusing names that could
 /// leave `common/inline_scripts`.
 pub fn file_path(name: &str) -> Option<String> {
     let name = normalize_name(name);
-    if name.is_empty()
-        || name
-            .split('/')
-            .any(|part| part.is_empty() || part == "." || part == "..")
-    {
+    if name.is_empty() || name.split('/').any(|part| part.is_empty() || part == "." || part == "..") {
         return None;
     }
     Some(format!("common/inline_scripts/{name}.txt"))
@@ -317,12 +312,7 @@ struct GroupDraft {
 /// game script, and every version of each such script. `versions` are the
 /// mods' object versions in load order; `roots` are all mod folders in load
 /// order.
-pub fn replacement_groups(
-    vanilla_object: Option<&str>,
-    versions: &[(String, String)],
-    roots: &[ScriptRoot],
-    game_dir: Option<&Path>,
-) -> Vec<InlineGroup> {
+pub fn replacement_groups(vanilla_object: Option<&str>, versions: &[(String, String)], roots: &[ScriptRoot], game_dir: Option<&Path>) -> Vec<InlineGroup> {
     let Some(vanilla_object) = vanilla_object else {
         return Vec::new();
     };
@@ -337,10 +327,7 @@ pub fn replacement_groups(
         let Some(root) = roots.iter().find(|r| &r.label == label) else {
             continue;
         };
-        let right_roots = [
-            (root.label.as_str(), root.root.as_path()),
-            ("Vanilla", game_dir),
-        ];
+        let right_roots = [(root.label.as_str(), root.root.as_path()), ("Vanilla", game_dir)];
         for pair in find_comparisons(vanilla_object, &game_roots, text, &right_roots) {
             if pair.left.name.eq_ignore_ascii_case(&pair.right.name) {
                 continue;
@@ -353,11 +340,7 @@ pub fn replacement_groups(
             });
             // The highest load-order replacement names the merged script.
             draft.target = pair.right.name.clone();
-            if !draft
-                .replacement_names
-                .iter()
-                .any(|n| n.eq_ignore_ascii_case(&pair.right.name))
-            {
+            if !draft.replacement_names.iter().any(|n| n.eq_ignore_ascii_case(&pair.right.name)) {
                 draft.replacement_names.push(pair.right.name.clone());
             }
         }
@@ -385,14 +368,10 @@ pub fn replacement_groups(
         }
         for root in roots {
             for name in &names {
-                let Some(found) =
-                    read_inline_script(&[(root.label.as_str(), root.root.as_path())], name)
-                else {
+                let Some(found) = read_inline_script(&[(root.label.as_str(), root.root.as_path())], name) else {
                     continue;
                 };
-                let duplicate = sources
-                    .iter()
-                    .any(|s| s.label == root.label && s.file == found.path && s.text == found.text);
+                let duplicate = sources.iter().any(|s| s.label == root.label && s.file == found.path && s.text == found.text);
                 if duplicate {
                     continue;
                 }
@@ -409,10 +388,7 @@ pub fn replacement_groups(
             continue;
         }
         let group = InlineGroup {
-            names: names
-                .into_iter()
-                .map(|name| (name, draft.target.clone()))
-                .collect(),
+            names: names.into_iter().map(|name| (name, draft.target.clone())).collect(),
             vanilla_name: draft.vanilla_name,
             target: draft.target,
             vanilla,
@@ -486,9 +462,7 @@ pub fn rewrite_calls(text: &str, names: &[(String, String)]) -> String {
             }
             // Determine whether this is `inline_script` (scalar form) or
             // bare `script` (block-interior key form).
-            let is_inline = at >= 7
-                && &code[at - 7..at] == "inline_"
-                && !(at >= 8 && code[..at - 7].chars().next_back().is_some_and(word));
+            let is_inline = at >= 7 && &code[at - 7..at] == "inline_" && !(at >= 8 && code[..at - 7].chars().next_back().is_some_and(word));
             if !is_inline {
                 // Bare `script` — reject if preceded or followed by a word char.
                 if at > 0 && code[..at].chars().next_back().is_some_and(word) {
@@ -517,9 +491,7 @@ pub fn rewrite_calls(text: &str, names: &[(String, String)]) -> String {
                 let Some(end) = text.find('"') else { continue };
                 (end + 2, true)
             } else {
-                let end = value
-                    .find(|c: char| c.is_whitespace() || c == '}' || c == ',')
-                    .unwrap_or(value.len());
+                let end = value.find(|c: char| c.is_whitespace() || c == '}' || c == ',').unwrap_or(value.len());
                 (end, false)
             };
             if value_len == 0 {
@@ -592,10 +564,26 @@ imperialist = {
     fn pairs_replaced_inline_scripts_and_reads_files_case_insensitively() {
         let mod_dir = temp("mod");
         let game_dir = temp("game");
-        write(&mod_dir, "common/inline_scripts/MECR/Factions/imperialist_460.txt", "demand = { trigger = { has_ethic = ethic_militarist } }");
-        write(&mod_dir, "common/inline_scripts/MECR/Factions/imperialist_actions.txt", "actions = { embrace = yes }");
-        write(&game_dir, "common/inline_scripts/pop_faction_types/demands/imperialist.txt", "demand = { trigger = { always = yes } }");
-        write(&game_dir, "common/inline_scripts/pop_faction_types/actions/imperialist.txt", "actions = { embrace = no }");
+        write(
+            &mod_dir,
+            "common/inline_scripts/MECR/Factions/imperialist_460.txt",
+            "demand = { trigger = { has_ethic = ethic_militarist } }",
+        );
+        write(
+            &mod_dir,
+            "common/inline_scripts/MECR/Factions/imperialist_actions.txt",
+            "actions = { embrace = yes }",
+        );
+        write(
+            &game_dir,
+            "common/inline_scripts/pop_faction_types/demands/imperialist.txt",
+            "demand = { trigger = { always = yes } }",
+        );
+        write(
+            &game_dir,
+            "common/inline_scripts/pop_faction_types/actions/imperialist.txt",
+            "actions = { embrace = no }",
+        );
 
         let left_obj = r#"
 imperialist = {
@@ -659,8 +647,7 @@ imperialist = {
         let vanilla = "imperialist = { inline_script = { script = pop_faction_types/demands/imperialist } }";
         let versions = [(
             "MECR".to_owned(),
-            "imperialist = {\n\tinline_script = {\n\t\tscript = MECR/factions/imperialist_460\n\t}\n}"
-                .to_owned(),
+            "imperialist = {\n\tinline_script = {\n\t\tscript = MECR/factions/imperialist_460\n\t}\n}".to_owned(),
         )];
         let groups = replacement_groups(Some(vanilla), &versions, &roots, Some(&game_dir));
         assert_eq!(groups.len(), 1);
@@ -673,23 +660,14 @@ imperialist = {
         assert_eq!(group.prints.len(), 2);
 
         let rewritten = rewrite_calls(vanilla, &group.names);
-        assert!(
-            rewritten.contains("script = MECR/factions/imperialist_460"),
-            "{rewritten}"
-        );
+        assert!(rewritten.contains("script = MECR/factions/imperialist_460"), "{rewritten}");
         assert_eq!(
-            rewrite_calls(
-                "x = {\n\tscript = \"pop_faction_types/demands/imperialist\" # keep\n}",
-                &group.names
-            ),
+            rewrite_calls("x = {\n\tscript = \"pop_faction_types/demands/imperialist\" # keep\n}", &group.names),
             "x = {\n\tscript = \"MECR/factions/imperialist_460\" # keep\n}"
         );
         // Text that merely mentions the name isn't a call.
         assert_eq!(
-            rewrite_calls(
-                "x = { desc = \"script = pop_faction_types/demands/imperialist\" }",
-                &group.names
-            ),
+            rewrite_calls("x = { desc = \"script = pop_faction_types/demands/imperialist\" }", &group.names),
             "x = { desc = \"script = pop_faction_types/demands/imperialist\" }"
         );
 
@@ -699,9 +677,7 @@ imperialist = {
 
     #[test]
     fn rewrite_calls_scalar_inline_script_unquoted() {
-        let names = vec![
-            ("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into()),
-        ];
+        let names = vec![("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into())];
         let input = "imperialist = { inline_script = pop_faction_types/demands/imperialist }";
         let result = rewrite_calls(input, &names);
         assert_eq!(result, "imperialist = { inline_script = MECR/factions/imperialist_460 }");
@@ -709,9 +685,7 @@ imperialist = {
 
     #[test]
     fn rewrite_calls_scalar_inline_script_quoted() {
-        let names = vec![
-            ("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into()),
-        ];
+        let names = vec![("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into())];
         let input = r#"imperialist = { inline_script = "pop_faction_types/demands/imperialist" }"#;
         let result = rewrite_calls(input, &names);
         assert_eq!(result, r#"imperialist = { inline_script = "MECR/factions/imperialist_460" }"#);
@@ -719,9 +693,7 @@ imperialist = {
 
     #[test]
     fn rewrite_calls_scalar_inside_string_untouched() {
-        let names = vec![
-            ("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into()),
-        ];
+        let names = vec![("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into())];
         // Value inside a string should not be rewritten.
         let input = r#"desc = "inline_script = pop_faction_types/demands/imperialist""#;
         let result = rewrite_calls(input, &names);
@@ -730,9 +702,7 @@ imperialist = {
 
     #[test]
     fn rewrite_calls_block_inline_script_still_works() {
-        let names = vec![
-            ("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into()),
-        ];
+        let names = vec![("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into())];
         let input = "inline_script = { script = pop_faction_types/demands/imperialist }";
         let result = rewrite_calls(input, &names);
         assert_eq!(result, "inline_script = { script = MECR/factions/imperialist_460 }");
@@ -740,9 +710,7 @@ imperialist = {
 
     #[test]
     fn rewrite_calls_does_not_match_other_inline_script_prefix() {
-        let names = vec![
-            ("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into()),
-        ];
+        let names = vec![("pop_faction_types/demands/imperialist".into(), "MECR/factions/imperialist_460".into())];
         // `not_inline_script` should not trigger.
         let input = "not_inline_script = pop_faction_types/demands/imperialist";
         let result = rewrite_calls(input, &names);

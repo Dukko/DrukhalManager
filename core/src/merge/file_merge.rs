@@ -23,7 +23,7 @@ use std::collections::{BTreeMap, HashSet};
 use super::ai::MergedScript;
 use super::patch::Print;
 use super::source::Source;
-use super::validate::{script_file_problems, Severity};
+use super::validate::{Severity, script_file_problems};
 use crate::paradox::script::{self, Entries, Entry, Value};
 
 /// Whether `path` is a file this module can split into objects.
@@ -33,14 +33,18 @@ pub fn can_split(path: &str) -> bool {
     if super::conflicts::FRAGMENT_FOLDERS.iter().any(|f| lower.starts_with(&format!("{f}/"))) {
         return false;
     }
-    (lower.ends_with(".txt") && (dir.starts_with("common/") || dir == "events")) || ((lower.starts_with("localisation/") || lower.starts_with("localization/")) && lower.ends_with(".yml")) || wrapped(&lower)
+    (lower.ends_with(".txt") && (dir.starts_with("common/") || dir == "events"))
+        || ((lower.starts_with("localisation/") || lower.starts_with("localization/")) && lower.ends_with(".yml"))
+        || wrapped(&lower)
 }
 
 /// Whether `path` is a file that can be merged (either split into objects or merged as a whole file).
 pub fn mergeable(path: &str) -> bool {
     let lower = path.to_lowercase();
     let Some((dir, _)) = lower.rsplit_once('/') else { return false };
-    (lower.ends_with(".txt") && (dir.starts_with("common/") || dir == "events")) || ((lower.starts_with("localisation/") || lower.starts_with("localization/")) && lower.ends_with(".yml")) || wrapped(&lower)
+    (lower.ends_with(".txt") && (dir.starts_with("common/") || dir == "events"))
+        || ((lower.starts_with("localisation/") || lower.starts_with("localization/")) && lower.ends_with(".yml"))
+        || wrapped(&lower)
 }
 
 /// `.gui` and `.gfx` files, whose objects sit inside top-level blocks.
@@ -123,7 +127,12 @@ impl Plan {
             let languages: Vec<&str> = self.preamble.iter().map(|h| h.trim_end_matches(':')).collect();
             let language = |item: &Item| item.key.split_once(':').map_or("", |(l, _)| l).to_owned();
             let mut out = String::from("\u{feff}");
-            let mut lines: Vec<String> = self.items.iter().filter(|i| !languages.contains(&language(i).as_str())).map(|i| format!(" {}", i.text)).collect();
+            let mut lines: Vec<String> = self
+                .items
+                .iter()
+                .filter(|i| !languages.contains(&language(i).as_str()))
+                .map(|i| format!(" {}", i.text))
+                .collect();
             for (header, name) in self.preamble.iter().zip(&languages) {
                 lines.push(header.clone());
                 lines.extend(self.items.iter().filter(|i| language(i) == *name).map(|i| format!(" {}", i.text)));
@@ -242,11 +251,7 @@ struct Split {
 /// contents), each entry with its original text.
 type Lists = Vec<(Option<String>, Vec<(Entry, String)>)>;
 
-fn parse_lists(
-    wrapped: bool,
-    scripted_variables: bool,
-    src: &str,
-) -> Result<(Vec<(String, String)>, Lists), String> {
+fn parse_lists(wrapped: bool, scripted_variables: bool, src: &str) -> Result<(Vec<(String, String)>, Lists), String> {
     let entries = script::parse_with_spans(src).map_err(|e| format!("could not be read ({e})"))?;
     let mut preamble = Vec::new();
     let mut top = Vec::new();
@@ -254,10 +259,7 @@ fn parse_lists(
     for (entry, range) in entries {
         let text = src[range.clone()].to_owned();
         match &entry {
-            Entry::Assign { key, .. }
-                if key.eq_ignore_ascii_case("namespace")
-                    || (key.starts_with('@') && !scripted_variables) =>
-            {
+            Entry::Assign { key, .. } if key.eq_ignore_ascii_case("namespace") || (key.starts_with('@') && !scripted_variables) => {
                 preamble.push((key.clone(), text))
             }
             Entry::Assign { key, value, .. } if wrapped => {
@@ -306,7 +308,9 @@ fn repeated_in(lists: &Lists, out: &mut Repeated) {
 
 /// The name an object is merged under. See the module docs.
 fn object_key(category: &str, group: &Option<String>, entry: &Entry, repeated: &Repeated) -> Result<String, String> {
-    let Entry::Assign { key, value, .. } = entry else { return Err("has a bare value where an object should be".into()) };
+    let Entry::Assign { key, value, .. } = entry else {
+        return Err("has a bare value where an object should be".into());
+    };
     if category == "events" && group.is_none() {
         return Ok(value.as_block().and_then(|b| b.scalar("id")).map_or(key.clone(), str::to_owned));
     }
@@ -316,7 +320,10 @@ fn object_key(category: &str, group: &Option<String>, entry: &Entry, repeated: &
     let block = value.as_block();
     // Terraforming links are named by the planet classes they join.
     let link = block.and_then(|b| Some(format!("{} → {}", b.scalar("from")?, b.scalar("to")?)));
-    let name = block.and_then(|b| ["name", "key", "id"].iter().find_map(|f| b.scalar(f))).map(str::to_owned).or(link);
+    let name = block
+        .and_then(|b| ["name", "key", "id"].iter().find_map(|f| b.scalar(f)))
+        .map(str::to_owned)
+        .or(link);
     // Font overrides reuse a font's name, once per set of languages.
     let languages = block.map(|b| b.scalar_items("languages")).unwrap_or_default();
     match name {
@@ -347,7 +354,12 @@ fn split(category: &str, wrapped: bool, src: &str, repeated: &Repeated) -> Resul
                 continue;
             }
             let Some((key, _)) = trimmed.split_once(':') else { continue };
-            objects.push(Object { group: None, key: format!("{language}:{key}"), text: trimmed.to_owned(), entry: None });
+            objects.push(Object {
+                group: None,
+                key: format!("{language}:{key}"),
+                text: trimmed.to_owned(),
+                entry: None,
+            });
         }
         return check_unique(Split { preamble, objects });
     }
@@ -357,7 +369,12 @@ fn split(category: &str, wrapped: bool, src: &str, repeated: &Repeated) -> Resul
     for (group, entries) in lists {
         for (entry, text) in entries {
             let key = object_key(category, &group, &entry, repeated)?;
-            objects.push(Object { group: group.clone(), key, text, entry: Some(entry) });
+            objects.push(Object {
+                group: group.clone(),
+                key,
+                text,
+                entry: Some(entry),
+            });
         }
     }
     check_unique(Split { preamble, objects })
@@ -385,7 +402,11 @@ fn same(a: &Object, b: &Object) -> bool {
 /// Keys of nested objects are case-insensitive in the game.
 fn normalized(e: &Entry) -> Entry {
     match e {
-        Entry::Assign { key, op, value } => Entry::Assign { key: key.to_lowercase(), op: *op, value: normalized_value(value) },
+        Entry::Assign { key, op, value } => Entry::Assign {
+            key: key.to_lowercase(),
+            op: *op,
+            value: normalized_value(value),
+        },
         Entry::Item(v) => Entry::Item(normalized_value(v)),
     }
 }
@@ -416,7 +437,10 @@ pub fn plan(path: &str, vanilla: Option<&str>, versions: &[Version]) -> Result<P
         }
     }
 
-    let splits: Vec<Split> = versions.iter().map(|v| split(&category, wrapped, &v.text, &repeated).map_err(|e| format!("{}'s copy {e}", v.label))).collect::<Result<_, _>>()?;
+    let splits: Vec<Split> = versions
+        .iter()
+        .map(|v| split(&category, wrapped, &v.text, &repeated).map_err(|e| format!("{}'s copy {e}", v.label)))
+        .collect::<Result<_, _>>()?;
     let vanilla = vanilla.and_then(|src| split(&category, wrapped, src, &repeated).ok());
     let find = |s: &Split, group: &Option<String>, key: &str| s.objects.iter().find(|o| o.is(group, key)).cloned();
 
@@ -446,20 +470,42 @@ pub fn plan(path: &str, vanilla: Option<&str>, versions: &[Version]) -> Result<P
         }
 
         let (text, status) = if distinct.len() == 1 {
-            let status = if last_index == winner { Status::Same } else { Status::Recovered(present.iter().map(|(i, _)| versions[*i].label.clone()).collect()) };
+            let status = if last_index == winner {
+                Status::Same
+            } else {
+                Status::Recovered(present.iter().map(|(i, _)| versions[*i].label.clone()).collect())
+            };
             (last.text.clone(), status)
         } else {
             let changed: Vec<&(usize, Object)> = distinct.iter().filter(|(_, o)| base.as_ref().is_none_or(|b| !same(b, o))).collect();
             match (&base, changed.as_slice()) {
                 (Some(_), [only]) => (only.1.text.clone(), Status::OneChange(versions[only.0].label.clone())),
                 _ => {
-                    let sources = distinct.iter().rev().map(|(i, o)| Source { label: versions[*i].label.clone(), file: path.to_owned(), text: o.text.clone() }).collect();
-                    let vanilla = base.as_ref().map(|b| Source { label: "Vanilla".into(), file: path.to_owned(), text: b.text.clone() });
+                    let sources = distinct
+                        .iter()
+                        .rev()
+                        .map(|(i, o)| Source {
+                            label: versions[*i].label.clone(),
+                            file: path.to_owned(),
+                            text: o.text.clone(),
+                        })
+                        .collect();
+                    let vanilla = base.as_ref().map(|b| Source {
+                        label: "Vanilla".into(),
+                        file: path.to_owned(),
+                        text: b.text.clone(),
+                    });
                     (last.text.clone(), Status::Conflict { sources, vanilla })
                 }
             }
         };
-        items.push(Item { group, key, text, status, resolved: false });
+        items.push(Item {
+            group,
+            key,
+            text,
+            status,
+            resolved: false,
+        });
     }
 
     // Preamble: union by key, the winning copy's line first.
@@ -472,7 +518,12 @@ pub fn plan(path: &str, vanilla: Option<&str>, versions: &[Version]) -> Result<P
         }
     }
     preamble.sort_by_key(|(k, _)| !k.eq_ignore_ascii_case("namespace"));
-    Ok(Plan { category, repeated, preamble: preamble.into_iter().map(|(_, l)| l).collect(), items })
+    Ok(Plan {
+        category,
+        repeated,
+        preamble: preamble.into_iter().map(|(_, l)| l).collect(),
+        items,
+    })
 }
 
 /// Checks a merged script file parses before it's saved.
@@ -527,10 +578,7 @@ impl StagedScripts {
     pub fn scripts(&self) -> Vec<MergedScript> {
         let mut out: Vec<MergedScript> = Vec::new();
         for script in self.by_item.values().flatten() {
-            if let Some(existing) = out
-                .iter_mut()
-                .find(|s| s.name.eq_ignore_ascii_case(&script.name))
-            {
+            if let Some(existing) = out.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&script.name)) {
                 *existing = script.clone();
             } else {
                 out.push(script.clone());
@@ -544,9 +592,7 @@ impl StagedScripts {
     pub fn prepare_save(&self, category: &str, text: &str) -> Result<SavePlan, String> {
         validate(category, text)?;
         let scripts = self.scripts();
-        let record_scripts = self
-            .changed
-            .then(|| scripts.iter().map(|s| s.name.clone()).collect());
+        let record_scripts = self.changed.then(|| scripts.iter().map(|s| s.name.clone()).collect());
         Ok(SavePlan { scripts, record_scripts })
     }
 }
@@ -583,7 +629,10 @@ mod tests {
     use std::collections::HashMap;
 
     fn v(label: &str, text: &str) -> Version {
-        Version { label: label.into(), text: text.into() }
+        Version {
+            label: label.into(),
+            text: text.into(),
+        }
     }
 
     #[test]
@@ -594,7 +643,11 @@ mod tests {
         let plan = plan("common/buildings/00_buildings.txt", Some(vanilla), &[v("A", a), v("B", b)]).unwrap();
 
         let by_key: HashMap<&str, &Item> = plan.items.iter().map(|i| (i.key.as_str(), i)).collect();
-        assert_eq!(plan.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["lab", "farm", "mine", "only_a"], "winner's order, extras after");
+        assert_eq!(
+            plan.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            ["lab", "farm", "mine", "only_a"],
+            "winner's order, extras after"
+        );
         assert_eq!(by_key["lab"].status, Status::OneChange("A".into()), "B only reformatted vanilla");
         assert_eq!(by_key["lab"].text, "lab = { cost = 20 }");
         assert_eq!(by_key["farm"].status, Status::OneChange("B".into()));
@@ -611,7 +664,15 @@ mod tests {
 
     #[test]
     fn without_vanilla_differences_conflict() {
-        let plan = plan("events/x.txt", None, &[v("A", "namespace = x\ncountry_event = { id = x.1 a = yes }"), v("B", "namespace = x\ncountry_event = { id = x.1 b = yes }\ncountry_event = { id = x.2 }")]).unwrap();
+        let plan = plan(
+            "events/x.txt",
+            None,
+            &[
+                v("A", "namespace = x\ncountry_event = { id = x.1 a = yes }"),
+                v("B", "namespace = x\ncountry_event = { id = x.1 b = yes }\ncountry_event = { id = x.2 }"),
+            ],
+        )
+        .unwrap();
         assert_eq!(plan.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["x.1", "x.2"]);
         assert!(matches!(plan.items[0].status, Status::Conflict { vanilla: None, .. }));
         assert_eq!(plan.items[1].status, Status::Same);
@@ -635,7 +696,10 @@ mod tests {
         let plan = plan("localisation/x_l_english.yml", None, &[v("A", a), v("B", b)]).unwrap();
         let status = |key: &str| &plan.items.iter().find(|i| i.key == key).unwrap().status;
         assert!(matches!(status("l_english:lab"), Status::Conflict { .. }));
-        assert!(matches!(status("l_german:lab"), Status::Conflict { .. }), "same key, other language: its own conflict");
+        assert!(
+            matches!(status("l_german:lab"), Status::Conflict { .. }),
+            "same key, other language: its own conflict"
+        );
         assert_eq!(*status("l_german:farm"), Status::Recovered(vec!["A".into()]));
         assert_eq!(*status("l_german:mine"), Status::Same, "a repeated header continues its language");
         assert_eq!(*status("l_french:lab"), Status::Same);
@@ -648,7 +712,10 @@ mod tests {
         assert_eq!(plan.validate_item(german, "lab:0 \"Labor (neu)\"").unwrap(), "lab:0 \"Labor (neu)\"");
 
         // Entries before any header stay above the headers.
-        let plan = plan_of("localisation/x_l_english.yml", &[" stray:0 \"S\"\nl_english:\n a:0 \"A\"\n", "l_english:\n a:0 \"A\"\n"]);
+        let plan = plan_of(
+            "localisation/x_l_english.yml",
+            &[" stray:0 \"S\"\nl_english:\n a:0 \"A\"\n", "l_english:\n a:0 \"A\"\n"],
+        );
         assert_eq!(plan.render(), "\u{feff} stray:0 \"S\"\nl_english:\n a:0 \"A\"\n");
     }
 
@@ -657,11 +724,17 @@ mod tests {
         let err = validate("common/buildings/00.txt", "b = { cost = { a = 1 } cost = { a = 2 } }").unwrap_err();
         assert!(err.contains("`cost`"), "{err}");
         assert!(validate("common/buildings/00.txt", "b = {").is_err());
-        assert!(validate("common/buildings/00.txt", "b = { cost = { a = 1 } }").is_ok(), "dropping a mod's addition is the user's call");
+        assert!(
+            validate("common/buildings/00.txt", "b = { cost = { a = 1 } }").is_ok(),
+            "dropping a mod's addition is the user's call"
+        );
 
         let a = "b = { cost = { a = 1 } }";
         let plan = plan_of("common/buildings/00.txt", &[a, "b = { cost = { a = 2 } extra = yes }"]);
-        assert!(plan.validate_item(0, "b = { cost = { a = 1 } cost = { a = 2 } }").is_err(), "duplicate single-valued key");
+        assert!(
+            plan.validate_item(0, "b = { cost = { a = 1 } cost = { a = 2 } }").is_err(),
+            "duplicate single-valued key"
+        );
         assert!(plan.validate_item(0, "b = { cost = { a = 3 } }").is_ok(), "dropping the other mod's extra");
     }
 
@@ -675,8 +748,16 @@ mod tests {
     fn merges_repeated_type_keywords_by_name() {
         let a = "ambient_object = { name = x scale = 1 }\nambient_object = { name = y scale = 1 }";
         let b = "ambient_object = { name = x scale = 2 }\nambient_object = { name = z }";
-        let plan = plan("common/ambient_objects/x.txt", Some("ambient_object = { name = x scale = 1 }"), &[v("A", a), v("B", b)]).unwrap();
-        assert_eq!(plan.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["ambient_object x", "ambient_object z", "ambient_object y"]);
+        let plan = plan(
+            "common/ambient_objects/x.txt",
+            Some("ambient_object = { name = x scale = 1 }"),
+            &[v("A", a), v("B", b)],
+        )
+        .unwrap();
+        assert_eq!(
+            plan.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            ["ambient_object x", "ambient_object z", "ambient_object y"]
+        );
         assert_eq!(plan.items[0].status, Status::OneChange("B".into()));
         assert_eq!(plan.items[2].status, Status::Recovered(vec!["A".into()]));
         validate(&plan.category, &plan.render()).unwrap();
@@ -685,14 +766,32 @@ mod tests {
         let plan = plan_of("common/ambient_objects/x.txt", &[a, "ambient_object = { name = x scale = 3 }"]);
         assert_eq!(plan.items[0].key, "ambient_object x");
         assert!(matches!(plan.items[0].status, Status::Conflict { .. }));
-        assert_eq!(plan.validate_item(0, "ambient_object = { name = x scale = 4 }").unwrap(), "ambient_object = { name = x scale = 4 }");
+        assert_eq!(
+            plan.validate_item(0, "ambient_object = { name = x scale = 4 }").unwrap(),
+            "ambient_object = { name = x scale = 4 }"
+        );
         assert!(plan.validate_item(0, "ambient_object = { name = q }").is_err(), "a different object");
-        assert!(plan.validate_item(0, "ambient_object = { name = x }\nambient_object = { name = y }").is_err(), "more than asked");
+        assert!(
+            plan.validate_item(0, "ambient_object = { name = x }\nambient_object = { name = y }").is_err(),
+            "more than asked"
+        );
 
-        let fonts = plan_of("interface/fonts.gfx", &["bitmapfonts = {\n\tbitmapfont_override = { name = f languages = { l_russian } }\n\tbitmapfont_override = { name = f languages = { l_japanese } }\n}", ""]);
-        assert_eq!(fonts.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["bitmapfont_override f (l_russian)", "bitmapfont_override f (l_japanese)"]);
+        let fonts = plan_of(
+            "interface/fonts.gfx",
+            &[
+                "bitmapfonts = {\n\tbitmapfont_override = { name = f languages = { l_russian } }\n\tbitmapfont_override = { name = f languages = { l_japanese } }\n}",
+                "",
+            ],
+        );
+        assert_eq!(
+            fonts.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(),
+            ["bitmapfont_override f (l_russian)", "bitmapfont_override f (l_japanese)"]
+        );
 
-        let links = plan_of("common/terraform/x.txt", &["terraform_link = { from = a to = b }\nterraform_link = { from = a to = c }", ""]);
+        let links = plan_of(
+            "common/terraform/x.txt",
+            &["terraform_link = { from = a to = b }\nterraform_link = { from = a to = c }", ""],
+        );
         assert_eq!(links.items[1].key, "terraform_link a → c");
 
         let err = plan_err("common/x/x.txt", &["thing = { a = 1 }\nthing = { b = 2 }", ""]);
@@ -704,7 +803,14 @@ mod tests {
         let a = "spriteTypes = {\n\tspriteType = {\n\t\tname = \"GFX_a\"\n\t\ttexturefile = \"a.dds\"\n\t}\n\tspriteType = { name = \"GFX_b\" texturefile = \"b.dds\" }\n}\n";
         let b = "# B's sprites\nspriteTypes = {\n\tspriteType = { name = \"GFX_a\" texturefile = \"a_new.dds\" }\n}\nobjectTypes = {\n\tpdxmesh = { name = \"m\" }\n}\n";
         let plan = plan("interface/x.gfx", None, &[v("A", a), v("B", b)]).unwrap();
-        assert_eq!(plan.items.iter().map(|i| (i.group.as_deref().unwrap(), i.key.as_str())).collect::<Vec<_>>(), [("spriteTypes", "spriteType GFX_a"), ("objectTypes", "pdxmesh"), ("spriteTypes", "spriteType GFX_b")]);
+        assert_eq!(
+            plan.items.iter().map(|i| (i.group.as_deref().unwrap(), i.key.as_str())).collect::<Vec<_>>(),
+            [
+                ("spriteTypes", "spriteType GFX_a"),
+                ("objectTypes", "pdxmesh"),
+                ("spriteTypes", "spriteType GFX_b")
+            ]
+        );
         assert!(matches!(plan.items[0].status, Status::Conflict { .. }));
         assert_eq!(plan.items[2].status, Status::Recovered(vec!["A".into()]));
         let rendered = plan.render();
@@ -715,11 +821,23 @@ mod tests {
         validate(&plan.category, &rendered).unwrap();
 
         // Multi-line objects keep their indentation.
-        let plan = plan_of("interface/x.gui", &["guiTypes = {\n\tcontainerWindowType = {\n\t\tname = \"w\"\n\t}\n}", "guiTypes = { }"]);
-        assert_eq!(plan.render(), "# Merged by DrukhalManager.\n\nguiTypes = {\n\tcontainerWindowType = {\n\t\tname = \"w\"\n\t}\n}\n");
+        let plan = plan_of(
+            "interface/x.gui",
+            &["guiTypes = {\n\tcontainerWindowType = {\n\t\tname = \"w\"\n\t}\n}", "guiTypes = { }"],
+        );
+        assert_eq!(
+            plan.render(),
+            "# Merged by DrukhalManager.\n\nguiTypes = {\n\tcontainerWindowType = {\n\t\tname = \"w\"\n\t}\n}\n"
+        );
 
         assert!(plan_err("interface/x.gui", &["guiTypes = { 1 2 }", ""]).contains("bare values"));
-        assert!(can_split("interface/x.gui") && can_split("gfx/x.gfx") && can_split("common/governments/civics/x.txt") && can_split("localisation/english/x_l_english.yml") && can_split("events/x.txt"));
+        assert!(
+            can_split("interface/x.gui")
+                && can_split("gfx/x.gfx")
+                && can_split("common/governments/civics/x.txt")
+                && can_split("localisation/english/x_l_english.yml")
+                && can_split("events/x.txt")
+        );
         assert!(!can_split("gfx/x.dds") && !can_split("common/x.csv") && !can_split("common/inline_scripts/a/b.txt"));
         assert!(mergeable("common/inline_scripts/a/b.txt") && !mergeable("gfx/x.dds") && !mergeable("common/x.csv"));
     }
@@ -730,7 +848,11 @@ mod tests {
         let a = "@my_cost = 100\n@shared = 1\n@only_a = 2";
         let b = "@my_cost = 200\n@shared = 1\n@only_b = 3";
         let plan = plan("common/scripted_variables/00_vars.txt", Some(vanilla), &[v("A", a), v("B", b)]).unwrap();
-        assert!(plan.items.iter().any(|i| i.key == "@my_cost" && matches!(&i.status, Status::OneChange(name) if name == "B")));
+        assert!(
+            plan.items
+                .iter()
+                .any(|i| i.key == "@my_cost" && matches!(&i.status, Status::OneChange(name) if name == "B"))
+        );
         assert!(plan.items.iter().any(|i| i.key == "@only_a" && matches!(i.status, Status::Recovered(_))));
         let idx = plan.items.iter().position(|i| i.key == "@only_a").unwrap();
         assert_eq!(plan.validate_item(idx, "@only_a = 2").unwrap(), "@only_a = 2");
@@ -781,9 +903,7 @@ mod tests {
 
         let user = std::env::temp_dir().join(format!("drukhal-file-merge-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&user);
-        let patch = RefCell::new(
-            crate::merge::patch::Patch::open(&user, &crate::merge::patch::test_target()).unwrap(),
-        );
+        let patch = RefCell::new(crate::merge::patch::Patch::open(&user, &crate::merge::patch::test_target()).unwrap());
         let root = crate::merge::patch::test_target().root(&user);
 
         let mut staged = StagedScripts::default();
@@ -814,12 +934,8 @@ mod tests {
                     .map_err(|e| e.to_string())
             },
             |path, names| {
-                log.borrow_mut()
-                    .push(format!("set_file_scripts:{path}:{}", names.join(",")));
-                patch
-                    .borrow_mut()
-                    .set_file_scripts(path, names)
-                    .map_err(|e| e.to_string())
+                log.borrow_mut().push(format!("set_file_scripts:{path}:{}", names.join(",")));
+                patch.borrow_mut().set_file_scripts(path, names).map_err(|e| e.to_string())
             },
         )
         .unwrap();
@@ -900,4 +1016,3 @@ mod tests {
         assert!(!set_called);
     }
 }
-

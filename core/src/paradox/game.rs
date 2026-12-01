@@ -33,7 +33,10 @@ struct LauncherSettings {
 
 /// Looks for Stellaris in each Steam library.
 pub fn find(libraries: &[PathBuf]) -> Option<GameInstall> {
-    libraries.iter().map(|lib| lib.join("steamapps/common/Stellaris")).find_map(|dir| read_install(&dir).ok())
+    libraries
+        .iter()
+        .map(|lib| lib.join("steamapps/common/Stellaris"))
+        .find_map(|dir| read_install(&dir).ok())
 }
 
 /// The game at a chosen executable. Its arguments and version still come
@@ -43,7 +46,9 @@ pub fn from_executable(exe: &Path) -> io::Result<GameInstall> {
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} not found", exe.display())));
     }
     let dir = exe.parent().unwrap_or(Path::new("/")).to_path_buf();
-    let settings = std::fs::read_to_string(dir.join("launcher-settings.json")).ok().and_then(|src| serde_json::from_str::<LauncherSettings>(&src).ok());
+    let settings = std::fs::read_to_string(dir.join("launcher-settings.json"))
+        .ok()
+        .and_then(|src| serde_json::from_str::<LauncherSettings>(&src).ok());
     Ok(GameInstall {
         exe: exe.to_path_buf(),
         args: settings.as_ref().map(|s| s.exe_args.clone()).unwrap_or_default(),
@@ -60,7 +65,12 @@ fn read_install(dir: &Path) -> io::Result<GameInstall> {
     if !exe.is_file() {
         return Err(io::Error::new(io::ErrorKind::NotFound, format!("{} not found", exe.display())));
     }
-    Ok(GameInstall { dir: dir.to_path_buf(), exe, args: settings.exe_args, version: settings.raw_version })
+    Ok(GameInstall {
+        dir: dir.to_path_buf(),
+        exe,
+        args: settings.exe_args,
+        version: settings.raw_version,
+    })
 }
 
 impl GameInstall {
@@ -184,7 +194,10 @@ mod tests {
         assert_eq!(game.version.as_deref(), Some("v4.5.3"));
 
         let chosen = from_executable(&dir.join("stellaris")).unwrap();
-        assert_eq!((chosen.dir, chosen.args, chosen.version.as_deref()), (dir.clone(), vec!["-gdpr-compliant".to_owned()], Some("v4.5.3")));
+        assert_eq!(
+            (chosen.dir, chosen.args, chosen.version.as_deref()),
+            (dir.clone(), vec!["-gdpr-compliant".to_owned()], Some("v4.5.3"))
+        );
         assert!(from_executable(&dir.join("missing")).is_err());
 
         std::fs::remove_dir_all(lib).unwrap();

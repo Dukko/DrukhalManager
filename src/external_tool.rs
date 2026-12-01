@@ -22,11 +22,7 @@ pub struct Request {
 
 /// The program a command starts, without its path, for messages ("meld").
 pub fn name(command: &str) -> String {
-    let first = command
-        .split_whitespace()
-        .next()
-        .unwrap_or_default()
-        .trim_matches(['\'', '"']);
+    let first = command.split_whitespace().next().unwrap_or_default().trim_matches(['\'', '"']);
     std::path::Path::new(first)
         .file_name()
         .map_or_else(|| first.to_owned(), |name| name.to_string_lossy().into_owned())

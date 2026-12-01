@@ -102,13 +102,34 @@ mod tests {
     #[test]
     fn compares_load_orders() {
         assert!(compare(&ids(&["a", "b"]), &ids(&["a", "b"])).is_empty());
-        assert_eq!(compare(&ids(&["a", "b", "c"]), &ids(&["b", "a", "d"])), Difference { added: ids(&["d"]), removed: ids(&["c"]), reordered: true });
-        assert_eq!(compare(&ids(&["a", "b"]), &ids(&["a", "x", "b"])), Difference { added: ids(&["x"]), removed: vec![], reordered: false });
+        assert_eq!(
+            compare(&ids(&["a", "b", "c"]), &ids(&["b", "a", "d"])),
+            Difference {
+                added: ids(&["d"]),
+                removed: ids(&["c"]),
+                reordered: true
+            }
+        );
+        assert_eq!(
+            compare(&ids(&["a", "b"]), &ids(&["a", "x", "b"])),
+            Difference {
+                added: ids(&["x"]),
+                removed: vec![],
+                reordered: false
+            }
+        );
     }
 
     #[test]
     fn records_and_lists_recent_first() {
-        let played = |empire: &str, at: u64| Played { empire: empire.into(), date: "2300.01.01".into(), collection: "Main".into(), mods: ids(&["a"]), names: BTreeMap::new(), at };
+        let played = |empire: &str, at: u64| Played {
+            empire: empire.into(),
+            date: "2300.01.01".into(),
+            collection: "Main".into(),
+            mods: ids(&["a"]),
+            names: BTreeMap::new(),
+            at,
+        };
         let mut saves = Saves::default();
         saves.record("save games/old_1", played("Old", 1));
         saves.record("save games/new_2", played("New", 2));

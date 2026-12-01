@@ -47,9 +47,16 @@ pub fn load(user_dir: &Path) -> Option<Docs> {
     let dir = dir(user_dir);
     let effects = parse_entries(&read(&dir, "effects.log")?);
     let triggers = parse_entries(&read(&dir, "triggers.log")?);
-    let scopes = read(&dir, "scopes.log").map(|t| parse_entries(&t).into_keys().map(|k| k.to_lowercase()).collect()).unwrap_or_default();
+    let scopes = read(&dir, "scopes.log")
+        .map(|t| parse_entries(&t).into_keys().map(|k| k.to_lowercase()).collect())
+        .unwrap_or_default();
     let modifiers = read(&dir, "modifiers.log").map(|t| parse_modifiers(&t)).unwrap_or_default();
-    Some(Docs { effects, triggers, scopes, modifiers })
+    Some(Docs {
+        effects,
+        triggers,
+        scopes,
+        modifiers,
+    })
 }
 
 /// The name an entry starts with, if `line` is the first line of one:
@@ -99,7 +106,13 @@ impl Docs {
     /// Up to `per_name` documented effects/triggers whose `_`-separated words
     /// overlap most with `name` (ties by shorter name), excluding `name`.
     pub fn related(&self, name: &str, per_name: usize) -> Vec<(&str, &Entry)> {
-        let words = |s: &str| s.to_lowercase().split('_').filter(|w| !w.is_empty()).map(str::to_owned).collect::<HashSet<String>>();
+        let words = |s: &str| {
+            s.to_lowercase()
+                .split('_')
+                .filter(|w| !w.is_empty())
+                .map(str::to_owned)
+                .collect::<HashSet<String>>()
+        };
         let wanted = words(name);
         let mut scored: Vec<(usize, &str, &Entry)> = self
             .effects
@@ -155,7 +168,14 @@ mod tests {
         let entry = |text: &str| Entry { text: text.to_owned() };
         Docs {
             effects: HashMap::new(),
-            triggers: [("has_job_type", "has_job_type - a job"), ("has_job_category", "has_job_category - a category"), ("has_ethic", "has_ethic - an ethic")].into_iter().map(|(k, t)| (k.to_owned(), entry(t))).collect(),
+            triggers: [
+                ("has_job_type", "has_job_type - a job"),
+                ("has_job_category", "has_job_category - a category"),
+                ("has_ethic", "has_ethic - an ethic"),
+            ]
+            .into_iter()
+            .map(|(k, t)| (k.to_owned(), entry(t)))
+            .collect(),
             scopes: HashSet::new(),
             modifiers: HashSet::new(),
         }
@@ -166,7 +186,10 @@ mod tests {
         let entries = parse_entries(EFFECTS);
         assert_eq!(entries.len(), 2);
         let tier = &entries["set_planetary_ascension_tier"];
-        assert_eq!(tier.text, "set_planetary_ascension_tier - Sets the tier.\nset_planetary_ascension_tier = <value>\nSupported Scopes: planet Ship colony");
+        assert_eq!(
+            tier.text,
+            "set_planetary_ascension_tier - Sets the tier.\nset_planetary_ascension_tier = <value>\nSupported Scopes: planet Ship colony"
+        );
         let modifier = &entries["add_modifier"];
         assert!(modifier.text.contains("to the scope."));
         assert!(modifier.text.contains("add_modifier = { modifier = <name> }"));

@@ -30,7 +30,9 @@ impl std::fmt::Display for Choice {
 
 /// The sections for a picker: automatic, then every section in order.
 fn choices() -> Vec<Choice> {
-    std::iter::once(Choice(None)).chain(Category::ALL.into_iter().map(|c| Choice(Some(c)))).collect()
+    std::iter::once(Choice(None))
+        .chain(Category::ALL.into_iter().map(|c| Choice(Some(c))))
+        .collect()
 }
 
 /// The plan being previewed, and the choices that make it.
@@ -58,7 +60,11 @@ pub enum Message {
 
 impl Draft {
     pub fn new(state: &State, profiles: HashMap<usize, Profile>, below: HashMap<usize, usize>, settings: &Settings) -> Self {
-        let overrides = settings.sort_categories.iter().filter_map(|(id, key)| Some((id.clone(), Category::from_key(key)?))).collect();
+        let overrides = settings
+            .sort_categories
+            .iter()
+            .filter_map(|(id, key)| Some((id.clone(), Category::from_key(key)?)))
+            .collect();
         let mut draft = Self {
             enabled: state.enabled.clone(),
             profiles,
@@ -136,7 +142,9 @@ impl Draft {
             }
             groups = groups.push(
                 column![
-                    text(tf!("{category} · {count}", category = category.title(), count = members.len())).size(15).color(c(p.on_window)),
+                    text(tf!("{category} · {count}", category = category.title(), count = members.len()))
+                        .size(15)
+                        .color(c(p.on_window)),
                     text(category.description()).size(12).color(c(p.muted)),
                 ]
                 .spacing(2)
@@ -151,11 +159,17 @@ impl Draft {
                     reason.push_str(&tf!(" · was {position}", position = was));
                 }
                 let chosen = self.overrides.get(&m.id).copied();
-                let picker = pick_list(choices(), Some(Choice(chosen)), move |choice| Message::Section(placement.index, choice.0)).text_size(12).padding([4, 8]).width(Length::Fixed(190.0));
+                let picker = pick_list(choices(), Some(Choice(chosen)), move |choice| Message::Section(placement.index, choice.0))
+                    .text_size(12)
+                    .padding([4, 8])
+                    .width(Length::Fixed(190.0));
                 let mut suffixes = row![].spacing(6).align_y(iced::Center);
                 if self.placed_by_hand.contains_key(&m.id) {
                     suffixes = suffixes.push(
-                        button(text(t!("Forget")).size(11)).padding([4, 8]).on_press(Message::Forget(placement.index)).style(move |_, s| ghost(p.muted, s)),
+                        button(text(t!("Forget")).size(11))
+                            .padding([4, 8])
+                            .on_press(Message::Forget(placement.index))
+                            .style(move |_, s| ghost(p.muted, s)),
                     );
                 }
                 suffixes = suffixes.push(picker);

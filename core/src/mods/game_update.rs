@@ -31,7 +31,10 @@ pub struct Noticed {
 /// last run. `None` when there is nothing new to remember.
 pub fn noticed(last: Option<&str>, now: Option<&str>) -> Option<Noticed> {
     let now = now?;
-    (last != Some(now)).then(|| Noticed { remember: now.to_owned(), update: is_update(last, now) })
+    (last != Some(now)).then(|| Noticed {
+        remember: now.to_owned(),
+        update: is_update(last, now),
+    })
 }
 
 /// An enabled mod whose `supported_version` doesn't cover the game.
@@ -76,18 +79,56 @@ mod tests {
 
     #[test]
     fn remembers_a_new_version_and_flags_only_major_or_minor_changes() {
-        assert_eq!(noticed(Some("v4.0.23"), Some("v4.1.0")), Some(Noticed { remember: "v4.1.0".into(), update: true }));
-        assert_eq!(noticed(Some("v4.1.0"), Some("v4.1.2")), Some(Noticed { remember: "v4.1.2".into(), update: false }));
-        assert_eq!(noticed(None, Some("v4.1.0")), Some(Noticed { remember: "v4.1.0".into(), update: false }));
+        assert_eq!(
+            noticed(Some("v4.0.23"), Some("v4.1.0")),
+            Some(Noticed {
+                remember: "v4.1.0".into(),
+                update: true
+            })
+        );
+        assert_eq!(
+            noticed(Some("v4.1.0"), Some("v4.1.2")),
+            Some(Noticed {
+                remember: "v4.1.2".into(),
+                update: false
+            })
+        );
+        assert_eq!(
+            noticed(None, Some("v4.1.0")),
+            Some(Noticed {
+                remember: "v4.1.0".into(),
+                update: false
+            })
+        );
         assert_eq!(noticed(Some("v4.1.0"), Some("v4.1.0")), None);
         assert_eq!(noticed(Some("v4.1.0"), None), None);
     }
 
     #[test]
     fn lists_enabled_mods_that_dont_support_the_game() {
-        let m = |name: &str, version: &str| Mod { id: format!("mod/{name}.mod"), descriptor: Descriptor { name: name.into(), supported_version: version.into(), ..Default::default() }, content: None, source: Source::Local, load_position: None, error: None, steam: None, requires: Vec::new() };
+        let m = |name: &str, version: &str| Mod {
+            id: format!("mod/{name}.mod"),
+            descriptor: Descriptor {
+                name: name.into(),
+                supported_version: version.into(),
+                ..Default::default()
+            },
+            content: None,
+            source: Source::Local,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        };
         let mods = vec![m("Old", "v4.0.*"), m("New", "v4.1.*"), m("Any", "*"), m("Unsaid", ""), m("Off", "v3.*")];
         let found = outdated(&mods, &[0, 1, 2, 3], "v4.1.2", None);
-        assert_eq!(found, [Outdated { index: 0, supported: "v4.0.*".into(), updated_since: false }]);
+        assert_eq!(
+            found,
+            [Outdated {
+                index: 0,
+                supported: "v4.0.*".into(),
+                updated_since: false
+            }]
+        );
     }
 }

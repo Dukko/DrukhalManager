@@ -15,7 +15,11 @@ use super::patch::{self, Target};
 /// What a snapshot's folder name starts with: the shared patch's kept
 /// older versions' name, each collection's patch its folder's.
 fn prefix(target: &Target) -> String {
-    if target.folder == patch::LEGACY_FOLDER { "merged-patch-".into() } else { format!("{}-", target.folder) }
+    if target.folder == patch::LEGACY_FOLDER {
+        "merged-patch-".into()
+    } else {
+        format!("{}-", target.folder)
+    }
 }
 const INFO: &str = "snapshot.json";
 const COPY: &str = "patch";
@@ -108,7 +112,16 @@ pub fn list(backup_dir: &Path, target: &Target) -> Vec<Snapshot> {
             let info: Info = serde_json::from_slice(&std::fs::read(dir.join(INFO)).ok()?).ok()?;
             let (merges, files) = patch::summary(&dir.join(COPY)).unwrap_or_default();
             let taken = UNIX_EPOCH + Duration::from_millis(u64::try_from(stamp).ok()?);
-            Some((stamp, Snapshot { dir, taken, reason: info.reason, merges, files }))
+            Some((
+                stamp,
+                Snapshot {
+                    dir,
+                    taken,
+                    reason: info.reason,
+                    merges,
+                    files,
+                },
+            ))
         })
         .collect();
     found.sort_by_key(|a| std::cmp::Reverse(a.0));
@@ -183,9 +196,13 @@ mod tests {
         assert_eq!(take(&user, &patch::test_target(), &backups, "x").unwrap(), None, "no patch yet");
 
         let mut patch = Patch::open(&user, &patch::test_target()).unwrap();
-        patch.save(&user, Some("v4.5.3"), "common/buildings", "lab", "lab = { cost = 1 }", vec![]).unwrap();
+        patch
+            .save(&user, Some("v4.5.3"), "common/buildings", "lab", "lab = { cost = 1 }", vec![])
+            .unwrap();
         patch.save_file(&user, None, "interface/x.gui", "a", vec![]).unwrap();
-        take(&user, &patch::test_target(), &backups, &before_merge_all("common/buildings")).unwrap().unwrap();
+        take(&user, &patch::test_target(), &backups, &before_merge_all("common/buildings"))
+            .unwrap()
+            .unwrap();
 
         // The batch goes wrong: lab is changed and farm added.
         patch.save(&user, Some("v4.5.3"), "common/buildings", "lab", "lab = { broken", vec![]).unwrap();
@@ -194,7 +211,10 @@ mod tests {
 
         let snapshots = list(&backups, &patch::test_target());
         assert_eq!(snapshots.len(), 1);
-        assert_eq!((snapshots[0].reason.as_str(), snapshots[0].merges, snapshots[0].files), ("Before Merge All of common/buildings", 1, 1));
+        assert_eq!(
+            (snapshots[0].reason.as_str(), snapshots[0].merges, snapshots[0].files),
+            ("Before Merge All of common/buildings", 1, 1)
+        );
         restore(&user, &patch::test_target(), &backups, &snapshots[0]).unwrap();
 
         let patch = Patch::open(&user, &patch::test_target()).unwrap();
@@ -202,11 +222,17 @@ mod tests {
         assert!(patch.get("common/buildings", "farm").is_none());
         let farm_file = patch::test_target().root(&user).join("common/buildings/伞伞伞_drukhal_farm.txt");
         assert!(!farm_file.exists(), "files the snapshot didn't have are gone");
-        assert!(std::fs::read_to_string(user.join(patch::test_target().id())).unwrap().contains("path=\""), "the launcher's descriptor is back");
+        assert!(
+            std::fs::read_to_string(user.join(patch::test_target().id())).unwrap().contains("path=\""),
+            "the launcher's descriptor is back"
+        );
 
         // Restoring is itself undoable.
         let snapshots = list(&backups, &patch::test_target());
-        assert_eq!(snapshots.iter().map(|s| (s.reason.as_str(), s.merges)).collect::<Vec<_>>(), [(BEFORE_RESTORING, 2), ("Before Merge All of common/buildings", 1)]);
+        assert_eq!(
+            snapshots.iter().map(|s| (s.reason.as_str(), s.merges)).collect::<Vec<_>>(),
+            [(BEFORE_RESTORING, 2), ("Before Merge All of common/buildings", 1)]
+        );
         restore(&user, &patch::test_target(), &backups, &snapshots[0]).unwrap();
         assert!(Patch::open(&user, &patch::test_target()).unwrap().get("common/buildings", "farm").is_some());
         std::fs::remove_dir_all(root).unwrap();
@@ -218,12 +244,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (user, backups) = (root.join("user"), root.join("backups"));
         std::fs::create_dir_all(user.join("mod")).unwrap();
-        Patch::open(&user, &patch::test_target()).unwrap().save(&user, None, "events", "ns.1", "x = {}", vec![]).unwrap();
+        Patch::open(&user, &patch::test_target())
+            .unwrap()
+            .save(&user, None, "events", "ns.1", "x = {}", vec![])
+            .unwrap();
 
         assert!(take(&user, &patch::test_target(), &backups, BEFORE_REMOVING).unwrap().is_some());
-        assert!(take(&user, &patch::test_target(), &backups, BEFORE_REMOVING).unwrap().is_none(), "removing one more right after");
+        assert!(
+            take(&user, &patch::test_target(), &backups, BEFORE_REMOVING).unwrap().is_none(),
+            "removing one more right after"
+        );
         assert!(take(&user, &patch::test_target(), &backups, &before_merge_all("events")).unwrap().is_some());
-        assert!(take(&user, &patch::test_target(), &backups, BEFORE_REMOVING).unwrap().is_some(), "a Merge All came in between");
+        assert!(
+            take(&user, &patch::test_target(), &backups, BEFORE_REMOVING).unwrap().is_some(),
+            "a Merge All came in between"
+        );
 
         for i in 0..KEPT + 3 {
             take(&user, &patch::test_target(), &backups, &format!("run {i}")).unwrap().unwrap();

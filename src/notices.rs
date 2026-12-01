@@ -35,7 +35,16 @@ impl History {
             None => 1,
         };
         self.next_id += 1;
-        self.entries.insert(0, Entry { id: self.next_id, text: text.to_owned(), error, at: now, count });
+        self.entries.insert(
+            0,
+            Entry {
+                id: self.next_id,
+                text: text.to_owned(),
+                error,
+                at: now,
+                count,
+            },
+        );
         self.entries.truncate(KEPT);
         self.unseen += 1;
     }

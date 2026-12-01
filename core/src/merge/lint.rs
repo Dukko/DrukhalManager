@@ -82,14 +82,24 @@ fn rebuild(category: &str, src: &str, need_indent: bool) -> Option<Repair> {
     for (n, line) in src.split_inclusive('\n').enumerate() {
         let number = n + 1;
         if !in_string && depth > 0 && starts_top_level_object(line) && (indented || !need_indent) {
-            fixes.push(tnf!("Closed {count} block left open before line {line}", "Closed {count} blocks left open before line {line}", count = depth, line = number));
+            fixes.push(tnf!(
+                "Closed {count} block left open before line {line}",
+                "Closed {count} blocks left open before line {line}",
+                count = depth,
+                line = number
+            ));
             kinds.push(FixKind::ClosedBeforeNextObject);
             if let Some((first, key)) = &current
                 && !damaged.iter().any(|d| d.key == *key)
             {
                 let original = src_lines[first - 1..number - 1].concat().trim_end().to_owned();
                 let open_lines = open_lines.iter().filter(|&&l| l >= *first).map(|l| l - first + 1).collect();
-                damaged.push(Damage { key: key.clone(), original, added: depth, open_lines });
+                damaged.push(Damage {
+                    key: key.clone(),
+                    original,
+                    added: depth,
+                    open_lines,
+                });
             }
             open_lines.clear();
             out.push_str(&"}".repeat(depth));
@@ -154,7 +164,11 @@ fn rebuild(category: &str, src: &str, need_indent: bool) -> Option<Repair> {
         return None;
     }
     if depth > 0 {
-        fixes.push(tnf!("Closed {count} block left open at the end of the file", "Closed {count} blocks left open at the end of the file", count = depth));
+        fixes.push(tnf!(
+            "Closed {count} block left open at the end of the file",
+            "Closed {count} blocks left open at the end of the file",
+            count = depth
+        ));
         kinds.push(FixKind::ClosedAtEof);
         if !out.ends_with('\n') {
             out.push('\n');
@@ -174,14 +188,20 @@ fn rebuild(category: &str, src: &str, need_indent: bool) -> Option<Repair> {
             d.key = key;
         }
     }
-    Some(Repair { text: out, fixes, kinds, damaged })
+    Some(Repair {
+        text: out,
+        fixes,
+        kinds,
+        damaged,
+    })
 }
 
 /// The byte range of the top-level object `key` (an event id for events).
 pub fn object_span(category: &str, key: &str, text: &str) -> Option<std::ops::Range<usize>> {
-    script::parse_with_spans(text).ok()?.into_iter().find_map(|(entry, range)| {
-        (crate::merge::conflicts::object_key_for_entry(category, &entry).as_deref() == Some(key)).then_some(range)
-    })
+    script::parse_with_spans(text)
+        .ok()?
+        .into_iter()
+        .find_map(|(entry, range)| (crate::merge::conflicts::object_key_for_entry(category, &entry).as_deref() == Some(key)).then_some(range))
 }
 
 /// `text` with the object `key` replaced by `replacement`.
@@ -194,9 +214,7 @@ fn non_brace_tokens(text: &str) -> Vec<Token> {
     text.lines()
         .flat_map(|line| {
             let (code, _) = split_line_comment(line);
-            tokenize_line(code)
-                .into_iter()
-                .filter(|t| !matches!(t, Token::Open | Token::Close))
+            tokenize_line(code).into_iter().filter(|t| !matches!(t, Token::Open | Token::Close))
         })
         .collect()
 }
@@ -242,10 +260,7 @@ pub fn verify_brace_repair(original: &str, repaired: &str) -> Result<(), String>
         let mut sorted_new = new_tokens.clone();
         sorted_new.sort();
         if sorted_orig == sorted_new {
-            return Err(
-                "The repair reordered tokens instead of only moving braces. Keep every line, key and value in its original order."
-                    .to_owned(),
-            );
+            return Err("The repair reordered tokens instead of only moving braces. Keep every line, key and value in its original order.".to_owned());
         }
     }
 
@@ -253,16 +268,11 @@ pub fn verify_brace_repair(original: &str, repaired: &str) -> Result<(), String>
     let mut pos = 0usize;
     for line in original.lines() {
         let (code, _) = split_line_comment(line);
-        let line_tokens: Vec<Token> = tokenize_line(code)
-            .into_iter()
-            .filter(|t| !matches!(t, Token::Open | Token::Close))
-            .collect();
+        let line_tokens: Vec<Token> = tokenize_line(code).into_iter().filter(|t| !matches!(t, Token::Open | Token::Close)).collect();
         if line_tokens.is_empty() {
             continue;
         }
-        let matched = new_tokens[pos..]
-            .windows(line_tokens.len())
-            .position(|w| w == line_tokens.as_slice());
+        let matched = new_tokens[pos..].windows(line_tokens.len()).position(|w| w == line_tokens.as_slice());
         match matched {
             Some(offset) => pos += offset + line_tokens.len(),
             None => lost.push(line.trim().to_owned()),
@@ -271,10 +281,7 @@ pub fn verify_brace_repair(original: &str, repaired: &str) -> Result<(), String>
     lost.extend(missing_comments);
 
     if lost.is_empty() {
-        return Err(
-            "The repair changed tokens instead of only moving braces. Keep every line, key and value exactly as it was."
-                .to_owned(),
-        );
+        return Err("The repair changed tokens instead of only moving braces. Keep every line, key and value exactly as it was.".to_owned());
     }
     let sample = lost.iter().take(10).cloned().collect::<Vec<_>>().join("\n");
     let extra = if lost.len() > 10 {
@@ -282,9 +289,7 @@ pub fn verify_brace_repair(original: &str, repaired: &str) -> Result<(), String>
     } else {
         String::new()
     };
-    Err(format!(
-        "The repair dropped or changed this content. Restore it exactly:\n{sample}{extra}"
-    ))
+    Err(format!("The repair dropped or changed this content. Restore it exactly:\n{sample}{extra}"))
 }
 
 /// [`verify_brace_repair`] for a repair that also dropped the lines in
@@ -293,7 +298,9 @@ pub fn verify_repair_removing(original: &str, repaired: &str, removed: &[String]
     let wanted: Vec<&str> = removed.iter().map(|r| r.trim()).filter(|r| !r.is_empty()).collect();
     let lines: Vec<&str> = original.lines().collect();
     if let Some(line) = wanted.iter().find(|w| !lines.iter().any(|l| l.trim() == **w)) {
-        return Err(format!("`{line}` is listed as removed but is not a line of the object. List only lines that are in the original."));
+        return Err(format!(
+            "`{line}` is listed as removed but is not a line of the object. List only lines that are in the original."
+        ));
     }
     // A listed line may occur several times; any one occurrence may be the removed one.
     fn attempt(lines: Vec<&str>, wanted: &[&str], repaired: &str) -> Result<(), String> {
@@ -667,7 +674,10 @@ mod tests {
         assert_eq!(r.fixes, ["Closed 1 block left open before line 7"]);
         assert_eq!(damaged_keys(&r), ["a"]);
         let entries = script::parse(&r.text).unwrap();
-        let keys: Vec<&str> = entries.iter().filter_map(|e| if let Entry::Assign { key, .. } = e { Some(key.as_str()) } else { None }).collect();
+        let keys: Vec<&str> = entries
+            .iter()
+            .filter_map(|e| if let Entry::Assign { key, .. } = e { Some(key.as_str()) } else { None })
+            .collect();
         assert_eq!(keys, ["a", "b", "c"], "later objects are top level again");
     }
 
@@ -675,7 +685,13 @@ mod tests {
     fn drops_stray_closers_and_closes_at_end() {
         let src = "a = {\n}\n}\nb = { # comment with } brace\n\tname = \"has } brace\"\n\tc = {\n";
         let r = repair("common/x", src).unwrap();
-        assert_eq!(r.fixes, ["Removed a '}' that closed nothing on line 3", "Closed 2 blocks left open at the end of the file"]);
+        assert_eq!(
+            r.fixes,
+            [
+                "Removed a '}' that closed nothing on line 3",
+                "Closed 2 blocks left open at the end of the file"
+            ]
+        );
         assert_eq!(r.kinds, [FixKind::RemovedStray, FixKind::ClosedAtEof]);
         assert!(r.damaged.is_empty(), "unambiguous fixes should not mark objects for AI: {:?}", r.damaged);
         assert!(r.text.contains("# comment with } brace") && r.text.contains("\"has } brace\""));
@@ -683,12 +699,19 @@ mod tests {
 
     #[test]
     fn reports_event_ids_and_skips_valid_files() {
-        let r = repair("events", "namespace = ns\ncountry_event = {\n\tid = ns.1\n\ttrigger = {\n\ncountry_event = {\n\tid = ns.2\n}\n").unwrap();
+        let r = repair(
+            "events",
+            "namespace = ns\ncountry_event = {\n\tid = ns.1\n\ttrigger = {\n\ncountry_event = {\n\tid = ns.2\n}\n",
+        )
+        .unwrap();
         assert_eq!(damaged_keys(&r), ["ns.1"]);
         assert_eq!(r.kinds, [FixKind::ClosedBeforeNextObject]);
         assert_eq!(repair("common/x", "a = { }"), None);
         let fixed = replace_object("events", "ns.1", &r.text, "country_event = {\n\tid = ns.1\n\ttrigger = { }\n}").unwrap();
-        assert_eq!(fixed, "namespace = ns\ncountry_event = {\n\tid = ns.1\n\ttrigger = { }\n}\ncountry_event = {\n\tid = ns.2\n}\n");
+        assert_eq!(
+            fixed,
+            "namespace = ns\ncountry_event = {\n\tid = ns.1\n\ttrigger = { }\n}\ncountry_event = {\n\tid = ns.2\n}\n"
+        );
         assert_eq!(repair("common/x", "a = { name = \"unterminated }"), None);
     }
 
@@ -893,7 +916,9 @@ foo = {  # comment next to open
     #[test]
     fn brace_repair_accepts_the_reported_scripted_value() {
         let orig = "building_imperial_government_sv = {\n\tbase = 0\n\tcomplex_trigger_modifier = {\n\t\tpotential = { NOT = { has_global_flag = PR_installed } }\n\t\ttrigger = count_owned_pop\n\t\tparameters = {\n\t\t\tlimit = {\n\t\t\t\tOR = {\n\t\t\t\t\thas_job = priest\n\t\t\t\t\thas_job = head_maid # rogue maid\n\t\t\t\t}\n\t\t\t}\n\t\t}\n\t\tmode = add\n\t}\n\tmodifier = {\n\t\thas_global_flag = PR_installed\n\t\tadd = planet.value:PR_prmt_sv_plnt_JOB_efficiency|CHAIN|culture|JIC|planet_administrators|\n\t}\n\tmult = value:imperial_governance_produces_mult_sv\n}";
-        let moved = orig.replace("\t\tparameters = {\n", "\t\tparameters =\n\t\t{\n").replace("\t\tmode = add\n\t}", "\t\tmode = add }");
+        let moved = orig
+            .replace("\t\tparameters = {\n", "\t\tparameters =\n\t\t{\n")
+            .replace("\t\tmode = add\n\t}", "\t\tmode = add }");
         assert_ne!(orig, moved);
         assert_eq!(verify_brace_repair(orig, &moved), Ok(()));
     }

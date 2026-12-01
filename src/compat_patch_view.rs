@@ -33,7 +33,10 @@ pub enum Message {
     Close,
     /// The ↻ button: ask Steam again, including mods whose answer is fresh.
     SearchAgain,
-    Search { run: u64, progress: Progress },
+    Search {
+        run: u64,
+        progress: Progress,
+    },
     Weeks(u32),
     ShowAll(bool),
     Dismiss(u64),
@@ -106,7 +109,12 @@ impl Default for State {
 
 impl State {
     pub fn new() -> Self {
-        Self { cache: Cache::load(&Cache::path()), sheet: None, run: 0, dirty: false }
+        Self {
+            cache: Cache::load(&Cache::path()),
+            sheet: None,
+            run: 0,
+            dirty: false,
+        }
     }
 
     /// Whether the dialog is open.
@@ -147,7 +155,11 @@ impl State {
         patches::suggest(&self.cache, &library.state.mods, &library.state.enabled, &library.settings.dismissed_patches)
             .into_iter()
             .map(|suggestion| {
-                let names = suggestion.needs.iter().filter_map(|&i| library.state.mods.get(i).map(|_| library.display_name(i).to_owned())).collect();
+                let names = suggestion
+                    .needs
+                    .iter()
+                    .filter_map(|&i| library.state.mods.get(i).map(|_| library.display_name(i).to_owned()))
+                    .collect();
                 Row { suggestion, names }
             })
             .collect()
@@ -168,7 +180,14 @@ impl State {
                 if self.sheet.is_none() {
                     self.run = self.run.wrapping_add(1);
                     let weeks = library.settings.patch_weeks.clamp(MIN_WEEKS, MAX_WEEKS);
-                    self.sheet = Some(Sheet { run: self.run, cancel: Arc::default(), phase: Phase::Searching { done: 0, total: 0 }, weeks, show_all: false, dismissed: None });
+                    self.sheet = Some(Sheet {
+                        run: self.run,
+                        cancel: Arc::default(),
+                        phase: Phase::Searching { done: 0, total: 0 },
+                        weeks,
+                        show_all: false,
+                        dismissed: None,
+                    });
                 }
                 self.search(library, false)
             }
@@ -342,45 +361,66 @@ impl State {
         sheet.phase = Phase::Searching { done: 0, total: stale.len() };
         let (run, cancel) = (sheet.run, sheet.cancel.clone());
         let in_file = library.settings.steam_key.clone();
-        Task::stream(iced::stream::channel(8, move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
-            let Some(key) = steam_key(in_file) else {
-                let _ = out.try_send(Message::Search { run, progress: Progress::NoKey });
-                return;
-            };
-            for id in stale {
-                if cancel.load(Ordering::Relaxed) {
+        Task::stream(iced::stream::channel(
+            8,
+            move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+                let Some(key) = steam_key(in_file) else {
+                    let _ = out.try_send(Message::Search {
+                        run,
+                        progress: Progress::NoKey,
+                    });
                     return;
-                }
-                let asked = key.clone();
-                let result = tokio::task::spawn_blocking(move || workshop::dependents(&asked, id)).await;
-                let progress = match result {
-                    Ok(Ok(found)) => Progress::Found { id, found },
-                    Ok(Err(e)) => Progress::Failed(e),
-                    Err(_) => Progress::Failed(t!("The search failed unexpectedly").to_owned()),
                 };
-                let failed = matches!(progress, Progress::Failed(_));
-                if out.try_send(Message::Search { run, progress }).is_err() || failed {
-                    return;
+                for id in stale {
+                    if cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
+                    let asked = key.clone();
+                    let result = tokio::task::spawn_blocking(move || workshop::dependents(&asked, id)).await;
+                    let progress = match result {
+                        Ok(Ok(found)) => Progress::Found { id, found },
+                        Ok(Err(e)) => Progress::Failed(e),
+                        Err(_) => Progress::Failed(t!("The search failed unexpectedly").to_owned()),
+                    };
+                    let failed = matches!(progress, Progress::Failed(_));
+                    if out.try_send(Message::Search { run, progress }).is_err() || failed {
+                        return;
+                    }
                 }
-            }
-            let _ = out.try_send(Message::Search { run, progress: Progress::Done });
-        }))
+                let _ = out.try_send(Message::Search { run, progress: Progress::Done });
+            },
+        ))
     }
 
     /// The dialog over the window, while it's open.
     pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
         let sheet = self.sheet.as_ref()?;
         let count = patches::enabled_ids(&library.state.mods, &library.state.enabled).len();
-        let subtitle = tnf!("For {count} enabled mod from the Workshop", "For {count} enabled mods from the Workshop", count = count);
+        let subtitle = tnf!(
+            "For {count} enabled mod from the Workshop",
+            "For {count} enabled mods from the Workshop",
+            count = count
+        );
         let searching = matches!(sheet.phase, Phase::Searching { .. });
         let refresh = button(icon(icons::REFRESH, 17, p.on_window))
             .padding(10)
             .on_press_maybe((!searching).then_some(Message::SearchAgain))
             .style(move |_, s| ghost(p.on_window, s));
         let header = row![
-            column![text(t!("Compatibility Patches")).size(20), text(subtitle).size(12).color(c(p.muted))].spacing(2).width(Fill),
-            tooltip(refresh, container(text(t!("Search Again")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)), tooltip::Position::Bottom),
-            button(text(t!("Close")).size(13)).padding([8, 14]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
+            column![text(t!("Compatibility Patches")).size(20), text(subtitle).size(12).color(c(p.muted))]
+                .spacing(2)
+                .width(Fill),
+            tooltip(
+                refresh,
+                container(text(t!("Search Again")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 20.0)),
+                tooltip::Position::Bottom
+            ),
+            button(text(t!("Close")).size(13))
+                .padding([8, 14])
+                .on_press(Message::Close)
+                .style(move |_, s| ghost(p.on_window, s)),
         ]
         .spacing(8)
         .align_y(iced::Center);
@@ -403,11 +443,19 @@ impl State {
                 .into()
             }
             Phase::Problem(problem) => {
-                let mut body = column![text(&problem.title).size(17), text(&problem.description).size(13).color(c(p.muted))].spacing(10).align_x(iced::Center);
+                let mut body = column![text(&problem.title).size(17), text(&problem.description).size(13).color(c(p.muted))]
+                    .spacing(10)
+                    .align_x(iced::Center);
                 let action = if problem.retry {
-                    button(text(t!("Try Again")).size(14)).padding([9, 18]).on_press(Message::SearchAgain).style(move |_, s| pill(p.container_high, p.on_window, s))
+                    button(text(t!("Try Again")).size(14))
+                        .padding([9, 18])
+                        .on_press(Message::SearchAgain)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s))
                 } else {
-                    button(text(t!("Open Preferences")).size(14).color(c(p.on_accent))).padding([9, 18]).on_press(Message::OpenPreferences).style(move |_, s| pill(p.accent, p.on_accent, s))
+                    button(text(t!("Open Preferences")).size(14).color(c(p.on_accent)))
+                        .padding([9, 18])
+                        .on_press(Message::OpenPreferences)
+                        .style(move |_, s| pill(p.accent, p.on_accent, s))
                 };
                 body = body.push(action);
                 body.into()
@@ -419,10 +467,18 @@ impl State {
             .width(720)
             .max_height(760)
             .style(move |_| container::Style {
-                shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+                shadow: Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                    offset: Vector::new(0.0, 12.0),
+                    blur_radius: 40.0,
+                },
                 ..surface(p.container_high, p.on_window, 28.0)
             });
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Close);
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::Close);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 
@@ -458,11 +514,21 @@ impl State {
         ]
         .spacing(10);
         let heading = column![
-            text(if shown == 0 { t!("Nothing to Suggest") } else { tnf!("{count} Suggestion", "{count} Suggestions", count = shown) }).size(15),
+            text(if shown == 0 {
+                t!("Nothing to Suggest")
+            } else {
+                tnf!("{count} Suggestion", "{count} Suggestions", count = shown)
+            })
+            .size(15),
             text(if too_old == 0 {
                 t!("Every patch found for your enabled mods is installed or dismissed")
             } else {
-                tnf!("{count} patch for your enabled mods has not been updated within {weeks}", "{count} patches for your enabled mods have not been updated within {weeks}", count = too_old, weeks = weeks_text(weeks))
+                tnf!(
+                    "{count} patch for your enabled mods has not been updated within {weeks}",
+                    "{count} patches for your enabled mods have not been updated within {weeks}",
+                    count = too_old,
+                    weeks = weeks_text(weeks)
+                )
             })
             .size(12)
             .color(c(p.muted)),
@@ -473,7 +539,10 @@ impl State {
             bottom = bottom.push(
                 row![
                     text(tf!("Dismissed “{title}”", title = title)).size(12).color(c(p.muted)),
-                    button(text(t!("Undo")).size(13)).padding([5, 10]).on_press(Message::Undo).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Undo")).size(13))
+                        .padding([5, 10])
+                        .on_press(Message::Undo)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
                 ]
                 .spacing(8)
                 .align_y(iced::Center),
@@ -482,21 +551,35 @@ impl State {
         let dismissed = library.settings.dismissed_patches.len();
         if dismissed > 0 {
             bottom = bottom.push(
-                button(text(tnf!("Show {count} Dismissed Item Again", "Show {count} Dismissed Items Again", count = dismissed)).size(13))
-                    .padding([7, 14])
-                    .on_press(Message::RestoreDismissed)
-                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(
+                    text(tnf!(
+                        "Show {count} Dismissed Item Again",
+                        "Show {count} Dismissed Items Again",
+                        count = dismissed
+                    ))
+                    .size(13),
+                )
+                .padding([7, 14])
+                .on_press(Message::RestoreDismissed)
+                .style(move |_, s| pill(p.container_high, p.on_window, s)),
             );
         }
         bottom = bottom.push(space().width(Fill));
         bottom = bottom.push(
-            button(row![icon(icons::REFRESH, 15, p.on_window), text(t!("Reload Mods")).size(13)].spacing(6).align_y(iced::Center))
-                .padding([8, 14])
-                .on_press(Message::ReloadMods)
-                .style(move |_, s| pill(p.container, p.on_window, s)),
+            button(
+                row![icon(icons::REFRESH, 15, p.on_window), text(t!("Reload Mods")).size(13)]
+                    .spacing(6)
+                    .align_y(iced::Center),
+            )
+            .padding([8, 14])
+            .on_press(Message::ReloadMods)
+            .style(move |_, s| pill(p.container, p.on_window, s)),
         );
         column![
-            container(options).padding(14).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)),
+            container(options)
+                .padding(14)
+                .width(Fill)
+                .style(move |_| surface(p.container, p.on_window, 28.0)),
             heading,
             scrollable(list).height(Length::Fill),
             bottom,
@@ -510,18 +593,40 @@ impl State {
     fn patch_row<'a>(&'a self, p: &'a Palette, data: &'a Row) -> Element<'a, Message> {
         let item = &data.suggestion.item;
         let title = row_title(&data.suggestion);
-        let mut facts = vec![tf!("{count} {kind}", count = thousands(item.subscriptions), kind = tn!("subscriber", "subscribers", item.subscriptions))];
+        let mut facts = vec![tf!(
+            "{count} {kind}",
+            count = thousands(item.subscriptions),
+            kind = tn!("subscriber", "subscribers", item.subscriptions)
+        )];
         if item.updated > 0 {
             facts.push(tf!("updated {when}", when = age(item.updated)));
         }
         let subtitle = [needs(&data.names), facts.join(" · ")];
         let tags: Vec<Element<'a, Message>> = item.tags.iter().take(6).map(|tag| chip(tag.as_str(), p.muted)).collect();
-        let open = button(icon(icons::LINK, 16, p.accent)).padding([6, 8]).on_press(Message::OpenWorkshop(item.id)).style(move |_, s| pill(p.container, p.on_window, s));
-        let dismiss = button(text(t!("Dismiss")).size(12)).padding([6, 10]).on_press(Message::Dismiss(item.id)).style(move |_, s| ghost(p.muted, s));
+        let open = button(icon(icons::LINK, 16, p.accent))
+            .padding([6, 8])
+            .on_press(Message::OpenWorkshop(item.id))
+            .style(move |_, s| pill(p.container, p.on_window, s));
+        let dismiss = button(text(t!("Dismiss")).size(12))
+            .padding([6, 10])
+            .on_press(Message::Dismiss(item.id))
+            .style(move |_, s| ghost(p.muted, s));
         container(
             row![
-                column![text(title).size(14), text(subtitle.join("\n")).size(12).color(c(p.muted)), row(tags).spacing(4).wrap()].spacing(4).width(Fill),
-                tooltip(open, container(text(t!("Open Workshop Page")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)), tooltip::Position::Left),
+                column![
+                    text(title).size(14),
+                    text(subtitle.join("\n")).size(12).color(c(p.muted)),
+                    row(tags).spacing(4).wrap()
+                ]
+                .spacing(4)
+                .width(Fill),
+                tooltip(
+                    open,
+                    container(text(t!("Open Workshop Page")).size(12))
+                        .padding([6, 10])
+                        .style(move |_| surface(p.container_high, p.on_window, 20.0)),
+                    tooltip::Position::Left
+                ),
                 dismiss,
             ]
             .spacing(8)
@@ -538,7 +643,10 @@ impl State {
 /// how many passing the name filter were left out for being older. Old rows
 /// stay in `rows` so the slider can bring them back without asking Steam again.
 fn filter_rows(rows: &[Row], weeks: u32, show_all: bool) -> (Vec<&Row>, usize) {
-    let (recent, old): (Vec<&Row>, Vec<&Row>) = rows.iter().filter(|r| show_all || r.suggestion.patch).partition(|r| r.suggestion.updated_within(weeks));
+    let (recent, old): (Vec<&Row>, Vec<&Row>) = rows
+        .iter()
+        .filter(|r| show_all || r.suggestion.patch)
+        .partition(|r| r.suggestion.updated_within(weeks));
     (recent, old.len())
 }
 
@@ -623,8 +731,18 @@ mod tests {
 
     fn row_updated(id: u64, weeks_ago: u64, patch: bool) -> Row {
         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs();
-        let item = Dependent { id, title: String::new(), requires: Vec::new(), subscriptions: 0, updated: now - weeks_ago * 7 * 24 * 3600, tags: Vec::new() };
-        Row { suggestion: Suggestion { item, needs: vec![0], patch }, names: Vec::new() }
+        let item = Dependent {
+            id,
+            title: String::new(),
+            requires: Vec::new(),
+            subscriptions: 0,
+            updated: now - weeks_ago * 7 * 24 * 3600,
+            tags: Vec::new(),
+        };
+        Row {
+            suggestion: Suggestion { item, needs: vec![0], patch },
+            names: Vec::new(),
+        }
     }
 
     #[test]

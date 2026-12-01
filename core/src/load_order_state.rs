@@ -1,8 +1,8 @@
 //! The load order state: which mods are enabled and in what order.
 
-use crate::mods::display_name;
 use crate::merge::patch;
-use crate::mods::{checks, Mod};
+use crate::mods::display_name;
+use crate::mods::{Mod, checks};
 use crate::settings::DisabledOrder;
 
 /// How many load order steps Ctrl+Z can go back.
@@ -27,9 +27,7 @@ pub struct State {
 
 impl State {
     pub fn new(mods: Vec<Mod>) -> Self {
-        let mut enabled: Vec<usize> = (0..mods.len())
-            .filter(|&i| mods[i].load_position.is_some())
-            .collect();
+        let mut enabled: Vec<usize> = (0..mods.len()).filter(|&i| mods[i].load_position.is_some()).collect();
         enabled.sort_by_key(|&i| mods[i].load_position);
         let mut state = Self {
             mods,
@@ -61,16 +59,8 @@ impl State {
 
     /// Restores `snapshot`, skipping ids that are no longer installed.
     fn apply(&mut self, (ids, dirty): Snapshot) {
-        let index: std::collections::HashMap<&str, usize> = self
-            .mods
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.id.as_str(), i))
-            .collect();
-        self.enabled = ids
-            .iter()
-            .filter_map(|id| index.get(id.as_str()).copied())
-            .collect();
+        let index: std::collections::HashMap<&str, usize> = self.mods.iter().enumerate().map(|(i, m)| (m.id.as_str(), i)).collect();
+        self.enabled = ids.iter().filter_map(|id| index.get(id.as_str()).copied()).collect();
         self.dirty = dirty;
         self.pin_patch();
         self.revision += 1;
@@ -122,11 +112,7 @@ impl State {
     /// files and fixes only win when it loads after every mod. Every change
     /// to the order goes through here. Returns whether it had to move.
     pub fn pin_patch(&mut self) -> bool {
-        let Some(at) = self
-            .enabled
-            .iter()
-            .position(|&i| patch::is_patch(&self.mods[i].id))
-        else {
+        let Some(at) = self.enabled.iter().position(|&i| patch::is_patch(&self.mods[i].id)) else {
             return false;
         };
         if at + 1 == self.enabled.len() {
@@ -138,9 +124,7 @@ impl State {
     }
 
     pub fn disabled(&self) -> Vec<usize> {
-        let mut disabled: Vec<usize> = (0..self.mods.len())
-            .filter(|i| !self.enabled.contains(i))
-            .collect();
+        let mut disabled: Vec<usize> = (0..self.mods.len()).filter(|i| !self.enabled.contains(i)).collect();
         disabled.sort_by_cached_key(|&i| self.mods[i].descriptor.name.to_lowercase());
         disabled
     }
@@ -179,7 +163,11 @@ impl State {
     /// ones are appended in the order given. Returns whether anything
     /// changed.
     pub fn set_enabled_many(&mut self, indices: &[usize], on: bool) -> bool {
-        let changes: Vec<usize> = indices.iter().copied().filter(|i| *i < self.mods.len() && self.enabled.contains(i) != on).collect();
+        let changes: Vec<usize> = indices
+            .iter()
+            .copied()
+            .filter(|i| *i < self.mods.len() && self.enabled.contains(i) != on)
+            .collect();
         if changes.is_empty() {
             return false;
         }
@@ -308,16 +296,8 @@ impl State {
         let enabled_ids = self.enabled_ids();
         let before = enabled_ids.len();
         self.mods.retain(|m| !ids.contains(&m.id));
-        let index: std::collections::HashMap<&str, usize> = self
-            .mods
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.id.as_str(), i))
-            .collect();
-        self.enabled = enabled_ids
-            .iter()
-            .filter_map(|id| index.get(id.as_str()).copied())
-            .collect();
+        let index: std::collections::HashMap<&str, usize> = self.mods.iter().enumerate().map(|(i, m)| (m.id.as_str(), i)).collect();
+        self.enabled = enabled_ids.iter().filter_map(|id| index.get(id.as_str()).copied()).collect();
         self.pin_patch();
         if self.enabled.len() != before {
             self.dirty = true;
@@ -340,12 +320,7 @@ impl State {
     }
 
     fn apply_enabled_ids(&mut self, ids: &[String]) -> Vec<String> {
-        let index: std::collections::HashMap<&str, usize> = self
-            .mods
-            .iter()
-            .enumerate()
-            .map(|(i, m)| (m.id.as_str(), i))
-            .collect();
+        let index: std::collections::HashMap<&str, usize> = self.mods.iter().enumerate().map(|(i, m)| (m.id.as_str(), i)).collect();
         let mut missing = Vec::new();
         let mut enabled = Vec::new();
         for id in ids {
@@ -370,8 +345,14 @@ impl State {
         let mut names = Vec::new();
         let mut enabled = self.enabled.clone();
         for (at, id) in collection.iter().enumerate() {
-            let Some(i) = index(id).filter(|i| returned.contains(id) && !enabled.contains(i)) else { continue };
-            let slot = collection[..at].iter().rev().find_map(|before| index(before).and_then(|b| enabled.iter().position(|&e| e == b))).map_or(0, |p| p + 1);
+            let Some(i) = index(id).filter(|i| returned.contains(id) && !enabled.contains(i)) else {
+                continue;
+            };
+            let slot = collection[..at]
+                .iter()
+                .rev()
+                .find_map(|before| index(before).and_then(|b| enabled.iter().position(|&e| e == b)))
+                .map_or(0, |p| p + 1);
             enabled.insert(slot, i);
             names.push(display_name(&self.mods[i]).to_owned());
         }
@@ -390,15 +371,13 @@ impl State {
     /// names of mods that appeared, and of those that went away (or whose
     /// files did).
     pub fn reload(&mut self, mods: Vec<Mod>) -> (Vec<String>, Vec<String>) {
-        let old: std::collections::HashMap<&str, &Mod> =
-            self.mods.iter().map(|m| (m.id.as_str(), m)).collect();
+        let old: std::collections::HashMap<&str, &Mod> = self.mods.iter().map(|m| (m.id.as_str(), m)).collect();
         let added = mods
             .iter()
             .filter(|m| !old.contains_key(m.id.as_str()))
             .map(|m| display_name(m).to_owned())
             .collect();
-        let new: std::collections::HashMap<&str, &Mod> =
-            mods.iter().map(|m| (m.id.as_str(), m)).collect();
+        let new: std::collections::HashMap<&str, &Mod> = mods.iter().map(|m| (m.id.as_str(), m)).collect();
         let removed = self
             .mods
             .iter()
@@ -421,10 +400,7 @@ impl State {
     }
 
     pub fn enabled_ids(&self) -> Vec<String> {
-        self.enabled
-            .iter()
-            .map(|&i| self.mods[i].id.clone())
-            .collect()
+        self.enabled.iter().map(|&i| self.mods[i].id.clone()).collect()
     }
 }
 
@@ -473,11 +449,7 @@ mod tests {
     fn enables_and_disables_all_with_undo() {
         let mut s = state(&[2, 0]);
         assert!(s.set_all(true));
-        assert_eq!(
-            s.enabled,
-            [2, 0, 1, 3],
-            "new mods go to the end, keeping the existing order"
-        );
+        assert_eq!(s.enabled, [2, 0, 1, 3], "new mods go to the end, keeping the existing order");
         assert!(!s.set_all(true));
         assert!(s.undo());
         assert_eq!(s.enabled, [2, 0]);
@@ -500,10 +472,7 @@ mod tests {
         let mut s = state(&[0]);
         s.remove_mods(&["mod/2.mod".into()]);
         assert_eq!(s.enabled_ids(), ["mod/0.mod"]);
-        assert!(
-            !s.dirty,
-            "removing a disabled mod doesn't change the load order"
-        );
+        assert!(!s.dirty, "removing a disabled mod doesn't change the load order");
     }
 
     #[test]
@@ -521,25 +490,13 @@ mod tests {
         });
         s.set_enabled(4, true);
         s.set_enabled(2, true);
-        assert_eq!(
-            s.enabled,
-            [0, 1, 2, 4],
-            "enabling another mod still puts it before the patch"
-        );
+        assert_eq!(s.enabled, [0, 1, 2, 4], "enabling another mod still puts it before the patch");
         s.move_to(3, 0);
         assert_eq!(s.enabled, [0, 1, 2, 4], "the patch can't be moved up");
         s.move_to(0, 99);
-        assert_eq!(
-            s.enabled,
-            [1, 2, 0, 4],
-            "moving to the bottom stops above the patch"
-        );
+        assert_eq!(s.enabled, [1, 2, 0, 4], "moving to the bottom stops above the patch");
         s.set_enabled_ids(&[patch::test_target().id(), "mod/3.mod".into()]);
-        assert_eq!(
-            s.enabled,
-            [3, 4],
-            "collections and imports can't put it first"
-        );
+        assert_eq!(s.enabled, [3, 4], "collections and imports can't put it first");
         assert!(s.undo(), "collection switches are undoable");
         assert_eq!(s.enabled, [1, 2, 0, 4]);
         assert!(s.redo());
@@ -571,11 +528,7 @@ mod tests {
             },
         ];
         let s = State::new(mods);
-        assert_eq!(
-            s.enabled,
-            [1, 0],
-            "a saved order with the patch first is fixed on load"
-        );
+        assert_eq!(s.enabled, [1, 0], "a saved order with the patch first is fixed on load");
         assert!(s.dirty);
     }
 
@@ -594,7 +547,10 @@ mod tests {
                 // for nothing but writing its attributes.
                 const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
                 const FILE_FLAG_BACKUP_SEMANTICS: u32 = 0x0200_0000;
-                std::fs::OpenOptions::new().access_mode(FILE_WRITE_ATTRIBUTES).custom_flags(FILE_FLAG_BACKUP_SEMANTICS).open(&dir)
+                std::fs::OpenOptions::new()
+                    .access_mode(FILE_WRITE_ATTRIBUTES)
+                    .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                    .open(&dir)
             };
             #[cfg(unix)]
             let folder = std::fs::File::open(&dir);
@@ -603,7 +559,11 @@ mod tests {
         }
         let none = Default::default();
         assert_eq!(s.disabled_in(DisabledOrder::Name, &none), [1, 2, 3]);
-        assert_eq!(s.disabled_in(DisabledOrder::RecentlyUpdated, &none), [3, 1, 2], "newest first, missing files last");
+        assert_eq!(
+            s.disabled_in(DisabledOrder::RecentlyUpdated, &none),
+            [3, 1, 2],
+            "newest first, missing files last"
+        );
         let aliases = [("mod/3.mod".to_owned(), "0 first".to_owned())].into();
         assert_eq!(s.disabled_in(DisabledOrder::Name, &aliases), [3, 1, 2], "by the name the user gave");
         std::fs::remove_dir_all(&root).unwrap();
@@ -624,11 +584,7 @@ mod tests {
     fn moves_to_a_position() {
         let mut s = state(&[0, 1, 2, 3]);
         s.move_to(0, 2);
-        assert_eq!(
-            s.enabled,
-            [1, 2, 0, 3],
-            "the mod ends up at the typed position"
-        );
+        assert_eq!(s.enabled, [1, 2, 0, 3], "the mod ends up at the typed position");
         s.move_to(3, 0);
         assert_eq!(s.enabled, [3, 1, 2, 0]);
         s.move_to(1, 99);
@@ -641,7 +597,10 @@ mod tests {
     #[test]
     fn changes_many_mods_in_one_step() {
         let mut s = state(&[0, 1, 2]);
-        s.mods.push(Mod { id: "mod/4.mod".into(), ..s.mods[0].clone() });
+        s.mods.push(Mod {
+            id: "mod/4.mod".into(),
+            ..s.mods[0].clone()
+        });
         assert!(s.set_enabled_many(&[4, 1, 3], true), "only 4 and 3 change");
         assert_eq!(s.enabled, [0, 1, 2, 4, 3], "appended in the order given");
         assert!(s.move_many(&[3, 1], true));

@@ -59,11 +59,7 @@ pub fn set_game_version(version: Option<&str>) {
 }
 
 fn parse_version(version: &str) -> Option<(u64, u64)> {
-    let mut parts = version
-        .trim()
-        .trim_start_matches(['v', 'V'])
-        .split('.')
-        .map(|p| p.trim().parse::<u64>());
+    let mut parts = version.trim().trim_start_matches(['v', 'V']).split('.').map(|p| p.trim().parse::<u64>());
     match (parts.next(), parts.next()) {
         (Some(Ok(major)), Some(Ok(minor))) => Some((major, minor)),
         (Some(Ok(major)), None) => Some((major, 0)),
@@ -84,10 +80,7 @@ pub fn enabled(version: Option<&str>, base: &[&str]) -> bool {
     }
     let known = version.filter(|v| parse_version(v).is_some());
     let installed = GAME_VERSION.read().ok().and_then(|v| v.clone());
-    known
-        .map(str::to_owned)
-        .or(installed)
-        .is_some_and(|v| version_at_least(&v))
+    known.map(str::to_owned).or(installed).is_some_and(|v| version_at_least(&v))
 }
 
 /// Whether `text` has a `word? = ...` assignment.
@@ -152,7 +145,11 @@ fn tokenize(src: &str) -> Option<Vec<Tok>> {
             if !closed {
                 return None;
             }
-            out.push(Tok { kind: Kind::Quoted, start, end });
+            out.push(Tok {
+                kind: Kind::Quoted,
+                start,
+                end,
+            });
         } else if matches!(c, '=' | '<' | '>' | '!' | '?') {
             chars.next();
             let mut op = c.to_string();
@@ -166,7 +163,11 @@ fn tokenize(src: &str) -> Option<Vec<Tok>> {
             } else if matches!(c, '!' | '?') {
                 return None;
             }
-            out.push(Tok { kind: Kind::Op(op), start, end });
+            out.push(Tok {
+                kind: Kind::Op(op),
+                start,
+                end,
+            });
         } else {
             let mut word = String::new();
             let mut end = start;
@@ -174,17 +175,18 @@ fn tokenize(src: &str) -> Option<Vec<Tok>> {
                 let mut rest = chars.clone();
                 rest.next();
                 let next_is_eq = rest.peek().is_some_and(|&(_, n)| n == '=');
-                if c.is_whitespace()
-                    || matches!(c, '{' | '}' | '=' | '<' | '>' | '#' | '"')
-                    || (matches!(c, '!' | '?') && next_is_eq)
-                {
+                if c.is_whitespace() || matches!(c, '{' | '}' | '=' | '<' | '>' | '#' | '"') || (matches!(c, '!' | '?') && next_is_eq) {
                     break;
                 }
                 word.push(c);
                 end = i + c.len_utf8();
                 chars.next();
             }
-            out.push(Tok { kind: Kind::Word(word), start, end });
+            out.push(Tok {
+                kind: Kind::Word(word),
+                start,
+                end,
+            });
         }
     }
     Some(out)
@@ -231,7 +233,13 @@ impl Tree<'_> {
                 Kind::Open => {
                     self.at += 1;
                     let kids = self.entries(true)?;
-                    out.push(Entry { key: None, op_is_eq: false, val: Val::Block(kids), first, last: self.at - 1 });
+                    out.push(Entry {
+                        key: None,
+                        op_is_eq: false,
+                        val: Val::Block(kids),
+                        first,
+                        last: self.at - 1,
+                    });
                 }
                 Kind::Word(_) | Kind::Quoted => {
                     if let Some(Tok { kind: Kind::Op(op), .. }) = self.toks.get(self.at + 1) {
@@ -248,10 +256,22 @@ impl Tree<'_> {
                             }
                             _ => return None,
                         };
-                        out.push(Entry { key: Some(first), op_is_eq, val, first, last: self.at - 1 });
+                        out.push(Entry {
+                            key: Some(first),
+                            op_is_eq,
+                            val,
+                            first,
+                            last: self.at - 1,
+                        });
                     } else {
                         self.at += 1;
-                        out.push(Entry { key: None, op_is_eq: false, val: Val::Scalar, first, last: first });
+                        out.push(Entry {
+                            key: None,
+                            op_is_eq: false,
+                            val: Val::Scalar,
+                            first,
+                            last: first,
+                        });
                     }
                 }
             }
@@ -315,18 +335,12 @@ impl Rewriter<'_> {
                 continue;
             }
             let same = |k: Option<usize>| k.and_then(|k| self.word(k)).is_some_and(|w| w == name);
-            let blocks: Vec<&Entry> = entries
-                .iter()
-                .filter(|o| same(o.key) && o.op_is_eq && matches!(o.val, Val::Block(_)))
-                .collect();
+            let blocks: Vec<&Entry> = entries.iter().filter(|o| same(o.key) && o.op_is_eq && matches!(o.val, Val::Block(_))).collect();
             let loose = entries.iter().any(|o| same(o.key) && !(o.op_is_eq && matches!(o.val, Val::Block(_))));
             if blocks.is_empty() || loose {
                 continue;
             }
-            let guards: Vec<&Entry> = entries
-                .iter()
-                .filter(|o| self.exists_target(o).is_some_and(|n| n == name))
-                .collect();
+            let guards: Vec<&Entry> = entries.iter().filter(|o| self.exists_target(o).is_some_and(|n| n == name)).collect();
             let paired = |o: &Entry| blocks.iter().chain(guards.iter()).any(|p| std::ptr::eq(*p, o));
             let others_reach = entries.iter().filter(|o| !paired(o)).any(|o| {
                 self.toks[o.first..=o.last].iter().any(|t| match &t.kind {
@@ -389,7 +403,12 @@ fn rewrite(text: &str) -> Option<(String, usize)> {
     script::parse(text).ok()?;
     let toks = tokenize(text)?;
     let entries = Tree { toks: &toks, at: 0 }.entries(false)?;
-    let mut rw = Rewriter { src: text, toks: &toks, edits: Vec::new(), converted: 0 };
+    let mut rw = Rewriter {
+        src: text,
+        toks: &toks,
+        edits: Vec::new(),
+        converted: 0,
+    };
     rw.block(None, &entries);
     if rw.converted == 0 {
         return None;

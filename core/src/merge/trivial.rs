@@ -28,12 +28,7 @@ pub fn resolve(vanilla: Option<&Source>, sources: &[Source]) -> Option<Resolved>
 
 /// Like [`resolve`], also taking the conflict `category` and whether a mod's
 /// `replace_path` covers it (ignoring `vanilla` as a base).
-pub fn resolve_for(
-    category: &str,
-    vanilla: Option<&Source>,
-    sources: &[Source],
-    has_replace_path: bool,
-) -> Option<Resolved> {
+pub fn resolve_for(category: &str, vanilla: Option<&Source>, sources: &[Source], has_replace_path: bool) -> Option<Resolved> {
     let vanilla = if has_replace_path { None } else { vanilla };
     let prints: Vec<String> = sources.iter().map(|s| print(&s.text)).collect();
     let last = prints.len().checked_sub(1)?;
@@ -44,18 +39,12 @@ pub fn resolve_for(
         } else {
             t!("Every mod ships the same version")
         };
-        return Some(Resolved {
-            index: last,
-            reason,
-        });
+        return Some(Resolved { index: last, reason });
     }
     if category == "localisation" {
         return Some(Resolved {
             index: last,
-            reason: tf!(
-                "Localisation override: {name} wins (last loaded)",
-                name = &sources[last].label
-            ),
+            reason: tf!("Localisation override: {name} wins (last loaded)", name = &sources[last].label),
         });
     }
     let base = base?;
@@ -66,26 +55,16 @@ pub fn resolve_for(
         names.dedup();
         let reason = match names[..] {
             [one] => tf!("Only {name} changed it from the base game", name = one),
-            _ => tf!(
-                "Only {names} changed it from the base game, in the same way",
-                names = join(&names)
-            ),
+            _ => tf!("Only {names} changed it from the base game, in the same way", names = join(&names)),
         };
-        return Some(Resolved {
-            index: newest,
-            reason,
-        });
+        return Some(Resolved { index: newest, reason });
     }
     superset_resolution(vanilla, sources, &changed)
 }
 
 /// Resolves without AI when one changed mod includes all additions/edits of the
 /// other changed mods relative to `vanilla`, plus strictly more changes.
-fn superset_resolution(
-    vanilla: Option<&Source>,
-    sources: &[Source],
-    changed: &[usize],
-) -> Option<Resolved> {
+fn superset_resolution(vanilla: Option<&Source>, sources: &[Source], changed: &[usize]) -> Option<Resolved> {
     if changed.len() < 2 {
         return None;
     }
@@ -99,10 +78,7 @@ fn superset_resolution(
         let entries = crate::paradox::script::parse(&sources[idx].text).ok()?;
         let mut leaves = Vec::new();
         validate::leaf_signatures(&entries, &mut leaves);
-        let delta: HashSet<String> = leaves
-            .into_iter()
-            .filter(|l| !vanilla_set.contains(l))
-            .collect();
+        let delta: HashSet<String> = leaves.into_iter().filter(|l| !vanilla_set.contains(l)).collect();
         if delta.is_empty() {
             return None;
         }
@@ -110,22 +86,13 @@ fn superset_resolution(
     }
 
     for cand in (0..changed.len()).rev() {
-        let is_superset_of_all = deltas
-            .iter()
-            .enumerate()
-            .all(|(j, d)| j == cand || d.is_subset(&deltas[cand]));
-        let strictly_larger = deltas
-            .iter()
-            .enumerate()
-            .any(|(j, d)| j != cand && d.len() < deltas[cand].len());
+        let is_superset_of_all = deltas.iter().enumerate().all(|(j, d)| j == cand || d.is_subset(&deltas[cand]));
+        let strictly_larger = deltas.iter().enumerate().any(|(j, d)| j != cand && d.len() < deltas[cand].len());
         if is_superset_of_all && strictly_larger {
             let idx = changed[cand];
             return Some(Resolved {
                 index: idx,
-                reason: tf!(
-                    "{name} includes all changes from the other mods",
-                    name = &sources[idx].label
-                ),
+                reason: tf!("{name} includes all changes from the other mods", name = &sources[idx].label),
             });
         }
     }
@@ -137,20 +104,8 @@ fn superset_resolution(
 /// and each game folder once; slow parts of a big load order, so run it off
 /// the main thread.
 #[cfg(test)]
-pub fn simple_conflicts(
-    report: &Report,
-    roots: &[Option<PathBuf>],
-    names: &[String],
-    game_dir: Option<&Path>,
-) -> HashMap<usize, String> {
-    simple_conflicts_cached(
-        report,
-        roots,
-        names,
-        game_dir,
-        None,
-        &mut ScanCache::default(),
-    )
+pub fn simple_conflicts(report: &Report, roots: &[Option<PathBuf>], names: &[String], game_dir: Option<&Path>) -> HashMap<usize, String> {
+    simple_conflicts_cached(report, roots, names, game_dir, None, &mut ScanCache::default())
 }
 
 /// Like `simple_conflicts`, taking the verdicts `cache` has for conflicts
@@ -175,11 +130,7 @@ pub fn simple_conflicts_cached(
     let mut by_category: HashMap<&str, Vec<usize>> = HashMap::new();
     for (i, c) in report.objects.iter().enumerate() {
         let print = game.and_then(|game| {
-            let paths: Option<Vec<PathBuf>> = c
-                .definitions
-                .iter()
-                .map(|d| Some(roots.get(d.mod_position)?.as_ref()?.join(&d.file)))
-                .collect();
+            let paths: Option<Vec<PathBuf>> = c.definitions.iter().map(|d| Some(roots.get(d.mod_position)?.as_ref()?.join(&d.file))).collect();
             let paths = paths?;
             let definitions: Vec<(&str, &str, &Path)> = c
                 .definitions
@@ -202,16 +153,11 @@ pub fn simple_conflicts_cached(
     let mut files: HashMap<(PathBuf, &str), HashMap<String, String>> = HashMap::new();
     for (category, indices) in by_category {
         let has_replace = !report.replace_path_mods(category).is_empty();
-        let keys: Vec<String> = indices
-            .iter()
-            .map(|&i| report.objects[i].key.clone())
-            .collect();
+        let keys: Vec<String> = indices.iter().map(|&i| report.objects[i].key.clone()).collect();
         let vanilla = if has_replace {
             HashMap::new()
         } else {
-            game_dir
-                .map(|dir| source::vanilla_many(dir, category, &keys))
-                .unwrap_or_default()
+            game_dir.map(|dir| source::vanilla_many(dir, category, &keys)).unwrap_or_default()
         };
         'objects: for i in indices {
             let c = &report.objects[i];
@@ -235,8 +181,7 @@ pub fn simple_conflicts_cached(
                     text,
                 });
             }
-            let reason =
-                resolve_for(category, vanilla.get(&c.key), &sources, has_replace).map(|r| r.reason);
+            let reason = resolve_for(category, vanilla.get(&c.key), &sources, has_replace).map(|r| r.reason);
             if let Some(print) = prints.remove(&i) {
                 cache.set_verdict(print, reason.clone());
             }
@@ -257,11 +202,7 @@ fn join(names: &[&str]) -> String {
 
 /// A fingerprint that ignores formatting and comments.
 fn print(text: &str) -> String {
-    let stripped: String = text
-        .lines()
-        .map(strip_comment)
-        .collect::<Vec<_>>()
-        .join("\n");
+    let stripped: String = text.lines().map(strip_comment).collect::<Vec<_>>().join("\n");
     fingerprint(&stripped)
 }
 
@@ -350,16 +291,8 @@ mod tests {
             skipped: vec![],
             ..Default::default()
         };
-        let simple = simple_conflicts(
-            &report,
-            &[Some(a), Some(b)],
-            &["A".into(), "B".into()],
-            Some(&game),
-        );
-        assert_eq!(
-            simple.get(&0).map(String::as_str),
-            Some("Only B changed it from the base game")
-        );
+        let simple = simple_conflicts(&report, &[Some(a), Some(b)], &["A".into(), "B".into()], Some(&game));
+        assert_eq!(simple.get(&0).map(String::as_str), Some("Only B changed it from the base game"));
         assert!(!simple.contains_key(&1), "both changed y differently");
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -394,54 +327,25 @@ mod tests {
         }
         let names: Vec<String> = enabled.iter().map(|m| m.descriptor.name.clone()).collect();
         let game = crate::paradox::game::find(&crate::paradox::steam::library_folders(&home));
-        let (dir, version) = (
-            game.as_ref().map(|g| g.dir.clone()),
-            game.and_then(|g| g.version),
-        );
-        let roots: Vec<_> = inputs
-            .iter()
-            .map(|i| i.root.clone().filter(|r| r.is_dir()))
-            .collect();
+        let (dir, version) = (game.as_ref().map(|g| g.dir.clone()), game.and_then(|g| g.version));
+        let roots: Vec<_> = inputs.iter().map(|i| i.root.clone().filter(|r| r.is_dir())).collect();
         // Cold, then again with what the first run cached.
         let mut cache = ScanCache::default();
         let mut results = Vec::new();
         for run in ["cold", "cached"] {
             let start = std::time::Instant::now();
             let report = crate::merge::conflicts::analyze_cached(&inputs, None, &mut cache);
-            println!(
-                "{run} scan: {:?}, {} object conflicts",
-                start.elapsed(),
-                report.objects.len()
-            );
+            println!("{run} scan: {:?}, {} object conflicts", start.elapsed(), report.objects.len());
             let start = std::time::Instant::now();
-            let simple = simple_conflicts_cached(
-                &report,
-                &roots,
-                &names,
-                dir.as_deref(),
-                version.as_deref(),
-                &mut cache,
-            );
-            println!(
-                "{run} simple check: {:?}, {} of {} simple",
-                start.elapsed(),
-                simple.len(),
-                report.objects.len()
-            );
+            let simple = simple_conflicts_cached(&report, &roots, &names, dir.as_deref(), version.as_deref(), &mut cache);
+            println!("{run} simple check: {:?}, {} of {} simple", start.elapsed(), simple.len(), report.objects.len());
             results.push((report.files, report.objects, report.errors, simple));
         }
         assert!(results[0] == results[1], "the cache changed what was found");
-        let path = std::env::temp_dir().join(format!(
-            "drukhal-scan-cache-size-{}.json",
-            std::process::id()
-        ));
+        let path = std::env::temp_dir().join(format!("drukhal-scan-cache-size-{}.json", std::process::id()));
         let start = std::time::Instant::now();
         cache.save(&path).unwrap();
-        println!(
-            "cache: {} KB, saved in {:?}",
-            std::fs::metadata(&path).unwrap().len() / 1024,
-            start.elapsed()
-        );
+        println!("cache: {} KB, saved in {:?}", std::fs::metadata(&path).unwrap().len() / 1024, start.elapsed());
         let start = std::time::Instant::now();
         ScanCache::load(&path);
         println!("loaded in {:?}", start.elapsed());
@@ -452,19 +356,9 @@ mod tests {
     fn takes_identical_versions() {
         let a = src("A", "x = { y = \"#1\" }");
         let b = src("B", "x = {\n y = \"#1\"\n}");
-        assert_eq!(
-            resolve(None, &[a.clone(), b.clone()]).unwrap().reason,
-            "Every mod ships the same version"
-        );
-        assert_eq!(
-            resolve(Some(&a), &[a.clone(), b]).unwrap().reason,
-            "Every mod's version matches the base game"
-        );
-        assert_eq!(
-            resolve(None, &[a, src("C", "x = { y = \"#2\" }")]),
-            None,
-            "different without a base to compare"
-        );
+        assert_eq!(resolve(None, &[a.clone(), b.clone()]).unwrap().reason, "Every mod ships the same version");
+        assert_eq!(resolve(Some(&a), &[a.clone(), b]).unwrap().reason, "Every mod's version matches the base game");
+        assert_eq!(resolve(None, &[a, src("C", "x = { y = \"#2\" }")]), None, "different without a base to compare");
         assert_eq!(resolve(None, &[]), None);
     }
 
@@ -475,18 +369,11 @@ mod tests {
         let b = src("B", "b = { cost = 50 tier = 2 }");
         let r = resolve_for("common/buildings", Some(&v), &[a.clone(), b.clone()], false).unwrap();
         assert_eq!(r.index, 1);
-        assert!(
-            r.reason.contains("B"),
-            "expected superset reason: {}",
-            r.reason
-        );
+        assert!(r.reason.contains("B"), "expected superset reason: {}", r.reason);
 
         // Conflicting edits to the same key cannot be resolved as a superset.
         let c = src("C", "b = { cost = 75 tier = 2 }");
-        assert_eq!(
-            resolve_for("common/buildings", Some(&v), &[a, c], false),
-            None
-        );
+        assert_eq!(resolve_for("common/buildings", Some(&v), &[a, c], false), None);
     }
 
     #[test]
@@ -504,13 +391,8 @@ mod tests {
         let a = src("Mod A", "b = { cost = 100 }");
         let b = src("Mod B", "b = { cost = 50 }");
         // Without replace_path, A matches vanilla so only B changed it.
-        assert!(
-            resolve_for("common/buildings", Some(&v), &[a.clone(), b.clone()], false).is_some()
-        );
+        assert!(resolve_for("common/buildings", Some(&v), &[a.clone(), b.clone()], false).is_some());
         // With replace_path, vanilla is ignored so A vs B is a real conflict.
-        assert_eq!(
-            resolve_for("common/buildings", Some(&v), &[a, b], true),
-            None
-        );
+        assert_eq!(resolve_for("common/buildings", Some(&v), &[a, b], true), None);
     }
 }

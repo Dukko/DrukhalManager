@@ -84,7 +84,12 @@ fn needs(mods: &[Mod], enabled: &[usize], m: &Mod) -> Vec<(String, Need)> {
         .descriptor
         .dependencies
         .iter()
-        .map(|dep| (dep.trim().to_owned(), state(mods.iter().position(|x| x.descriptor.name.trim().eq_ignore_ascii_case(dep.trim())))))
+        .map(|dep| {
+            (
+                dep.trim().to_owned(),
+                state(mods.iter().position(|x| x.descriptor.name.trim().eq_ignore_ascii_case(dep.trim()))),
+            )
+        })
         .collect();
     for r in &m.requires {
         if !list.iter().any(|(name, _)| name.eq_ignore_ascii_case(&r.name)) {
@@ -126,18 +131,31 @@ pub fn inspector<'a>(
     extras: &Extras<'a>,
 ) -> Element<'a, Message> {
     let Some(i) = selected.filter(|&i| i < library.state.mods.len()) else {
-        return container(text(t!("Pick a mod to see it here.")).size(14).color(c(p.muted))).padding(20).width(Length::FillPortion(2)).height(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into();
+        return container(text(t!("Pick a mod to see it here.")).size(14).color(c(p.muted)))
+            .padding(20)
+            .width(Length::FillPortion(2))
+            .height(Fill)
+            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .into();
     };
     let m = library.mod_at(i);
     let pos = library.state.enabled.iter().position(|&e| e == i);
     let fact = |value: String, label: String| column![text(value).size(18), text(label).size(12).color(c(p.muted))].spacing(2).width(Fill);
     let small = |label: String, message: Message, primary: bool| {
-        button(text(label).size(12)).padding([5, 12]).on_press(message).style(move |_, s| if primary { pill(p.secondary, p.on_window, s) } else { ghost(p.muted, s) })
+        button(text(label).size(12))
+            .padding([5, 12])
+            .on_press(message)
+            .style(move |_, s| if primary { pill(p.secondary, p.on_window, s) } else { ghost(p.muted, s) })
     };
 
     let mut found: Vec<Problem<'a>> = Vec::new();
     if let Some(error) = &m.error {
-        found.push(Problem { severity: Severity::Warning, message: error.clone(), requirement: false, fix: None });
+        found.push(Problem {
+            severity: Severity::Warning,
+            message: error.clone(),
+            requirement: false,
+            fix: None,
+        });
     }
     if patch::is_patch(&m.id) {
         let untracked = library.stale.iter().filter(|s| s.untracked).count();
@@ -146,7 +164,11 @@ pub fn inspector<'a>(
         if untracked > 0 {
             found.push(Problem {
                 severity: Severity::Warning,
-                message: tnf!("{count} merge saved by an older version needs checking; see the Conflicts page", "{count} merges saved by an older version need checking; see the Conflicts page", count = untracked),
+                message: tnf!(
+                    "{count} merge saved by an older version needs checking; see the Conflicts page",
+                    "{count} merges saved by an older version need checking; see the Conflicts page",
+                    count = untracked
+                ),
                 requirement: false,
                 fix: review(),
             });
@@ -154,7 +176,11 @@ pub fn inspector<'a>(
         if outdated > 0 {
             found.push(Problem {
                 severity: Severity::Warning,
-                message: tnf!("{count} merge or fix is out of date because mods changed; see the Conflicts page", "{count} merges or fixes are out of date because mods changed; see the Conflicts page", count = outdated),
+                message: tnf!(
+                    "{count} merge or fix is out of date because mods changed; see the Conflicts page",
+                    "{count} merges or fixes are out of date because mods changed; see the Conflicts page",
+                    count = outdated
+                ),
                 requirement: false,
                 fix: review(),
             });
@@ -168,10 +194,18 @@ pub fn inspector<'a>(
     if let Some((id, name)) = extras.dismissed {
         let notice = tf!("“{name}” is no longer treated as required", name = name);
         problems = problems.push(
-            container(row![icon(icons::INFO, 18, p.muted), text(notice).size(13).width(Fill), small(t!("Undo"), Message::UndoNotNeeded(id), true)].spacing(12).align_y(iced::Center))
-                .padding([14, 20])
-                .width(Fill)
-                .style(move |_| surface(p.container_high, p.on_window, 28.0)),
+            container(
+                row![
+                    icon(icons::INFO, 18, p.muted),
+                    text(notice).size(13).width(Fill),
+                    small(t!("Undo"), Message::UndoNotNeeded(id), true)
+                ]
+                .spacing(12)
+                .align_y(iced::Center),
+            )
+            .padding([14, 20])
+            .width(Fill)
+            .style(move |_| surface(p.container_high, p.on_window, 28.0)),
         );
     }
     if found.is_empty() && extras.dismissed.is_none() {
@@ -187,7 +221,12 @@ pub fn inspector<'a>(
         Some(n) => tnf!("{count} conflict", "{count} conflicts", count = n),
         None => t!("Not scanned"),
     };
-    let stat = |title: String, value: String, tone: Rgb| container(column![text(title).size(11).color(c(p.muted)), text(value).size(14).color(c(tone))].spacing(2)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 20.0));
+    let stat = |title: String, value: String, tone: Rgb| {
+        container(column![text(title).size(11).color(c(p.muted)), text(value).size(14).color(c(tone))].spacing(2))
+            .padding([8, 12])
+            .width(Fill)
+            .style(move |_| surface(p.container_high, p.on_window, 20.0))
+    };
     let errors: Element<'a, Message> = if extras.game_errors > 0 {
         let label = tnf!("{count} error", "{count} errors", count = extras.game_errors);
         button(column![text(t!("Last game")).size(11).color(c(p.muted)), text(label).size(14).color(c(p.warning))].spacing(2))
@@ -205,7 +244,11 @@ pub fn inspector<'a>(
     };
     let stats = row![
         stat(t!("Conflicts"), overrides, p.on_window),
-        stat(t!("Achievements"), if extras.keeps_achievements { t!("Kept") } else { t!("Turns them off") }, if extras.keeps_achievements { p.on_window } else { p.warning }),
+        stat(
+            t!("Achievements"),
+            if extras.keeps_achievements { t!("Kept") } else { t!("Turns them off") },
+            if extras.keeps_achievements { p.on_window } else { p.warning }
+        ),
         errors,
     ]
     .spacing(8);
@@ -220,25 +263,50 @@ pub fn inspector<'a>(
         when.push(tf!("updated {when}", when = ago(updated)));
     }
     let quiet = |label: String, glyph: &'static [u8], msg: Option<Message>| {
-        button(row![icon(glyph, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center)).padding([8, 14]).on_press_maybe(msg).style(move |_, s| pill(p.container_high, p.on_window, s))
+        button(row![icon(glyph, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center))
+            .padding([8, 14])
+            .on_press_maybe(msg)
+            .style(move |_, s| pill(p.container_high, p.on_window, s))
     };
-    let alias_hint = if m.descriptor.name.trim().is_empty() { t!("Name, as the mod doesn't give one") } else { tf!("Name shown instead of “{name}”", name = real_name(library, i)) };
+    let alias_hint = if m.descriptor.name.trim().is_empty() {
+        t!("Name, as the mod doesn't give one")
+    } else {
+        tf!("Name shown instead of “{name}”", name = real_name(library, i))
+    };
     let alias_saved = !alias.is_empty();
     let mut actions = row![
         quiet(t!("Up"), icons::UP, pos.filter(|&p| p > 0).map(|_| Message::Up)),
-        quiet(t!("Down"), icons::DOWN_ARROW, pos.filter(|&p| p + 1 < library.state.enabled.len()).map(|_| Message::Down)),
+        quiet(
+            t!("Down"),
+            icons::DOWN_ARROW,
+            pos.filter(|&p| p + 1 < library.state.enabled.len()).map(|_| Message::Down)
+        ),
         quiet(t!("Folder"), icons::FOLDER, m.content.is_some().then_some(Message::Folder)),
         quiet(t!("Workshop"), icons::LINK, m.descriptor.remote_file_id.map(|_| Message::Workshop)),
     ];
     if mods::remove::can_delete(m) {
-        actions = actions.push(button(row![icon(icons::TRASH, 16, p.error), text(t!("Delete…")).size(13).color(c(p.error))].spacing(6).align_y(iced::Center)).padding([8, 14]).on_press(Message::Delete).style(move |_, s| ghost(p.error, s)));
+        actions = actions.push(
+            button(
+                row![icon(icons::TRASH, 16, p.error), text(t!("Delete…")).size(13).color(c(p.error))]
+                    .spacing(6)
+                    .align_y(iced::Center),
+            )
+            .padding([8, 14])
+            .on_press(Message::Delete)
+            .style(move |_, s| ghost(p.error, s)),
+        );
     }
     let actions = actions
-        .push(button(text(if alias_saved { t!("Save name") } else { t!("Use the mod's name") }).size(12)).padding([8, 12]).on_press(Message::SaveAlias).style(move |_, s| pill(p.secondary, p.on_window, s)))
+        .push(
+            button(text(if alias_saved { t!("Save name") } else { t!("Use the mod's name") }).size(12))
+                .padding([8, 12])
+                .on_press(Message::SaveAlias)
+                .style(move |_, s| pill(p.secondary, p.on_window, s)),
+        )
         .spacing(8)
-    .align_y(iced::Center)
-    .wrap()
-    .vertical_spacing(8);
+        .align_y(iced::Center)
+        .wrap()
+        .vertical_spacing(8);
 
     let needed = needs(&library.state.mods, &library.state.enabled, m);
     let needs_list: Element<'a, Message> = if needed.is_empty() {
@@ -251,7 +319,16 @@ pub fn inspector<'a>(
                 Need::Enabled => (t!("enabled"), p.muted),
                 Need::Disabled => (t!("disabled"), p.warning),
             };
-            list = list.push(container(row![text(name).size(13).width(Fill), text(label).size(12).color(c(tone))].spacing(8).align_y(iced::Center)).padding([6, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 20.0)));
+            list = list.push(
+                container(
+                    row![text(name).size(13).width(Fill), text(label).size(12).color(c(tone))]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                )
+                .padding([6, 12])
+                .width(Fill)
+                .style(move |_| surface(p.container_high, p.on_window, 20.0)),
+            );
         }
         list.into()
     };
@@ -261,8 +338,12 @@ pub fn inspector<'a>(
             row![
                 thumbnails.rounded(m, 80, p, 6.0),
                 column![
-                    text(if m.source == Source::Workshop { t!("WORKSHOP") } else { t!("LOCAL") }).size(11).color(c(p.accent)),
-                    text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str)).font(DISPLAY).size(20),
+                    text(if m.source == Source::Workshop { t!("WORKSHOP") } else { t!("LOCAL") })
+                        .size(11)
+                        .color(c(p.accent)),
+                    text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str))
+                        .font(DISPLAY)
+                        .size(20),
                     text(subtitle).size(12).color(c(p.muted)),
                     text(when.join(" · ")).size(12).color(c(p.muted)),
                 ]
@@ -271,26 +352,62 @@ pub fn inspector<'a>(
             ]
             .spacing(14)
             .align_y(iced::Center),
-            rule::horizontal(1).style(move |_| rule::Style { color: c(p.outline.mix(p.window, 0.5)), radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true }),
+            rule::horizontal(1).style(move |_| rule::Style {
+                color: c(p.outline.mix(p.window, 0.5)),
+                radius: 0.0.into(),
+                fill_mode: rule::FillMode::Full,
+                snap: true
+            }),
             row![
                 fact(m.descriptor.game_version().to_owned(), t!("game version")),
-                fact(if m.descriptor.version.is_empty() { "–".to_owned() } else { m.descriptor.version.clone() }, t!("mod version")),
+                fact(
+                    if m.descriptor.version.is_empty() {
+                        "–".to_owned()
+                    } else {
+                        m.descriptor.version.clone()
+                    },
+                    t!("mod version")
+                ),
                 fact(pos.map_or_else(|| "–".to_owned(), |pos| format!("#{}", pos + 1)), t!("in load order")),
             ]
             .spacing(12),
             stats,
             text(t!("Your name for it")).size(13).color(c(p.muted)),
             row![
-                text_input(&alias_hint, alias).id(ALIAS_INPUT).on_input(Message::Alias).on_submit(Message::SaveAlias).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)),
-                button(text(if alias_saved { t!("Clear") } else { t!("Mod's name") }).size(12)).padding([8, 12]).on_press(Message::ClearAlias).style(move |_, s| ghost(p.muted, s)),
+                text_input(&alias_hint, alias)
+                    .id(ALIAS_INPUT)
+                    .on_input(Message::Alias)
+                    .on_submit(Message::SaveAlias)
+                    .padding([8, 18])
+                    .width(Fill)
+                    .style(move |_, _| field(p, 999.0, false)),
+                button(text(if alias_saved { t!("Clear") } else { t!("Mod's name") }).size(12))
+                    .padding([8, 12])
+                    .on_press(Message::ClearAlias)
+                    .style(move |_, s| ghost(p.muted, s)),
             ]
             .spacing(6)
             .align_y(iced::Center),
             text(t!("Notes on this mod")).size(13).color(c(p.muted)),
-            container(text_editor(note).id(NOTE_INPUT).on_action(Message::Note).padding(8).height(90).style(move |_, _| text_editor_style(p))).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0)),
+            container(
+                text_editor(note)
+                    .id(NOTE_INPUT)
+                    .on_action(Message::Note)
+                    .padding(8)
+                    .height(90)
+                    .style(move |_, _| text_editor_style(p))
+            )
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 20.0)),
             row![
-                button(text(t!("Save note")).size(12)).padding([6, 12]).on_press(Message::SaveNote).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                button(text(t!("Remove note")).size(12)).padding([6, 12]).on_press(Message::RemoveNote).style(move |_, s| ghost(p.muted, s)),
+                button(text(t!("Save note")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::SaveNote)
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(text(t!("Remove note")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::RemoveNote)
+                    .style(move |_, s| ghost(p.muted, s)),
             ]
             .spacing(6),
             text(t!("To look at")).size(15),
@@ -311,7 +428,11 @@ pub fn inspector<'a>(
 fn text_editor_style(p: &Palette) -> text_editor::Style {
     text_editor::Style {
         background: iced::Background::Color(c(p.container)),
-        border: iced::Border { radius: 20.0.into(), width: 0.0, color: c(p.outline) },
+        border: iced::Border {
+            radius: 20.0.into(),
+            width: 0.0,
+            color: c(p.outline),
+        },
         placeholder: c(p.muted),
         value: c(p.on_window),
         selection: c(p.secondary),
@@ -332,12 +453,22 @@ fn problem_of<'a>(issue: &Issue, m: &Mod, small: &impl Fn(String, Message, bool)
     } else {
         None
     };
-    Problem { severity: issue.severity, message: issue.message.clone(), requirement: issue.requirement.is_some(), fix }
+    Problem {
+        severity: issue.severity,
+        message: issue.message.clone(),
+        requirement: issue.requirement.is_some(),
+        fix,
+    }
 }
 
 /// Says what Not Needed does, on the button.
 fn tooltip_not_needed<'a>(button: button::Button<'a, Message>, name: &str) -> Element<'a, Message> {
-    iced::widget::tooltip(button, container(text(tf!("Stop treating “{name}” as required", name = name)).size(12)).padding([6, 10]), iced::widget::tooltip::Position::Left).into()
+    iced::widget::tooltip(
+        button,
+        container(text(tf!("Stop treating “{name}” as required", name = name)).size(12)).padding([6, 10]),
+        iced::widget::tooltip::Position::Left,
+    )
+    .into()
 }
 
 fn issue_card<'a>(problem: Problem<'a>, p: &'a Palette) -> Element<'a, Message> {
@@ -346,11 +477,17 @@ fn issue_card<'a>(problem: Problem<'a>, p: &'a Palette) -> Element<'a, Message> 
         (false, Severity::Warning) => (icons::WARNING, p.warning),
         (false, Severity::Info) => (icons::INFO, p.muted),
     };
-    let mut line = row![icon(glyph, 18, col), text(problem.message).size(13).width(Fill)].spacing(12).align_y(iced::Center);
+    let mut line = row![icon(glyph, 18, col), text(problem.message).size(13).width(Fill)]
+        .spacing(12)
+        .align_y(iced::Center);
     if let Some(fix) = problem.fix {
         line = line.push(fix);
     }
-    container(line).padding([14, 20]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0)).into()
+    container(line)
+        .padding([14, 20])
+        .width(Fill)
+        .style(move |_| surface(p.container_high, p.on_window, 28.0))
+        .into()
 }
 
 #[cfg(test)]
@@ -360,18 +497,47 @@ mod tests {
     use super::*;
 
     fn named(name: &str, remote: Option<u64>) -> Mod {
-        Mod { id: format!("mod/{name}.mod"), descriptor: Descriptor { name: name.into(), remote_file_id: remote, ..Default::default() }, content: None, source: Source::Local, load_position: None, error: None, steam: None, requires: Vec::new() }
+        Mod {
+            id: format!("mod/{name}.mod"),
+            descriptor: Descriptor {
+                name: name.into(),
+                remote_file_id: remote,
+                ..Default::default()
+            },
+            content: None,
+            source: Source::Local,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        }
     }
 
     #[test]
     fn needs_say_whether_each_dependency_and_requirement_is_there() {
         let mut wants = named("Wants", None);
         wants.descriptor.dependencies = vec![" core ".to_owned(), "Gone".to_owned()];
-        wants.requires = vec![Required { steam_id: 7, name: "Library".to_owned() }, Required { steam_id: 8, name: "CORE".to_owned() }];
+        wants.requires = vec![
+            Required {
+                steam_id: 7,
+                name: "Library".to_owned(),
+            },
+            Required {
+                steam_id: 8,
+                name: "CORE".to_owned(),
+            },
+        ];
         let mods = vec![wants.clone(), named("Core", None), named("Library", Some(7))];
 
         let found = needs(&mods, &[0, 1], &wants);
 
-        assert_eq!(found, [("core".to_owned(), Need::Enabled), ("Gone".to_owned(), Need::Missing), ("Library".to_owned(), Need::Disabled)]);
+        assert_eq!(
+            found,
+            [
+                ("core".to_owned(), Need::Enabled),
+                ("Gone".to_owned(), Need::Missing),
+                ("Library".to_owned(), Need::Disabled)
+            ]
+        );
     }
 }

@@ -67,18 +67,12 @@ impl Validation {
     }
 
     pub fn errors(&self) -> impl Iterator<Item = &Problem> {
-        self.problems
-            .iter()
-            .filter(|p| p.severity == Severity::Error)
+        self.problems.iter().filter(|p| p.severity == Severity::Error)
     }
 
     pub fn error_summary(&self) -> Option<String> {
         let errs: Vec<&str> = self.errors().map(|p| p.message.as_str()).collect();
-        if errs.is_empty() {
-            None
-        } else {
-            Some(errs.join("; "))
-        }
+        if errs.is_empty() { None } else { Some(errs.join("; ")) }
     }
 }
 
@@ -127,29 +121,19 @@ pub fn validate_object_gated(
 ) -> Validation {
     let mut problems = Vec::new();
     if category == "localisation" {
-        let lines: Vec<&str> = text
-            .lines()
-            .map(str::trim)
-            .filter(|l| !l.is_empty() && !l.starts_with('#'))
-            .collect();
+        let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
         let name = key.split_once(':').map_or(key, |(_, k)| k);
         let normalized = match lines[..] {
             [line] if line.split_once(':').is_some_and(|(k, _)| k == name) => line.to_owned(),
             _ => {
                 problems.push(Problem::error(
                     ProblemKind::Structure,
-                    tf!(
-                        "A localisation merge must be a single line starting with `{name}:`",
-                        name = name
-                    ),
+                    tf!("A localisation merge must be a single line starting with `{name}:`", name = name),
                 ));
                 text.trim().to_owned()
             }
         };
-        return Validation {
-            normalized,
-            problems,
-        };
+        return Validation { normalized, problems };
     }
 
     let entries = match script::parse(text) {
@@ -169,25 +153,17 @@ pub fn validate_object_gated(
     let objects = entries
         .iter()
         .filter(|entry| match entry {
-            Entry::Assign {
-                key: entry_key, ..
-            } => !entry_key.starts_with('@') || entry_key.as_str() == key,
+            Entry::Assign { key: entry_key, .. } => !entry_key.starts_with('@') || entry_key.as_str() == key,
             _ => false,
         })
         .count();
     if objects != 1 {
         problems.push(Problem::error(
             ProblemKind::Structure,
-            tf!(
-                "The merged script must define `{key}` and nothing else",
-                key = key
-            ),
+            tf!("The merged script must define `{key}` and nothing else", key = key),
         ));
     } else if source::extract(category, key, text).is_none() {
-        problems.push(Problem::error(
-            ProblemKind::Structure,
-            tf!("The merged script must define `{key}`", key = key),
-        ));
+        problems.push(Problem::error(ProblemKind::Structure, tf!("The merged script must define `{key}`", key = key)));
     }
 
     let params = script_check::cached_scripted_params();
@@ -221,13 +197,7 @@ pub fn validate_object_gated(
 
 /// Validates a merged whole file against syntax, truncation, brace balance,
 /// scripted-effect blocks, duplicate scalar keys, and per-source coverage.
-pub fn validate_file(
-    path: &str,
-    text: &str,
-    vanilla: Option<&Source>,
-    sources: &[Source],
-    script_ctx: Option<(&ScriptContext, &Known)>,
-) -> Validation {
+pub fn validate_file(path: &str, text: &str, vanilla: Option<&Source>, sources: &[Source], script_ctx: Option<(&ScriptContext, &Known)>) -> Validation {
     validate_file_gated(path, text, vanilla, sources, script_ctx, None)
 }
 
@@ -243,22 +213,13 @@ pub fn validate_file_gated(
     let mut problems = Vec::new();
     let trimmed = text.trim();
     if trimmed.is_empty() {
-        problems.push(Problem::error(
-            ProblemKind::Structure,
-            t!("The merged script is empty"),
-        ));
+        problems.push(Problem::error(ProblemKind::Structure, t!("The merged script is empty")));
         return Validation {
             normalized: String::new(),
             problems,
         };
     }
-    for placeholder in [
-        "... rest of",
-        "... remaining",
-        "... existing",
-        "rest of file",
-        "remainder of file",
-    ] {
+    for placeholder in ["... rest of", "... remaining", "... existing", "rest of file", "remainder of file"] {
         if trimmed.to_lowercase().contains(placeholder) {
             problems.push(Problem::error(
                 ProblemKind::Structure,
@@ -334,10 +295,7 @@ fn check_script_text(
     if depth > 0 {
         problems.push(Problem::error(
             ProblemKind::Syntax,
-            tf!(
-                "The merged script is missing {depth} closing brace `}}`",
-                depth = depth
-            ),
+            tf!("The merged script is missing {depth} closing brace `}}`", depth = depth),
         ));
         return;
     }
@@ -346,9 +304,7 @@ fn check_script_text(
         Ok(entries) => {
             let params = script_check::cached_scripted_params();
             let is_definitions = script_check::is_scripted_definitions_category(category);
-            for v in
-                script_check::find_undeclared_scripted_effect_blocks(text, &params, is_definitions)
-            {
+            for v in script_check::find_undeclared_scripted_effect_blocks(text, &params, is_definitions) {
                 problems.push(Problem::error(
                     ProblemKind::ScriptedEffectBlock,
                     tf!(
@@ -471,15 +427,7 @@ pub fn localisation_problems(text: &str) -> Vec<String> {
 fn is_single_valued_key(category: &str, key: &str) -> bool {
     let lower_cat = category.to_ascii_lowercase();
     let lower_key = key.to_ascii_lowercase();
-    let common = [
-        "category",
-        "icon",
-        "picture",
-        "show_sound",
-        "potential",
-        "allow",
-        "trigger",
-    ];
+    let common = ["category", "icon", "picture", "show_sound", "potential", "allow", "trigger"];
     if common.contains(&lower_key.as_str()) {
         return true;
     }
@@ -512,23 +460,13 @@ fn is_single_valued_key(category: &str, key: &str) -> bool {
     if lower_cat.contains("technology") {
         return matches!(
             lower_key.as_str(),
-            "area"
-                | "tier"
-                | "cost"
-                | "is_rare"
-                | "is_dangerous"
-                | "is_reverse_engineerable"
-                | "start_tech"
+            "area" | "tier" | "cost" | "is_rare" | "is_dangerous" | "is_reverse_engineerable" | "start_tech"
         );
     }
     if lower_cat == "events" {
         return matches!(
             lower_key.as_str(),
-            "id" | "title"
-                | "is_triggered_only"
-                | "hide_window"
-                | "fire_only_once"
-                | "mean_time_to_happen"
+            "id" | "title" | "is_triggered_only" | "hide_window" | "fire_only_once" | "mean_time_to_happen"
         );
     }
     false
@@ -539,20 +477,16 @@ fn guard_of(value: &Value) -> Option<&Value> {
         return None;
     };
     inner.iter().find_map(|entry| match entry {
-        Entry::Assign { key, value: guard @ Value::Block(_), .. }
-            if ["trigger", "limit", "potential"].iter().any(|g| key.eq_ignore_ascii_case(g)) =>
-        {
-            Some(guard)
-        }
+        Entry::Assign {
+            key,
+            value: guard @ Value::Block(_),
+            ..
+        } if ["trigger", "limit", "potential"].iter().any(|g| key.eq_ignore_ascii_case(g)) => Some(guard),
         _ => None,
     })
 }
 
-fn check_duplicate_single_valued_keys(
-    category: &str,
-    entries: &[Entry],
-    problems: &mut Vec<Problem>,
-) {
+fn check_duplicate_single_valued_keys(category: &str, entries: &[Entry], problems: &mut Vec<Problem>) {
     // A repeat only conflicts when it sets different values outright: a copy
     // equal to an earlier one is harmless, and a block guarded by a
     // `trigger`/`limit`/`potential` is a variant the game picks by condition,
@@ -586,10 +520,7 @@ fn check_duplicate_single_valued_keys(
                     if conflict && reported.insert(lower) {
                         problems.push(Problem::error(
                             ProblemKind::DuplicateScalarKey,
-                            tf!(
-                                "Single-valued key `{key}` appears more than once in the same block",
-                                key = key
-                            ),
+                            tf!("Single-valued key `{key}` appears more than once in the same block", key = key),
                         ));
                     }
                 }
@@ -597,9 +528,7 @@ fn check_duplicate_single_valued_keys(
                     check_duplicate_single_valued_keys(category, inner, problems);
                 }
             }
-            Entry::Item(Value::Block(inner)) => {
-                check_duplicate_single_valued_keys(category, inner, problems)
-            }
+            Entry::Item(Value::Block(inner)) => check_duplicate_single_valued_keys(category, inner, problems),
             Entry::Item(Value::Scalar(_)) => {}
         }
     }
@@ -610,9 +539,11 @@ fn name_of(value: &Value) -> Option<&str> {
         return None;
     };
     inner.iter().find_map(|entry| match entry {
-        Entry::Assign { key, value: Value::Scalar(name), .. } if key.eq_ignore_ascii_case("name") => {
-            Some(name.as_str())
-        }
+        Entry::Assign {
+            key,
+            value: Value::Scalar(name),
+            ..
+        } if key.eq_ignore_ascii_case("name") => Some(name.as_str()),
         _ => None,
     })
 }
@@ -622,12 +553,11 @@ fn named_block_guard(value: &Value) -> Option<&Value> {
         return None;
     };
     inner.iter().find_map(|entry| match entry {
-        Entry::Assign { key, value: guard @ Value::Block(_), .. }
-            if ["limit", "potential", "allow"].iter().any(|g| key.eq_ignore_ascii_case(g))
-                || key.to_ascii_lowercase().ends_with("trigger") =>
-        {
-            Some(guard)
-        }
+        Entry::Assign {
+            key,
+            value: guard @ Value::Block(_),
+            ..
+        } if ["limit", "potential", "allow"].iter().any(|g| key.eq_ignore_ascii_case(g)) || key.to_ascii_lowercase().ends_with("trigger") => Some(guard),
         _ => None,
     })
 }
@@ -650,11 +580,7 @@ fn check_duplicate_named_blocks(entries: &[Entry], problems: &mut Vec<Problem>) 
                     if guards.contains(&guard) && reported.insert(name) {
                         problems.push(Problem::error(
                             ProblemKind::DuplicateNamedBlock,
-                            tf!(
-                                "Two `{key}` blocks are both named {name}",
-                                key = key,
-                                name = name
-                            ),
+                            tf!("Two `{key}` blocks are both named {name}", key = key, name = name),
                         ));
                     }
                     guards.push(guard);
@@ -678,11 +604,7 @@ pub fn leaf_signatures(entries: &[Entry], out: &mut Vec<String>) {
 }
 
 fn join_path(prefix: &str, key: &str) -> String {
-    if prefix.is_empty() {
-        key.to_owned()
-    } else {
-        format!("{prefix}/{key}")
-    }
+    if prefix.is_empty() { key.to_owned() } else { format!("{prefix}/{key}") }
 }
 
 fn normalized_scalar(value: &str) -> String {
@@ -723,9 +645,7 @@ fn values_by_path(leaves: &[String], out: &mut HashMap<String, HashSet<String>>)
         if let Some((path, value)) = leaf.split_once('=')
             && value != "{}"
         {
-            out.entry(path.to_owned())
-                .or_default()
-                .insert(value.to_owned());
+            out.entry(path.to_owned()).or_default().insert(value.to_owned());
         }
     }
 }
@@ -862,14 +782,9 @@ fn check_source_coverage(
             if let Some((path, value)) = leaf.split_once('=')
                 && value != "{}"
             {
-                let unchanged = vanilla_values
-                    .get(path)
-                    .is_some_and(|values| values.contains(value));
+                let unchanged = vanilla_values.get(path).is_some_and(|values| values.contains(value));
                 if !unchanged {
-                    changed_values
-                        .entry(path.to_owned())
-                        .or_default()
-                        .insert(value.to_owned());
+                    changed_values.entry(path.to_owned()).or_default().insert(value.to_owned());
                 }
             }
         }
@@ -880,11 +795,7 @@ fn check_source_coverage(
         let mut dropped = Vec::new();
         let mut seen = HashSet::new();
         for leaf in leaves {
-            if !seen.insert(leaf.clone())
-                || vanilla_set.contains(&leaf)
-                || previous_set.contains(&leaf)
-                || result_set.contains(&leaf)
-            {
+            if !seen.insert(leaf.clone()) || vanilla_set.contains(&leaf) || previous_set.contains(&leaf) || result_set.contains(&leaf) {
                 continue;
             }
             if let Some((path, value)) = leaf.split_once('=')
@@ -893,22 +804,16 @@ fn check_source_coverage(
                 // A game update sometimes renames a script value. Keeping
                 // the current game's `value:...` reference instead of an
                 // older mod's one is a priority choice, not a lost change.
-                let script_value_pick = value.starts_with("value:")
-                    && result_values
-                        .get(path)
-                        .is_some_and(|kept| kept.iter().any(|v| v.starts_with("value:")));
+                let script_value_pick = value.starts_with("value:") && result_values.get(path).is_some_and(|kept| kept.iter().any(|v| v.starts_with("value:")));
                 if script_value_pick {
                     continue;
                 }
                 // Several sources changed this path differently and the
                 // result kept one of those values: priority chose it, so the
                 // losing sources aren't missing anything.
-                let priority_pick = changed_values.get(path).is_some_and(|changed| {
-                    changed.len() > 1
-                        && result_values
-                            .get(path)
-                            .is_some_and(|kept| kept.iter().any(|v| changed.contains(v)))
-                });
+                let priority_pick = changed_values
+                    .get(path)
+                    .is_some_and(|changed| changed.len() > 1 && result_values.get(path).is_some_and(|kept| kept.iter().any(|v| changed.contains(v))));
                 if priority_pick {
                     continue;
                 }
@@ -956,22 +861,14 @@ fn check_unknown_script_names(
     let found = script_check::check_text(ctx, known, &rel_path, text);
     let mut flagged = Vec::new();
     for (_, name, _, problem) in found {
-        if matches!(
-            problem,
-            script_check::Problem::Unknown | script_check::Problem::WrongKind
-        ) && !allowed.contains(&name)
-            && !flagged.contains(&name)
-        {
+        if matches!(problem, script_check::Problem::Unknown | script_check::Problem::WrongKind) && !allowed.contains(&name) && !flagged.contains(&name) {
             flagged.push(name);
         }
     }
     if !flagged.is_empty() {
         problems.push(Problem::warning(
             ProblemKind::UnknownScriptName,
-            tf!(
-                "Unknown or misplaced script names introduced: {names}",
-                names = flagged.join(", ")
-            ),
+            tf!("Unknown or misplaced script names introduced: {names}", names = flagged.join(", ")),
         ));
     }
 }
@@ -995,36 +892,18 @@ mod tests {
             "Mod A",
             "building_lab = { cost = { minerals = 50 } planet_modifier = { job_researcher_add = 1 } }",
         );
-        let b = src(
-            "Mod B",
-            "building_lab = { cost = { minerals = 100 } triggered_desc = { text = extra } }",
-        );
+        let b = src("Mod B", "building_lab = { cost = { minerals = 100 } triggered_desc = { text = extra } }");
         let bad = "building_lab = { cost = { minerals = 50 } planet_modifier = { job_researcher_add = 1 } }";
-        let res = validate_object(
-            "common/buildings",
-            "building_lab",
-            bad,
-            Some(&v),
-            &[a.clone(), b.clone()],
-            None,
-        );
+        let res = validate_object("common/buildings", "building_lab", bad, Some(&v), &[a.clone(), b.clone()], None);
         assert!(!res.is_ok());
         assert!(
             res.problems
                 .iter()
-                .any(|p| p.kind == ProblemKind::DroppedAddition
-                    && p.source_label.as_deref() == Some("Mod B"))
+                .any(|p| p.kind == ProblemKind::DroppedAddition && p.source_label.as_deref() == Some("Mod B"))
         );
 
         let good = "building_lab = { cost = { minerals = 50 } planet_modifier = { job_researcher_add = 1 } triggered_desc = { text = extra } }";
-        let ok = validate_object(
-            "common/buildings",
-            "building_lab",
-            good,
-            Some(&v),
-            &[a, b],
-            None,
-        );
+        let ok = validate_object("common/buildings", "building_lab", good, Some(&v), &[a, b], None);
         assert!(ok.is_ok(), "{:?}", ok.problems);
     }
 
@@ -1040,8 +919,9 @@ mod tests {
         let dropped = "building_lab = {\n\tpotential = {\n\t\towner? = { is_ai = no }\n\t\tplanet? = { has_x = yes }\n\t}\n}";
         let bad = validate_object("common/buildings", "building_lab", dropped, Some(&vanilla), &[a], None);
         assert!(
-            bad.problems.iter().any(|p| p.kind == ProblemKind::DroppedAddition
-                && p.message.contains("has_y")),
+            bad.problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::DroppedAddition && p.message.contains("has_y")),
             "{:?}",
             bad.problems
         );
@@ -1050,12 +930,16 @@ mod tests {
     #[test]
     fn without_optional_scopes_the_exists_guard_must_survive() {
         let vanilla = src("Vanilla", "building_lab = {\n\tpotential = {\n\t\tis_ai = no\n\t}\n}");
-        let a = src("Mod A", "building_lab = {\n\tpotential = {\n\t\tis_ai = no\n\t\texists = planet\n\t\tplanet = { has_x = yes }\n\t}\n}");
+        let a = src(
+            "Mod A",
+            "building_lab = {\n\tpotential = {\n\t\tis_ai = no\n\t\texists = planet\n\t\tplanet = { has_x = yes }\n\t}\n}",
+        );
         let modern = "building_lab = {\n\tpotential = {\n\t\tis_ai = no\n\t\tplanet? = { has_x = yes }\n\t}\n}";
         let res = validate_object("common/buildings", "building_lab", modern, Some(&vanilla), &[a], None);
         assert!(
-            res.problems.iter().any(|p| p.kind == ProblemKind::DroppedAddition
-                && p.message.contains("exists=planet")),
+            res.problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::DroppedAddition && p.message.contains("exists=planet")),
             "{:?}",
             res.problems
         );
@@ -1066,11 +950,7 @@ mod tests {
         let dup = "building_lab = { category = research category = unity }";
         let res = validate_object("common/buildings", "building_lab", dup, None, &[], None);
         assert!(!res.is_ok());
-        assert!(
-            res.problems
-                .iter()
-                .any(|p| p.kind == ProblemKind::DuplicateScalarKey)
-        );
+        assert!(res.problems.iter().any(|p| p.kind == ProblemKind::DuplicateScalarKey));
 
         // Events can have multiple `desc = { trigger = ... }` blocks, which are not scalar.
         let event_ok = "country_event = { id = ns.1 desc = { text = a } desc = { text = b } }";
@@ -1090,17 +970,11 @@ mod tests {
                 "building_lab",
                 "building_lab = { cost = { minerals = 1 } cost = { energy = 1 } }",
             ),
-            (
-                "events",
-                "ns.1",
-                "country_event = { id = ns.1 trigger = { a = yes } trigger = { b = yes } }",
-            ),
+            ("events", "ns.1", "country_event = { id = ns.1 trigger = { a = yes } trigger = { b = yes } }"),
         ] {
             let res = validate_object(category, key, bad, None, &[], None);
             assert!(
-                res.problems
-                    .iter()
-                    .any(|p| p.kind == ProblemKind::DuplicateScalarKey),
+                res.problems.iter().any(|p| p.kind == ProblemKind::DuplicateScalarKey),
                 "{bad}: {:?}",
                 res.problems
             );
@@ -1112,11 +986,7 @@ mod tests {
         let bad = "economic_policy = { option = { name = balanced ai_weight = { weight = 1 } } \
                    option = { name = balanced AI_weight = { factor = 5 } } }";
         let res = validate_object("common/policies", "economic_policy", bad, None, &[], None);
-        assert!(
-            res.problems.iter().any(|p| p.kind == ProblemKind::DuplicateNamedBlock),
-            "{:?}",
-            res.problems
-        );
+        assert!(res.problems.iter().any(|p| p.kind == ProblemKind::DuplicateNamedBlock), "{:?}", res.problems);
     }
 
     #[test]
@@ -1133,55 +1003,21 @@ mod tests {
         let v = src("Vanilla", "building_lab = { cost = { minerals = 100 } }");
         let a = src("Mod A", "building_lab = { cost = { minerals = 50 } }");
         let kept_vanilla = "building_lab = { cost = { minerals = 100 } }";
-        let res = validate_object(
-            "common/buildings",
-            "building_lab",
-            kept_vanilla,
-            Some(&v),
-            std::slice::from_ref(&a),
-            None,
-        );
-        assert!(
-            res.problems
-                .iter()
-                .any(|p| p.kind == ProblemKind::DroppedAddition),
-            "{:?}",
-            res.problems
-        );
+        let res = validate_object("common/buildings", "building_lab", kept_vanilla, Some(&v), std::slice::from_ref(&a), None);
+        assert!(res.problems.iter().any(|p| p.kind == ProblemKind::DroppedAddition), "{:?}", res.problems);
 
         // When both changed it differently, keeping either is a priority call.
         let b = src("Mod B", "building_lab = { cost = { minerals = 70 } }");
         let kept_a = "building_lab = { cost = { minerals = 50 } }";
-        let ok = validate_object(
-            "common/buildings",
-            "building_lab",
-            kept_a,
-            Some(&v),
-            &[a, b],
-            None,
-        );
+        let ok = validate_object("common/buildings", "building_lab", kept_a, Some(&v), &[a, b], None);
         assert!(ok.is_ok(), "{:?}", ok.problems);
     }
 
     #[test]
     fn validates_scripted_variable_objects() {
-        let ok = validate_object(
-            "common/scripted_variables",
-            "@my_cost",
-            "@helper = 1\n@my_cost = 100",
-            None,
-            &[],
-            None,
-        );
+        let ok = validate_object("common/scripted_variables", "@my_cost", "@helper = 1\n@my_cost = 100", None, &[], None);
         assert!(ok.is_ok(), "{:?}", ok.problems);
-        let wrong = validate_object(
-            "common/scripted_variables",
-            "@my_cost",
-            "@other = 100",
-            None,
-            &[],
-            None,
-        );
+        let wrong = validate_object("common/scripted_variables", "@my_cost", "@other = 100", None, &[], None);
         assert!(!wrong.is_ok());
     }
 
@@ -1204,13 +1040,7 @@ mod tests {
             "l_english:\n key:0 Text",
             "l_english:\n key:0 \"a \"quote\" inside\"",
         ] {
-            let res = validate_file(
-                "localisation/english/x_l_english.yml",
-                bad,
-                None,
-                &[],
-                None,
-            );
+            let res = validate_file("localisation/english/x_l_english.yml", bad, None, &[], None);
             assert!(!res.is_ok(), "{bad}: {:?}", res.problems);
         }
     }
@@ -1218,68 +1048,35 @@ mod tests {
     #[test]
     fn brace_check_honours_escaped_quotes_in_strings() {
         let path = "common/buildings/t.txt";
-        let ok = validate_file(
-            path,
-            "building_lab = { desc = \"he said \\\"hi\\\" }\" }",
-            None,
-            &[],
-            None,
-        );
+        let ok = validate_file(path, "building_lab = { desc = \"he said \\\"hi\\\" }\" }", None, &[], None);
         assert!(ok.is_ok(), "{:?}", ok.problems);
 
-        let escaped_backslash = validate_file(
-            path,
-            "building_lab = { desc = \"path\\\\\" }",
-            None,
-            &[],
-            None,
-        );
+        let escaped_backslash = validate_file(path, "building_lab = { desc = \"path\\\\\" }", None, &[], None);
         assert!(escaped_backslash.is_ok(), "{:?}", escaped_backslash.problems);
     }
 
     #[test]
     fn brace_check_accepts_a_string_holding_only_an_escaped_quote() {
-        let ok = validate_file(
-            "common/buildings/t.txt",
-            "a = { d = \"\\\"\" }",
-            None,
-            &[],
-            None,
-        );
+        let ok = validate_file("common/buildings/t.txt", "a = { d = \"\\\"\" }", None, &[], None);
         assert!(ok.is_ok(), "{:?}", ok.problems);
     }
 
     #[test]
     fn localisation_comment_starts_after_an_escaped_quote() {
-        assert_eq!(
-            localisation_without_comment("key:0 \"a \\\" # b\" # note"),
-            "key:0 \"a \\\" # b\" "
-        );
+        assert_eq!(localisation_without_comment("key:0 \"a \\\" # b\" # note"), "key:0 \"a \\\" # b\" ");
     }
 
     #[test]
     fn brace_check_still_reports_real_imbalance_after_escaped_quotes() {
         let path = "common/buildings/t.txt";
-        let missing = validate_file(
-            path,
-            "building_lab = { desc = \"a \\\" b\"",
-            None,
-            &[],
-            None,
-        );
+        let missing = validate_file(path, "building_lab = { desc = \"a \\\" b\"", None, &[], None);
         assert!(
             missing.problems.iter().any(|p| p.message.contains("missing 1 closing brace")),
             "{:?}",
             missing.problems
         );
 
-        let early = validate_file(
-            path,
-            "desc = \"a \\\" }\" }",
-            None,
-            &[],
-            None,
-        );
+        let early = validate_file(path, "desc = \"a \\\" }\" }", None, &[], None);
         assert!(
             early.problems.iter().any(|p| p.message.contains("unexpected closing brace")),
             "{:?}",
@@ -1289,27 +1086,11 @@ mod tests {
 
     #[test]
     fn allows_legitimate_and_or_restructuring() {
-        let v = src(
-            "Vanilla",
-            "building_lab = { potential = { exists = owner } }",
-        );
-        let a = src(
-            "Mod A",
-            "building_lab = { potential = { exists = owner is_ai = no } }",
-        );
-        let b = src(
-            "Mod B",
-            "building_lab = { potential = { exists = owner has_building = b1 } }",
-        );
+        let v = src("Vanilla", "building_lab = { potential = { exists = owner } }");
+        let a = src("Mod A", "building_lab = { potential = { exists = owner is_ai = no } }");
+        let b = src("Mod B", "building_lab = { potential = { exists = owner has_building = b1 } }");
         let merged = "building_lab = { potential = { exists = owner AND = { is_ai = no has_building = b1 } } }";
-        let res = validate_object(
-            "common/buildings",
-            "building_lab",
-            merged,
-            Some(&v),
-            &[a, b],
-            None,
-        );
+        let res = validate_object("common/buildings", "building_lab", merged, Some(&v), &[a, b], None);
         assert!(res.is_ok(), "{:?}", res.problems);
     }
 
@@ -1324,77 +1105,37 @@ mod tests {
             "interference = { option = { valid = { NOR = { has_ethic = ethic_pacifist has_ethic = ethic_fanatic_pacifist has_ethic = ethic_xenophile has_ethic = ethic_fanatic_xenophile has_ethic = ethic_fanatic_xenophobe } } } }",
         );
         let merged = "interference = { option = { valid = { NOR = { is_pacifist = yes is_xenophile = yes is_fanatic_xenophobe = yes } } } }";
-        let res = validate_object(
-            "common/policies",
-            "interference",
-            merged,
-            Some(&v),
-            &[m],
-            None,
-        );
+        let res = validate_object("common/policies", "interference", merged, Some(&v), &[m], None);
         assert!(res.is_ok(), "{:?}", res.problems);
     }
 
     #[test]
     fn treats_flat_negations_as_a_nor_block() {
-        let v = src(
-            "Vanilla",
-            "policy = { option = { ai_weight = { modifier = { is_ai = yes } } } }",
-        );
+        let v = src("Vanilla", "policy = { option = { ai_weight = { modifier = { is_ai = yes } } } }");
         let m = src(
             "Mod",
             "policy = { option = { ai_weight = { modifier = { is_ai = yes NOR = { is_militarist = yes is_xenophobe = yes } } } } }",
         );
         let merged = "policy = { option = { ai_weight = { modifier = { is_ai = yes is_militarist = no is_xenophobe = no } } } }";
-        let res = validate_object(
-            "common/policies",
-            "policy",
-            merged,
-            Some(&v),
-            &[m],
-            None,
-        );
+        let res = validate_object("common/policies", "policy", merged, Some(&v), &[m], None);
         assert!(res.is_ok(), "{:?}", res.problems);
     }
 
     #[test]
     fn treats_a_script_value_choice_as_a_priority_pick() {
-        let v = src(
-            "Vanilla",
-            "agenda = { add_resource = { mult = value:count_assigned_priests } }",
-        );
-        let m = src(
-            "Mod",
-            "agenda = { add_resource = { mult = value:country_assigned_priests } }",
-        );
-        let merged =
-            "agenda = { add_resource = { mult = value:count_assigned_priests } }";
-        let res = validate_object(
-            "common/council_agendas",
-            "agenda",
-            merged,
-            Some(&v),
-            &[m],
-            None,
-        );
+        let v = src("Vanilla", "agenda = { add_resource = { mult = value:count_assigned_priests } }");
+        let m = src("Mod", "agenda = { add_resource = { mult = value:country_assigned_priests } }");
+        let merged = "agenda = { add_resource = { mult = value:count_assigned_priests } }";
+        let res = validate_object("common/council_agendas", "agenda", merged, Some(&v), &[m], None);
         assert!(res.is_ok(), "{:?}", res.problems);
     }
 
     #[test]
     fn reports_a_dropped_event_option() {
         let v = src("Vanilla", "country_event = { id = x.1 option = { name = a } }");
-        let m = src(
-            "Mod",
-            "country_event = { id = x.1 option = { name = a } option = { name = extra } }",
-        );
+        let m = src("Mod", "country_event = { id = x.1 option = { name = a } option = { name = extra } }");
         let bad = "country_event = { id = x.1 option = { name = a } }";
         let res = validate_object("events", "x.1", bad, Some(&v), &[m], None);
-        assert!(
-            res.problems
-                .iter()
-                .any(|p| p.kind == ProblemKind::DroppedAddition),
-            "{:?}",
-            res.problems
-        );
+        assert!(res.problems.iter().any(|p| p.kind == ProblemKind::DroppedAddition), "{:?}", res.problems);
     }
 }

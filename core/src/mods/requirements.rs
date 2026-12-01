@@ -60,7 +60,11 @@ impl Cache {
     pub fn update(&mut self, fetched: HashMap<u64, Vec<(u64, String)>>) {
         let now = now();
         for (id, required) in fetched {
-            let required = required.into_iter().filter(|(r, _)| *r != id).map(|(steam_id, name)| Required { steam_id, name }).collect();
+            let required = required
+                .into_iter()
+                .filter(|(r, _)| *r != id)
+                .map(|(steam_id, name)| Required { steam_id, name })
+                .collect();
             self.items.insert(id, (now, required));
         }
     }
@@ -69,8 +73,17 @@ impl Cache {
     /// [`NOT_MODS`] and the items the user said aren't really required.
     pub fn apply(&self, mods: &mut [Mod], ignored: &BTreeSet<u64>) {
         for m in mods {
-            let required = m.descriptor.remote_file_id.and_then(|id| self.items.get(&id)).map(|(_, r)| r.as_slice()).unwrap_or_default();
-            m.requires = required.iter().filter(|r| !NOT_MODS.contains(&r.steam_id) && !ignored.contains(&r.steam_id)).cloned().collect();
+            let required = m
+                .descriptor
+                .remote_file_id
+                .and_then(|id| self.items.get(&id))
+                .map(|(_, r)| r.as_slice())
+                .unwrap_or_default();
+            m.requires = required
+                .iter()
+                .filter(|r| !NOT_MODS.contains(&r.steam_id) && !ignored.contains(&r.steam_id))
+                .cloned()
+                .collect();
         }
     }
 }
@@ -86,14 +99,47 @@ mod tests {
 
     #[test]
     fn caches_and_applies() {
-        let m = |id: u64| Mod { id: format!("mod/ugc_{id}.mod"), descriptor: Descriptor { remote_file_id: Some(id), ..Default::default() }, content: None, source: Source::Workshop, load_position: None, error: None, steam: None, requires: Vec::new() };
+        let m = |id: u64| Mod {
+            id: format!("mod/ugc_{id}.mod"),
+            descriptor: Descriptor {
+                remote_file_id: Some(id),
+                ..Default::default()
+            },
+            content: None,
+            source: Source::Workshop,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        };
         let mut mods = vec![m(1), m(2)];
         let mut cache = Cache::default();
         assert_eq!(cache.stale(&mods), [1, 2]);
-        cache.update([(1, vec![(2, "Two".to_owned()), (1, "Itself".to_owned()), (NOT_MODS[0], "Stellaris 101: How to Read".to_owned()), (7, "Ignored".to_owned())]), (2, vec![])].into());
+        cache.update(
+            [
+                (
+                    1,
+                    vec![
+                        (2, "Two".to_owned()),
+                        (1, "Itself".to_owned()),
+                        (NOT_MODS[0], "Stellaris 101: How to Read".to_owned()),
+                        (7, "Ignored".to_owned()),
+                    ],
+                ),
+                (2, vec![]),
+            ]
+            .into(),
+        );
         assert!(cache.stale(&mods).is_empty());
         cache.apply(&mut mods, &BTreeSet::from([7]));
-        assert_eq!(mods[0].requires, [Required { steam_id: 2, name: "Two".into() }], "never requires itself");
+        assert_eq!(
+            mods[0].requires,
+            [Required {
+                steam_id: 2,
+                name: "Two".into()
+            }],
+            "never requires itself"
+        );
         assert!(mods[1].requires.is_empty());
 
         let path = std::env::temp_dir().join(format!("drukhal-requirements-{}/cache.json", std::process::id()));

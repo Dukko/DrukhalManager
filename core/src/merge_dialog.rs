@@ -35,7 +35,9 @@ pub fn load_with(category: &str, key: &str, vanilla: Option<Source>, origins: Ve
     let mut sources = Vec::new();
     let mut missing = Vec::new();
     for (mod_id, label, root, file) in origins {
-        let text = std::fs::read(root.join(&file)).ok().and_then(|bytes| source::extract(category, key, &String::from_utf8_lossy(&bytes)));
+        let text = std::fs::read(root.join(&file))
+            .ok()
+            .and_then(|bytes| source::extract(category, key, &String::from_utf8_lossy(&bytes)));
         match text {
             Some(text) => {
                 prints.push(Print::new(&mod_id, &label, &file, &text));
@@ -44,7 +46,12 @@ pub fn load_with(category: &str, key: &str, vanilla: Option<Source>, origins: Ve
             None => missing.push(label),
         }
     }
-    Loaded { vanilla, sources, missing, prints }
+    Loaded {
+        vanilla,
+        sources,
+        missing,
+        prints,
+    }
 }
 
 /// Reads each mod's copy of the file at `path` from `origins` (mod id, name,
@@ -81,23 +88,41 @@ pub fn load_file(path: &str, origins: &[(String, String, PathBuf)], game_dir: Op
     {
         return Ok(FileLoad::Objects(plan, prints));
     }
-    let source = |label: &str, text: &str| Source { label: label.to_owned(), file: path.to_owned(), text: text.to_owned() };
-    let whole = WholeFile { path: path.to_owned(), vanilla: vanilla.as_deref().map(|text| source("Vanilla", text)), sources: versions.iter().map(|v| source(&v.label, &v.text)).collect() };
+    let source = |label: &str, text: &str| Source {
+        label: label.to_owned(),
+        file: path.to_owned(),
+        text: text.to_owned(),
+    };
+    let whole = WholeFile {
+        path: path.to_owned(),
+        vanilla: vanilla.as_deref().map(|text| source("Vanilla", text)),
+        sources: versions.iter().map(|v| source(&v.label, &v.text)).collect(),
+    };
     Ok(FileLoad::Whole(whole, prints))
 }
 
 /// Each mod's copy of the file at `path` (in load order), the base game's,
 /// and fingerprints of everything read.
 #[allow(clippy::type_complexity)]
-fn read_versions(path: &str, origins: &[(String, String, PathBuf)], game_dir: Option<&std::path::Path>) -> Result<(Vec<Version>, Option<String>, Vec<Print>), String> {
+fn read_versions(
+    path: &str,
+    origins: &[(String, String, PathBuf)],
+    game_dir: Option<&std::path::Path>,
+) -> Result<(Vec<Version>, Option<String>, Vec<Print>), String> {
     let versions: Vec<Version> = origins
         .iter()
         .map(|(_, label, root)| {
-            let bytes = std::fs::read(root.join(path)).map_err(|e| tf!("Could not read {label}'s copy: {error}", label = label.as_str(), error = e.to_string()))?;
-            Ok(Version { label: label.clone(), text: String::from_utf8_lossy(&bytes).into_owned() })
+            let bytes =
+                std::fs::read(root.join(path)).map_err(|e| tf!("Could not read {label}'s copy: {error}", label = label.as_str(), error = e.to_string()))?;
+            Ok(Version {
+                label: label.clone(),
+                text: String::from_utf8_lossy(&bytes).into_owned(),
+            })
         })
         .collect::<Result<_, String>>()?;
-    let vanilla = game_dir.and_then(|dir| std::fs::read(dir.join(path)).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+    let vanilla = game_dir
+        .and_then(|dir| std::fs::read(dir.join(path)).ok())
+        .map(|b| String::from_utf8_lossy(&b).into_owned());
     let mut prints: Vec<Print> = vanilla.iter().map(|v| Print::new(VANILLA, "Vanilla", path, v)).collect();
     prints.extend(origins.iter().zip(&versions).map(|((id, label, _), v)| Print::new(id, label, path, &v.text)));
     Ok((versions, vanilla, prints))
@@ -139,8 +164,13 @@ mod tests {
 
         let loaded = load_file(path, &origins, None).unwrap();
 
-        let FileLoad::Whole(whole, prints) = loaded else { panic!("an inline script doesn't split into objects") };
-        assert_eq!(whole.sources.iter().map(|s| (s.label.as_str(), s.text.as_str())).collect::<Vec<_>>(), [("Mod A", "triggered_name = { text = a }\n"), ("Mod B", "triggered_name = { text = b }\n")]);
+        let FileLoad::Whole(whole, prints) = loaded else {
+            panic!("an inline script doesn't split into objects")
+        };
+        assert_eq!(
+            whole.sources.iter().map(|s| (s.label.as_str(), s.text.as_str())).collect::<Vec<_>>(),
+            [("Mod A", "triggered_name = { text = a }\n"), ("Mod B", "triggered_name = { text = b }\n")]
+        );
         assert!(whole.vanilla.is_none());
         assert_eq!(prints.len(), 2);
         std::fs::remove_dir_all(root).unwrap();
@@ -153,7 +183,9 @@ mod tests {
 
         let loaded = load_file(path, &origins, None).unwrap();
 
-        let FileLoad::Objects(plan, _) = loaded else { panic!("a buildings file splits into objects") };
+        let FileLoad::Objects(plan, _) = loaded else {
+            panic!("a buildings file splits into objects")
+        };
         assert_eq!(plan.items.iter().map(|i| i.key.as_str()).collect::<Vec<_>>(), ["lab", "farm"]);
         assert_eq!(plan.conflicts().count(), 1);
         std::fs::remove_dir_all(root).unwrap();
@@ -185,12 +217,27 @@ mod tests {
     #[test]
     fn validates_merged_scripts() {
         assert!(validate("common/buildings", "building_lab", "@c = 1\nbuilding_lab = { cost = @c }").is_ok());
-        assert!(validate("common/buildings", "building_lab", "building_lab = {").unwrap_err().contains("syntax error"));
-        assert!(validate("common/buildings", "building_lab", "building_other = {}").unwrap_err().contains("must define"));
-        assert!(validate("common/buildings", "building_lab", "building_lab = {}\nbuilding_extra = {}").unwrap_err().contains("nothing else"));
+        assert!(
+            validate("common/buildings", "building_lab", "building_lab = {")
+                .unwrap_err()
+                .contains("syntax error")
+        );
+        assert!(
+            validate("common/buildings", "building_lab", "building_other = {}")
+                .unwrap_err()
+                .contains("must define")
+        );
+        assert!(
+            validate("common/buildings", "building_lab", "building_lab = {}\nbuilding_extra = {}")
+                .unwrap_err()
+                .contains("nothing else")
+        );
         assert!(validate("events", "ns.1", "country_event = { id = ns.1 }\ncountry_event = { id = ns.2 }").is_err());
         assert!(validate("events", "ns.1", "country_event = { id = ns.1 }").is_ok());
-        assert_eq!(validate("localisation", "l_english:lab", "# merged: kept B\n lab:0 \"Lab\" \n").unwrap(), "lab:0 \"Lab\"");
+        assert_eq!(
+            validate("localisation", "l_english:lab", "# merged: kept B\n lab:0 \"Lab\" \n").unwrap(),
+            "lab:0 \"Lab\""
+        );
         assert!(validate("localisation", "l_english:lab", "lab:0 \"A\"\nlab:0 \"B\"").is_err());
         assert!(validate("localisation", "l_english:lab", "other:0 \"x\"").is_err());
 
@@ -206,7 +253,14 @@ mod tests {
 
         // A define is one key inside its block; the merged copy may bring the
         // `@variable` lines it needs.
-        assert!(validate("common/defines", "NGameplay.POLICY_YEARS", "@policy = 10\nNGameplay = {\n\tPOLICY_YEARS = @policy\n}").is_ok());
+        assert!(
+            validate(
+                "common/defines",
+                "NGameplay.POLICY_YEARS",
+                "@policy = 10\nNGameplay = {\n\tPOLICY_YEARS = @policy\n}"
+            )
+            .is_ok()
+        );
         assert!(validate("common/defines", "NGameplay.POLICY_YEARS", "NGameplay = {\n\tPOLICY_YEARS = 10\n\tOTHER = 1\n}").is_ok());
         assert!(validate("common/defines", "NGameplay.POLICY_YEARS", "NGameplay = {\n\tOTHER = 1\n}").is_err());
     }
@@ -215,7 +269,8 @@ mod tests {
     fn manual_save_allows_conditional_and_identical_repeats() {
         let guarded_costs = "building_gaia = { resources = { category = planet_buildings cost = { trigger = { has_trait = a } energy = 1 } cost = { trigger = { has_trait = b } energy = 2 } cost = { energy = 5 } } }";
         assert!(validate("common/buildings", "building_gaia", guarded_costs).is_ok());
-        let guarded_pictures = "country_event = { id = ns.1 picture = { trigger = { a = b } picture = GFX_a } picture = { trigger = { c = d } picture = GFX_b } picture = GFX_c }";
+        let guarded_pictures =
+            "country_event = { id = ns.1 picture = { trigger = { a = b } picture = GFX_a } picture = { trigger = { c = d } picture = GFX_b } picture = GFX_c }";
         assert!(validate("events", "ns.1", guarded_pictures).is_ok());
         assert!(validate("common/technology", "tech_a", "tech_a = { start_tech = yes start_tech = yes }").is_ok());
         assert!(validate("common/buildings", "building_lab", "building_lab = { cost = { a = 1 } cost = { a = 1 } }").is_ok());
@@ -281,6 +336,9 @@ mod tests {
                 }
             }
         }
-        println!("SURVEY {} files ({file_rejects} rejected), {objects} objects ({object_rejects} rejected)", files.len());
+        println!(
+            "SURVEY {} files ({file_rejects} rejected), {objects} objects ({object_rejects} rejected)",
+            files.len()
+        );
     }
 }

@@ -72,7 +72,12 @@ impl Editor {
             hidden: 0,
             total: analysis.report.files.len() + analysis.report.objects.len(),
             dependencies: analysis.report.files.iter().filter(|c| c.builds_on_dependencies(&analysis.depends_on)).count()
-                + analysis.report.objects.iter().filter(|c| c.builds_on_dependencies(&analysis.depends_on)).count(),
+                + analysis
+                    .report
+                    .objects
+                    .iter()
+                    .filter(|c| c.builds_on_dependencies(&analysis.depends_on))
+                    .count(),
             issues: BTreeMap::new(),
         };
         editor.recheck(analysis);
@@ -133,7 +138,9 @@ impl Editor {
             let line = row![
                 text((shown.line + 1).to_string()).font(MONO).size(12).color(c(p.muted)).width(24),
                 icon(glyph, 16, tone),
-                column![text(shown.pattern.clone()).font(MONO).size(14), text(detail).size(12).color(c(p.muted))].spacing(2).width(Fill),
+                column![text(shown.pattern.clone()).font(MONO).size(14), text(detail).size(12).color(c(p.muted))]
+                    .spacing(2)
+                    .width(Fill),
                 button(icon(icons::TRASH, 16, p.muted))
                     .padding(8)
                     .on_press(Message::RemoveLine(shown.line))
@@ -143,7 +150,10 @@ impl Editor {
             .align_y(iced::Center);
             let line = container(line).padding([8, 10]).width(Fill).style(move |_| {
                 if decided == 0 {
-                    container::Style { text_color: Some(c(p.muted)), ..surface(p.container, p.on_window, 28.0) }
+                    container::Style {
+                        text_color: Some(c(p.muted)),
+                        ..surface(p.container, p.on_window, 28.0)
+                    }
                 } else {
                     surface(p.container, p.on_window, 28.0)
                 }
@@ -152,21 +162,42 @@ impl Editor {
         }
         if rules.is_empty() {
             rows.push(text(t!("No rules yet")).size(13).color(c(p.muted)).into());
-            rows.push(text(t!("Add a rule to hide the conflicts in a folder that one mod wins, such as a merger that's meant to override them.")).size(12).color(c(p.muted)).into());
+            rows.push(
+                text(t!(
+                    "Add a rule to hide the conflicts in a folder that one mod wins, such as a merger that's meant to override them."
+                ))
+                .size(12)
+                .color(c(p.muted))
+                .into(),
+            );
         }
         let summary = if self.hidden == 0 {
             t!("Hides no conflicts")
         } else {
-            tf!("Hides {hidden} of {total}", hidden = self.hidden, total = tnf!("{count} conflict", "{count} conflicts", count = self.total))
+            tf!(
+                "Hides {hidden} of {total}",
+                hidden = self.hidden,
+                total = tnf!("{count} conflict", "{count} conflicts", count = self.total)
+            )
         };
-        let add = button(row![icon(icons::ADD, 16, p.on_accent), text(t!("Add Rule…")).size(13).color(c(p.on_accent))].spacing(6).align_y(iced::Center))
-            .padding([8, 14])
-            .on_press(Message::AddRule)
-            .style(move |_, s| pill(p.accent, p.on_accent, s));
+        let add = button(
+            row![icon(icons::ADD, 16, p.on_accent), text(t!("Add Rule…")).size(13).color(c(p.on_accent))]
+                .spacing(6)
+                .align_y(iced::Center),
+        )
+        .padding([8, 14])
+        .on_press(Message::AddRule)
+        .style(move |_, s| pill(p.accent, p.on_accent, s));
         let as_text = button(text(if self.as_text { t!("Show Rules") } else { t!("Edit as Text") }).size(13))
             .padding([8, 14])
             .on_press(Message::AsText(!self.as_text))
-            .style(move |_, s| if self.as_text { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+            .style(move |_, s| {
+                if self.as_text {
+                    pill(p.secondary, p.on_window, s)
+                } else {
+                    ghost(p.on_window, s)
+                }
+            });
         let guide = if self.as_text {
             let editor = container(
                 text_editor(&self.text)
@@ -206,14 +237,22 @@ impl Editor {
         .spacing(16)
         .align_y(iced::Center);
         let body = column![
-            row![text(summary).size(13).color(c(p.muted)), space().width(Fill), add, as_text].spacing(8).align_y(iced::Center),
+            row![text(summary).size(13).color(c(p.muted)), space().width(Fill), add, as_text]
+                .spacing(8)
+                .align_y(iced::Center),
             toggler_card(p, dependency.into()),
             column(rows).spacing(6),
             guide,
             row![
                 space().width(Fill),
-                button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::CloseEditor).style(move |_, s| ghost(p.on_window, s)),
-                button(text(t!("Save")).size(14)).padding([10, 18]).on_press(Message::Save).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                button(text(t!("Cancel")).size(14))
+                    .padding([10, 18])
+                    .on_press(Message::CloseEditor)
+                    .style(move |_, s| ghost(p.on_window, s)),
+                button(text(t!("Save")).size(14))
+                    .padding([10, 18])
+                    .on_press(Message::Save)
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
             ]
             .spacing(8),
         ]
@@ -250,7 +289,9 @@ impl Builder {
         if folders.is_empty() {
             return None;
         }
-        let start = folder.and_then(|f| folders.iter().position(|name| name.eq_ignore_ascii_case(f.trim_matches('/')))).unwrap_or(0);
+        let start = folder
+            .and_then(|f| folders.iter().position(|name| name.eq_ignore_ascii_case(f.trim_matches('/'))))
+            .unwrap_or(0);
         let mut builder = Self {
             folders,
             folder: start,
@@ -282,7 +323,14 @@ impl Builder {
         self.picked = self.preferred.and_then(|p| ranked.iter().position(|(m, _)| *m == p)).unwrap_or(0);
         self.labels = ranked
             .iter()
-            .map(|&(position, count)| tnf!("{mod_name} (wins {count})", "{mod_name} (wins {count})", count = count, mod_name = analysis.name(position)))
+            .map(|&(position, count)| {
+                tnf!(
+                    "{mod_name} (wins {count})",
+                    "{mod_name} (wins {count})",
+                    count = count,
+                    mod_name = analysis.name(position)
+                )
+            })
             .collect();
         self.mods = ranked.into_iter().map(|(position, _)| position).collect();
         self.refresh(analysis);
@@ -301,9 +349,19 @@ impl Builder {
         self.hides.clear();
         self.stays.clear();
         self.line = None;
-        let (Some(folder), Some(&winner)) = (self.folders.get(self.folder), self.mods.get(self.picked)) else { return };
+        let (Some(folder), Some(&winner)) = (self.folders.get(self.folder), self.mods.get(self.picked)) else {
+            return;
+        };
         self.line = Some(ignore_rules::won_by(folder, analysis.name(winner)));
-        let others = |conflict: &Listed| conflict.mods.iter().filter(|&&p| p != winner).map(|&p| analysis.name(p)).collect::<Vec<_>>().join(", ");
+        let others = |conflict: &Listed| {
+            conflict
+                .mods
+                .iter()
+                .filter(|&&p| p != winner)
+                .map(|&p| analysis.name(p))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
         for conflict in in_folder(analysis, folder) {
             if conflict.winner == Some(winner) {
                 let detail = tf!("Wins over {mods}", mods = others(&conflict));
@@ -324,13 +382,21 @@ impl Builder {
                     .width(Fill)
                     .padding([7, 12])
                     .on_press(message(i))
-                    .style(move |_, s| if i == selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                    .style(move |_, s| {
+                        if i == selected {
+                            pill(p.secondary, p.on_window, s)
+                        } else {
+                            ghost(p.on_window, s)
+                        }
+                    })
                     .into()
             }))
             .spacing(2);
             column![
                 text(title).size(13).color(c(p.muted)),
-                container(scrollable(buttons).height(130)).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)),
+                container(scrollable(buttons).height(130))
+                    .width(Fill)
+                    .style(move |_| surface(p.container, p.on_window, 28.0)),
             ]
             .spacing(6)
             .into()
@@ -350,7 +416,11 @@ impl Builder {
             let mut list: Element<'a, Message> = scrollable(list).height(150).into();
             if rows.len() > PREVIEW_ROWS {
                 let mut both = column![list];
-                both = both.push(text(tnf!("And {count} more", "And {count} more", count = rows.len() - PREVIEW_ROWS)).size(12).color(c(p.muted)));
+                both = both.push(
+                    text(tnf!("And {count} more", "And {count} more", count = rows.len() - PREVIEW_ROWS))
+                        .size(12)
+                        .color(c(p.muted)),
+                );
                 list = both.into();
             }
             list
@@ -362,21 +432,43 @@ impl Builder {
         let body = column![
             row![
                 container(choices(t!("Folder"), &self.folders, self.folder, Message::Folder)).width(FillPortion(1)),
-                container(choices(tf!("Mod · {hint}", hint = t!("The rule hides a conflict while this mod's version is the one the game uses")), &self.labels, self.picked, Message::Mod)).width(FillPortion(1)),
+                container(choices(
+                    tf!(
+                        "Mod · {hint}",
+                        hint = t!("The rule hides a conflict while this mod's version is the one the game uses")
+                    ),
+                    &self.labels,
+                    self.picked,
+                    Message::Mod
+                ))
+                .width(FillPortion(1)),
             ]
             .spacing(12),
-            container(rule).padding([8, 12]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)),
+            container(rule)
+                .padding([8, 12])
+                .width(Fill)
+                .style(move |_| surface(p.container, p.on_window, 28.0)),
             text(tnf!("Hides {count} conflict", "Hides {count} conflicts", count = self.hides.len())).size(15),
             rows(&self.hides),
             column![
-                text(tnf!("Still Shown: {count} Conflict", "Still Shown: {count} Conflicts", count = self.stays.len())).size(15),
-                text(t!("Another mod's version is used here, so the rule leaves these shown.")).size(12).color(c(p.muted)),
+                text(tnf!(
+                    "Still Shown: {count} Conflict",
+                    "Still Shown: {count} Conflicts",
+                    count = self.stays.len()
+                ))
+                .size(15),
+                text(t!("Another mod's version is used here, so the rule leaves these shown."))
+                    .size(12)
+                    .color(c(p.muted)),
                 rows(&self.stays),
             ]
             .spacing(6),
             row![
                 space().width(Fill),
-                button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::CloseBuilder).style(move |_, s| ghost(p.on_window, s)),
+                button(text(t!("Cancel")).size(14))
+                    .padding([10, 18])
+                    .on_press(Message::CloseBuilder)
+                    .style(move |_, s| ghost(p.on_window, s)),
                 button(text(t!("Add Rule")).size(14))
                     .padding([10, 18])
                     .on_press_maybe(self.line.is_some().then_some(Message::ConfirmRule))
@@ -524,11 +616,7 @@ impl State {
 /// `rules` with `line` added at the end, on a line of its own.
 fn with_line(rules: &str, line: &str) -> String {
     let rules = rules.trim_end();
-    if rules.is_empty() {
-        line.to_owned()
-    } else {
-        format!("{rules}\n{line}")
-    }
+    if rules.is_empty() { line.to_owned() } else { format!("{rules}\n{line}") }
 }
 
 /// Removes line `line` (from 0) from the rules text.
@@ -549,7 +637,11 @@ fn remove_line(text: &str, line: usize) -> String {
 fn condition(shown: &Shown) -> String {
     match (&shown.winner, shown.mods.is_empty()) {
         (Some(winner), true) => tf!("Where {mod_name} wins", mod_name = winner),
-        (Some(winner), false) => tf!("Where {mod_name} wins, and only {mods} conflict", mod_name = winner, mods = shown.mods.join(", ")),
+        (Some(winner), false) => tf!(
+            "Where {mod_name} wins, and only {mods} conflict",
+            mod_name = winner,
+            mods = shown.mods.join(", ")
+        ),
         (None, false) => tf!("Only when exactly {mods} conflict", mods = shown.mods.join(", ")),
         (None, true) => t!("Everything that matches"),
     }
@@ -592,11 +684,15 @@ struct Listed {
 fn in_folder(analysis: &Analysis, folder: &str) -> Vec<Listed> {
     let rules = Rules::parse(folder);
     let report = &analysis.report;
-    let objects = report.objects.iter().filter(|c| rules.hiding_object(c, &analysis.names).is_some()).map(|c| Listed {
-        name: c.key.clone(),
-        winner: c.winner().map(|(i, _)| c.definitions[i].mod_position),
-        mods: c.definitions.iter().map(|d| d.mod_position).collect(),
-    });
+    let objects = report
+        .objects
+        .iter()
+        .filter(|c| rules.hiding_object(c, &analysis.names).is_some())
+        .map(|c| Listed {
+            name: c.key.clone(),
+            winner: c.winner().map(|(i, _)| c.definitions[i].mod_position),
+            mods: c.definitions.iter().map(|d| d.mod_position).collect(),
+        });
     let files = report.files.iter().filter(|c| rules.hiding_file(c, &analysis.names).is_some()).map(|c| Listed {
         name: c.path.rsplit('/').next().unwrap_or(&c.path).to_owned(),
         winner: c.mods.last().copied(),
@@ -612,24 +708,39 @@ fn sheet<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, close: M
         .width(740)
         .max_height(680)
         .style(move |_| container::Style {
-            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
             ..surface(p.container_high, p.on_window, 28.0)
         });
-    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() }))
-        .on_press(close);
+    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+        ..Default::default()
+    }))
+    .on_press(close);
     stack![scrim, container(opaque(card)).center(Fill)].into()
 }
 
 /// A card with one switch in it, for the dependency option.
 fn toggler_card<'a>(p: &'a Palette, content: Element<'a, Message>) -> Element<'a, Message> {
-    container(content).padding([12, 16]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
+    container(content)
+        .padding([12, 16])
+        .width(Fill)
+        .style(move |_| surface(p.container, p.on_window, 28.0))
+        .into()
 }
 
 /// The raw rules field's colours, to match the app's other text fields.
 fn palette_editor(p: &Palette) -> text_editor::Style {
     text_editor::Style {
         background: Background::Color(c(p.container)),
-        border: iced::Border { radius: 20.0.into(), width: 0.0, color: c(p.outline) },
+        border: iced::Border {
+            radius: 20.0.into(),
+            width: 0.0,
+            color: c(p.outline),
+        },
         placeholder: c(p.muted),
         value: c(p.on_window),
         selection: c(p.secondary),

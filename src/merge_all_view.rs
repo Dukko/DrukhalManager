@@ -82,7 +82,11 @@ fn next_run() -> u64 {
 /// there are any, else the files.
 pub fn select(picks: &[Pick]) -> Vec<Pick> {
     let objects: Vec<Pick> = picks.iter().copied().filter(|p| matches!(p, Pick::Object(_))).collect();
-    if objects.is_empty() { picks.iter().copied().filter(|p| matches!(p, Pick::File(_))).collect() } else { objects }
+    if objects.is_empty() {
+        picks.iter().copied().filter(|p| matches!(p, Pick::File(_))).collect()
+    } else {
+        objects
+    }
 }
 
 /// What the scan and the patch say about one conflict, gathered on the UI
@@ -221,7 +225,10 @@ enum Stage {
 enum RowState {
     Idle,
     Merging,
-    Saved { note: String, tooltip: String },
+    Saved {
+        note: String,
+        tooltip: String,
+    },
     /// A file saved with some objects left unmerged, and why.
     Partial(String),
     Failed(String),
@@ -240,7 +247,14 @@ impl Row {
     fn new(prepared: Prepared) -> Self {
         let selected = !prepared.merged && prepared.selectable();
         let result = prepared.saved.clone();
-        Self { prepared, selected, state: RowState::Idle, thinking: String::new(), result, shown: false }
+        Self {
+            prepared,
+            selected,
+            state: RowState::Idle,
+            thinking: String::new(),
+            result,
+            shown: false,
+        }
     }
 }
 
@@ -252,7 +266,11 @@ impl Prepared {
 
 /// Which rows to merge, and in what order.
 fn chosen(rows: &[Row]) -> Vec<usize> {
-    rows.iter().enumerate().filter(|(_, r)| r.selected && r.prepared.selectable()).map(|(i, _)| i).collect()
+    rows.iter()
+        .enumerate()
+        .filter(|(_, r)| r.selected && r.prepared.selectable())
+        .map(|(i, _)| i)
+        .collect()
 }
 
 /// What the ticked rows add up to.
@@ -289,7 +307,13 @@ struct Batch {
 impl Batch {
     fn new(rows: Vec<usize>, parallel: usize) -> Self {
         let total = rows.len();
-        Self { pending: rows.into(), active: Vec::new(), parallel: parallel.clamp(1, total.max(1)), total, finished: 0 }
+        Self {
+            pending: rows.into(),
+            active: Vec::new(),
+            parallel: parallel.clamp(1, total.max(1)),
+            total,
+            finished: 0,
+        }
     }
 
     /// The next row to start, if a merge slot is free.
@@ -372,17 +396,37 @@ impl State {
         let inputs: Vec<Input> = picks.iter().filter_map(|&pick| input(analysis, library, pick)).collect();
         let baselines = inputs.iter().map(|input| input.entry.clone()).collect();
         let shared = Shared {
-            roots: analysis.roots.iter().enumerate().filter_map(|(at, root)| Some(ScriptRoot { id: analysis.ids.get(at)?.clone(), label: analysis.names.get(at)?.clone(), root: root.clone()? })).collect(),
+            roots: analysis
+                .roots
+                .iter()
+                .enumerate()
+                .filter_map(|(at, root)| {
+                    Some(ScriptRoot {
+                        id: analysis.ids.get(at)?.clone(),
+                        label: analysis.names.get(at)?.clone(),
+                        root: root.clone()?,
+                    })
+                })
+                .collect(),
             game_dir: library.game_dir(),
             game_version: library.game_version().map(str::to_owned),
         };
         let state = Self::loading(title, files, library.settings.merges_at_once(), baselines, patch_context(library));
         let run = state.run;
         let settings = library.settings.clone();
-        let task = Task::perform(async move { tokio::task::spawn_blocking(move || load(&shared, inputs, settings)).await.ok() }, move |ready| match ready {
-            Some(ready) => Message::Loaded(run, Box::new(ready)),
-            None => Message::Loaded(run, Box::new(Ready { rows: Vec::new(), provider: None })),
-        });
+        let task = Task::perform(
+            async move { tokio::task::spawn_blocking(move || load(&shared, inputs, settings)).await.ok() },
+            move |ready| match ready {
+                Some(ready) => Message::Loaded(run, Box::new(ready)),
+                None => Message::Loaded(
+                    run,
+                    Box::new(Ready {
+                        rows: Vec::new(),
+                        provider: None,
+                    }),
+                ),
+            },
+        );
         (state, task)
     }
 
@@ -435,7 +479,10 @@ impl State {
                 self.provider = provider.clone();
                 self.stage = Stage::Ready;
                 match provider {
-                    Some(provider) => Task::perform(async move { tokio::task::spawn_blocking(move || ai::price(&provider)).await.ok().flatten() }, move |price| Message::Price(run, price)),
+                    Some(provider) => Task::perform(
+                        async move { tokio::task::spawn_blocking(move || ai::price(&provider)).await.ok().flatten() },
+                        move |price| Message::Price(run, price),
+                    ),
                     None => Task::none(),
                 }
             }
@@ -554,7 +601,10 @@ impl State {
         if self.stage == Stage::Running && self.batch.as_ref().is_some_and(Batch::is_over) {
             self.stage = Stage::Done;
             let total = self.batch.as_ref().map_or(0, |b| b.total);
-            events.push(Event::Notice(tf!("Merged {saved} of {total}", saved = self.totals.saved, total = total), self.totals.saved == 0 && total > 0));
+            events.push(Event::Notice(
+                tf!("Merged {saved} of {total}", saved = self.totals.saved, total = total),
+                self.totals.saved == 0 && total > 0,
+            ));
             if !self.visible {
                 events.push(Event::Closed);
             }
@@ -578,7 +628,17 @@ impl State {
             Unit::Object(job) => {
                 let provider = self.provider.clone()?;
                 self.mark_merging(i);
-                Some(spawn(self.run, i, move |on| Finished::Object(ai::merge_checked_cancellable(&provider, &job.ctx, job.vanilla.as_ref(), &job.sources, None, None, on))))
+                Some(spawn(self.run, i, move |on| {
+                    Finished::Object(ai::merge_checked_cancellable(
+                        &provider,
+                        &job.ctx,
+                        job.vanilla.as_ref(),
+                        &job.sources,
+                        None,
+                        None,
+                        on,
+                    ))
+                }))
             }
             Unit::File(job) => {
                 let provider = self.provider.clone()?;
@@ -604,7 +664,9 @@ impl State {
         if now.is_none() || now != self.context {
             return Err(t!("The collection changed since Merge All started, so this result was not saved"));
         }
-        let (Some(Some(baseline)), Some(patch)) = (self.baselines.get(i), library.patch.as_ref()) else { return Ok(()) };
+        let (Some(Some(baseline)), Some(patch)) = (self.baselines.get(i), library.patch.as_ref()) else {
+            return Ok(());
+        };
         if entry_unchanged(baseline, &self.rows[i].prepared.unit, patch) {
             Ok(())
         } else {
@@ -627,14 +689,19 @@ impl State {
         self.settle(
             i,
             match outcome {
-                Ok(_) => RowState::Saved { note: tf!("Used as it is: {reason}", reason = resolved.reason.as_str()), tooltip: t!("Saved to the patch without AI") },
+                Ok(_) => RowState::Saved {
+                    note: tf!("Used as it is: {reason}", reason = resolved.reason.as_str()),
+                    tooltip: t!("Saved to the patch without AI"),
+                },
                 Err(e) => RowState::Failed(e),
             },
         );
     }
 
     fn save_combined(&mut self, library: &mut Library, i: usize, job: &FileJob) {
-        let outcome = self.unchanged(library, i).and_then(|()| save_file(self, library, job, &job.plan, &StagedScripts::default(), false));
+        let outcome = self
+            .unchanged(library, i)
+            .and_then(|()| save_file(self, library, job, &job.plan, &StagedScripts::default(), false));
         if outcome.is_ok() {
             self.totals.without_ai += 1;
         }
@@ -642,7 +709,10 @@ impl State {
         self.settle(
             i,
             match outcome {
-                Ok(()) => RowState::Saved { note: t!("Combined without AI"), tooltip: t!("Merged into the patch") },
+                Ok(()) => RowState::Saved {
+                    note: t!("Combined without AI"),
+                    tooltip: t!("Merged into the patch"),
+                },
                 Err(e) => RowState::Failed(e),
             },
         );
@@ -673,7 +743,9 @@ impl State {
     }
 
     fn save_merged_object(&mut self, library: &mut Library, i: usize, checked: Checked) -> RowState {
-        let Unit::Object(job) = self.rows[i].prepared.unit.clone() else { return RowState::Failed(t!("The merge failed unexpectedly")) };
+        let Unit::Object(job) = self.rows[i].prepared.unit.clone() else {
+            return RowState::Failed(t!("The merge failed unexpectedly"));
+        };
         self.count(1 + usize::from(checked.retried) + checked.scripts.len(), checked.merged.usage);
         // Shown even when rejected, to see what went wrong.
         self.rows[i].result = Some(checked.merged.script.clone());
@@ -684,24 +756,44 @@ impl State {
                 .map_err(|e| tf!("The model's result was rejected, even after a correction: {error}", error = e.as_str()))?;
             self.unchanged(library, i)?;
             self.ensure_backup(library)?;
-            library.save_merge_with_scripts(&job.category, &job.key, &script, job.prints.clone(), &checked.scripts).map(drop)
+            library
+                .save_merge_with_scripts(&job.category, &job.key, &script, job.prints.clone(), &checked.scripts)
+                .map(drop)
         })();
         if let Err(e) = saved {
             return RowState::Failed(e);
         }
         let mut notes = checked.merged.notes.clone();
         if !checked.scripts.is_empty() {
-            notes.push_str(&tnf!(" · {count} replaced inline script merged", " · {count} replaced inline scripts merged", count = checked.scripts.len()));
+            notes.push_str(&tnf!(
+                " · {count} replaced inline script merged",
+                " · {count} replaced inline scripts merged",
+                count = checked.scripts.len()
+            ));
         }
-        let note = if checked.retried { tf!("Corrected after a rejected first try. {notes}", notes = notes.as_str()).trim_end().to_owned() } else { notes };
-        RowState::Saved { note, tooltip: t!("Merged into the patch") }
+        let note = if checked.retried {
+            tf!("Corrected after a rejected first try. {notes}", notes = notes.as_str())
+                .trim_end()
+                .to_owned()
+        } else {
+            notes
+        };
+        RowState::Saved {
+            note,
+            tooltip: t!("Merged into the patch"),
+        }
     }
 
     fn save_merged_file(&mut self, library: &mut Library, i: usize, run: FileRun) -> RowState {
-        let Unit::File(job) = self.rows[i].prepared.unit.clone() else { return RowState::Failed(t!("The merge failed unexpectedly")) };
+        let Unit::File(job) = self.rows[i].prepared.unit.clone() else {
+            return RowState::Failed(t!("The merge failed unexpectedly"));
+        };
         self.count(run.ai_calls, run.counted.then_some(run.used));
         self.rows[i].result = Some(run.plan.render());
-        if let Err(e) = self.unchanged(library, i).and_then(|()| save_file(self, library, &job, &run.plan, &run.staged, !job.conflicts.is_empty())) {
+        if let Err(e) = self
+            .unchanged(library, i)
+            .and_then(|()| save_file(self, library, &job, &run.plan, &run.staged, !job.conflicts.is_empty()))
+        {
             return RowState::Failed(e);
         }
         if run.problems.is_empty() {
@@ -744,11 +836,17 @@ impl State {
     }
 
     pub fn view<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
-        let model = self.provider.as_ref().map_or_else(|| t!("No AI provider set up"), |provider| tf!("with {model}", model = provider.model_name()));
+        let model = self
+            .provider
+            .as_ref()
+            .map_or_else(|| t!("No AI provider set up"), |provider| tf!("with {model}", model = provider.model_name()));
         let action: Element<'a, Message> = match self.stage {
             Stage::Running => {
                 let stopping = self.stopping;
-                let stop = button(text(if stopping { t!("Stopping…") } else { t!("Stop") }).size(14)).padding([10, 18]).on_press_maybe((!stopping).then_some(Message::Stop)).style(move |_, s| pill(p.container_high, p.on_window, s));
+                let stop = button(text(if stopping { t!("Stopping…") } else { t!("Stop") }).size(14))
+                    .padding([10, 18])
+                    .on_press_maybe((!stopping).then_some(Message::Stop))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s));
                 tooltip(stop, text(t!("Stop after the object being merged")).size(12), tooltip::Position::Bottom).into()
             }
             Stage::Ready => {
@@ -762,13 +860,25 @@ impl State {
                 } else {
                     tnf!("Merge {count} Object", "Merge {count} Objects", count = summary.count)
                 };
-                button(text(label).size(14).color(c(p.on_accent))).padding([10, 18]).on_press_maybe((summary.count > 0).then_some(Message::Start)).style(move |_, s| pill(p.accent, p.on_accent, s)).into()
+                button(text(label).size(14).color(c(p.on_accent)))
+                    .padding([10, 18])
+                    .on_press_maybe((summary.count > 0).then_some(Message::Start))
+                    .style(move |_, s| pill(p.accent, p.on_accent, s))
+                    .into()
             }
             Stage::Loading | Stage::Done => space().into(),
         };
-        let close = button(text(if self.stage == Stage::Running { t!("Hide") } else { t!("Close") }).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s));
+        let close = button(text(if self.stage == Stage::Running { t!("Hide") } else { t!("Close") }).size(14))
+            .padding([10, 18])
+            .on_press(Message::Close)
+            .style(move |_, s| ghost(p.on_window, s));
         let head = row![
-            column![text(tf!("Merge {title}", title = self.title.as_str())).size(20), text(model).size(12).color(c(p.muted))].spacing(2).width(Fill),
+            column![
+                text(tf!("Merge {title}", title = self.title.as_str())).size(20),
+                text(model).size(12).color(c(p.muted))
+            ]
+            .spacing(2)
+            .width(Fill),
             action,
             close,
         ]
@@ -781,14 +891,24 @@ impl State {
         }
         if self.stage == Stage::Ready && self.rows.len() > 1 {
             let all = self.rows.iter().filter(|r| r.prepared.selectable()).all(|r| r.selected);
-            body = body.push(row![button(text(if all { t!("Select None") } else { t!("Select All") }).size(13)).padding([6, 14]).on_press(Message::SelectAll(!all)).style(move |_, s| ghost(p.accent, s))]);
+            body = body.push(row![
+                button(text(if all { t!("Select None") } else { t!("Select All") }).size(13))
+                    .padding([6, 14])
+                    .on_press(Message::SelectAll(!all))
+                    .style(move |_, s| ghost(p.accent, s))
+            ]);
         }
         let mut list = column![].spacing(6);
         for (i, row) in self.rows.iter().enumerate() {
             list = list.push(self.row_view(p, i, row));
         }
         body = body.push(scrollable(list).height(Fill));
-        container(body).padding(12).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 0.0)).into()
+        container(body)
+            .padding(12)
+            .width(Fill)
+            .height(Fill)
+            .style(move |_| surface(p.window, p.on_window, 0.0))
+            .into()
     }
 
     /// The call count and cost before the run, the progress during it, and
@@ -804,10 +924,18 @@ impl State {
             lines = lines.push(text(detail).size(12).color(c(p.muted)));
         }
         if let Some(batch) = &self.batch {
-            let fraction = if self.stage == Stage::Done { batch.total as f32 } else { batch.finished as f32 };
+            let fraction = if self.stage == Stage::Done {
+                batch.total as f32
+            } else {
+                batch.finished as f32
+            };
             lines = lines.push(progress_bar(0.0..=batch.total.max(1) as f32, fraction).girth(6));
         }
-        container(lines).padding([12, 16]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
+        container(lines)
+            .padding([12, 16])
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .into()
     }
 
     fn estimate_lines(&self) -> (String, String) {
@@ -818,17 +946,29 @@ impl State {
         if summary.calls == 0 {
             return if self.files {
                 (
-                    tnf!("No AI calls needed · {count} file can be combined as they are", "No AI calls needed · {count} files can be combined as they are", count = summary.free),
+                    tnf!(
+                        "No AI calls needed · {count} file can be combined as they are",
+                        "No AI calls needed · {count} files can be combined as they are",
+                        count = summary.free
+                    ),
                     t!("In each of these, every object is the same in every copy, only in some of them, or changed by only one mod."),
                 )
             } else {
                 (
-                    tnf!("No AI calls needed · {count} version can be used as it is", "No AI calls needed · {count} versions can be used as they are", count = summary.free),
+                    tnf!(
+                        "No AI calls needed · {count} version can be used as it is",
+                        "No AI calls needed · {count} versions can be used as they are",
+                        count = summary.free
+                    ),
                     t!("Each of these was changed by only one mod, or is the same in every mod."),
                 )
             };
         }
-        let without_ai = if summary.free > 0 { tf!(" · {count} without AI", count = summary.free) } else { String::new() };
+        let without_ai = if summary.free > 0 {
+            tf!(" · {count} without AI", count = summary.free)
+        } else {
+            String::new()
+        };
         let calls = tnf!("{count} AI call", "{count} AI calls", count = summary.calls);
         let total = summary.estimate;
         let line = tf!(
@@ -861,7 +1001,12 @@ impl State {
             let progress = match active.as_slice() {
                 [] => tf!("{done} of {total} done", done = batch.finished, total = batch.total),
                 [name] => tf!("Merging {done} of {total}: {key}", done = batch.finished + 1, total = batch.total, key = *name),
-                many => tf!("{done} of {total} done · merging {count} at once", done = batch.finished, total = batch.total, count = many.len()),
+                many => tf!(
+                    "{done} of {total} done · merging {count} at once",
+                    done = batch.finished,
+                    total = batch.total,
+                    count = many.len()
+                ),
             };
             return (progress, String::new());
         }
@@ -882,7 +1027,12 @@ impl State {
             t!("No AI calls were needed")
         } else if totals.counted {
             let cost = totals.used.cost.map(|cost| tf!(" · cost {cost}", cost = dollars(cost))).unwrap_or_default();
-            tf!("Used {input} tokens in and {output} out{cost}", input = tokens(totals.used.input), output = tokens(totals.used.output), cost = cost.as_str())
+            tf!(
+                "Used {input} tokens in and {output} out{cost}",
+                input = tokens(totals.used.input),
+                output = tokens(totals.used.output),
+                cost = cost.as_str()
+            )
         } else {
             t!("The provider didn't report token usage")
         };
@@ -891,7 +1041,9 @@ impl State {
 
     fn row_view<'a>(&'a self, p: &'a Palette, i: usize, row: &'a Row) -> Element<'a, Message> {
         let lead: Element<'a, Message> = match (&self.stage, &row.state) {
-            (Stage::Ready, _) => checkbox(row.selected).on_toggle_maybe(row.prepared.selectable().then_some(move |_| Message::Toggle(i))).into(),
+            (Stage::Ready, _) => checkbox(row.selected)
+                .on_toggle_maybe(row.prepared.selectable().then_some(move |_| Message::Toggle(i)))
+                .into(),
             (_, RowState::Merging) => text("…").size(16).color(c(p.accent)).into(),
             (_, RowState::Saved { .. }) => icon(icons::OK, 18, p.success),
             (_, RowState::Partial(_) | RowState::Failed(_)) => icon(icons::WARNING, 18, p.warning),
@@ -903,9 +1055,21 @@ impl State {
             _ => row.prepared.subtitle.clone(),
         };
         let title = row.prepared.title.as_str();
-        let mut line = row![lead, column![text(title).font(MONO).size(13), text(subtitle).size(12).color(c(p.muted))].spacing(2).width(Fill)].spacing(12).align_y(iced::Center);
+        let mut line = row![
+            lead,
+            column![text(title).font(MONO).size(13), text(subtitle).size(12).color(c(p.muted))]
+                .spacing(2)
+                .width(Fill)
+        ]
+        .spacing(12)
+        .align_y(iced::Center);
         if row.result.is_some() {
-            line = line.push(button(icon(if row.shown { icons::HIDE } else { icons::REVEAL }, 16, p.on_window)).padding(8).on_press(Message::Show(i)).style(move |_, s| ghost(p.on_window, s)));
+            line = line.push(
+                button(icon(if row.shown { icons::HIDE } else { icons::REVEAL }, 16, p.on_window))
+                    .padding(8)
+                    .on_press(Message::Show(i))
+                    .style(move |_, s| ghost(p.on_window, s)),
+            );
         }
         let mut card = column![line].spacing(8);
         if row.state == RowState::Merging {
@@ -917,9 +1081,19 @@ impl State {
         if row.shown
             && let Some(result) = &row.result
         {
-            card = card.push(container(scrollable(text(result.as_str()).font(MONO).size(12)).height(iced::Length::Shrink)).padding(10).max_height(360).width(Fill).style(move |_| surface(p.window, p.on_window, 20.0)));
+            card = card.push(
+                container(scrollable(text(result.as_str()).font(MONO).size(12)).height(iced::Length::Shrink))
+                    .padding(10)
+                    .max_height(360)
+                    .width(Fill)
+                    .style(move |_| surface(p.window, p.on_window, 20.0)),
+            );
         }
-        container(card).padding([10, 14]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 28.0)).into()
+        container(card)
+            .padding([10, 14])
+            .width(Fill)
+            .style(move |_| surface(p.container_low, p.on_window, 28.0))
+            .into()
     }
 }
 
@@ -928,12 +1102,30 @@ fn input(analysis: &Analysis, library: &Library, pick: Pick) -> Option<Input> {
     match pick {
         Pick::Object(i) => {
             let object = analysis.report.objects.get(i)?;
-            let stale = library.stale.iter().any(|s| s.object.as_ref().is_some_and(|(category, key)| *category == object.category && *key == object.key));
-            let saved = library.patch.as_ref().and_then(|p| p.get(&object.category, &object.key)).map(|m| m.script.clone());
+            let stale = library.stale.iter().any(|s| {
+                s.object
+                    .as_ref()
+                    .is_some_and(|(category, key)| *category == object.category && *key == object.key)
+            });
+            let saved = library
+                .patch
+                .as_ref()
+                .and_then(|p| p.get(&object.category, &object.key))
+                .map(|m| m.script.clone());
             let origins = object
                 .definitions
                 .iter()
-                .filter_map(|d| Some((d.mod_position, (analysis.ids.get(d.mod_position)?.clone(), analysis.names.get(d.mod_position)?.clone(), analysis.roots.get(d.mod_position)?.clone()?, d.file.clone()))))
+                .filter_map(|d| {
+                    Some((
+                        d.mod_position,
+                        (
+                            analysis.ids.get(d.mod_position)?.clone(),
+                            analysis.names.get(d.mod_position)?.clone(),
+                            analysis.roots.get(d.mod_position)?.clone()?,
+                            d.file.clone(),
+                        ),
+                    ))
+                })
                 .collect();
             let winner = object.winner().and_then(|(w, reason)| {
                 let d = object.definitions.get(w)?;
@@ -945,16 +1137,34 @@ fn input(analysis: &Analysis, library: &Library, pick: Pick) -> Option<Input> {
                 merged: saved.is_some() && !stale,
                 saved,
                 entry,
-                kind: Kind::Object { category: object.category.clone(), origins, winner, replace_path_mods: replace_path_mods(analysis, &object.category) },
+                kind: Kind::Object {
+                    category: object.category.clone(),
+                    origins,
+                    winner,
+                    replace_path_mods: replace_path_mods(analysis, &object.category),
+                },
             })
         }
         Pick::File(i) => {
             let file = analysis.report.files.get(i)?;
             let stale = library.stale.iter().any(|s| s.object.is_none() && s.path.eq_ignore_ascii_case(&file.path));
-            let origins = file.mods.iter().filter_map(|&m| Some((analysis.ids.get(m)?.clone(), analysis.names.get(m)?.clone(), analysis.roots.get(m)?.clone()?))).collect();
+            let origins = file
+                .mods
+                .iter()
+                .filter_map(|&m| Some((analysis.ids.get(m)?.clone(), analysis.names.get(m)?.clone(), analysis.roots.get(m)?.clone()?)))
+                .collect();
             let folder = conflicts_folder(&file.path);
             let entry = library.patch.as_ref().map(|p| Entry::File(p.get_file(&file.path).cloned()));
-            Some(Input { name: file.path.clone(), merged: library.merged_file(&file.path) && !stale, saved: None, kind: Kind::File { origins, replace_path_mods: replace_path_mods(analysis, &folder) }, entry })
+            Some(Input {
+                name: file.path.clone(),
+                merged: library.merged_file(&file.path) && !stale,
+                saved: None,
+                kind: Kind::File {
+                    origins,
+                    replace_path_mods: replace_path_mods(analysis, &folder),
+                },
+                entry,
+            })
         }
     }
 }
@@ -980,7 +1190,12 @@ fn conflicts_folder(path: &str) -> String {
 }
 
 fn replace_path_mods(analysis: &Analysis, folder: &str) -> Vec<String> {
-    analysis.report.replace_path_mods(folder).into_iter().filter_map(|p| analysis.names.get(p).cloned()).collect()
+    analysis
+        .report
+        .replace_path_mods(folder)
+        .into_iter()
+        .filter_map(|p| analysis.names.get(p).cloned())
+        .collect()
 }
 
 /// Reads every version of every conflict, works out what each needs and
@@ -993,7 +1208,9 @@ fn load(shared: &Shared, inputs: Vec<Input>, settings: Settings) -> Ready {
 
     let mut keys: BTreeMap<&str, Vec<String>> = BTreeMap::new();
     for input in &inputs {
-        if let Kind::Object { category, replace_path_mods, .. } = &input.kind
+        if let Kind::Object {
+            category, replace_path_mods, ..
+        } = &input.kind
             && replace_path_mods.is_empty()
         {
             keys.entry(category.as_str()).or_default().push(input.name.clone());
@@ -1021,20 +1238,54 @@ fn load(shared: &Shared, inputs: Vec<Input>, settings: Settings) -> Ready {
 }
 
 fn already(merged: bool, subtitle: String) -> String {
-    if merged { tf!("Already merged · {subtitle}", subtitle = subtitle.as_str()) } else { subtitle }
+    if merged {
+        tf!("Already merged · {subtitle}", subtitle = subtitle.as_str())
+    } else {
+        subtitle
+    }
 }
 
 fn prepare_object(shared: &Shared, input: Input, vanilla: Option<Source>) -> Prepared {
     let Input { name, merged, saved, kind, .. } = input;
-    let Kind::Object { category, origins, winner, replace_path_mods } = kind else { unreachable!("objects are prepared as objects") };
+    let Kind::Object {
+        category,
+        origins,
+        winner,
+        replace_path_mods,
+    } = kind
+    else {
+        unreachable!("objects are prepared as objects")
+    };
     let loaded = merge_dialog::load_with(&category, &name, vanilla, origins.iter().map(|(_, o)| o.clone()).collect());
-    let nothing = |subtitle: String| Prepared { title: name.clone(), subtitle, merged, saved: saved.clone(), unit: Unit::Nothing, free: false, calls: 0, estimate: Estimate::default() };
+    let nothing = |subtitle: String| Prepared {
+        title: name.clone(),
+        subtitle,
+        merged,
+        saved: saved.clone(),
+        unit: Unit::Nothing,
+        free: false,
+        calls: 0,
+        estimate: Estimate::default(),
+    };
     if !loaded.mergeable() {
         let missing = loaded.missing.join(", ");
-        return nothing(if missing.is_empty() { t!("Nothing to merge") } else { tf!("Could not find it in: {mods}", mods = missing.as_str()) });
+        return nothing(if missing.is_empty() {
+            t!("Nothing to merge")
+        } else {
+            tf!("Could not find it in: {mods}", mods = missing.as_str())
+        });
     }
     let has_replace = !replace_path_mods.is_empty();
-    let positions: Vec<usize> = loaded.sources.iter().map(|s| origins.iter().find(|(_, o)| o.1 == s.label && o.3 == s.file).map_or(0, |(position, _)| *position)).collect();
+    let positions: Vec<usize> = loaded
+        .sources
+        .iter()
+        .map(|s| {
+            origins
+                .iter()
+                .find(|(_, o)| o.1 == s.label && o.3 == s.file)
+                .map_or(0, |(position, _)| *position)
+        })
+        .collect();
     let mut subtitle = loaded.sources.iter().map(|s| s.label.as_str()).collect::<Vec<_>>().join(" · ");
     let resolved = trivial::resolve_for(&category, loaded.vanilla.as_ref(), &loaded.sources, has_replace);
     let ai_vanilla = if has_replace { None } else { loaded.vanilla.clone() };
@@ -1054,7 +1305,12 @@ fn prepare_object(shared: &Shared, input: Input, vanilla: Option<Source>) -> Pre
         Some(r) => subtitle = tf!("No AI needed: {reason} · {subtitle}", reason = r.reason.as_str(), subtitle = subtitle.as_str()),
         None => {
             let versions: Vec<(String, String)> = loaded.sources.iter().map(|s| (s.label.clone(), s.text.clone())).collect();
-            ctx.inline = inline_scripts::replacement_groups(loaded.vanilla.as_ref().map(|v| v.text.as_str()), &versions, &shared.roots, shared.game_dir.as_deref());
+            ctx.inline = inline_scripts::replacement_groups(
+                loaded.vanilla.as_ref().map(|v| v.text.as_str()),
+                &versions,
+                &shared.roots,
+                shared.game_dir.as_deref(),
+            );
             calls = 1 + ctx.inline.iter().filter(|g| g.needs_merge()).count();
             estimate = ai::estimate(&ctx, ai_vanilla.as_ref(), &loaded.sources);
         }
@@ -1068,15 +1324,34 @@ fn prepare_object(shared: &Shared, input: Input, vanilla: Option<Source>) -> Pre
         free,
         calls,
         estimate,
-        unit: Unit::Object(Box::new(ObjectJob { category, key: name.clone(), ctx, vanilla: ai_vanilla, sources: loaded.sources, prints: loaded.prints, resolved })),
+        unit: Unit::Object(Box::new(ObjectJob {
+            category,
+            key: name.clone(),
+            ctx,
+            vanilla: ai_vanilla,
+            sources: loaded.sources,
+            prints: loaded.prints,
+            resolved,
+        })),
     }
 }
 
 fn prepare_file(shared: &Shared, input: Input) -> Prepared {
     let Input { name, merged, kind, .. } = input;
-    let Kind::File { origins, replace_path_mods } = kind else { unreachable!("files are prepared as files") };
+    let Kind::File { origins, replace_path_mods } = kind else {
+        unreachable!("files are prepared as files")
+    };
     let title = name.rsplit_once('/').map_or(name.as_str(), |(_, file)| file).to_owned();
-    let nothing = |subtitle: String| Prepared { title: title.clone(), subtitle, merged, saved: None, unit: Unit::Nothing, free: false, calls: 0, estimate: Estimate::default() };
+    let nothing = |subtitle: String| Prepared {
+        title: title.clone(),
+        subtitle,
+        merged,
+        saved: None,
+        unit: Unit::Nothing,
+        free: false,
+        calls: 0,
+        estimate: Estimate::default(),
+    };
     if !file_merge::can_split(&name) {
         return nothing(t!("This kind of file can't be merged object by object"));
     }
@@ -1102,7 +1377,12 @@ fn prepare_file(shared: &Shared, input: Input) -> Prepared {
         };
         let vanilla = if replace_path_mods.is_empty() { vanilla.clone() } else { None };
         estimate += ai::estimate(&ctx, vanilla.as_ref(), sources);
-        conflict_list.push(Conflict { item, ctx, vanilla, sources: sources.clone() });
+        conflict_list.push(Conflict {
+            item,
+            ctx,
+            vanilla,
+            sources: sources.clone(),
+        });
     }
     let calls = conflict_list.len();
     Prepared {
@@ -1110,7 +1390,12 @@ fn prepare_file(shared: &Shared, input: Input) -> Prepared {
         subtitle: already(merged, describe(&plan)),
         merged,
         saved: None,
-        unit: Unit::File(Box::new(FileJob { path: name.clone(), plan, prints, conflicts: conflict_list })),
+        unit: Unit::File(Box::new(FileJob {
+            path: name.clone(),
+            plan,
+            prints,
+            conflicts: conflict_list,
+        })),
         free: calls == 0,
         calls,
         estimate,
@@ -1134,7 +1419,11 @@ pub(crate) fn describe(plan: &Plan) -> String {
     if one > 0 {
         parts.push(tf!("{count} taken from the only mod that changed them", count = one));
     }
-    parts.push(if conflicts == 0 { t!("no conflicts") } else { tnf!("{count} conflict to merge", "{count} conflicts to merge", count = conflicts) });
+    parts.push(if conflicts == 0 {
+        t!("no conflicts")
+    } else {
+        tnf!("{count} conflict to merge", "{count} conflicts to merge", count = conflicts)
+    });
     parts.join(" · ")
 }
 
@@ -1143,7 +1432,15 @@ pub(crate) fn describe(plan: &Plan) -> String {
 /// version, as it does in the game today.
 fn merge_file(provider: &Provider, job: FileJob, stop: &CancelToken, on: &mut dyn FnMut(Progress)) -> FileRun {
     let FileJob { mut plan, conflicts, .. } = job;
-    let mut run = FileRun { plan: plan.clone(), staged: StagedScripts::default(), merged: 0, problems: Vec::new(), ai_calls: 0, used: Usage::default(), counted: false };
+    let mut run = FileRun {
+        plan: plan.clone(),
+        staged: StagedScripts::default(),
+        merged: 0,
+        problems: Vec::new(),
+        ai_calls: 0,
+        used: Usage::default(),
+        counted: false,
+    };
     for conflict in &conflicts {
         let key = conflict.ctx.key.clone();
         if stop.is_cancelled() {
@@ -1202,28 +1499,31 @@ fn save_file(state: &mut State, library: &mut Library, job: &FileJob, plan: &Pla
 /// while it runs.
 fn spawn(run: u64, i: usize, work: impl FnOnce(&mut dyn FnMut(Progress)) -> Finished + Send + 'static) -> Task<Message> {
     let (tx, rx) = std::sync::mpsc::channel::<Progress>();
-    Task::stream(iced::stream::channel(32, move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
-        use iced::futures::SinkExt;
-        let job = tokio::task::spawn_blocking(move || {
-            work(&mut |progress| {
-                let _ = tx.send(progress);
-            })
-        });
-        loop {
+    Task::stream(iced::stream::channel(
+        32,
+        move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+            use iced::futures::SinkExt;
+            let job = tokio::task::spawn_blocking(move || {
+                work(&mut |progress| {
+                    let _ = tx.send(progress);
+                })
+            });
+            loop {
+                while let Ok(progress) = rx.try_recv() {
+                    let _ = out.send(Message::Stream(run, i, progress)).await;
+                }
+                if job.is_finished() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
             while let Ok(progress) = rx.try_recv() {
                 let _ = out.send(Message::Stream(run, i, progress)).await;
             }
-            if job.is_finished() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-        while let Ok(progress) = rx.try_recv() {
-            let _ = out.send(Message::Stream(run, i, progress)).await;
-        }
-        let finished = job.await.unwrap_or(Finished::Crashed);
-        let _ = out.send(Message::Done(run, i, Box::new(finished))).await;
-    }))
+            let finished = job.await.unwrap_or(Finished::Crashed);
+            let _ = out.send(Message::Done(run, i, Box::new(finished))).await;
+        },
+    ))
 }
 
 pub(crate) fn push_thinking(thinking: &mut String, piece: &str) {
@@ -1261,12 +1561,37 @@ mod tests {
     use super::*;
 
     fn prepared(name: &str, merged: bool, unit: Unit, calls: usize) -> Prepared {
-        Prepared { title: name.into(), subtitle: String::new(), merged, saved: None, unit, free: calls == 0, calls, estimate: Estimate { input: 100, output_low: 10, output_high: 50 } }
+        Prepared {
+            title: name.into(),
+            subtitle: String::new(),
+            merged,
+            saved: None,
+            unit,
+            free: calls == 0,
+            calls,
+            estimate: Estimate {
+                input: 100,
+                output_low: 10,
+                output_high: 50,
+            },
+        }
     }
 
     fn object(name: &str) -> Unit {
-        let source = |label: &str| Source { label: label.into(), file: "common/buildings/a.txt".into(), text: format!("{name} = {{ }}") };
-        Unit::Object(Box::new(ObjectJob { category: "common/buildings".into(), key: name.into(), ctx: MergeContext::default(), vanilla: None, sources: vec![source("A"), source("B")], prints: Vec::new(), resolved: None }))
+        let source = |label: &str| Source {
+            label: label.into(),
+            file: "common/buildings/a.txt".into(),
+            text: format!("{name} = {{ }}"),
+        };
+        Unit::Object(Box::new(ObjectJob {
+            category: "common/buildings".into(),
+            key: name.into(),
+            ctx: MergeContext::default(),
+            vanilla: None,
+            sources: vec![source("A"), source("B")],
+            prints: Vec::new(),
+            resolved: None,
+        }))
     }
 
     #[test]
@@ -1283,7 +1608,11 @@ mod tests {
 
     #[test]
     fn rows_already_merged_start_unticked_and_unmergeable_rows_cannot_be_ticked() {
-        let rows = [Row::new(prepared("fresh", false, object("fresh"), 1)), Row::new(prepared("done", true, object("done"), 1)), Row::new(prepared("gone", false, Unit::Nothing, 0))];
+        let rows = [
+            Row::new(prepared("fresh", false, object("fresh"), 1)),
+            Row::new(prepared("done", true, object("done"), 1)),
+            Row::new(prepared("gone", false, Unit::Nothing, 0)),
+        ];
 
         assert_eq!(rows.iter().map(|r| r.selected).collect::<Vec<_>>(), [true, false, false]);
         assert_eq!(chosen(&rows), [0]);
@@ -1291,13 +1620,24 @@ mod tests {
 
     #[test]
     fn the_summary_adds_up_only_the_ticked_rows() {
-        let mut rows = vec![Row::new(prepared("a", false, object("a"), 2)), Row::new(prepared("b", false, object("b"), 0)), Row::new(prepared("c", false, object("c"), 1))];
+        let mut rows = vec![
+            Row::new(prepared("a", false, object("a"), 2)),
+            Row::new(prepared("b", false, object("b"), 0)),
+            Row::new(prepared("c", false, object("c"), 1)),
+        ];
         rows[2].selected = false;
 
         let summary = summarize(&rows);
 
         assert_eq!((summary.count, summary.free, summary.calls), (2, 1, 2));
-        assert_eq!(summary.estimate, Estimate { input: 200, output_low: 20, output_high: 100 });
+        assert_eq!(
+            summary.estimate,
+            Estimate {
+                input: 200,
+                output_low: 20,
+                output_high: 100
+            }
+        );
     }
 
     #[test]
@@ -1351,9 +1691,24 @@ mod tests {
     }
 
     fn free_object(key: &str) -> Prepared {
-        let source = Source { label: "A".into(), file: "common/buildings/a.txt".into(), text: format!("{key} = {{ cost = 1 }}") };
-        let resolved = Some(Resolved { index: 0, reason: "only one mod changed it".into() });
-        let job = ObjectJob { category: "common/buildings".into(), key: key.into(), ctx: MergeContext::default(), vanilla: None, sources: vec![source], prints: Vec::new(), resolved };
+        let source = Source {
+            label: "A".into(),
+            file: "common/buildings/a.txt".into(),
+            text: format!("{key} = {{ cost = 1 }}"),
+        };
+        let resolved = Some(Resolved {
+            index: 0,
+            reason: "only one mod changed it".into(),
+        });
+        let job = ObjectJob {
+            category: "common/buildings".into(),
+            key: key.into(),
+            ctx: MergeContext::default(),
+            vanilla: None,
+            sources: vec![source],
+            prints: Vec::new(),
+            resolved,
+        };
         prepared(key, false, Unit::Object(Box::new(job)), 0)
     }
 
@@ -1368,7 +1723,10 @@ mod tests {
     }
 
     fn provider() -> Provider {
-        Provider::Anthropic { api_key: "key".into(), model: "model".into() }
+        Provider::Anthropic {
+            api_key: "key".into(),
+            model: "model".into(),
+        }
     }
 
     /// A library whose merged patch is open and already in the load order,
@@ -1413,7 +1771,12 @@ mod tests {
         };
         library.open_patch();
         let user_dir = library.user_dir.clone();
-        library.patch.as_mut().unwrap().save(&user_dir, None, "common/buildings", "seed", "seed = { cost = 1 }", Vec::new()).unwrap();
+        library
+            .patch
+            .as_mut()
+            .unwrap()
+            .save(&user_dir, None, "common/buildings", "seed", "seed = { cost = 1 }", Vec::new())
+            .unwrap();
         (root, library)
     }
 
@@ -1425,7 +1788,17 @@ mod tests {
     }
 
     fn checked(script: &str) -> Checked {
-        Checked { merged: ai::Merged { script: script.into(), notes: "kept both".into(), usage: None }, script: Ok(script.into()), problems: Vec::new(), retried: false, scripts: Vec::new() }
+        Checked {
+            merged: ai::Merged {
+                script: script.into(),
+                notes: "kept both".into(),
+                usage: None,
+            },
+            script: Ok(script.into()),
+            problems: Vec::new(),
+            retried: false,
+            scripts: Vec::new(),
+        }
     }
 
     #[test]
@@ -1449,7 +1822,10 @@ mod tests {
         let _ = state.update(&mut library, Message::Start);
         let stale = state.run + 1000;
 
-        let _ = state.update(&mut library, Message::Done(stale, 0, Box::new(Finished::Object(Ok(checked("lab = { cost = 2 }"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(stale, 0, Box::new(Finished::Object(Ok(checked("lab = { cost = 2 }"))))),
+        );
 
         assert_eq!(state.rows[0].state, RowState::Merging);
         assert!(!library.merged("common/buildings", "lab"));
@@ -1464,7 +1840,10 @@ mod tests {
         let _ = state.update(&mut library, Message::Stop);
         let run = state.run;
 
-        let (_, events) = state.update(&mut library, Message::Done(run, 0, Box::new(Finished::Object(Ok(checked("lab = { cost = 2 }"))))));
+        let (_, events) = state.update(
+            &mut library,
+            Message::Done(run, 0, Box::new(Finished::Object(Ok(checked("lab = { cost = 2 }"))))),
+        );
 
         assert!(library.merged("common/buildings", "lab"));
         assert!(!library.merged("common/buildings", "farm"), "the queued one never started");
@@ -1479,13 +1858,24 @@ mod tests {
         let target = library.patch.as_ref().unwrap().target().clone();
         let mut state = loaded_state(&mut library, vec![free_object("lab")], vec![Some(Entry::Object(None))], None);
         let user_dir = library.user_dir.clone();
-        library.patch.as_mut().unwrap().save(&user_dir, None, "common/buildings", "lab", "lab = { cost = 9 }", Vec::new()).unwrap();
+        library
+            .patch
+            .as_mut()
+            .unwrap()
+            .save(&user_dir, None, "common/buildings", "lab", "lab = { cost = 9 }", Vec::new())
+            .unwrap();
 
         let _ = state.update(&mut library, Message::Start);
 
         assert!(matches!(state.rows[0].state, RowState::Failed(_)));
-        assert_eq!(library.patch.as_ref().unwrap().get("common/buildings", "lab").unwrap().script, "lab = { cost = 9 }");
-        assert!(snapshot::list(&library.backup_dir, &target).is_empty(), "nothing was saved, so nothing was backed up");
+        assert_eq!(
+            library.patch.as_ref().unwrap().get("common/buildings", "lab").unwrap().script,
+            "lab = { cost = 9 }"
+        );
+        assert!(
+            snapshot::list(&library.backup_dir, &target).is_empty(),
+            "nothing was saved, so nothing was backed up"
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1529,7 +1919,10 @@ mod tests {
         assert!(state.is_running() && !state.is_visible());
 
         let run = state.run;
-        let (_, events) = state.update(&mut library, Message::Done(run, 0, Box::new(Finished::Object(Ok(checked("lab = { cost = 2 }"))))));
+        let (_, events) = state.update(
+            &mut library,
+            Message::Done(run, 0, Box::new(Finished::Object(Ok(checked("lab = { cost = 2 }"))))),
+        );
         assert_eq!(events, [Event::Notice("Merged 1 of 1".into(), false), Event::Closed]);
         std::fs::remove_dir_all(root).unwrap();
     }

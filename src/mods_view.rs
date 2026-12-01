@@ -15,7 +15,9 @@ use drukhal_core::mods::{self, Source};
 use drukhal_core::paradox::steam::ItemState;
 use drukhal_core::paradox::{error_log, workshop};
 use drukhal_core::settings::DisabledOrder;
-use iced::widget::{button, checkbox, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
+use iced::widget::{
+    button, checkbox, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip,
+};
 use iced::{Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard, mouse};
 
 use crate::bulk_view;
@@ -42,7 +44,16 @@ pub enum View {
 }
 
 impl View {
-    const ALL: [View; 8] = [View::LoadOrder, View::Collections, View::Housekeeping, View::Launch, View::Logs, View::Saves, View::ScriptProfile, View::Updates];
+    const ALL: [View; 8] = [
+        View::LoadOrder,
+        View::Collections,
+        View::Housekeeping,
+        View::Launch,
+        View::Logs,
+        View::Saves,
+        View::ScriptProfile,
+        View::Updates,
+    ];
 
     fn label(self) -> String {
         match self {
@@ -162,7 +173,11 @@ struct GameErrors {
 /// Credits the log's errors to mods; `log` is read here, so not on the UI thread.
 fn credit_errors(log: &std::path::Path, mods: &[error_log::LogMod]) -> HashMap<String, usize> {
     let src = std::fs::read(log).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
-    error_log::analyze(&src, mods).groups.iter().filter_map(|g| Some((g.mod_id.clone()?, g.total()))).collect()
+    error_log::analyze(&src, mods)
+        .groups
+        .iter()
+        .filter_map(|g| Some((g.mod_id.clone()?, g.total())))
+        .collect()
 }
 
 /// The mod search field, so Ctrl+F can focus it.
@@ -217,7 +232,9 @@ pub enum Message {
     Save,
     Undo,
     Redo,
-    Launch { resume: bool },
+    Launch {
+        resume: bool,
+    },
     SwitchCollection(String),
     NewCollection,
     /// Open the Workshop search for compatibility patches.
@@ -352,7 +369,20 @@ impl State {
     /// the category headers show. Reading mod folders is cached.
     fn refresh(&mut self, library: &Library) {
         let state = &library.state;
-        self.facts = vec![Facts { text: String::new(), enabled: false, achievements: true, source: Source::Local, version: String::new(), conflicts: false, outdated: false, attention: false, category: None }; state.mods.len()];
+        self.facts = vec![
+            Facts {
+                text: String::new(),
+                enabled: false,
+                achievements: true,
+                source: Source::Local,
+                version: String::new(),
+                conflicts: false,
+                outdated: false,
+                attention: false,
+                category: None
+            };
+            state.mods.len()
+        ];
         // What the last scan says about each mod, only while it still
         // describes this load order.
         let mut counts = vec![0usize; state.mods.len()];
@@ -376,7 +406,12 @@ impl State {
             let outdated = game.is_some_and(|game| !version.is_empty() && !drukhal_core::mods::checks::version_matches(&version, game));
             let issues = library.issues.get(&i).map(Vec::as_slice).unwrap_or_default();
             let attention = m.error.is_some() || issues.iter().any(|issue| issue.severity == Severity::Warning);
-            let mut text = vec![name(library, i).to_owned(), mods::display_name(m).to_owned(), source_label(m.source), m.descriptor.tags.join(" ")];
+            let mut text = vec![
+                name(library, i).to_owned(),
+                mods::display_name(m).to_owned(),
+                source_label(m.source),
+                m.descriptor.tags.join(" "),
+            ];
             if let Some(id) = m.descriptor.remote_file_id {
                 text.push(id.to_string());
             }
@@ -402,9 +437,20 @@ impl State {
         // marked before.
         let query = Query::parse(&self.search);
         let matches = |i: usize| self.facts.get(i).is_some_and(|facts| query.matches(facts) && self.filter.matches(facts));
-        self.shown = library.state.enabled.iter().copied().filter(|&i| matches(i)).chain(
-            library.state.disabled_in(library.settings.disabled_order, &library.settings.aliases).into_iter().filter(|&i| matches(i)),
-        ).collect();
+        self.shown = library
+            .state
+            .enabled
+            .iter()
+            .copied()
+            .filter(|&i| matches(i))
+            .chain(
+                library
+                    .state
+                    .disabled_in(library.settings.disabled_order, &library.settings.aliases)
+                    .into_iter()
+                    .filter(|&i| matches(i)),
+            )
+            .collect();
         self.bulk.retain_valid(state.mods.len());
     }
 
@@ -422,15 +468,32 @@ impl State {
                 self.profiles.insert(content.clone(), Profile::read(&files));
             }
         }
-        let profiles: HashMap<usize, Profile> = state.enabled.iter().filter_map(|&i| Some((i, self.profiles.get(state.mods[i].content.as_ref()?).cloned()?))).collect();
+        let profiles: HashMap<usize, Profile> = state
+            .enabled
+            .iter()
+            .filter_map(|&i| Some((i, self.profiles.get(state.mods[i].content.as_ref()?).cloned()?)))
+            .collect();
         let key = (state.revision, library.analysis.as_ref().map_or(0, |a| std::sync::Arc::as_ptr(a) as usize));
         if self.below_key != Some(key) {
             self.below = below_map(library, state);
             self.below_key = Some(key);
         }
-        let overrides = library.settings.sort_categories.iter().filter_map(|(id, key)| Some((id.clone(), Category::from_key(key)?))).collect();
+        let overrides = library
+            .settings
+            .sort_categories
+            .iter()
+            .filter_map(|(id, key)| Some((id.clone(), Category::from_key(key)?)))
+            .collect();
         let by_hand = smart_sort_view::by_hand_indexes(&state.mods, &library.settings.placed_below);
-        let placed: Vec<Placement> = smart_sort::plan(&state.mods, &state.enabled, &profiles, &overrides, &drukhal_core::merge::patch::is_patch, &self.below, &by_hand);
+        let placed: Vec<Placement> = smart_sort::plan(
+            &state.mods,
+            &state.enabled,
+            &profiles,
+            &overrides,
+            &drukhal_core::merge::patch::is_patch,
+            &self.below,
+            &by_hand,
+        );
         for placement in &placed {
             self.categories[placement.index] = Some(placement.category);
             if let Some(facts) = self.facts.get_mut(placement.index) {
@@ -453,7 +516,6 @@ impl State {
         self.checksummed.insert(content.clone(), changes);
         changes
     }
-
 
     pub fn update(&mut self, library: &mut Library, message: Message) -> (Task<Message>, Notice) {
         let done = |r: Result<String, String>| match r {
@@ -545,7 +607,12 @@ impl State {
                         self.profiles.insert(content.clone(), Profile::read(&files));
                     }
                 }
-                let profiles: HashMap<usize, Profile> = library.state.enabled.iter().filter_map(|&i| Some((i, self.profiles.get(library.state.mods[i].content.as_ref()?).cloned()?))).collect();
+                let profiles: HashMap<usize, Profile> = library
+                    .state
+                    .enabled
+                    .iter()
+                    .filter_map(|&i| Some((i, self.profiles.get(library.state.mods[i].content.as_ref()?).cloned()?)))
+                    .collect();
                 self.below = below_map(library, &library.state);
                 self.sort = Some(smart_sort_view::Draft::new(&library.state, profiles, self.below.clone(), &library.settings));
                 self.view = View::LoadOrder;
@@ -624,7 +691,11 @@ impl State {
                 None
             }
             Message::DragEnd => {
-                if let Some(Drag { from, over: Some((target, below)) }) = self.drag.take() {
+                if let Some(Drag {
+                    from,
+                    over: Some((target, below)),
+                }) = self.drag.take()
+                {
                     let drop_before = if below { target + 1 } else { target };
                     let group = self.drag_group(library, from);
                     if group.len() > 1 {
@@ -659,11 +730,19 @@ impl State {
             Message::OpenFolder(i) => {
                 let folder = library.mod_at(i).content.clone();
                 match folder {
-                    Some(dir) => done(drukhal_core::platform::open(&dir.to_string_lossy()).map(|_| String::new()).map_err(|e| tf!("Could not open the folder: {error}", error = e))),
+                    Some(dir) => done(
+                        drukhal_core::platform::open(&dir.to_string_lossy())
+                            .map(|_| String::new())
+                            .map_err(|e| tf!("Could not open the folder: {error}", error = e)),
+                    ),
                     None => Some((t!("This mod's files weren't found"), true)),
                 }
             }
-            Message::OpenWorkshop(id) => done(drukhal_core::platform::open(&workshop::page_url(id)).map(|_| String::new()).map_err(|e| tf!("Could not open the Workshop page: {error}", error = e))),
+            Message::OpenWorkshop(id) => done(
+                drukhal_core::platform::open(&workshop::page_url(id))
+                    .map(|_| String::new())
+                    .map_err(|e| tf!("Could not open the Workshop page: {error}", error = e)),
+            ),
             Message::OpenInSteam(id) => {
                 self.menu = None;
                 done(open_in_steam(id).map(|()| String::new()))
@@ -678,7 +757,10 @@ impl State {
                 let m = library.mod_at(i);
                 match (m.descriptor.remote_file_id, name(library, i).to_owned()) {
                     (Some(id), name) => match open_in_steam(id) {
-                        Ok(()) => Some((tf!("Click Unsubscribe on {name}'s page in Steam, then reload the mods (F5)", name = name), false)),
+                        Ok(()) => Some((
+                            tf!("Click Unsubscribe on {name}'s page in Steam, then reload the mods (F5)", name = name),
+                            false,
+                        )),
                         Err(e) => Some((e, true)),
                     },
                     (None, _) => None,
@@ -694,13 +776,21 @@ impl State {
                     order.extend(&to_enable);
                     let sorted = mods::checks::sort_by_dependencies(&library.state.mods, &order);
                     library.state.reorder(sorted);
-                    parts.push(tnf!("Enabled {count} mod this mod requires", "Enabled {count} mods this mod requires", count = to_enable.len()));
+                    parts.push(tnf!(
+                        "Enabled {count} mod this mod requires",
+                        "Enabled {count} mods this mod requires",
+                        count = to_enable.len()
+                    ));
                 }
                 if !missing.is_empty() {
                     let errors: Vec<String> = missing.iter().filter_map(|&id| open_in_steam(id).err()).collect();
                     let opened = missing.len() - errors.len();
                     if opened > 0 {
-                        parts.push(tnf!("Opened {count} Workshop page in Steam: subscribe there, then reload (F5)", "Opened {count} Workshop pages in Steam: subscribe there, then reload (F5)", count = opened));
+                        parts.push(tnf!(
+                            "Opened {count} Workshop page in Steam: subscribe there, then reload (F5)",
+                            "Opened {count} Workshop pages in Steam: subscribe there, then reload (F5)",
+                            count = opened
+                        ));
                     }
                     if let Some(first) = errors.first() {
                         is_error = true;
@@ -768,7 +858,11 @@ impl State {
                     let (user_dir, backup_dir, all) = (library.user_dir.clone(), library.backup_dir.clone(), library.state.mods.clone());
                     self.removing = Some(name.clone());
                     task = Task::perform(
-                        async move { tokio::task::spawn_blocking(move || mods::remove::remove(&user_dir, &backup_dir, &plan, &all)).await.unwrap_or_else(|e| Err(e.to_string())) },
+                        async move {
+                            tokio::task::spawn_blocking(move || mods::remove::remove(&user_dir, &backup_dir, &plan, &all))
+                                .await
+                                .unwrap_or_else(|e| Err(e.to_string()))
+                        },
                         move |result| Message::Deleted(name.clone(), result),
                     );
                 }
@@ -860,11 +954,23 @@ impl State {
         };
         let choices: Vec<(String, String, Message)> = match menu {
             SortMenu::Disabled => vec![
-                (t!("By name"), t!("Order mods not in the load order by name or alias"), Message::DisabledOrder(DisabledOrder::Name)),
-                (t!("Recently updated"), t!("Newest Workshop update first; mods without an update last"), Message::DisabledOrder(DisabledOrder::RecentlyUpdated)),
+                (
+                    t!("By name"),
+                    t!("Order mods not in the load order by name or alias"),
+                    Message::DisabledOrder(DisabledOrder::Name),
+                ),
+                (
+                    t!("Recently updated"),
+                    t!("Newest Workshop update first; mods without an update last"),
+                    Message::DisabledOrder(DisabledOrder::RecentlyUpdated),
+                ),
             ],
             SortMenu::Collection => vec![
-                (t!("Smart sort"), t!("Group mods into sections and choose where each one belongs"), Message::OpenSort),
+                (
+                    t!("Smart sort"),
+                    t!("Group mods into sections and choose where each one belongs"),
+                    Message::OpenSort,
+                ),
                 (t!("A–Z"), t!("Sort by name, keeping dependencies in order"), Message::SortAlphabetical),
                 (t!("Dependencies"), t!("Move each mod after the mods it depends on"), Message::SortDependencies),
             ],
@@ -896,7 +1002,10 @@ impl State {
             column![
                 row![
                     text(title).size(20).width(Fill),
-                    button(text(t!("Close")).size(13)).padding([6, 12]).on_press(Message::CloseSortMenu).style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Close")).size(13))
+                        .padding([6, 12])
+                        .on_press(Message::CloseSortMenu)
+                        .style(move |_, s| ghost(p.on_window, s)),
                 ]
                 .align_y(iced::Center),
                 column(options).spacing(6),
@@ -907,22 +1016,35 @@ impl State {
         .width(460)
         .max_height(560)
         .style(move |_| container::Style {
-            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
             ..surface(p.container_high, p.on_window, 24.0)
         });
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::CloseSortMenu);
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::CloseSortMenu);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 
     /// The sheet that says what deleting a local mod removes, and asks first.
     fn delete_overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
         if let Some(name) = &self.removing {
-            let card = container(text(tf!("Deleting “{name}”…", name = name)).size(16)).padding(24).style(move |_| surface(p.container_high, p.on_window, 28.0));
-            let scrim = container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() });
+            let card = container(text(tf!("Deleting “{name}”…", name = name)).size(16))
+                .padding(24)
+                .style(move |_| surface(p.container_high, p.on_window, 28.0));
+            let scrim = container(space()).width(Fill).height(Fill).style(|_| container::Style {
+                background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+                ..Default::default()
+            });
             return Some(stack![mouse_area(scrim), container(opaque(card)).center(Fill)].into());
         }
         let (name, plan) = self.deleting.as_ref()?;
-        let path =|label: String, value: String| column![text(label).size(11).color(c(p.muted)), text(value).font(MONO).size(12)].spacing(2);
+        let path = |label: String, value: String| column![text(label).size(11).color(c(p.muted)), text(value).font(MONO).size(12)].spacing(2);
         let mut removed = column![].spacing(10);
         match &plan.descriptor {
             Some(file) => removed = removed.push(path(t!("Descriptor file"), file.display().to_string())),
@@ -939,19 +1061,37 @@ impl State {
         ]
         .spacing(14);
         if let Some((kept, reason)) = &plan.kept {
-            body = body.push(text(tf!("Not removed, because {reason}: {path}", reason = reason, path = kept.display())).size(12).color(c(p.warning)));
+            body = body.push(
+                text(tf!("Not removed, because {reason}: {path}", reason = reason, path = kept.display()))
+                    .size(12)
+                    .color(c(p.warning)),
+            );
         }
         let actions = row![
             space().width(Fill),
-            button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::CancelDelete).style(move |_, s| ghost(p.on_window, s)),
-            button(text(t!("Delete")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::ConfirmDelete).style(move |_, s| pill(p.error, p.on_accent, s)),
+            button(text(t!("Cancel")).size(14))
+                .padding([10, 18])
+                .on_press(Message::CancelDelete)
+                .style(move |_, s| ghost(p.on_window, s)),
+            button(text(t!("Delete")).size(14).color(c(p.on_accent)))
+                .padding([10, 18])
+                .on_press(Message::ConfirmDelete)
+                .style(move |_, s| pill(p.error, p.on_accent, s)),
         ]
         .spacing(8);
         let card = container(body.push(actions)).padding(24).width(560).style(move |_| container::Style {
-            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
             ..surface(p.container_high, p.on_window, 28.0)
         });
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::CancelDelete);
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::CancelDelete);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 
@@ -963,34 +1103,50 @@ impl State {
         let pos = library.state.enabled.iter().position(|&e| e == i);
         let patch = drukhal_core::merge::patch::is_patch(&m.id);
         let item = |label: String, glyph: &'static [u8], message: Message| -> Element<'a, Message> {
-            button(row![icon(glyph, 16, p.on_window), text(label).size(13).width(Fill)].spacing(10).align_y(iced::Center))
-                .width(Fill)
-                .padding([9, 12])
-                .on_press(message)
-                .style(move |_, s| {
-                    let mut st = ghost(p.on_window, s);
-                    st.border.radius = 10.0.into();
-                    st
-                })
-                .into()
+            button(
+                row![icon(glyph, 16, p.on_window), text(label).size(13).width(Fill)]
+                    .spacing(10)
+                    .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([9, 12])
+            .on_press(message)
+            .style(move |_, s| {
+                let mut st = ghost(p.on_window, s);
+                st.border.radius = 10.0.into();
+                st
+            })
+            .into()
         };
         let danger = |label: String, glyph: &'static [u8], message: Message| -> Element<'a, Message> {
-            button(row![icon(glyph, 16, p.error), text(label).size(13).color(c(p.error)).width(Fill)].spacing(10).align_y(iced::Center))
-                .width(Fill)
-                .padding([9, 12])
-                .on_press(message)
-                .style(move |_, s| {
-                    let mut st = ghost(p.error, s);
-                    st.border.radius = 10.0.into();
-                    st
-                })
-                .into()
+            button(
+                row![icon(glyph, 16, p.error), text(label).size(13).color(c(p.error)).width(Fill)]
+                    .spacing(10)
+                    .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([9, 12])
+            .on_press(message)
+            .style(move |_, s| {
+                let mut st = ghost(p.error, s);
+                st.border.radius = 10.0.into();
+                st
+            })
+            .into()
         };
         let mut items = column![
             container(text(name(library, i)).size(13).color(c(p.muted))).padding([6, 12]),
             item(t!("Open details"), icons::LIST, Message::ShowDetails(i)),
             item(t!("Rename…"), icons::SWAP, Message::EditAlias(i)),
-            item(if library.settings.notes.contains_key(&m.id) { t!("Edit note…") } else { t!("Add note…") }, icons::SWAP, Message::EditNote(i)),
+            item(
+                if library.settings.notes.contains_key(&m.id) {
+                    t!("Edit note…")
+                } else {
+                    t!("Add note…")
+                },
+                icons::SWAP,
+                Message::EditNote(i)
+            ),
         ]
         .spacing(2);
         if m.content.is_some() {
@@ -1014,7 +1170,11 @@ impl State {
             items = items.push(item(t!("Disable"), icons::OK, Message::Toggle(i, false)));
             if !patch {
                 items = items.push(item(t!("Move to top"), icons::UP, Message::MoveBy(pos, -(pos as isize))));
-                items = items.push(item(t!("Move to bottom"), icons::DOWN_ARROW, Message::MoveBy(pos, library.state.enabled.len() as isize - pos as isize - 1)));
+                items = items.push(item(
+                    t!("Move to bottom"),
+                    icons::DOWN_ARROW,
+                    Message::MoveBy(pos, library.state.enabled.len() as isize - pos as isize - 1),
+                ));
                 let live = (pos + 1).to_string();
                 let field = text_input("", self.position_input.as_deref().unwrap_or(&live))
                     .on_input(Message::PositionInput)
@@ -1024,7 +1184,20 @@ impl State {
                     .width(70)
                     .style(move |_, _| field(p, 999.0, false));
                 items = items.push(
-                    container(row![text(t!("Load position")).size(13).width(Fill), tooltip(field, container(text(t!("Load position: type a number to move this mod there")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Bottom)].align_y(iced::Center)).padding([4, 12]),
+                    container(
+                        row![
+                            text(t!("Load position")).size(13).width(Fill),
+                            tooltip(
+                                field,
+                                container(text(t!("Load position: type a number to move this mod there")).size(12))
+                                    .padding([6, 10])
+                                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                                tooltip::Position::Bottom
+                            )
+                        ]
+                        .align_y(iced::Center),
+                    )
+                    .padding([4, 12]),
                 );
                 if pos > 0 {
                     items = items.push(item(t!("Move up"), icons::UP, Message::MoveBy(pos, -1)));
@@ -1040,10 +1213,16 @@ impl State {
             items = items.push(danger(t!("Delete…"), icons::TRASH, Message::AskDelete(i)));
         }
         let card = container(items).padding(6).width(300).style(move |_| container::Style {
-            shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.35), offset: Vector::new(0.0, 8.0), blur_radius: 24.0 },
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
+                offset: Vector::new(0.0, 8.0),
+                blur_radius: 24.0,
+            },
             ..surface(p.container_high, p.on_window, 16.0)
         });
-        let away = mouse_area(container(space()).width(Fill).height(Fill)).on_press(Message::CloseMenu).on_right_press(Message::CloseMenu);
+        let away = mouse_area(container(space()).width(Fill).height(Fill))
+            .on_press(Message::CloseMenu)
+            .on_right_press(Message::CloseMenu);
         Some(stack![away, pin(card).x(at.x).y(at.y).width(Fill).height(Fill)].into())
     }
 
@@ -1058,7 +1237,11 @@ impl State {
                 let i = self.selected.filter(|&i| i < library.state.mods.len())?;
                 let m = library.mod_at(i);
                 let (id, real) = (m.id.clone(), mods::display_name(m).trim().to_owned());
-                let name = if matches!(action, mod_details::Message::ClearAlias) { String::new() } else { self.alias.trim().to_owned() };
+                let name = if matches!(action, mod_details::Message::ClearAlias) {
+                    String::new()
+                } else {
+                    self.alias.trim().to_owned()
+                };
                 if name.is_empty() || name == real {
                     library.settings.aliases.remove(&id);
                     self.alias.clear();
@@ -1075,7 +1258,11 @@ impl State {
             action @ (mod_details::Message::SaveNote | mod_details::Message::RemoveNote) => {
                 let i = self.selected.filter(|&i| i < library.state.mods.len())?;
                 let id = library.mod_at(i).id.clone();
-                let note = if matches!(action, mod_details::Message::RemoveNote) { String::new() } else { self.note.text().trim().to_owned() };
+                let note = if matches!(action, mod_details::Message::RemoveNote) {
+                    String::new()
+                } else {
+                    self.note.text().trim().to_owned()
+                };
                 if note.is_empty() {
                     library.settings.notes.remove(&id);
                 } else {
@@ -1096,7 +1283,13 @@ impl State {
                 self.update(library, Message::GetRequirements(i)).1
             }
             mod_details::Message::NotNeeded(steam_id) => {
-                let name = library.state.mods.iter().flat_map(|m| &m.requires).find(|r| r.steam_id == steam_id).map(|r| r.name.clone());
+                let name = library
+                    .state
+                    .mods
+                    .iter()
+                    .flat_map(|m| &m.requires)
+                    .find(|r| r.steam_id == steam_id)
+                    .map(|r| r.name.clone());
                 library.settings.ignored_requirements.insert(steam_id);
                 for m in &mut library.state.mods {
                     m.requires.retain(|r| r.steam_id != steam_id);
@@ -1139,31 +1332,66 @@ impl State {
     }
 
     pub fn header_actions<'a>(&'a self, library: &'a Library, p: &'a Palette, tight: bool) -> Element<'a, Message> {
-        let caption: Element<'a, Message> = if tight { space().width(0).into() } else { text(t!("Collection")).size(13).color(c(p.muted)).into() };
-        let collection = button(centered(row![caption, text(&library.collections.active).size(14)].spacing(if tight { 0 } else { 8 }).align_y(iced::Center), 44.0))
-            .padding([0, 16])
-            .on_press(Message::View(View::Collections))
-            .style(move |_, s| pill(p.container_high, p.on_window, s));
+        let caption: Element<'a, Message> = if tight {
+            space().width(0).into()
+        } else {
+            text(t!("Collection")).size(13).color(c(p.muted)).into()
+        };
+        let collection = button(centered(
+            row![caption, text(&library.collections.active).size(14)]
+                .spacing(if tight { 0 } else { 8 })
+                .align_y(iced::Center),
+            44.0,
+        ))
+        .padding([0, 16])
+        .on_press(Message::View(View::Collections))
+        .style(move |_, s| pill(p.container_high, p.on_window, s));
         let search_width = if tight { 200 } else { 260 };
         let search: Element<'a, Message> = if self.view == View::LoadOrder {
-            text_input(&t!("Search mods"), &self.search).id(SEARCH_INPUT).on_input(Message::Search).padding([14, 20]).width(search_width).style(move |_, s| search_field(p, s)).into()
+            text_input(&t!("Search mods"), &self.search)
+                .id(SEARCH_INPUT)
+                .on_input(Message::Search)
+                .padding([14, 20])
+                .width(search_width)
+                .style(move |_, s| search_field(p, s))
+                .into()
         } else {
             space().width(search_width).into()
         };
-        let save = button(centered(row![icon(icons::OK, 18, p.on_window), text(if library.state.dirty { t!("Save") } else { t!("Saved") }).size(14)].spacing(8).align_y(iced::Center), 44.0))
-            .padding([0, 18])
-            .on_press_maybe(library.state.dirty.then_some(Message::Save))
-            .style(move |_, s| pill(p.container_high, p.on_window, s));
-        let launch = button(centered(row![icon(icons::PLAY, 18, p.on_accent), text(t!("Launch Stellaris")).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center), 44.0))
-            .padding([0, 20])
-            .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume: false }))
-            .style(move |_, s| pill(p.accent, p.on_accent, s));
+        let save = button(centered(
+            row![
+                icon(icons::OK, 18, p.on_window),
+                text(if library.state.dirty { t!("Save") } else { t!("Saved") }).size(14)
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+            44.0,
+        ))
+        .padding([0, 18])
+        .on_press_maybe(library.state.dirty.then_some(Message::Save))
+        .style(move |_, s| pill(p.container_high, p.on_window, s));
+        let launch = button(centered(
+            row![icon(icons::PLAY, 18, p.on_accent), text(t!("Launch Stellaris")).size(14).color(c(p.on_accent))]
+                .spacing(8)
+                .align_y(iced::Center),
+            44.0,
+        ))
+        .padding([0, 20])
+        .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume: false }))
+        .style(move |_, s| pill(p.accent, p.on_accent, s));
         row![collection, search, save, launch].spacing(10).align_y(iced::Center).into()
     }
 
     pub fn status(&self, library: &Library) -> String {
-        let game = library.game_version().map_or_else(|| t!("Stellaris not found"), |v| tf!("Stellaris {version}", version = v));
-        tf!("{installed} mods installed · {on} in the load order · {game}", installed = library.state.mods.len(), on = library.state.enabled.len(), game = game)
+        let game = library
+            .game_version()
+            .map_or_else(|| t!("Stellaris not found"), |v| tf!("Stellaris {version}", version = v));
+        tf!(
+            "{installed} mods installed · {on} in the load order · {game}",
+            installed = library.state.mods.len(),
+            on = library.state.enabled.len(),
+            game = game
+        )
     }
 
     /// Ctrl+F: shows the load order, whose search is the one that filters
@@ -1188,7 +1416,12 @@ impl State {
     pub fn body<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         match self.view {
             View::LoadOrder if library.state.mods.is_empty() => empty(library, p),
-            View::LoadOrder => row![column![self.load_order(library, p), self.bulk.view(library, p).map(Message::Bulk)], self.inspector(library, p)].spacing(12).into(),
+            View::LoadOrder => row![
+                column![self.load_order(library, p), self.bulk.view(library, p).map(Message::Bulk)],
+                self.inspector(library, p)
+            ]
+            .spacing(12)
+            .into(),
             View::Collections => self.collections.view(library, p).map(Message::Collections),
             View::Housekeeping => self.housekeeping.view(library, p).map(Message::Housekeeping),
             View::Launch => launch(library, p),
@@ -1211,8 +1444,14 @@ impl State {
                 row![
                     text(t!("Sort Load Order")).size(22),
                     space().width(Fill),
-                    button(text(t!("Cancel")).size(13)).padding([8, 14]).on_press(Message::SortClose).style(move |_, s| ghost(p.on_window, s)),
-                    button(text(t!("Apply")).size(13).color(c(p.on_accent))).padding([8, 16]).on_press_maybe((moved > 0).then_some(Message::SortApply)).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    button(text(t!("Cancel")).size(13))
+                        .padding([8, 14])
+                        .on_press(Message::SortClose)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Apply")).size(13).color(c(p.on_accent)))
+                        .padding([8, 16])
+                        .on_press_maybe((moved > 0).then_some(Message::SortApply))
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
                 ]
                 .spacing(8)
                 .align_y(iced::Center),
@@ -1223,8 +1462,19 @@ impl State {
         .padding(22)
         .width(840)
         .max_height(760)
-        .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 24.0) });
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::SortClose);
+        .style(move |_| container::Style {
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
+            ..surface(p.container_high, p.on_window, 24.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(iced::Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::SortClose);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 
@@ -1234,25 +1484,47 @@ impl State {
         let items = View::ALL.iter().filter(|&&v| v != View::ScriptProfile || profile.is_some()).map(|&v| {
             let selected = v == self.view;
             let fg = if selected { p.on_window } else { p.muted };
-            let label = if v == View::ScriptProfile { profile.clone().unwrap_or_else(|| v.label()) } else { v.label() };
+            let label = if v == View::ScriptProfile {
+                profile.clone().unwrap_or_else(|| v.label())
+            } else {
+                v.label()
+            };
             let size = if v == View::ScriptProfile { 12 } else { 14 };
-            button(centered(row![icon(v.icon(), 20, fg), text(label).size(size).color(c(fg))].spacing(12).align_y(iced::Center), 44.0))
-                .width(Fill)
-                .padding([0, 16])
-                .on_press(Message::View(v))
-                .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
-                .into()
+            button(centered(
+                row![icon(v.icon(), 20, fg), text(label).size(size).color(c(fg))]
+                    .spacing(12)
+                    .align_y(iced::Center),
+                44.0,
+            ))
+            .width(Fill)
+            .padding([0, 16])
+            .on_press(Message::View(v))
+            .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+            .into()
         });
         let history = row![
-            button(text(t!("Undo")).size(13)).padding([8, 14]).on_press_maybe(library.state.can_undo().then_some(Message::Undo)).style(move |_, s| pill(p.container, p.on_window, s)),
-            button(text(t!("Redo")).size(13)).padding([8, 14]).on_press_maybe(library.state.can_redo().then_some(Message::Redo)).style(move |_, s| pill(p.container, p.on_window, s)),
+            button(text(t!("Undo")).size(13))
+                .padding([8, 14])
+                .on_press_maybe(library.state.can_undo().then_some(Message::Undo))
+                .style(move |_, s| pill(p.container, p.on_window, s)),
+            button(text(t!("Redo")).size(13))
+                .padding([8, 14])
+                .on_press_maybe(library.state.can_redo().then_some(Message::Redo))
+                .style(move |_, s| pill(p.container, p.on_window, s)),
         ]
         .spacing(6);
         let colours = container(
             column![
                 text(t!("Colours")).size(12).color(c(p.muted)),
                 text(crate::source_name(&p.source)).size(13),
-                row([p.accent, p.secondary, p.container_high, p.success, p.warning, p.error].map(|col| container(space()).width(18).height(18).style(move |_| surface(col, col, 999.0)).into())).spacing(4),
+                row(
+                    [p.accent, p.secondary, p.container_high, p.success, p.warning, p.error].map(|col| container(space())
+                        .width(18)
+                        .height(18)
+                        .style(move |_| surface(col, col, 999.0))
+                        .into())
+                )
+                .spacing(4),
             ]
             .spacing(6),
         )
@@ -1291,10 +1563,10 @@ impl State {
                 if !matches(i) {
                     continue;
                 }
-                if headers
-                    && let Some(category) = self.categories.get(i).copied().flatten()
-                {
-                    let before = pos.checked_sub(1).and_then(|before| self.categories.get(library.state.enabled[before]).copied().flatten());
+                if headers && let Some(category) = self.categories.get(i).copied().flatten() {
+                    let before = pos
+                        .checked_sub(1)
+                        .and_then(|before| self.categories.get(library.state.enabled[before]).copied().flatten());
                     if before != Some(category) {
                         list = list.push(self.category_header(p, category, pos));
                     }
@@ -1328,7 +1600,14 @@ impl State {
                 .enumerate()
                 .filter(|&(_, &i)| matches(i))
                 .map(|(pos, &i)| (i, Some(pos)))
-                .chain(library.state.disabled_in(library.settings.disabled_order, &library.settings.aliases).into_iter().filter(|&i| matches(i)).map(|i| (i, None)))
+                .chain(
+                    library
+                        .state
+                        .disabled_in(library.settings.disabled_order, &library.settings.aliases)
+                        .into_iter()
+                        .filter(|&i| matches(i))
+                        .map(|i| (i, None)),
+                )
                 .collect();
             list = list.push(section(p, tf!("{filter} ({count})", filter = self.filter.title(), count = shown.len())));
             for (i, pos) in shown {
@@ -1342,32 +1621,72 @@ impl State {
         let filters = row(filter::View::ALL.into_iter().map(|view| {
             let on = self.filter == view;
             let fg = if on { p.on_window } else { p.muted };
-            button(centered(row![icon(filter_icon(view), 14, fg), text(view.title()).size(13).color(c(fg))].spacing(6).align_y(iced::Center), 34.0))
-                .padding([0, 14])
-                .on_press(Message::Filter(view))
-                .style(move |_, s| filter_chip(p, on, s))
-                .into()
+            button(centered(
+                row![icon(filter_icon(view), 14, fg), text(view.title()).size(13).color(c(fg))]
+                    .spacing(6)
+                    .align_y(iced::Center),
+                34.0,
+            ))
+            .padding([0, 14])
+            .on_press(Message::Filter(view))
+            .style(move |_, s| filter_chip(p, on, s))
+            .into()
         }))
         .spacing(8)
         .wrap();
         let sort = |label: String, message: Message, primary: bool| {
-            button(centered(text(label).size(14), 40.0)).padding([0, 16]).on_press(message).style(move |_, s| if primary { pill(p.secondary, p.on_window, s) } else { filter_chip(p, false, s) })
+            button(centered(text(label).size(14), 40.0))
+                .padding([0, 16])
+                .on_press(message)
+                .style(move |_, s| {
+                    if primary {
+                        pill(p.secondary, p.on_window, s)
+                    } else {
+                        filter_chip(p, false, s)
+                    }
+                })
         };
         let all_on = !library.state.mods.is_empty() && library.state.enabled.len() == library.state.mods.len();
-        let outdated = library.state.enabled.iter().filter(|&&i| self.facts.get(i).is_some_and(|facts| facts.outdated)).count();
+        let outdated = library
+            .state
+            .enabled
+            .iter()
+            .filter(|&&i| self.facts.get(i).is_some_and(|facts| facts.outdated))
+            .count();
         let outdated_button = (outdated > 0).then(|| {
-            let version = library.game_version().map_or_else(|| t!("this game"), |v| format!("v{}", drukhal_core::mods::game_update::major_minor(v)));
-            button(centered(text(tnf!("{count} mod not updated for {version}…", "{count} mods not updated for {version}…", count = outdated, version = version)).size(13).color(c(p.warning)), 40.0))
-                .padding([0, 16])
-                .on_press(Message::OutdatedMods)
-                .style(move |_, s| ghost(p.warning, s))
+            let version = library
+                .game_version()
+                .map_or_else(|| t!("this game"), |v| format!("v{}", drukhal_core::mods::game_update::major_minor(v)));
+            button(centered(
+                text(tnf!(
+                    "{count} mod not updated for {version}…",
+                    "{count} mods not updated for {version}…",
+                    count = outdated,
+                    version = version
+                ))
+                .size(13)
+                .color(c(p.warning)),
+                40.0,
+            ))
+            .padding([0, 16])
+            .on_press(Message::OutdatedMods)
+            .style(move |_, s| ghost(p.warning, s))
         });
-        let game = library.game_version().map_or_else(|| t!("Stellaris not found"), |v| tf!("Stellaris {version}", version = v));
+        let game = library
+            .game_version()
+            .map_or_else(|| t!("Stellaris not found"), |v| tf!("Stellaris {version}", version = v));
         let head = column![
             row![
                 text(t!("Load order")).size(20),
                 text(game).size(14).color(c(p.muted)),
-                info_chip(tf!("{on} of {installed} enabled", on = library.state.enabled.len(), installed = library.state.mods.len()), p),
+                info_chip(
+                    tf!(
+                        "{on} of {installed} enabled",
+                        on = library.state.enabled.len(),
+                        installed = library.state.mods.len()
+                    ),
+                    p
+                ),
                 space().width(Fill),
                 library.state.dirty.then(|| chip(t!("Unsaved changes · Ctrl+S"), p.warning)),
             ]
@@ -1375,12 +1694,22 @@ impl State {
             .align_y(iced::Center),
             row![
                 sort(t!("Sort Collection…"), Message::OpenSortMenu(SortMenu::Collection), true),
-                (self.filter != filter::View::All || !self.search.trim().is_empty()).then(|| sort(t!("Select All Shown"), Message::Bulk(bulk_view::Message::SelectShown), false)),
+                (self.filter != filter::View::All || !self.search.trim().is_empty()).then(|| sort(
+                    t!("Select All Shown"),
+                    Message::Bulk(bulk_view::Message::SelectShown),
+                    false
+                )),
                 sort(t!("Sort Disabled…"), Message::OpenSortMenu(SortMenu::Disabled), false),
                 outdated_button,
                 tooltip(
-                    checkbox(all_on).label(t!("Enable All")).size(16).text_size(12).on_toggle(|_| Message::ToggleAll),
-                    container(text(t!("Enable or disable every mod")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                    checkbox(all_on)
+                        .label(t!("Enable All"))
+                        .size(16)
+                        .text_size(12)
+                        .on_toggle(|_| Message::ToggleAll),
+                    container(text(t!("Enable or disable every mod")).size(12))
+                        .padding([6, 10])
+                        .style(move |_| surface(p.container_high, p.on_window, 8.0)),
                     tooltip::Position::Bottom,
                 ),
             ]
@@ -1391,11 +1720,19 @@ impl State {
         ]
         .spacing(6)
         .padding([4, 8]);
-        container(column![head, scrollable(list).direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().spacing(6))).height(Fill)].spacing(8))
-            .width(Length::FillPortion(3))
-            .height(Fill)
-            .padding(12)
-            .into()
+        container(
+            column![
+                head,
+                scrollable(list)
+                    .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().spacing(6)))
+                    .height(Fill)
+            ]
+            .spacing(8),
+        )
+        .width(Length::FillPortion(3))
+        .height(Fill)
+        .padding(12)
+        .into()
     }
 
     /// The header above a run of mods Smart Sort puts in one section.
@@ -1403,15 +1740,27 @@ impl State {
         let len = self.runs.iter().find(|run| run.start == pos).map_or(1, |run| run.len);
         let manual = self.runs.iter().find(|run| run.start == pos).is_some_and(|run| run.manual);
         let moved: Element<'a, Message> = if manual {
-            tooltip(chip(t!("moved by hand"), p.warning), container(text(t!("Smart Sort would put these mods elsewhere; the order is what you made.")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top).into()
+            tooltip(
+                chip(t!("moved by hand"), p.warning),
+                container(text(t!("Smart Sort would put these mods elsewhere; the order is what you made.")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Top,
+            )
+            .into()
         } else {
             space().width(0).into()
         };
         // The header is the other way in, next to the patches it describes.
         let find: Element<'a, Message> = if category == Category::Patches {
             tooltip(
-                button(text(t!("Find More…")).size(11).color(c(p.accent))).padding([2, 8]).on_press(Message::FindPatches).style(move |_, s| ghost(p.accent, s)),
-                container(text(t!("Search the Workshop for patches between your enabled mods")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                button(text(t!("Find More…")).size(11).color(c(p.accent)))
+                    .padding([2, 8])
+                    .on_press(Message::FindPatches)
+                    .style(move |_, s| ghost(p.accent, s)),
+                container(text(t!("Search the Workshop for patches between your enabled mods")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
                 tooltip::Position::Top,
             )
             .into()
@@ -1425,7 +1774,14 @@ impl State {
                 moved,
                 space().width(Fill),
                 find,
-                tooltip(icon(icons::INFO, 14, p.muted), container(text(category.description()).size(12)).padding([6, 10]).max_width(360).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top),
+                tooltip(
+                    icon(icons::INFO, 14, p.muted),
+                    container(text(category.description()).size(12))
+                        .padding([6, 10])
+                        .max_width(360)
+                        .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                    tooltip::Position::Top
+                ),
             ]
             .spacing(8)
             .align_y(iced::Center),
@@ -1451,7 +1807,9 @@ impl State {
         }
         // Made for another game version: worth a glance, not an alarm.
         let supported = m.descriptor.game_version();
-        let mismatched = library.game_version().is_some_and(|game| !supported.is_empty() && !drukhal_core::mods::checks::version_matches(supported, game));
+        let mismatched = library
+            .game_version()
+            .is_some_and(|game| !supported.is_empty() && !drukhal_core::mods::checks::version_matches(supported, game));
         if mismatched {
             flags = flags.push(chip(tf!("for {version}", version = supported), p.warning));
         }
@@ -1464,11 +1822,19 @@ impl State {
         let draggable = pos.is_some() && self.search.trim().is_empty() && self.filter == filter::View::All;
         let thumbnail: Element<'a, Message> = self.thumbnails.borrow_mut().widget(m, 48, p);
         let handle: Element<'a, Message> = match pos {
-            Some(pos) if draggable => mouse_area(container(icon(icons::DRAG, 18, p.muted)).padding([8, 4])).on_press(Message::DragStart(pos)).interaction(mouse::Interaction::Grab).into(),
-            _ => container(icon(icons::DRAG, 18, if enabled { p.outline } else { p.window })).padding([8, 4]).into(),
+            Some(pos) if draggable => mouse_area(container(icon(icons::DRAG, 18, p.muted)).padding([8, 4]))
+                .on_press(Message::DragStart(pos))
+                .interaction(mouse::Interaction::Grab)
+                .into(),
+            _ => container(icon(icons::DRAG, 18, if enabled { p.outline } else { p.window }))
+                .padding([8, 4])
+                .into(),
         };
         let position: Element<'a, Message> = match pos {
-            Some(pos) => container(text((pos + 1).to_string()).font(MONO).size(13).color(c(p.muted))).center(34).style(move |_| badge(p)).into(),
+            Some(pos) => container(text((pos + 1).to_string()).font(MONO).size(13).color(c(p.muted)))
+                .center(34)
+                .style(move |_| badge(p))
+                .into(),
             None => space().width(34).height(34).into(),
         };
         let subtitle = match (m.source, m.descriptor.remote_file_id) {
@@ -1478,38 +1844,83 @@ impl State {
         };
         let mut marks = row![].spacing(6).align_y(iced::Center);
         if let Some(note) = library.settings.notes.get(&m.id) {
-            marks = marks.push(hint(container(icon(icons::SWAP, 14, p.on_window)).padding([6, 10]).style(move |_| tile(p, true)).into(), note.clone(), p));
+            marks = marks.push(hint(
+                container(icon(icons::SWAP, 14, p.on_window))
+                    .padding([6, 10])
+                    .style(move |_| tile(p, true))
+                    .into(),
+                note.clone(),
+                p,
+            ));
         }
         let conflicts = self.conflict_counts.get(i).copied().unwrap_or(0);
         if conflicts > 0 {
-            marks = marks.push(hint(chip(tnf!("{count} conflict", "{count} conflicts", count = conflicts), p.warning), t!("These are counted from the last conflict scan."), p));
+            marks = marks.push(hint(
+                chip(tnf!("{count} conflict", "{count} conflicts", count = conflicts), p.warning),
+                t!("These are counted from the last conflict scan."),
+                p,
+            ));
         }
-        let version: Element<'a, Message> = if supported.is_empty() || mismatched { space().width(0).into() } else { info_chip(supported.to_owned(), p) };
+        let version: Element<'a, Message> = if supported.is_empty() || mismatched {
+            space().width(0).into()
+        } else {
+            info_chip(supported.to_owned(), p)
+        };
         let content = row![
             handle,
             position,
             thumbnail,
-            column![text(name(library, i)).size(15).color(c(fg)), row![text(subtitle).size(12).color(c(p.muted)), version].spacing(8).align_y(iced::Center).wrap().vertical_spacing(4)].spacing(3).width(Fill),
+            column![
+                text(name(library, i)).size(15).color(c(fg)),
+                row![text(subtitle).size(12).color(c(p.muted)), version]
+                    .spacing(8)
+                    .align_y(iced::Center)
+                    .wrap()
+                    .vertical_spacing(4)
+            ]
+            .spacing(3)
+            .width(Fill),
             marks,
             flags,
-            toggler(enabled).on_toggle(move |on| Message::Toggle(i, on)).size(24).style(move |_, status| toggle_style(p, status)),
+            toggler(enabled)
+                .on_toggle(move |on| Message::Toggle(i, on))
+                .size(24)
+                .style(move |_, status| toggle_style(p, status)),
         ]
         .spacing(12)
         .align_y(iced::Center);
         let dragged = self.is_dragged(library, i, pos);
-        let row_button = button(content).width(Fill).padding([8, 10]).on_press(Message::Bulk(bulk_view::Message::Row(i))).style(move |_, s| {
-            let mut st = ghost(fg, s);
+        let row_button = button(content)
+            .width(Fill)
+            .padding([8, 10])
+            .on_press(Message::Bulk(bulk_view::Message::Row(i)))
+            .style(move |_, s| {
+                let mut st = ghost(fg, s);
+                if dragged {
+                    // Where it was: an outline, so the gap reads as its old place.
+                    st.text_color = alpha(p.on_window, 0.4);
+                    st.border = iced::Border {
+                        radius: 999.0.into(),
+                        width: 1.5,
+                        color: c(p.outline),
+                    };
+                }
+                st
+            });
+        let tiled = container(row_button).width(Fill).style(move |_| {
             if dragged {
-                // Where it was: an outline, so the gap reads as its old place.
-                st.text_color = alpha(p.on_window, 0.4);
-                st.border = iced::Border { radius: 999.0.into(), width: 1.5, color: c(p.outline) };
+                iced::widget::container::Style::default()
+            } else {
+                tile(p, selected)
             }
-            st
         });
-        let tiled = container(row_button).width(Fill).style(move |_| if dragged { iced::widget::container::Style::default() } else { tile(p, selected) });
         let row_area = mouse_area(container(tiled).padding([4, 0]))
             .on_right_press(Message::OpenMenu(i))
-            .interaction(if self.drag.is_some() { mouse::Interaction::Grabbing } else { mouse::Interaction::ContextMenu });
+            .interaction(if self.drag.is_some() {
+                mouse::Interaction::Grabbing
+            } else {
+                mouse::Interaction::ContextMenu
+            });
         match pos {
             Some(pos) if self.drag.is_some() => row_area.on_move(move |pt| Message::DragOver(pos, pt.y)).into(),
             _ => row_area.into(),
@@ -1523,7 +1934,9 @@ impl State {
         let extras = mod_details::Extras {
             conflicts: i.filter(|_| scanned).and_then(|i| self.conflict_counts.get(i).copied()),
             keeps_achievements: i.and_then(|i| self.facts.get(i)).is_none_or(|facts| facts.achievements),
-            game_errors: i.and_then(|i| self.game_errors.as_ref()?.by_mod.get(&library.mod_at(i).id).copied()).unwrap_or(0),
+            game_errors: i
+                .and_then(|i| self.game_errors.as_ref()?.by_mod.get(&library.mod_at(i).id).copied())
+                .unwrap_or(0),
             dismissed: self.dismissed.as_ref().map(|(id, name)| (*id, name.as_str())),
         };
         mod_details::inspector(library, &mut thumbnails, p, self.selected, &self.alias, &self.note, &extras).map(Message::Details)
@@ -1536,7 +1949,12 @@ impl State {
         if !self.bulk.contains(from_i) || self.bulk.selected().len() <= 1 {
             return Vec::new();
         }
-        self.bulk.selected().iter().copied().filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id)).collect()
+        self.bulk
+            .selected()
+            .iter()
+            .copied()
+            .filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id))
+            .collect()
     }
 
     fn is_dragged(&self, library: &Library, i: usize, pos: Option<usize>) -> bool {
@@ -1544,9 +1962,7 @@ impl State {
         if Some(d.from) == pos {
             return true;
         }
-        pos.is_some()
-            && self.bulk.contains(i)
-            && library.state.enabled.get(d.from).is_some_and(|&from_i| self.bulk.contains(from_i))
+        pos.is_some() && self.bulk.contains(i) && library.state.enabled.get(d.from).is_some_and(|&from_i| self.bulk.contains(from_i))
     }
 
     fn move_selected(&self, library: &mut Library, dir: Move) -> Option<(String, bool)> {
@@ -1554,14 +1970,27 @@ impl State {
             return None;
         }
         let picked: Vec<usize> = if self.bulk.selected().len() > 1 {
-            self.bulk.selected().iter().copied().filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id)).collect()
+            self.bulk
+                .selected()
+                .iter()
+                .copied()
+                .filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id))
+                .collect()
         } else {
-            self.selected.filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id)).into_iter().collect()
+            self.selected
+                .filter(|i| library.state.enabled.contains(i) && !drukhal_core::merge::patch::is_patch(&library.state.mods[*i].id))
+                .into_iter()
+                .collect()
         };
         if picked.is_empty() {
             return None;
         }
-        let non_patch_len = library.state.enabled.iter().filter(|&&i| !drukhal_core::merge::patch::is_patch(&library.state.mods[i].id)).count();
+        let non_patch_len = library
+            .state
+            .enabled
+            .iter()
+            .filter(|&&i| !drukhal_core::merge::patch::is_patch(&library.state.mods[i].id))
+            .count();
         let moved = match dir {
             Move::Top => library.state.move_group(&picked, 0),
             Move::Bottom => library.state.move_group(&picked, non_patch_len),
@@ -1608,7 +2037,10 @@ impl State {
             Some(key) if !log_changed => key.written,
             _ => std::fs::metadata(&log).and_then(|m| m.modified()).ok(),
         };
-        let key = ErrorsKey { written, revision: library.state.revision };
+        let key = ErrorsKey {
+            written,
+            revision: library.state.revision,
+        };
         if known == Some(key) {
             return Task::none();
         }
@@ -1619,10 +2051,19 @@ impl State {
             .iter()
             .map(|&i| {
                 let m = &library.state.mods[i];
-                error_log::LogMod { id: m.id.clone(), name: library.display_name(i).to_owned(), root: m.content.as_deref().and_then(mods::archive::cached), steam_id: m.descriptor.remote_file_id, is_patch: drukhal_core::merge::patch::is_patch(&m.id) }
+                error_log::LogMod {
+                    id: m.id.clone(),
+                    name: library.display_name(i).to_owned(),
+                    root: m.content.as_deref().and_then(mods::archive::cached),
+                    steam_id: m.descriptor.remote_file_id,
+                    is_patch: drukhal_core::merge::patch::is_patch(&m.id),
+                }
             })
             .collect();
-        Task::perform(async move { tokio::task::spawn_blocking(move || credit_errors(&log, &mods)).await.unwrap_or_default() }, move |by_mod| Message::GameErrorsRead(key, by_mod))
+        Task::perform(
+            async move { tokio::task::spawn_blocking(move || credit_errors(&log, &mods)).await.unwrap_or_default() },
+            move |by_mod| Message::GameErrorsRead(key, by_mod),
+        )
     }
 
     /// Unpacks zipped mods with no current unpacked copy, off the UI thread,
@@ -1659,7 +2100,9 @@ fn record_manual_placement(library: &mut Library, id: &str) -> Option<(String, b
         return None;
     }
     let at = library.state.enabled.iter().position(|&i| library.state.mods[i].id == id);
-    let above = at.and_then(|at| at.checked_sub(1)).map(|above| library.state.mods[library.state.enabled[above]].id.clone());
+    let above = at
+        .and_then(|at| at.checked_sub(1))
+        .map(|above| library.state.mods[library.state.enabled[above]].id.clone());
     smart_sort::place_by_hand(&mut library.settings.placed_below, id, above.as_deref());
     library.save_settings().err().map(|e| (e, true))
 }
@@ -1726,8 +2169,17 @@ fn name(library: &Library, i: usize) -> &str {
 }
 
 fn toggle_style(p: &Palette, status: iced::widget::toggler::Status) -> iced::widget::toggler::Style {
-    let on = matches!(status, iced::widget::toggler::Status::Active { is_toggled: true } | iced::widget::toggler::Status::Hovered { is_toggled: true } | iced::widget::toggler::Status::Disabled { is_toggled: true });
-    let (track, knob) = if on { (c(p.accent), c(p.on_accent)) } else { (c(p.container_high), c(p.muted)) };
+    let on = matches!(
+        status,
+        iced::widget::toggler::Status::Active { is_toggled: true }
+            | iced::widget::toggler::Status::Hovered { is_toggled: true }
+            | iced::widget::toggler::Status::Disabled { is_toggled: true }
+    );
+    let (track, knob) = if on {
+        (c(p.accent), c(p.on_accent))
+    } else {
+        (c(p.container_high), c(p.muted))
+    };
     iced::widget::toggler::Style {
         background: iced::Background::Color(track),
         background_border_width: if on { 0.0 } else { 2.0 },
@@ -1746,11 +2198,23 @@ fn section<'a>(p: &'a Palette, label: String) -> Element<'a, Message> {
 }
 
 fn drop_line<'a>(p: &'a Palette, at: bool) -> Element<'a, Message> {
-    if at { container(space()).width(Fill).height(3).style(move |_| surface(p.accent, p.accent, 2.0)).into() } else { space().height(0).into() }
+    if at {
+        container(space()).width(Fill).height(3).style(move |_| surface(p.accent, p.accent, 2.0)).into()
+    } else {
+        space().height(0).into()
+    }
 }
 
 fn hint<'a>(content: Element<'a, Message>, message: String, p: &'a Palette) -> Element<'a, Message> {
-    tooltip(content, container(text(message).size(12)).padding([6, 10]).max_width(360).style(move |_| surface(p.container_high, p.on_window, 8.0)), tooltip::Position::Top).into()
+    tooltip(
+        content,
+        container(text(message).size(12))
+            .padding([6, 10])
+            .max_width(360)
+            .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+        tooltip::Position::Top,
+    )
+    .into()
 }
 
 /// The icon for one of the sidebar's filters.
@@ -1776,45 +2240,81 @@ fn source_label(source: Source) -> String {
 /// For each mod the files say belongs below another, the index of that mod,
 /// both indexes into the library's mods, from the last scan's relations.
 fn below_map(library: &Library, state: &drukhal_core::load_order_state::State) -> HashMap<usize, usize> {
-    let Some(analysis) = library.analysis.as_ref().filter(|a| a.revision == state.revision) else { return HashMap::new() };
+    let Some(analysis) = library.analysis.as_ref().filter(|a| a.revision == state.revision) else {
+        return HashMap::new();
+    };
     let index = |position: usize| analysis.ids.get(position).and_then(|id| state.mods.iter().position(|m| &m.id == id));
     // The best relation for each patch: most files replaced, then the target
     // that loads first.
     let mut best: HashMap<usize, (usize, usize)> = HashMap::new();
     for relation in drukhal_core::merge::order_check::relations(&analysis.report, &analysis.roots, &analysis.depends_on) {
-        let better = best.get(&relation.patch).is_none_or(|&(replaced, target)| (relation.replaced, std::cmp::Reverse(relation.target)) > (replaced, std::cmp::Reverse(target)));
+        let better = best
+            .get(&relation.patch)
+            .is_none_or(|&(replaced, target)| (relation.replaced, std::cmp::Reverse(relation.target)) > (replaced, std::cmp::Reverse(target)));
         if better {
             best.insert(relation.patch, (relation.replaced, relation.target));
         }
     }
-    best.into_iter().filter_map(|(patch, (_, target))| Some((index(patch)?, index(target)?))).collect()
+    best.into_iter()
+        .filter_map(|(patch, (_, target))| Some((index(patch)?, index(target)?)))
+        .collect()
 }
 
 fn empty<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
     let why = match &library.error {
         Some(e) => tf!("The mods couldn't be read: {error}", error = e),
-        None => tf!("No mods were found in {folder}. Subscribe to some on the Workshop, or set where the game keeps its data in Preferences.", folder = library.user_dir.display()),
+        None => tf!(
+            "No mods were found in {folder}. Subscribe to some on the Workshop, or set where the game keeps its data in Preferences.",
+            folder = library.user_dir.display()
+        ),
     };
-    container(column![text(t!("No mods yet")).size(20), text(why).size(13).color(c(p.muted))].spacing(8).max_width(640)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 24.0)).into()
+    container(
+        column![text(t!("No mods yet")).size(20), text(why).size(13).color(c(p.muted))]
+            .spacing(8)
+            .max_width(640),
+    )
+    .padding(20)
+    .width(Fill)
+    .height(Fill)
+    .style(move |_| surface(p.container_low, p.on_window, 24.0))
+    .into()
 }
 
 fn launch<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
     let game: Element<'a, Message> = match &library.game {
         Some(game) => column![
-            text(game.version.as_deref().map_or_else(|| t!("Stellaris"), |v| tf!("Stellaris {version}", version = v))).size(18),
+            text(
+                game.version
+                    .as_deref()
+                    .map_or_else(|| t!("Stellaris"), |v| tf!("Stellaris {version}", version = v))
+            )
+            .size(18),
             text(game.dir.display().to_string()).font(MONO).size(12).color(c(p.muted)),
         ]
         .spacing(4)
         .into(),
-        None => text(t!("Stellaris wasn't found. Set where it is in Preferences.")).size(14).color(c(p.error)).into(),
+        None => text(t!("Stellaris wasn't found. Set where it is in Preferences."))
+            .size(14)
+            .color(c(p.error))
+            .into(),
     };
     let start = |label: String, resume: bool, primary: bool| {
         button(text(label).size(14).color(c(if primary { p.on_accent } else { p.on_window })))
             .padding([10, 18])
             .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume }))
-            .style(move |_, s| if primary { pill(p.accent, p.on_accent, s) } else { pill(p.container_high, p.on_window, s) })
+            .style(move |_, s| {
+                if primary {
+                    pill(p.accent, p.on_accent, s)
+                } else {
+                    pill(p.container_high, p.on_window, s)
+                }
+            })
     };
-    let how = if drukhal_core::platform::is_flatpak() { t!("In the Flatpak, the game starts through Steam with this load order as the Paradox Launcher's playset.") } else { t!("The game starts directly with this load order and your launch options.") };
+    let how = if drukhal_core::platform::is_flatpak() {
+        t!("In the Flatpak, the game starts through Steam with this load order as the Paradox Launcher's playset.")
+    } else {
+        t!("The game starts directly with this load order and your launch options.")
+    };
     container(
         column![
             text(t!("Launch")).size(20),
@@ -1864,7 +2364,10 @@ mod tests {
     fn workshop_mod(id: &str, remote: u64, requires: &[u64]) -> mods::Mod {
         mods::Mod {
             id: id.to_owned(),
-            descriptor: mods::Descriptor { remote_file_id: Some(remote), ..Default::default() },
+            descriptor: mods::Descriptor {
+                remote_file_id: Some(remote),
+                ..Default::default()
+            },
             content: None,
             source: Source::Workshop,
             load_position: None,

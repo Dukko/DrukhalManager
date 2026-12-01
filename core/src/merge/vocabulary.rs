@@ -71,12 +71,18 @@ mod tests {
     #[test]
     fn collects_assigned_and_compared_keys() {
         let text = "limit = {\n\thas_planetary_ascension_tier < 10\n\tvalue >= 2 # trailing = comment\n\t# every_fake = {\n\tname = \"x = y\"\n}\n@cost = 3\nroot.owner = { }\nevent_target:foo = { }\n";
-        let expected: BTreeSet<String> = ["has_planetary_ascension_tier", "limit", "value", "name"].into_iter().map(String::from).collect();
+        let expected: BTreeSet<String> = ["has_planetary_ascension_tier", "limit", "value", "name"]
+            .into_iter()
+            .map(String::from)
+            .collect();
         assert_eq!(keys(text), expected);
     }
 
     #[test]
     fn finds_keys_the_game_lacks() {
-        assert_eq!(unknown("every_system_colony = { limit = { } }", ["every_system_planet_colony = { limit = { } }"]), vec!["every_system_colony".to_owned()]);
+        assert_eq!(
+            unknown("every_system_colony = { limit = { } }", ["every_system_planet_colony = { limit = { } }"]),
+            vec!["every_system_colony".to_owned()]
+        );
     }
 }

@@ -62,7 +62,11 @@ pub fn last_save(user_dir: &Path) -> Option<LastSave> {
         return None;
     }
     let folder = save.rsplit_once('/').map_or("", |(folder, _)| folder).to_owned();
-    Some(LastSave { folder, empire: field("desc").unwrap_or("your empire").to_owned(), date: field("date").unwrap_or_default().to_owned() })
+    Some(LastSave {
+        folder,
+        empire: field("desc").unwrap_or("your empire").to_owned(),
+        date: field("date").unwrap_or_default().to_owned(),
+    })
 }
 
 /// Whether the game saved, or continued, a game at or after `since`.
@@ -113,10 +117,7 @@ fn date_from(name: &str) -> String {
         }
         let part: String = slice.iter().collect();
         let bytes = part.as_bytes();
-        if bytes[4] == b'.'
-            && bytes[7] == b'.'
-            && [0, 1, 2, 3, 5, 6, 8, 9].iter().all(|&i| bytes[i].is_ascii_digit())
-        {
+        if bytes[4] == b'.' && bytes[7] == b'.' && [0, 1, 2, 3, 5, 6, 8, 9].iter().all(|&i| bytes[i].is_ascii_digit()) {
             return part;
         }
     }
@@ -141,9 +142,21 @@ pub fn save_files(user_dir: &Path) -> Vec<SaveFile> {
             if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("sav")) || !path.is_file() {
                 continue;
             }
-            let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else { continue };
-            let modified = entry.metadata().and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs());
-            files.push(SaveFile { folder: format!("save games/{}", campaign.file_name().to_string_lossy()), name, path, modified });
+            let Some(name) = path.file_stem().map(|n| n.to_string_lossy().into_owned()) else {
+                continue;
+            };
+            let modified = entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map_or(0, |d| d.as_secs());
+            files.push(SaveFile {
+                folder: format!("save games/{}", campaign.file_name().to_string_lossy()),
+                name,
+                path,
+                modified,
+            });
         }
     }
     files.sort_by_key(|f| std::cmp::Reverse(f.modified));
@@ -155,7 +168,11 @@ pub fn save_files(user_dir: &Path) -> Vec<SaveFile> {
 /// fields the game wrote, if the file is valid JSON.
 pub fn select_save(user_dir: &Path, file: &SaveFile) -> Result<(), String> {
     let path = user_dir.join("continue_game.json");
-    let mut json: serde_json::Value = std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok()).filter(|v| v.is_object()).unwrap_or_else(|| serde_json::json!({}));
+    let mut json: serde_json::Value = std::fs::read(&path)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .filter(|v| v.is_object())
+        .unwrap_or_else(|| serde_json::json!({}));
     let title = format!("{}/{}", file.folder, file.name);
     let date = date_from(&file.name);
     let empire = empire_from(&file.folder);
@@ -216,7 +233,14 @@ mod tests {
         .unwrap();
         assert_eq!(super::last_save(&dir), None, "the save was deleted");
         std::fs::write(dir.join("save games/omnian_1/autosave_2370.07.01.sav"), "").unwrap();
-        assert_eq!(super::last_save(&dir), Some(super::LastSave { folder: "save games/omnian_1".into(), empire: "Omnian Animus".into(), date: "2370.07.01".into() }));
+        assert_eq!(
+            super::last_save(&dir),
+            Some(super::LastSave {
+                folder: "save games/omnian_1".into(),
+                empire: "Omnian Animus".into(),
+                date: "2370.07.01".into()
+            })
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 

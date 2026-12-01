@@ -1,9 +1,9 @@
 //! After a game update: which enabled mods haven't caught up, with a way
 //! to set them aside until they do.
 
+use drukhal_core::load_order_state::State as LoadOrder;
 use drukhal_core::mods::collections::Collections;
 use drukhal_core::mods::game_update::{self, Outdated};
-use drukhal_core::load_order_state::State as LoadOrder;
 use drukhal_core::paradox::workshop;
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text};
 use iced::{Background, Color, Element, Fill, Shadow, Vector};
@@ -38,7 +38,9 @@ pub struct State {
 #[derive(Debug, Clone)]
 pub enum Message {
     /// `after_update` words the sheet for a game that was just updated.
-    Open { after_update: bool },
+    Open {
+        after_update: bool,
+    },
     Keep,
     Disable,
     Workshop(u64),
@@ -82,13 +84,17 @@ impl State {
                     Err(e) => (e, true),
                 })
             }
-            Message::Workshop(id) => drukhal_core::platform::open(&workshop::page_url(id)).err().map(|e| (tf!("Could not open the Workshop page: {error}", error = e), true)),
+            Message::Workshop(id) => drukhal_core::platform::open(&workshop::page_url(id))
+                .err()
+                .map(|e| (tf!("Could not open the Workshop page: {error}", error = e), true)),
         }
     }
 
     fn open(&mut self, library: &Library, after_update: bool) -> Notice {
         let game = library.game.as_ref()?;
-        let Some(version) = game.version.clone() else { return Some((t!("The game's version couldn't be read"), true)) };
+        let Some(version) = game.version.clone() else {
+            return Some((t!("The game's version couldn't be read"), true));
+        };
         // When Steam last updated the game.
         let game_updated = std::fs::metadata(&game.exe).and_then(|m| m.modified()).ok();
         let outdated = game_update::outdated(&library.state.mods, &library.state.enabled, &version, game_updated);
@@ -98,7 +104,12 @@ impl State {
         }
         let rows = outdated.iter().map(|o| row_of(library, o)).collect();
         let stale_merges = library.stale.iter().filter(|s| s.base_game).count();
-        self.sheet = Some(Sheet { after_update, short, rows, stale_merges });
+        self.sheet = Some(Sheet {
+            after_update,
+            short,
+            rows,
+            stale_merges,
+        });
         None
     }
 
@@ -117,42 +128,92 @@ impl State {
                 count = sheet.stale_merges
             ));
         }
-        body.push_str(&t!("\n\nTo keep playing as before, you can roll the game back in Steam: Stellaris › Properties › Betas lists the previous versions."));
-        let title = if sheet.after_update { tf!("Stellaris Updated to {version}", version = &sheet.short) } else { tf!("Mods Not Updated for {version}", version = &sheet.short) };
+        body.push_str(&t!(
+            "\n\nTo keep playing as before, you can roll the game back in Steam: Stellaris › Properties › Betas lists the previous versions."
+        ));
+        let title = if sheet.after_update {
+            tf!("Stellaris Updated to {version}", version = &sheet.short)
+        } else {
+            tf!("Mods Not Updated for {version}", version = &sheet.short)
+        };
         let list = column(sheet.rows.iter().map(|r| {
             let mut subtitle = tf!("Supports {version}", version = &r.supported);
             if r.updated_since {
                 subtitle.push_str(&t!(" · Updated since the game was"));
             }
             let open: Element<'a, Message> = match r.workshop {
-                Some(id) => button(icon(icons::LINK, 16, p.on_window)).padding([6, 8]).on_press(Message::Workshop(id)).style(move |_, s| ghost(p.on_window, s)).into(),
+                Some(id) => button(icon(icons::LINK, 16, p.on_window))
+                    .padding([6, 8])
+                    .on_press(Message::Workshop(id))
+                    .style(move |_, s| ghost(p.on_window, s))
+                    .into(),
                 None => space().into(),
             };
-            container(row![column![text(r.name.as_str()).size(14), text(subtitle).size(12).color(c(p.muted))].spacing(2).width(Fill), open].spacing(8).align_y(iced::Center))
-                .padding([8, 12])
-                .width(Fill)
-                .style(move |_| surface(p.container, p.on_window, 20.0))
-                .into()
+            container(
+                row![
+                    column![text(r.name.as_str()).size(14), text(subtitle).size(12).color(c(p.muted))]
+                        .spacing(2)
+                        .width(Fill),
+                    open
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .padding([8, 12])
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 20.0))
+            .into()
         }))
         .spacing(4);
         let actions = row![
             space().width(Fill),
-            button(text(t!("Keep Them Enabled")).size(14)).padding([10, 18]).on_press(Message::Keep).style(move |_, s| ghost(p.on_window, s)),
-            button(text(t!("Disable Them for Now")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::Disable).style(move |_, s| pill(p.accent, p.on_accent, s)),
+            button(text(t!("Keep Them Enabled")).size(14))
+                .padding([10, 18])
+                .on_press(Message::Keep)
+                .style(move |_, s| ghost(p.on_window, s)),
+            button(text(t!("Disable Them for Now")).size(14).color(c(p.on_accent)))
+                .padding([10, 18])
+                .on_press(Message::Disable)
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
         ]
         .spacing(8);
-        let card = container(column![text(title).size(21), text(body).size(13), scrollable(list).height(iced::Length::Shrink), actions].spacing(14))
-            .padding(24)
-            .width(640)
-            .max_height(660)
-            .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 28.0) });
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Keep);
+        let card = container(
+            column![
+                text(title).size(21),
+                text(body).size(13),
+                scrollable(list).height(iced::Length::Shrink),
+                actions
+            ]
+            .spacing(14),
+        )
+        .padding(24)
+        .width(640)
+        .max_height(660)
+        .style(move |_| container::Style {
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
+            ..surface(p.container_high, p.on_window, 28.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::Keep);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 }
 
 fn row_of(library: &Library, o: &Outdated) -> Row {
-    Row { index: o.index, name: library.display_name(o.index).to_owned(), supported: o.supported.clone(), updated_since: o.updated_since, workshop: library.mod_at(o.index).descriptor.remote_file_id }
+    Row {
+        index: o.index,
+        name: library.display_name(o.index).to_owned(),
+        supported: o.supported.clone(),
+        updated_since: o.updated_since,
+        workshop: library.mod_at(o.index).descriptor.remote_file_id,
+    }
 }
 
 /// Adds a collection holding the current load order, and returns its name.
@@ -172,14 +233,27 @@ fn disable(library: &mut Library, indices: &[usize], short: &str) -> Result<Stri
     let kept = keep_order(&library.state, &mut library.collections, short);
     if let Err(e) = library.save_collections() {
         library.collections.remove(&kept);
-        return Err(tf!("Could not save the collection “{name}”, so no mod was disabled: {error}", name = kept, error = e));
+        return Err(tf!(
+            "Could not save the collection “{name}”, so no mod was disabled: {error}",
+            name = kept,
+            error = e
+        ));
     }
     take_out(&mut library.state, indices);
     let saved = library.save();
     library.recheck();
     match saved {
-        Ok(_) => Ok(tnf!("Disabled {count} mod; “{name}” has the full load order", "Disabled {count} mods; “{name}” has the full load order", count = indices.len(), name = kept)),
-        Err(e) => Err(tf!("“{name}” has the full load order, but the load order without the outdated mods couldn't be saved: {error}. They're off here until you save.", name = kept, error = e)),
+        Ok(_) => Ok(tnf!(
+            "Disabled {count} mod; “{name}” has the full load order",
+            "Disabled {count} mods; “{name}” has the full load order",
+            count = indices.len(),
+            name = kept
+        )),
+        Err(e) => Err(tf!(
+            "“{name}” has the full load order, but the load order without the outdated mods couldn't be saved: {error}. They're off here until you save.",
+            name = kept,
+            error = e
+        )),
     }
 }
 
@@ -190,7 +264,19 @@ mod tests {
     use super::*;
 
     fn local(name: &str) -> Mod {
-        Mod { id: format!("mod/{name}.mod"), descriptor: Descriptor { name: name.into(), ..Default::default() }, content: None, source: Source::Local, load_position: None, error: None, steam: None, requires: Vec::new() }
+        Mod {
+            id: format!("mod/{name}.mod"),
+            descriptor: Descriptor {
+                name: name.into(),
+                ..Default::default()
+            },
+            content: None,
+            source: Source::Local,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        }
     }
 
     #[test]

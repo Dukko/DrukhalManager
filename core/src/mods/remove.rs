@@ -43,7 +43,10 @@ pub struct Removed {
 /// downloaded again, and the merged patches and the descriptors written for
 /// the extra mod folder are managed by the app.
 pub fn can_delete(m: &Mod) -> bool {
-    let name = Path::new(&m.id).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let name = Path::new(&m.id)
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
     m.source == Source::Local && !patch::is_patch(&m.id) && !name.starts_with("ugc_") && !name.starts_with(extra::PREFIX)
 }
 
@@ -54,7 +57,10 @@ pub fn can_delete(m: &Mod) -> bool {
 /// used by another mod is left alone.
 pub fn plan(user_dir: &Path, m: &Mod, all: &[Mod]) -> io::Result<Plan> {
     if !can_delete(m) {
-        return Err(io::Error::new(io::ErrorKind::PermissionDenied, tf!("{name} can't be deleted from here", name = display_name(m))));
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            tf!("{name} can't be deleted from here", name = display_name(m)),
+        ));
     }
     let mod_dir = user_dir.join("mod");
     let descriptor = existing_descriptor(&mod_dir, &user_dir.join(&m.id))?;
@@ -69,7 +75,12 @@ pub fn plan(user_dir: &Path, m: &Mod, all: &[Mod]) -> io::Result<Plan> {
             Err(_) => kept = Some((path.clone(), t!("it is outside the mod folder"))),
         }
     }
-    Ok(Plan { id: m.id.clone(), descriptor, content, kept })
+    Ok(Plan {
+        id: m.id.clone(),
+        descriptor,
+        content,
+        kept,
+    })
 }
 
 /// Moves what `plan` lists into a new folder in `backup_dir`, and takes the
@@ -84,7 +95,9 @@ pub fn remove(user_dir: &Path, backup_dir: &Path, plan: &Plan, all: &[Mod]) -> R
         None => None,
     };
     let content = match &plan.content {
-        Some(path) => existing(&mod_dir, path).map_err(|e| e.to_string())?.filter(|found| shared_with(found, &plan.id, all).is_none()),
+        Some(path) => existing(&mod_dir, path)
+            .map_err(|e| e.to_string())?
+            .filter(|found| shared_with(found, &plan.id, all).is_none()),
         None => None,
     };
     let mut removed = Removed::default();
@@ -108,7 +121,10 @@ pub fn inside(mod_dir: &Path, path: &Path) -> io::Result<()> {
     if found != root && found.starts_with(&root) {
         Ok(())
     } else {
-        Err(io::Error::new(io::ErrorKind::PermissionDenied, tf!("{path} is not inside the mod folder", path = path.display())))
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            tf!("{path} is not inside the mod folder", path = path.display()),
+        ))
     }
 }
 
@@ -124,7 +140,10 @@ fn existing(mod_dir: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
 /// to deal with.
 fn existing_descriptor(mod_dir: &Path, path: &Path) -> io::Result<Option<PathBuf>> {
     match std::fs::symlink_metadata(path) {
-        Ok(meta) if meta.file_type().is_symlink() => Err(io::Error::new(io::ErrorKind::PermissionDenied, tf!("{path} is a link, not a descriptor file, so it isn't deleted from here", path = path.display()))),
+        Ok(meta) if meta.file_type().is_symlink() => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            tf!("{path} is a link, not a descriptor file, so it isn't deleted from here", path = path.display()),
+        )),
         _ => existing(mod_dir, path),
     }
 }
@@ -134,7 +153,13 @@ fn shared_with(content: &Path, id: &str, all: &[Mod]) -> Option<String> {
     let mine = std::fs::canonicalize(content).ok()?;
     all.iter()
         .filter(|other| other.id != id)
-        .find(|other| other.content.as_deref().and_then(|c| std::fs::canonicalize(c).ok()).is_some_and(|theirs| theirs.starts_with(&mine) || mine.starts_with(&theirs)))
+        .find(|other| {
+            other
+                .content
+                .as_deref()
+                .and_then(|c| std::fs::canonicalize(c).ok())
+                .is_some_and(|theirs| theirs.starts_with(&mine) || mine.starts_with(&theirs))
+        })
         .map(|other| display_name(other).to_owned())
 }
 
@@ -142,7 +167,11 @@ fn shared_with(content: &Path, id: &str, all: &[Mod]) -> Option<String> {
 fn new_backup_dir(backup_dir: &Path, stamp: u128) -> io::Result<PathBuf> {
     std::fs::create_dir_all(backup_dir)?;
     for attempt in 1.. {
-        let name = if attempt == 1 { format!("removed-mod-{stamp}") } else { format!("removed-mod-{stamp}-{attempt}") };
+        let name = if attempt == 1 {
+            format!("removed-mod-{stamp}")
+        } else {
+            format!("removed-mod-{stamp}-{attempt}")
+        };
         let dir = backup_dir.join(name);
         match std::fs::create_dir(&dir) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -200,7 +229,12 @@ fn abandon(dir: &Path, moved_descriptor: Option<&Path>, error: io::Error) -> Str
     if let Some(file) = moved_descriptor
         && let Err(restore) = move_path(&dir.join(file_name(file)), file)
     {
-        return tf!("{error}. The descriptor could not be put back; it is in {folder}: {restore}", error = error, folder = dir.display(), restore = restore);
+        return tf!(
+            "{error}. The descriptor could not be put back; it is in {folder}: {restore}",
+            error = error,
+            folder = dir.display(),
+            restore = restore
+        );
     }
     let _ = std::fs::remove_dir_all(dir);
     error.to_string()
@@ -276,7 +310,19 @@ mod tests {
     }
 
     fn local(id: &str, content: Option<PathBuf>) -> Mod {
-        Mod { id: id.into(), descriptor: Descriptor { name: id.into(), ..Default::default() }, content, source: Source::Local, load_position: None, error: None, steam: None, requires: Vec::new() }
+        Mod {
+            id: id.into(),
+            descriptor: Descriptor {
+                name: id.into(),
+                ..Default::default()
+            },
+            content,
+            source: Source::Local,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        }
     }
 
     #[test]
@@ -346,7 +392,11 @@ mod tests {
         std::fs::create_dir_all(user.join("mod/merged/common")).unwrap();
         std::fs::write(user.join("mod/merged/common/a.txt"), "x = 1").unwrap();
         std::fs::write(user.join("mod/merged.mod"), "name=\"Merged\"\npath=\"mod/merged\"\n").unwrap();
-        std::fs::write(user.join("dlc_load.json"), r#"{"enabled_mods":["mod/a.mod","mod/merged.mod"],"disabled_dlcs":[]}"#).unwrap();
+        std::fs::write(
+            user.join("dlc_load.json"),
+            r#"{"enabled_mods":["mod/a.mod","mod/merged.mod"],"disabled_dlcs":[]}"#,
+        )
+        .unwrap();
         let all = [local("mod/merged.mod", Some(user.join("mod/merged")))];
 
         let plan = plan(&user, &all[0], &all).unwrap();
@@ -382,7 +432,11 @@ mod tests {
     fn deleting_a_mod_with_neither_descriptor_nor_folder_only_clears_the_load_order() {
         let root = scratch("phantom");
         let (user, backups) = (root.join("user"), root.join("backups"));
-        std::fs::write(user.join("dlc_load.json"), r#"{"enabled_mods":["mod/(Merged)_Multimerger_4.5.mod"],"disabled_dlcs":[]}"#).unwrap();
+        std::fs::write(
+            user.join("dlc_load.json"),
+            r#"{"enabled_mods":["mod/(Merged)_Multimerger_4.5.mod"],"disabled_dlcs":[]}"#,
+        )
+        .unwrap();
         let all = [local("mod/(Merged)_Multimerger_4.5.mod", None)];
 
         let plan = plan(&user, &all[0], &all).unwrap();
@@ -448,10 +502,18 @@ mod tests {
             assert!(reason.contains(other), "{reason}");
         }
 
-        let stale = Plan { id: "mod/a.mod".into(), descriptor: Some(user.join("mod/a.mod")), content: Some(user.join("mod/shared")), kept: None };
+        let stale = Plan {
+            id: "mod/a.mod".into(),
+            descriptor: Some(user.join("mod/a.mod")),
+            content: Some(user.join("mod/shared")),
+            kept: None,
+        };
         remove(&user, &backups, &stale, &all).unwrap();
 
-        assert!(user.join("mod/shared/inner/f.txt").is_file(), "a plan made before the other mod appeared doesn't move its files");
+        assert!(
+            user.join("mod/shared/inner/f.txt").is_file(),
+            "a plan made before the other mod appeared doesn't move its files"
+        );
         assert!(!user.join("mod/a.mod").exists());
         std::fs::remove_dir_all(root).unwrap();
     }

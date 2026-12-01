@@ -26,8 +26,15 @@ pub fn stage(zip: &Path, stage_dir: &Path) -> Result<PathBuf, String> {
     let _ = std::fs::remove_dir_all(stage_dir);
     std::fs::create_dir_all(stage_dir).map_err(|e| tf!("Could not unpack the update: {error}", error = e))?;
     crate::mods::archive::extract(zip, stage_dir).map_err(|e| tf!("Could not unpack the update: {error}", error = e))?;
-    let nested = std::fs::read_dir(stage_dir).map_err(|e| tf!("Could not unpack the update: {error}", error = e))?.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.is_dir());
-    std::iter::once(stage_dir.to_path_buf()).chain(nested).find(|root| exe_in(root).is_file()).ok_or_else(|| t!("The update doesn't contain DrukhalManager"))
+    let nested = std::fs::read_dir(stage_dir)
+        .map_err(|e| tf!("Could not unpack the update: {error}", error = e))?
+        .filter_map(|e| e.ok())
+        .map(|e| e.path())
+        .filter(|p| p.is_dir());
+    std::iter::once(stage_dir.to_path_buf())
+        .chain(nested)
+        .find(|root| exe_in(root).is_file())
+        .ok_or_else(|| t!("The update doesn't contain DrukhalManager"))
 }
 
 /// Folders of the bundle the update replaces wholesale: a file of the old
@@ -38,7 +45,11 @@ const REPLACED_FOLDERS: [&str; 3] = ["bin", "lib", "share"];
 /// Where the files an update overwrites are kept until it has succeeded:
 /// beside the unpacked update.
 fn backup_dir(staged: &Path) -> PathBuf {
-    staged.ancestors().find(|a| a.file_name().is_some_and(|n| n == "stage")).and_then(Path::parent).map_or_else(|| std::env::temp_dir().join("drukhal-update-backup"), |dir| dir.join("backup"))
+    staged
+        .ancestors()
+        .find(|a| a.file_name().is_some_and(|n| n == "stage"))
+        .and_then(Path::parent)
+        .map_or_else(|| std::env::temp_dir().join("drukhal-update-backup"), |dir| dir.join("backup"))
 }
 
 /// Unpacks the zip and starts the new version from it to finish the update
@@ -46,9 +57,17 @@ fn backup_dir(staged: &Path) -> PathBuf {
 pub fn begin(zip: &Path, install: &Path, version: &str) -> Result<(), String> {
     let stage_dir = zip.parent().ok_or_else(|| t!("The update has no folder"))?.join("stage");
     let staged = stage(zip, &stage_dir)?;
-    super::pending::write(&super::pending::Pending { version: version.to_owned(), log: crate::diagnostics::dir().join("drukhal-manager.log").display().to_string(), error: None })?;
+    super::pending::write(&super::pending::Pending {
+        version: version.to_owned(),
+        log: crate::diagnostics::dir().join("drukhal-manager.log").display().to_string(),
+        error: None,
+    })?;
     crate::diagnostics::log!("update", "Unpacked the update to {}; handing over to it", staged.display());
-    let args = [OsString::from(FINISH_FLAG), OsString::from(std::process::id().to_string()), install.as_os_str().to_owned()];
+    let args = [
+        OsString::from(FINISH_FLAG),
+        OsString::from(std::process::id().to_string()),
+        install.as_os_str().to_owned(),
+    ];
     crate::platform::spawn_detached(&exe_in(&staged), &args).map_err(|e| tf!("Could not start the update: {error}", error = e))
 }
 
@@ -157,7 +176,11 @@ pub fn apply(staged: &Path, install: &Path, backup: &Path) -> Result<(usize, usi
                 for relative in created {
                     let _ = std::fs::remove_file(install.join(relative));
                 }
-                return Err(tf!("Could not update {file}: {error}. The old version was put back", file = relative.display(), error = e));
+                return Err(tf!(
+                    "Could not update {file}: {error}. The old version was put back",
+                    file = relative.display(),
+                    error = e
+                ));
             }
         }
     }
@@ -168,7 +191,10 @@ pub fn apply(staged: &Path, install: &Path, backup: &Path) -> Result<(usize, usi
             let _ = collect(install, Path::new(folder), &mut old);
         }
     }
-    let removed = old.iter().filter(|f| !files.contains(f) && std::fs::remove_file(install.join(f)).is_ok()).count();
+    let removed = old
+        .iter()
+        .filter(|f| !files.contains(f) && std::fs::remove_file(install.join(f)).is_ok())
+        .count();
     let _ = std::fs::remove_dir_all(backup);
     Ok((files.len(), removed))
 }
@@ -222,11 +248,19 @@ fn finish(pid: Option<&String>, install: Option<&String>) -> Result<(), String> 
     let install = PathBuf::from(install);
     let result: Result<(), String> = (|| {
         let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-        let staged = exe.parent().and_then(Path::parent).ok_or_else(|| t!("The update isn't in a bundle"))?.to_path_buf();
+        let staged = exe
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| t!("The update isn't in a bundle"))?
+            .to_path_buf();
         crate::diagnostics::log!("update", "Waiting for process {pid} to quit");
         wait_for_exit(pid, WAIT)?;
         let (copied, removed) = apply(&staged, &install, &backup_dir(&staged))?;
-        crate::diagnostics::log!("update", "Replaced {copied} files in {} and removed {removed} it no longer has", install.display());
+        crate::diagnostics::log!(
+            "update",
+            "Replaced {copied} files in {} and removed {removed} it no longer has",
+            install.display()
+        );
         Ok(())
     })();
     if let Err(e) = &result {
@@ -257,7 +291,10 @@ mod tests {
     fn staging_finds_the_bundle_inside_the_zips_folder() {
         let dir = scratch("stage");
         let zip = dir.join("update.zip");
-        write_zip(&zip, &[("DrukhalManager/bin/DrukhalManager.exe", "new"), ("DrukhalManager/share/locale/de.mo", "de")]);
+        write_zip(
+            &zip,
+            &[("DrukhalManager/bin/DrukhalManager.exe", "new"), ("DrukhalManager/share/locale/de.mo", "de")],
+        );
         let staged = stage(&zip, &dir.join("stage")).unwrap();
         assert_eq!(staged, dir.join("stage/DrukhalManager"));
         assert_eq!(std::fs::read_to_string(staged.join("bin/DrukhalManager.exe")).unwrap(), "new");
@@ -327,7 +364,10 @@ mod tests {
 
     #[test]
     fn the_backup_sits_beside_the_unpacked_update() {
-        assert_eq!(backup_dir(Path::new("/cache/updates/id/stage/DrukhalManager")), Path::new("/cache/updates/id/backup"));
+        assert_eq!(
+            backup_dir(Path::new("/cache/updates/id/stage/DrukhalManager")),
+            Path::new("/cache/updates/id/backup")
+        );
         assert_eq!(backup_dir(Path::new("/cache/updates/id/stage")), Path::new("/cache/updates/id/backup"));
     }
 

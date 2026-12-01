@@ -85,7 +85,13 @@ mod tests {
     fn flags_a_mod_whose_every_file_is_replaced() {
         let a = vec![("gfx/a.dds", "a"), ("gfx/b.dds", "a")];
         let b = vec![("gfx/a.dds", "b"), ("gfx/b.dds", "b"), ("gfx/c.dds", "b")];
-        assert_eq!(run("full", &[a, b], &[], &[], &[]), vec![Unused { mod_position: 0, by: vec![(1, 2)] }]);
+        assert_eq!(
+            run("full", &[a, b], &[], &[], &[]),
+            vec![Unused {
+                mod_position: 0,
+                by: vec![(1, 2)]
+            }]
+        );
     }
 
     #[test]
@@ -93,7 +99,13 @@ mod tests {
         let a = vec![("gfx/a.dds", "a"), ("gfx/b.dds", "a"), ("gfx/c.dds", "a")];
         let b = vec![("gfx/a.dds", "b")];
         let c = vec![("gfx/b.dds", "c"), ("gfx/c.dds", "c")];
-        assert_eq!(run("spread", &[a, b, c], &[], &[], &[]), vec![Unused { mod_position: 0, by: vec![(2, 2), (1, 1)] }]);
+        assert_eq!(
+            run("spread", &[a, b, c], &[], &[], &[]),
+            vec![Unused {
+                mod_position: 0,
+                by: vec![(2, 2), (1, 1)]
+            }]
+        );
     }
 
     #[test]
@@ -115,7 +127,13 @@ mod tests {
     fn flags_a_mod_whose_folder_a_later_replace_path_covers() {
         let a = vec![("events/a.txt", "a"), ("events/b.txt", "a")];
         let b = vec![("common/x.txt", "b")];
-        assert_eq!(run("replace", &[a, b], &[(1, "events")], &[], &[]), vec![Unused { mod_position: 0, by: vec![(1, 2)] }]);
+        assert_eq!(
+            run("replace", &[a, b], &[(1, "events")], &[], &[]),
+            vec![Unused {
+                mod_position: 0,
+                by: vec![(1, 2)]
+            }]
+        );
     }
 
     #[test]
@@ -130,14 +148,26 @@ mod tests {
         let a = vec![("events/a.txt", "a")];
         let b = vec![("events/b.txt", "b")];
         let c = vec![("events/b.txt", "c")];
-        assert_eq!(run("rp-chain", &[a, b, c], &[(1, "events")], &[], &[]), vec![Unused { mod_position: 0, by: vec![(1, 1)] }]);
+        assert_eq!(
+            run("rp-chain", &[a, b, c], &[(1, "events")], &[], &[]),
+            vec![Unused {
+                mod_position: 0,
+                by: vec![(1, 1)]
+            }]
+        );
     }
 
     #[test]
     fn counts_files_a_replace_path_drops_and_the_same_mod_ships_again() {
         let a = vec![("events/a.txt", "a"), ("events/b.txt", "a")];
         let b = vec![("events/a.txt", "b")];
-        assert_eq!(run("rp-reship", &[a, b], &[(1, "events")], &[], &[]), vec![Unused { mod_position: 0, by: vec![(1, 2)] }]);
+        assert_eq!(
+            run("rp-reship", &[a, b], &[(1, "events")], &[], &[]),
+            vec![Unused {
+                mod_position: 0,
+                by: vec![(1, 2)]
+            }]
+        );
     }
 
     #[test]
@@ -151,7 +181,13 @@ mod tests {
     fn counts_case_variant_paths_of_one_mod_each_when_replaced() {
         let a = vec![("gfx/A.dds", "a1"), ("gfx/a.dds", "a2")];
         let b = vec![("gfx/a.dds", "b")];
-        assert_eq!(run("case-replaced", &[a, b], &[], &[], &[]), vec![Unused { mod_position: 0, by: vec![(1, 2)] }]);
+        assert_eq!(
+            run("case-replaced", &[a, b], &[], &[], &[]),
+            vec![Unused {
+                mod_position: 0,
+                by: vec![(1, 2)]
+            }]
+        );
     }
 
     #[test]
@@ -165,9 +201,19 @@ mod tests {
     fn leaves_a_misplaced_patch_to_the_load_order_check() {
         let a = vec![("gfx/a.dds", "a")];
         let b = vec![("gfx/a.dds", "b")];
-        let misplaced = Relation { patch: 0, target: 1, replaced: 1, of: 1 };
+        let misplaced = Relation {
+            patch: 0,
+            target: 1,
+            replaced: 1,
+            of: 1,
+        };
         assert!(run("misplaced", &[a.clone(), b.clone()], &[], &[], &[misplaced]).is_empty());
-        let placed = Relation { patch: 1, target: 0, replaced: 1, of: 1 };
+        let placed = Relation {
+            patch: 1,
+            target: 0,
+            replaced: 1,
+            of: 1,
+        };
         assert_eq!(run("placed", &[a, b], &[], &[], &[placed]).len(), 1);
     }
 
@@ -180,7 +226,12 @@ mod tests {
 
     #[test]
     fn ignores_a_skipped_mod() {
-        let report = Report { shipped: vec![1], replaced_by: vec![[(1, 1)].into()], skipped: vec![(0, "x".into())], ..Report::default() };
+        let report = Report {
+            shipped: vec![1],
+            replaced_by: vec![[(1, 1)].into()],
+            skipped: vec![(0, "x".into())],
+            ..Report::default()
+        };
         assert!(unused(&report, &[BTreeSet::new()], &[]).is_empty());
     }
 
@@ -214,7 +265,10 @@ mod tests {
             }
             names.push(descriptor.name.clone());
             dependencies.push(descriptor.dependencies.clone());
-            inputs.push(ModInput { root: Some(root), replace_path: descriptor.replace_path.clone() });
+            inputs.push(ModInput {
+                root: Some(root),
+                replace_path: descriptor.replace_path.clone(),
+            });
         }
         let depends_on = conflicts::depends_on(&names, &dependencies);
         let report = conflicts::analyze(&inputs, None);
@@ -225,7 +279,13 @@ mod tests {
         let took = start.elapsed();
         for u in &found {
             let by: Vec<String> = u.by.iter().map(|&(m, n)| format!("#{} {} ({n})", m + 1, names[m])).collect();
-            println!("UNUSED #{} {} ({} files): {}", u.mod_position + 1, names[u.mod_position], report.shipped[u.mod_position], by.join(", "));
+            println!(
+                "UNUSED #{} {} ({} files): {}",
+                u.mod_position + 1,
+                names[u.mod_position],
+                report.shipped[u.mod_position],
+                by.join(", ")
+            );
         }
         println!("scanned {} mods, {} flagged", inputs.len(), found.len());
         println!("unused took {} us", took.as_micros());

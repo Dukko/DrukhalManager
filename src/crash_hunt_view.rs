@@ -51,7 +51,9 @@ pub struct State {
 pub enum Effect {
     None,
     /// Start the game with the test's mods and watch the session.
-    LaunchTest { started: SystemTime },
+    LaunchTest {
+        started: SystemTime,
+    },
 }
 
 #[derive(Debug, Clone)]
@@ -70,7 +72,11 @@ pub enum Message {
 
 impl State {
     pub fn new() -> Self {
-        Self { visible: false, phase: Phase::Intro, running: None }
+        Self {
+            visible: false,
+            phase: Phase::Intro,
+            running: None,
+        }
     }
 
     /// Whether a hunt is in progress.
@@ -179,13 +185,32 @@ impl State {
             return Some((e, true));
         }
         // Mods the last error log blames are tested first.
-        let blamed: Vec<String> = library.error_report().groups.into_iter().filter(|g| g.total() > 0).filter_map(|g| g.mod_id).collect();
+        let blamed: Vec<String> = library
+            .error_report()
+            .groups
+            .into_iter()
+            .filter(|g| g.total() > 0)
+            .filter_map(|g| g.mod_id)
+            .collect();
         let (ids, names, needs, first) = {
             let state = &library.state;
             let position: HashMap<usize, usize> = state.enabled.iter().enumerate().map(|(p, &i)| (i, p)).collect();
             let ids: Vec<String> = state.enabled.iter().map(|&i| state.mods[i].id.clone()).collect();
             let names = state.enabled.iter().map(|&i| library.display_name(i).to_owned()).collect();
-            let needs = state.enabled.iter().enumerate().map(|(p, &i)| (p, checks::dependencies_of(&state.mods, i).iter().filter_map(|d| position.get(d).copied()).collect())).collect();
+            let needs = state
+                .enabled
+                .iter()
+                .enumerate()
+                .map(|(p, &i)| {
+                    (
+                        p,
+                        checks::dependencies_of(&state.mods, i)
+                            .iter()
+                            .filter_map(|d| position.get(d).copied())
+                            .collect(),
+                    )
+                })
+                .collect();
             let first: Vec<usize> = ids.iter().enumerate().filter(|(_, id)| blamed.contains(id)).map(|(p, _)| p).collect();
             (ids, names, needs, first)
         };
@@ -200,7 +225,14 @@ impl State {
         }
         let hunt = Hunt::new((0..ids.len()).collect(), needs, &first);
         let step = hunt.step();
-        self.running = Some(Running { hunt, ids, names, collection, mods, temporary });
+        self.running = Some(Running {
+            hunt,
+            ids,
+            names,
+            collection,
+            mods,
+            temporary,
+        });
         self.visible = true;
         self.next_step(library, step)
     }
@@ -267,7 +299,10 @@ impl State {
                     Step::Found(p) => library.state.mods.iter().position(|m| m.id == running.ids[*p]),
                     _ => None,
                 };
-                Phase::Result { step: Some(step.clone()), culprit }
+                Phase::Result {
+                    step: Some(step.clone()),
+                    culprit,
+                }
             }
         };
         self.visible = result.is_some();
@@ -297,8 +332,14 @@ impl State {
                     body,
                     row![
                         space().width(Fill),
-                        button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
-                        button(text(t!("Start")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::Start).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                        button(text(t!("Cancel")).size(14))
+                            .padding([10, 18])
+                            .on_press(Message::Close)
+                            .style(move |_, s| ghost(p.on_window, s)),
+                        button(text(t!("Start")).size(14).color(c(p.on_accent)))
+                            .padding([10, 18])
+                            .on_press(Message::Start)
+                            .style(move |_, s| pill(p.accent, p.on_accent, s)),
                     ]
                     .spacing(8)
                     .into(),
@@ -322,7 +363,13 @@ impl State {
                                 left = tnf!("{count} suspect", "{count} suspects", count = r.hunt.suspects())
                             )
                         };
-                        (what, tf!("Launch, try to make it crash, then quit. About {launches} more launches.", launches = r.hunt.estimate()))
+                        (
+                            what,
+                            tf!(
+                                "Launch, try to make it crash, then quit. About {launches} more launches.",
+                                launches = r.hunt.estimate()
+                            ),
+                        )
                     }
                     None => (String::new(), String::new()),
                 };
@@ -331,26 +378,46 @@ impl State {
                     detail,
                     row![
                         space().width(Fill),
-                        button(text(t!("Stop looking")).size(14)).padding([10, 18]).on_press(Message::Stop).style(move |_, s| ghost(p.on_window, s)),
-                        button(row![icon(icons::PLAY, 16, p.on_accent), text(t!("Launch the test")).size(14).color(c(p.on_accent))].spacing(6).align_y(iced::Center))
+                        button(text(t!("Stop looking")).size(14))
                             .padding([10, 18])
-                            .on_press(Message::LaunchTest)
-                            .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                            .on_press(Message::Stop)
+                            .style(move |_, s| ghost(p.on_window, s)),
+                        button(
+                            row![icon(icons::PLAY, 16, p.on_accent), text(t!("Launch the test")).size(14).color(c(p.on_accent))]
+                                .spacing(6)
+                                .align_y(iced::Center)
+                        )
+                        .padding([10, 18])
+                        .on_press(Message::LaunchTest)
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
                     ]
                     .spacing(8)
                     .into(),
                 )
             }
             Phase::Ask { detected } => {
-                let body = if *detected { t!("Stellaris left a crash report, so it looks like it did.") } else { t!("Answer “Yes” if it crashed, froze, or showed the problem you're looking for.") };
+                let body = if *detected {
+                    t!("Stellaris left a crash report, so it looks like it did.")
+                } else {
+                    t!("Answer “Yes” if it crashed, froze, or showed the problem you're looking for.")
+                };
                 (
                     t!("Did Stellaris Crash?"),
                     body.to_owned(),
                     row![
                         space().width(Fill),
-                        button(text(t!("Stop looking")).size(14)).padding([10, 18]).on_press(Message::Stop).style(move |_, s| ghost(p.on_window, s)),
-                        button(text(t!("No")).size(14)).padding([10, 18]).on_press(Message::No).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                        button(text(t!("Yes")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::Yes).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                        button(text(t!("Stop looking")).size(14))
+                            .padding([10, 18])
+                            .on_press(Message::Stop)
+                            .style(move |_, s| ghost(p.on_window, s)),
+                        button(text(t!("No")).size(14))
+                            .padding([10, 18])
+                            .on_press(Message::No)
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        button(text(t!("Yes")).size(14).color(c(p.on_accent)))
+                            .padding([10, 18])
+                            .on_press(Message::Yes)
+                            .style(move |_, s| pill(p.accent, p.on_accent, s)),
                     ]
                     .spacing(8)
                     .into(),
@@ -371,23 +438,52 @@ impl State {
                 let mut buttons = row![space().width(Fill)].spacing(8);
                 if let Some(index) = culprit {
                     if library.state.mods.get(*index).is_some_and(|m| m.descriptor.remote_file_id.is_some()) {
-                        buttons = buttons.push(button(text(t!("Workshop Page")).size(14)).padding([10, 18]).on_press(Message::Workshop).style(move |_, s| pill(p.container_high, p.on_window, s)));
+                        buttons = buttons.push(
+                            button(text(t!("Workshop Page")).size(14))
+                                .padding([10, 18])
+                                .on_press(Message::Workshop)
+                                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        );
                     }
-                    buttons = buttons.push(button(text(t!("Turn It Off")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::TurnOff).style(move |_, s| pill(p.accent, p.on_accent, s)));
+                    buttons = buttons.push(
+                        button(text(t!("Turn It Off")).size(14).color(c(p.on_accent)))
+                            .padding([10, 18])
+                            .on_press(Message::TurnOff)
+                            .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    );
                 }
-                buttons = buttons.push(button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::Dismiss).style(move |_, s| ghost(p.on_window, s)));
+                buttons = buttons.push(
+                    button(text(t!("Close")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::Dismiss)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                );
                 (heading, body, buttons.into())
             }
         };
-        let card = container(column![text(heading).size(20), container(scrollable(text(body).size(13)).height(Length::Shrink)).max_height(260), buttons].spacing(14))
-            .padding(22)
-            .width(640)
-            .max_height(560)
-            .style(move |_| container::Style {
-                shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
-                ..surface(p.container_high, p.on_window, 28.0)
-            });
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() }));
+        let card = container(
+            column![
+                text(heading).size(20),
+                container(scrollable(text(body).size(13)).height(Length::Shrink)).max_height(260),
+                buttons
+            ]
+            .spacing(14),
+        )
+        .padding(22)
+        .width(640)
+        .max_height(560)
+        .style(move |_| container::Style {
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
+            ..surface(p.container_high, p.on_window, 28.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }));
         stack![scrim, container(opaque(card)).center(Fill)].into()
     }
 }

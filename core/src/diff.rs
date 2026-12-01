@@ -48,7 +48,12 @@ pub fn folds(diff: &Diff, context: usize, min: usize) -> Vec<Range<usize>> {
     let end = diff.rows.len();
     let mut out = Vec::new();
     let mut after = None;
-    for hunk in diff.hunks.iter().map(|h| h.rows.clone()).chain(if diff.hunks.is_empty() { None } else { Some(end..end) }) {
+    for hunk in diff
+        .hunks
+        .iter()
+        .map(|h| h.rows.clone())
+        .chain(if diff.hunks.is_empty() { None } else { Some(end..end) })
+    {
         // The start and end of the text have a difference on one side only.
         let from = after.map_or(0, |a: usize| a + context);
         let to = if hunk.start == end { end } else { hunk.start.saturating_sub(context) };
@@ -175,7 +180,11 @@ fn align(ops: &[Op], left_len: usize, right_len: usize) -> Diff {
     let (mut i, mut j, mut at) = (0, 0, 0);
     while at < ops.len() {
         if ops[at] == Op::Keep {
-            diff.rows.push(Row { left: Some(i), right: Some(j), kind: Kind::Same });
+            diff.rows.push(Row {
+                left: Some(i),
+                right: Some(j),
+                kind: Kind::Same,
+            });
             (i, j, at) = (i + 1, j + 1, at + 1);
             continue;
         }
@@ -193,7 +202,11 @@ fn align(ops: &[Op], left_len: usize, right_len: usize) -> Diff {
             };
             diff.rows.push(Row { left: l, right: rt, kind });
         }
-        diff.hunks.push(Hunk { rows: first_row..diff.rows.len(), left: i..i + deletes, right: j..j + inserts });
+        diff.hunks.push(Hunk {
+            rows: first_row..diff.rows.len(),
+            left: i..i + deletes,
+            right: j..j + inserts,
+        });
         (i, j, at) = (i + deletes, j + inserts, end);
     }
     debug_assert_eq!((i, j), (left_len, right_len));
@@ -234,7 +247,15 @@ fn push_range(out: &mut Vec<Range<usize>>, r: Range<usize>) {
 }
 
 fn tokens(s: &str) -> Vec<Range<usize>> {
-    let class = |c: char| if c.is_alphanumeric() || c == '_' { 0 } else if c.is_whitespace() { 1 } else { 2 };
+    let class = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            0
+        } else if c.is_whitespace() {
+            1
+        } else {
+            2
+        }
+    };
     let mut out: Vec<Range<usize>> = Vec::new();
     let mut last_class = None;
     for (at, c) in s.char_indices() {
@@ -272,7 +293,18 @@ mod tests {
 
     #[test]
     fn folds_long_unchanged_runs_keeping_context() {
-        let text = |changed: &[usize]| (0..40).map(|i| if changed.contains(&i) { format!("line {i} changed") } else { format!("line {i}") }).collect::<Vec<_>>().join("\n");
+        let text = |changed: &[usize]| {
+            (0..40)
+                .map(|i| {
+                    if changed.contains(&i) {
+                        format!("line {i} changed")
+                    } else {
+                        format!("line {i}")
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+        };
         let same = text(&[]);
         assert!(folds(&lines(&same, &same, false), 3, 4).is_empty(), "nothing to fold around");
         // Changes at rows 10 and 30: the start, the middle and the end fold.
@@ -312,7 +344,10 @@ mod tests {
     #[test]
     fn pure_insert_gets_a_filler_on_the_left() {
         let d = lines("a\nc", "a\nb\nc", false);
-        assert_eq!(sides(&d), [(Some(0), Some(0), Kind::Same), (None, Some(1), Kind::Added), (Some(1), Some(2), Kind::Same)]);
+        assert_eq!(
+            sides(&d),
+            [(Some(0), Some(0), Kind::Same), (None, Some(1), Kind::Added), (Some(1), Some(2), Kind::Same)]
+        );
         assert_eq!(d.hunks[0].left, 1..1);
         assert_eq!(d.hunks[0].right, 1..2);
     }
@@ -326,7 +361,10 @@ mod tests {
     #[test]
     fn handles_empty_sides() {
         assert_eq!(sides(&lines("", "x", false)), [(None, Some(0), Kind::Added)]);
-        assert_eq!(sides(&lines("x\ny", "", false)), [(Some(0), None, Kind::Removed), (Some(1), None, Kind::Removed)]);
+        assert_eq!(
+            sides(&lines("x\ny", "", false)),
+            [(Some(0), None, Kind::Removed), (Some(1), None, Kind::Removed)]
+        );
     }
 
     #[test]
@@ -342,7 +380,9 @@ mod tests {
     fn stays_minimal_on_longer_texts() {
         // Every 7th line changed in a long file: the diff finds exactly those.
         let a: Vec<String> = (0..3000).map(|i| format!("line {i}")).collect();
-        let b: Vec<String> = (0..3000).map(|i| if i % 7 == 0 { format!("changed {i}") } else { format!("line {i}") }).collect();
+        let b: Vec<String> = (0..3000)
+            .map(|i| if i % 7 == 0 { format!("changed {i}") } else { format!("line {i}") })
+            .collect();
         let ops = edits(&a, &b, MAX_EDITS);
         let changed = (0..3000).filter(|i| i % 7 == 0).count();
         assert_eq!(ops.iter().filter(|&&o| o == Op::Delete).count(), changed);

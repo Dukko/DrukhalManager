@@ -50,7 +50,10 @@ pub struct ScanError {
 
 impl From<std::io::Error> for ScanError {
     fn from(e: std::io::Error) -> Self {
-        Self { message: e.to_string(), line: None }
+        Self {
+            message: e.to_string(),
+            line: None,
+        }
     }
 }
 
@@ -84,7 +87,9 @@ fn stamp(path: &Path) -> Option<(u64, u128)> {
 }
 
 fn today() -> u32 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| (d.as_secs() / 86_400) as u32)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| (d.as_secs() / 86_400) as u32)
 }
 
 impl ScanCache {
@@ -96,7 +101,12 @@ impl ScanCache {
     pub fn load(path: &Path) -> Self {
         let mut cache: Self = std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
         if cache.version != VERSION {
-            return Self { version: VERSION, app: APP.to_owned(), changed: true, ..Self::default() };
+            return Self {
+                version: VERSION,
+                app: APP.to_owned(),
+                changed: true,
+                ..Self::default()
+            };
         }
         if cache.app != APP {
             cache.simple.clear();
@@ -164,14 +174,25 @@ impl ScanCache {
                 })
                 .collect();
             // A panicking parser is a bug; pass it on as the serial scan would.
-            workers.into_iter().flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e))).collect()
+            workers
+                .into_iter()
+                .flat_map(|w| w.join().unwrap_or_else(|e| std::panic::resume_unwind(e)))
+                .collect()
         });
         for (i, outcome) in parsed {
             let keys = match outcome {
                 Ok(keys) => {
                     if let Some((size, modified)) = stamps[i] {
                         let (path, category) = &files[i];
-                        self.files.insert(path.clone(), FileKeys { size, modified, category: category.clone(), keys: keys.clone() });
+                        self.files.insert(
+                            path.clone(),
+                            FileKeys {
+                                size,
+                                modified,
+                                category: category.clone(),
+                                keys: keys.clone(),
+                            },
+                        );
                         self.changed = true;
                     }
                     keys

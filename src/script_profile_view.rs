@@ -168,7 +168,10 @@ impl State {
             None
         } else {
             library.analysis.as_ref().map(|analysis| {
-                let when = self.modified.and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| logs_view::age(d.as_secs()));
+                let when = self
+                    .modified
+                    .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                    .map(|d| logs_view::age(d.as_secs()));
                 prepare(&self.entries, &analysis.report, &analysis.names, when)
             })
         };
@@ -191,12 +194,18 @@ impl State {
     }
 
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        let refresh = button(row![icon(icons::REFRESH, 16, p.on_window), text(t!("Refresh")).size(13)].spacing(6).align_y(iced::Center))
-            .padding([6, 12])
-            .on_press(Message::Refresh)
-            .style(move |_, s| ghost(p.on_window, s));
+        let refresh = button(
+            row![icon(icons::REFRESH, 16, p.on_window), text(t!("Refresh")).size(13)]
+                .spacing(6)
+                .align_y(iced::Center),
+        )
+        .padding([6, 12])
+        .on_press(Message::Refresh)
+        .style(move |_, s| ghost(p.on_window, s));
         let head = column![
-            row![text(t!("Script performance")).size(20), space().width(Fill), refresh].spacing(8).align_y(iced::Center),
+            row![text(t!("Script performance")).size(20), space().width(Fill), refresh]
+                .spacing(8)
+                .align_y(iced::Center),
             text(t!("How long the game spent in each mod's scripts")).size(13).color(c(p.muted)),
         ]
         .spacing(4);
@@ -212,7 +221,9 @@ impl State {
             None => placeholder(
                 p,
                 t!("No Script Profile Yet"),
-                t!("Open the console in Stellaris and type script_profiler. Play for a while, then type it again. The game then writes a profile of how long each script took."),
+                t!(
+                    "Open the console in Stellaris and type script_profiler. Play for a while, then type it again. The game then writes a profile of how long each script took."
+                ),
             ),
         };
         body = body.push(page);
@@ -228,7 +239,12 @@ impl State {
         let seconds = format!("{:.1}", data.total_ms / 1000.0);
         let share = format!("{:.0}", data.in_mods_share);
         let description = match &data.when {
-            Some(when) => tf!("{seconds} s profiled, {share}% of it in your mods, recorded {when}", seconds = seconds, share = share, when = when.as_str()),
+            Some(when) => tf!(
+                "{seconds} s profiled, {share}% of it in your mods, recorded {when}",
+                seconds = seconds,
+                share = share,
+                when = when.as_str()
+            ),
             None => tf!("{seconds} s profiled, {share}% of it in your mods", seconds = seconds, share = share),
         };
         let base = tf!(
@@ -239,8 +255,18 @@ impl State {
         let summary = container(
             column![
                 text(description).size(14),
-                note(p, t!("A mod that replaces the game's own scripts is credited with their time too, so a high number isn't always the mod's fault."), p.muted),
-                row![text(t!("The base game")).size(14), space().width(Fill), text(base).font(MONO).size(12).color(c(p.muted))].spacing(8).align_y(iced::Center),
+                note(
+                    p,
+                    t!("A mod that replaces the game's own scripts is credited with their time too, so a high number isn't always the mod's fault."),
+                    p.muted
+                ),
+                row![
+                    text(t!("The base game")).size(14),
+                    space().width(Fill),
+                    text(base).font(MONO).size(12).color(c(p.muted))
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
             ]
             .spacing(8),
         )
@@ -257,7 +283,10 @@ impl State {
                         icon(if open { icons::DOWN_ARROW } else { icons::NEXT }, 16, p.muted),
                         text(&m.name).size(14),
                         space().width(Fill),
-                        text(tf!("{ms} ms · {share}%", ms = format!("{:.0}", m.ms), share = format!("{:.1}", m.share))).font(MONO).size(12).color(c(p.muted)),
+                        text(tf!("{ms} ms · {share}%", ms = format!("{:.0}", m.ms), share = format!("{:.1}", m.share)))
+                            .font(MONO)
+                            .size(12)
+                            .color(c(p.muted)),
                     ]
                     .spacing(8)
                     .align_y(iced::Center),
@@ -278,15 +307,17 @@ impl State {
                         hits = tnf!("{count} hit", "{count} hits", count = item.hits),
                         category = item.category.as_str()
                     );
-                    mods = mods.push(
-                        container(
-                            column![text(&item.name).size(13), text(detail).size(12).color(c(p.muted))].spacing(2),
-                        )
-                        .padding([8, 16]),
-                    );
+                    mods = mods.push(container(column![text(&item.name).size(13), text(detail).size(12).color(c(p.muted))].spacing(2)).padding([8, 16]));
                 }
                 if m.more > 0 {
-                    mods = mods.push(container(text(tnf!("…and {count} more item", "…and {count} more items", count = m.more)).size(12).color(c(p.muted))).padding([6, 16]));
+                    mods = mods.push(
+                        container(
+                            text(tnf!("…and {count} more item", "…and {count} more items", count = m.more))
+                                .size(12)
+                                .color(c(p.muted)),
+                        )
+                        .padding([6, 16]),
+                    );
                 }
             }
         }
@@ -309,7 +340,10 @@ mod tests {
         let mut defined = BTreeMap::new();
         defined.insert(
             ("events".to_owned(), "ancrel.1004".to_owned()),
-            vec![Definition { mod_position: 0, file: "events/ancrel.txt".to_owned() }],
+            vec![Definition {
+                mod_position: 0,
+                file: "events/ancrel.txt".to_owned(),
+            }],
         );
         Report { defined, ..Default::default() }
     }
@@ -340,8 +374,18 @@ mod tests {
         assert_eq!(
             data.mods[0].items,
             [
-                Item { name: "event.ancrel.1004.immediate.effect".into(), ms: 12.5, hits: 152, category: "events".into() },
-                Item { name: "event.ancrel.1004.option.effect".into(), ms: 3.25, hits: 7, category: "events".into() },
+                Item {
+                    name: "event.ancrel.1004.immediate.effect".into(),
+                    ms: 12.5,
+                    hits: 152,
+                    category: "events".into()
+                },
+                Item {
+                    name: "event.ancrel.1004.option.effect".into(),
+                    ms: 3.25,
+                    hits: 7,
+                    category: "events".into()
+                },
             ]
         );
         assert_eq!(data.mods[0].more, 0);

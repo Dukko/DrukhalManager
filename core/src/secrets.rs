@@ -58,7 +58,9 @@ mod store {
     pub fn get(kind: &str) -> Result<Option<String>, String> {
         let keyring = keyring()?;
         block_on(async {
-            let Some(item) = keyring.search_items(&attributes(kind)).await?.into_iter().next() else { return Ok(None) };
+            let Some(item) = keyring.search_items(&attributes(kind)).await?.into_iter().next() else {
+                return Ok(None);
+            };
             let secret = item.secret().await?;
             Ok(Some(String::from_utf8_lossy(secret.as_bytes()).into_owned()))
         })

@@ -45,7 +45,14 @@ pub enum View {
 }
 
 impl View {
-    pub const ALL: [View; 6] = [View::All, View::Attention, View::Outdated, View::Conflicts, View::NoAchievements, View::Disabled];
+    pub const ALL: [View; 6] = [
+        View::All,
+        View::Attention,
+        View::Outdated,
+        View::Conflicts,
+        View::NoAchievements,
+        View::Disabled,
+    ];
 
     pub fn title(self) -> String {
         match self {
@@ -176,7 +183,10 @@ fn term(token: &str) -> Option<Term> {
         None => (false, token),
     };
     let Some((key, value)) = token.split_once(':') else {
-        return (!token.is_empty()).then_some(Term { negated, test: Test::Text(token) });
+        return (!token.is_empty()).then_some(Term {
+            negated,
+            test: Test::Text(token),
+        });
     };
     let value = match value.strip_prefix("--") {
         Some(rest) => {
@@ -244,10 +254,12 @@ pub fn value_of(src: &str, key: &str) -> Option<String> {
 pub fn with_value(src: &str, key: &str, value: Option<&str>) -> String {
     let mut out: Vec<String> = tokens(src)
         .into_iter()
-        .filter(|t| t.split_once(':').is_none_or(|(k, _)| {
-            let k = if k.eq_ignore_ascii_case("selected") { "enabled" } else { k };
-            !k.eq_ignore_ascii_case(key)
-        }))
+        .filter(|t| {
+            t.split_once(':').is_none_or(|(k, _)| {
+                let k = if k.eq_ignore_ascii_case("selected") { "enabled" } else { k };
+                !k.eq_ignore_ascii_case(key)
+            })
+        })
         .map(|t| if t.contains(char::is_whitespace) { format!("\"{t}\"") } else { t })
         .collect();
     if let Some(value) = value {
@@ -320,13 +332,19 @@ mod tests {
         assert!(View::All.matches(&f) && View::Attention.matches(&f) && View::Conflicts.matches(&f) && View::NoAchievements.matches(&f));
         assert!(!View::Outdated.matches(&f) && !View::Disabled.matches(&f));
         let off = Facts { enabled: false, ..facts() };
-        assert!(View::Disabled.matches(&off) && !View::NoAchievements.matches(&off), "only enabled mods cost achievements");
+        assert!(
+            View::Disabled.matches(&off) && !View::NoAchievements.matches(&off),
+            "only enabled mods cost achievements"
+        );
     }
 
     #[test]
     fn edits_keys() {
         assert_eq!(value_of("giga Selected:No", "enabled").as_deref(), Some("no"));
-        assert_eq!(with_value("giga enabled:no \"two words\"", "enabled", Some("yes")), "giga \"two words\" enabled:yes");
+        assert_eq!(
+            with_value("giga enabled:no \"two words\"", "enabled", Some("yes")),
+            "giga \"two words\" enabled:yes"
+        );
         assert_eq!(with_value("giga source:local", "source", None), "giga");
     }
 }

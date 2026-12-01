@@ -125,14 +125,49 @@ struct Request {
 }
 
 enum Sheet {
-    Name { title: String, action: NameAction, value: String },
-    Confirm { title: String, body: String, confirm: String, danger: bool, action: Confirm },
-    Merge { active: String, name: String, count: usize, left_out: Vec<String>, zip: bool },
-    Import { tab: ImportTab, path: String, link: String, playsets: Vec<(String, Vec<String>)>, picked: Option<usize> },
-    Export { name: String, path: String, format: ExportFormat, notes: bool },
-    Multiplayer { report: String, compare: String, all_files: bool, result: Option<Result<Comparison, String>>, theirs: String },
+    Name {
+        title: String,
+        action: NameAction,
+        value: String,
+    },
+    Confirm {
+        title: String,
+        body: String,
+        confirm: String,
+        danger: bool,
+        action: Confirm,
+    },
+    Merge {
+        active: String,
+        name: String,
+        count: usize,
+        left_out: Vec<String>,
+        zip: bool,
+    },
+    Import {
+        tab: ImportTab,
+        path: String,
+        link: String,
+        playsets: Vec<(String, Vec<String>)>,
+        picked: Option<usize>,
+    },
+    Export {
+        name: String,
+        path: String,
+        format: ExportFormat,
+        notes: bool,
+    },
+    Multiplayer {
+        report: String,
+        compare: String,
+        all_files: bool,
+        result: Option<Result<Comparison, String>>,
+        theirs: String,
+    },
     /// The frozen mods Steam has newer versions of, by name.
-    FrozenUpdates { names: Vec<String> },
+    FrozenUpdates {
+        names: Vec<String>,
+    },
 }
 
 pub struct State {
@@ -226,7 +261,13 @@ pub type Notice = Option<(String, bool)>;
 
 impl State {
     pub fn new() -> Self {
-        Self { sheet: None, busy: None, frozen_updates: Vec::new(), frozen_check: 0, opening: false }
+        Self {
+            sheet: None,
+            busy: None,
+            frozen_updates: Vec::new(),
+            frozen_check: 0,
+            opening: false,
+        }
     }
 
     /// Looks at the Workshop again, in the background, for updates to the
@@ -242,14 +283,27 @@ impl State {
         }
         let names: HashMap<String, String> = frozen
             .iter()
-            .map(|(copy, f)| (copy.clone(), library.state.mods.iter().find(|m| &m.id == copy).map_or_else(|| f.steam_id.to_string(), |m| m.descriptor.name.clone())))
+            .map(|(copy, f)| {
+                (
+                    copy.clone(),
+                    library
+                        .state
+                        .mods
+                        .iter()
+                        .find(|m| &m.id == copy)
+                        .map_or_else(|| f.steam_id.to_string(), |m| m.descriptor.name.clone()),
+                )
+            })
             .collect();
         let check = self.frozen_check;
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
                     let times = steam::updated_times(&steam::workshop_dirs(&drukhal_core::platform::home_dir(), steam::STELLARIS_APP_ID));
-                    freeze::updated_on_workshop(&frozen, &times).into_iter().map(|copy| names[copy].clone()).collect::<Vec<String>>()
+                    freeze::updated_on_workshop(&frozen, &times)
+                        .into_iter()
+                        .map(|copy| names[copy].clone())
+                        .collect::<Vec<String>>()
                 })
                 .await
                 .unwrap_or_default()
@@ -279,30 +333,52 @@ impl State {
                 });
             }
             Message::New => {
-                self.sheet = Some(Sheet::Name { title: t!("New Collection"), action: NameAction::New, value: library.collections.unique_name(&t!("New Collection")) });
+                self.sheet = Some(Sheet::Name {
+                    title: t!("New Collection"),
+                    action: NameAction::New,
+                    value: library.collections.unique_name(&t!("New Collection")),
+                });
             }
             Message::Duplicate => {
                 let active = library.collections.active.clone();
                 let suggested = library.collections.unique_name(&tf!("{name} copy", name = active));
-                self.sheet = Some(Sheet::Name { title: t!("Duplicate Collection"), action: NameAction::Duplicate, value: suggested });
+                self.sheet = Some(Sheet::Name {
+                    title: t!("Duplicate Collection"),
+                    action: NameAction::Duplicate,
+                    value: suggested,
+                });
             }
             Message::Rename => {
-                self.sheet = Some(Sheet::Name { title: t!("Rename Collection"), action: NameAction::Rename, value: library.collections.active.clone() });
+                self.sheet = Some(Sheet::Name {
+                    title: t!("Rename Collection"),
+                    action: NameAction::Rename,
+                    value: library.collections.active.clone(),
+                });
             }
             Message::Delete => {
                 let name = library.collections.active.clone();
                 let has_patch = active_has_patch(library);
                 let body = if has_patch {
-                    t!("The collection's load order and its merged patch are deleted; the patch is kept in DrukhalManager's backups folder. Its playset stays in the Paradox Launcher, and your mods aren't touched.")
+                    t!(
+                        "The collection's load order and its merged patch are deleted; the patch is kept in DrukhalManager's backups folder. Its playset stays in the Paradox Launcher, and your mods aren't touched."
+                    )
                 } else {
                     t!("The collection's load order is forgotten. Its playset stays in the Paradox Launcher, and your mods aren't touched.")
                 };
-                self.sheet = Some(Sheet::Confirm { title: tf!("Delete “{collection}”?", collection = name), body, confirm: t!("Delete"), danger: true, action: Confirm::Delete });
+                self.sheet = Some(Sheet::Confirm {
+                    title: tf!("Delete “{collection}”?", collection = name),
+                    body,
+                    confirm: t!("Delete"),
+                    danger: true,
+                    action: Confirm::Delete,
+                });
             }
             Message::Freeze => {
                 // Nothing frozen is lost by an unsaved edit: it belongs to
                 // the collection the copies will replace the mods of.
-                if library.state.dirty && let Err(e) = library.save() {
+                if library.state.dirty
+                    && let Err(e) = library.save()
+                {
                     notice = Some((e, true));
                 } else {
                     let name = library.collections.active.clone();
@@ -318,12 +394,20 @@ impl State {
                             size = size,
                             name = name.clone()
                         );
-                        self.sheet = Some(Sheet::Confirm { title: tf!("Freeze “{name}”?", name = name.clone()), body, confirm: t!("Freeze"), danger: false, action: Confirm::Freeze });
+                        self.sheet = Some(Sheet::Confirm {
+                            title: tf!("Freeze “{name}”?", name = name.clone()),
+                            body,
+                            confirm: t!("Freeze"),
+                            danger: false,
+                            action: Confirm::Freeze,
+                        });
                     }
                 }
             }
             Message::Unfreeze => {
-                if library.state.dirty && let Err(e) = library.save() {
+                if library.state.dirty
+                    && let Err(e) = library.save()
+                {
                     notice = Some((e, true));
                 } else {
                     let name = library.collections.active.clone();
@@ -333,7 +417,13 @@ impl State {
                         name = name.clone(),
                         mods = tnf!("{count} Workshop mod", "{count} Workshop mods", count = count)
                     );
-                    self.sheet = Some(Sheet::Confirm { title: tf!("Unfreeze “{name}”?", name = name.clone()), body, confirm: t!("Unfreeze"), danger: false, action: Confirm::Unfreeze });
+                    self.sheet = Some(Sheet::Confirm {
+                        title: tf!("Unfreeze “{name}”?", name = name.clone()),
+                        body,
+                        confirm: t!("Unfreeze"),
+                        danger: false,
+                        action: Confirm::Unfreeze,
+                    });
                 }
             }
             Message::Merge => {
@@ -343,7 +433,13 @@ impl State {
                     notice = Some((t!("Enable some mods to merge first"), true));
                 } else {
                     let name = collection::mod_name(&active, library.settings.game.merged_name.as_deref());
-                    self.sheet = Some(Sheet::Merge { active, name, count: inputs.len(), left_out, zip: library.settings.game.merge_to_zip });
+                    self.sheet = Some(Sheet::Merge {
+                        active,
+                        name,
+                        count: inputs.len(),
+                        left_out,
+                        zip: library.settings.game.merge_to_zip,
+                    });
                 }
             }
             Message::MovePatch if library.moving_patch() => notice = Some((t!("The merged patch is still moving"), true)),
@@ -375,7 +471,11 @@ impl State {
             Message::PatchMoved(moved) => {
                 self.busy = None;
                 let PatchMove { collection, from, to, result } = *moved;
-                notice = Some(library.patch_moved(&collection, &from, &to, result).map_or_else(|e| (e, true), |moved| (moved, false)));
+                notice = Some(
+                    library
+                        .patch_moved(&collection, &from, &to, result)
+                        .map_or_else(|e| (e, true), |moved| (moved, false)),
+                );
             }
             Message::Import => {
                 let playsets = launcher_db::playsets(&library.user_dir).unwrap_or_default();
@@ -390,7 +490,12 @@ impl State {
             Message::Export => {
                 let name = library.collections.active.clone();
                 let path = default_export_path(&name, ExportFormat::Drukhal);
-                self.sheet = Some(Sheet::Export { name, path, format: ExportFormat::Drukhal, notes: false });
+                self.sheet = Some(Sheet::Export {
+                    name,
+                    path,
+                    format: ExportFormat::Drukhal,
+                    notes: false,
+                });
             }
             Message::Multiplayer => {
                 let name = library.collections.active.clone();
@@ -430,10 +535,14 @@ impl State {
                                 let from = library.collections.active.clone();
                                 match library.collections.rename(&from, &name) {
                                     Some(to) if to != from => match library.save_collections() {
-                                        Ok(()) => match launcher_db::rename(&library.user_dir, &collections::playset_name(&from), &collections::playset_name(&to)) {
-                                            Ok(()) => Some((tf!("Renamed “{from}” to “{to}”", from = from, to = to), false)),
-                                            Err(e) => Some((tf!("Renamed, but the Paradox Launcher's playset kept its old name: {error}", error = e), true)),
-                                        },
+                                        Ok(()) => {
+                                            match launcher_db::rename(&library.user_dir, &collections::playset_name(&from), &collections::playset_name(&to)) {
+                                                Ok(()) => Some((tf!("Renamed “{from}” to “{to}”", from = from, to = to), false)),
+                                                Err(e) => {
+                                                    Some((tf!("Renamed, but the Paradox Launcher's playset kept its old name: {error}", error = e), true))
+                                                }
+                                            }
+                                        }
                                         Err(e) => Some((e, true)),
                                     },
                                     _ => None,
@@ -462,7 +571,12 @@ impl State {
                                         let updated = steam::updated_times(&steam::workshop_dirs(&home, steam::STELLARIS_APP_ID));
                                         let sources: Vec<freeze::Source> = sources
                                             .iter()
-                                            .map(|(id, steam_id, descriptor, content)| freeze::Source { id, steam_id: *steam_id, descriptor, content })
+                                            .map(|(id, steam_id, descriptor, content)| freeze::Source {
+                                                id,
+                                                steam_id: *steam_id,
+                                                descriptor,
+                                                content,
+                                            })
                                             .collect();
                                         freeze::freeze(&user_dir, &folder, &sources, &updated)
                                     })
@@ -528,13 +642,11 @@ impl State {
                     *path = file.display().to_string();
                 }
             }
-            Message::PathEdited(path) => {
-                match &mut self.sheet {
-                    Some(Sheet::Import { path: field, .. }) | Some(Sheet::Export { path: field, .. }) => *field = path,
-                    Some(Sheet::Multiplayer { report, .. }) => *report = path,
-                    _ => {}
-                }
-            }
+            Message::PathEdited(path) => match &mut self.sheet {
+                Some(Sheet::Import { path: field, .. }) | Some(Sheet::Export { path: field, .. }) => *field = path,
+                Some(Sheet::Multiplayer { report, .. }) => *report = path,
+                _ => {}
+            },
             Message::LinkEdited(link) => {
                 if let Some(Sheet::Import { link: field, .. }) = &mut self.sheet {
                     *field = link;
@@ -546,7 +658,14 @@ impl State {
                 }
             }
             Message::ImportConfirmed => {
-                if let Some(Sheet::Import { tab, path, link, playsets, picked }) = self.sheet.take() {
+                if let Some(Sheet::Import {
+                    tab,
+                    path,
+                    link,
+                    playsets,
+                    picked,
+                }) = self.sheet.take()
+                {
                     match tab {
                         ImportTab::Game => notice = import_game(library),
                         ImportTab::Playset => match picked.and_then(|i| playsets.get(i)) {
@@ -563,13 +682,12 @@ impl State {
                         ImportTab::Workshop => match workshop::parse_id(&link) {
                             Some(id) => {
                                 self.busy = Some(t!("Reading the collection from Steam…"));
-                                task = Task::perform(
-                                    async move { tokio::task::spawn_blocking(move || workshop::fetch(id)).await },
-                                    |result| Message::Fetched(Box::new(match result {
+                                task = Task::perform(async move { tokio::task::spawn_blocking(move || workshop::fetch(id)).await }, |result| {
+                                    Message::Fetched(Box::new(match result {
                                         Ok(result) => result,
                                         Err(_) => Err(t!("The request failed")),
-                                    })),
-                                );
+                                    }))
+                                });
                             }
                             None => notice = Some((t!("That isn't a Workshop collection link or ID"), true)),
                         },
@@ -614,7 +732,12 @@ impl State {
                                 // Zipped mods are copied from their unpacked files.
                                 let inputs = inputs
                                     .into_iter()
-                                    .map(|(content, replace_path)| Ok(collection::Input { root: archive::files(&content)?, replace_path }))
+                                    .map(|(content, replace_path)| {
+                                        Ok(collection::Input {
+                                            root: archive::files(&content)?,
+                                            replace_path,
+                                        })
+                                    })
                                     .collect::<std::io::Result<Vec<_>>>()?;
                                 collection::write(&user_dir, &out_dir, &active, &merge_name, &version, &inputs, output)
                             })
@@ -622,7 +745,11 @@ impl State {
                         },
                         |result| {
                             Message::Merged(Box::new(match result {
-                                Ok(Ok(merged)) => Ok(Merged { name, active: merged.id, files: merged.files }),
+                                Ok(Ok(merged)) => Ok(Merged {
+                                    name,
+                                    active: merged.id,
+                                    files: merged.files,
+                                }),
                                 Ok(Err(e)) => Err(tf!("Could not merge the collection: {error}", error = e)),
                                 Err(_) => Err(t!("The merge failed")),
                             }))
@@ -643,7 +770,15 @@ impl State {
                     } else {
                         let count = shared.mods.len();
                         task = iced::clipboard::write(collections::to_text(&shared));
-                        notice = Some((tnf!("Copied “{name}” with {count} mod", "Copied “{name}” with {count} mods", count = count, name = name), false));
+                        notice = Some((
+                            tnf!(
+                                "Copied “{name}” with {count} mod",
+                                "Copied “{name}” with {count} mods",
+                                count = count,
+                                name = name
+                            ),
+                            false,
+                        ));
                     }
                 }
             }
@@ -675,7 +810,8 @@ impl State {
                                 let cache_path = HashCache::path();
                                 let mut cache = HashCache::load(&cache_path);
                                 let progress = Progress::default();
-                                let mut report = multiplayer::report(request.game_dir.as_deref(), request.game_version.as_deref(), all, &mods, &progress, &mut cache);
+                                let mut report =
+                                    multiplayer::report(request.game_dir.as_deref(), request.game_version.as_deref(), all, &mods, &progress, &mut cache);
                                 report.build = request.build;
                                 // Only a speed-up, so failing to keep it doesn't matter.
                                 let _ = cache.save(&cache_path);
@@ -697,12 +833,20 @@ impl State {
                     task = Task::perform(
                         async move {
                             tokio::task::spawn_blocking(move || {
-                                let src = std::fs::read_to_string(&path).map_err(|e| tf!("Could not read {file}: {error}", file = path.display(), error = e))?;
+                                let src =
+                                    std::fs::read_to_string(&path).map_err(|e| tf!("Could not read {file}: {error}", file = path.display(), error = e))?;
                                 // Check theirs first, so a wrong file fails at once.
                                 let theirs = Report::from_json(&src)?;
                                 let mods = report_mods(&request)?;
                                 let mut cache = HashCache::load(&HashCache::path());
-                                let mine = multiplayer::report(request.game_dir.as_deref(), request.game_version.as_deref(), theirs.all_game_files, &mods, &Progress::default(), &mut cache);
+                                let mine = multiplayer::report(
+                                    request.game_dir.as_deref(),
+                                    request.game_version.as_deref(),
+                                    theirs.all_game_files,
+                                    &mods,
+                                    &Progress::default(),
+                                    &mut cache,
+                                );
                                 let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
                                 Ok::<_, String>((multiplayer::compare(&mine, &theirs), name))
                             })
@@ -729,7 +873,10 @@ impl State {
                 self.busy = None;
                 match *result {
                     Ok((comparison, theirs)) => {
-                        if let Some(Sheet::Multiplayer { result: field, theirs: name, .. }) = &mut self.sheet {
+                        if let Some(Sheet::Multiplayer {
+                            result: field, theirs: name, ..
+                        }) = &mut self.sheet
+                        {
                             *name = theirs;
                             *field = Some(Ok(comparison));
                         }
@@ -752,8 +899,19 @@ impl State {
                             c.frozen.extend(done.frozen.clone());
                         }
                         let count = done.frozen.len();
-                        notice = match library.save_collections().and_then(|()| library.reload_mods()).and_then(|_| library.activate_collection(&done.name)) {
-                            Ok(_) => Some((tf!("Froze “{name}”: {mods} copied", name = done.name, mods = tnf!("{count} Workshop mod", "{count} Workshop mods", count = count)), false)),
+                        notice = match library
+                            .save_collections()
+                            .and_then(|()| library.reload_mods())
+                            .and_then(|_| library.activate_collection(&done.name))
+                        {
+                            Ok(_) => Some((
+                                tf!(
+                                    "Froze “{name}”: {mods} copied",
+                                    name = done.name,
+                                    mods = tnf!("{count} Workshop mod", "{count} Workshop mods", count = count)
+                                ),
+                                false,
+                            )),
                             Err(e) => Some((e, true)),
                         };
                     }
@@ -773,8 +931,19 @@ impl State {
                             }
                             None => (Vec::new(), 0),
                         };
-                        notice = match library.save_collections().and_then(|()| library.reload_mods()).and_then(|_| library.activate_collection(&done.name)) {
-                            Ok(_) => Some((tf!("Unfroze “{name}”: back to {mods}", name = done.name, mods = tnf!("{count} Workshop mod", "{count} Workshop mods", count = count)), false)),
+                        notice = match library
+                            .save_collections()
+                            .and_then(|()| library.reload_mods())
+                            .and_then(|_| library.activate_collection(&done.name))
+                        {
+                            Ok(_) => Some((
+                                tf!(
+                                    "Unfroze “{name}”: back to {mods}",
+                                    name = done.name,
+                                    mods = tnf!("{count} Workshop mod", "{count} Workshop mods", count = count)
+                                ),
+                                false,
+                            )),
                             Err(e) => Some((e, true)),
                         };
                         if let Some(e) = done.error {
@@ -797,7 +966,15 @@ impl State {
                                     library.collections.add(&done.name, vec![done.active.clone()]);
                                 }
                                 match library.save_collections().and_then(|()| library.activate_collection(&done.name)) {
-                                    Ok(_) => Some((tnf!("Merged {count} file into “{name}”", "Merged {count} files into “{name}”", count = done.files, name = done.name), false)),
+                                    Ok(_) => Some((
+                                        tnf!(
+                                            "Merged {count} file into “{name}”",
+                                            "Merged {count} files into “{name}”",
+                                            count = done.files,
+                                            name = done.name
+                                        ),
+                                        false,
+                                    )),
                                     Err(e) => Some((e, true)),
                                 }
                             }
@@ -836,16 +1013,27 @@ impl State {
                 if self.frozen_updates.is_empty() {
                     notice = Some((t!("No frozen mod has been updated on the Workshop"), false));
                 } else {
-                    self.sheet = Some(Sheet::FrozenUpdates { names: self.frozen_updates.clone() });
+                    self.sheet = Some(Sheet::FrozenUpdates {
+                        names: self.frozen_updates.clone(),
+                    });
                 }
             }
             Message::OpenPage(id) => {
-                notice = drukhal_core::platform::open(&workshop::page_url(id)).err().map(|e| (tf!("Could not open the Workshop page: {error}", error = e), true));
+                notice = drukhal_core::platform::open(&workshop::page_url(id))
+                    .err()
+                    .map(|e| (tf!("Could not open the Workshop page: {error}", error = e), true));
             }
             Message::OpenPages(_) if self.opening => {}
             Message::OpenPages(ids) => {
                 self.opening = true;
-                notice = Some((tnf!("Opening {count} Workshop page in browser…", "Opening {count} Workshop pages in browser…", count = ids.len()), false));
+                notice = Some((
+                    tnf!(
+                        "Opening {count} Workshop page in browser…",
+                        "Opening {count} Workshop pages in browser…",
+                        count = ids.len()
+                    ),
+                    false,
+                ));
                 task = Task::perform(
                     async move {
                         for (i, id) in ids.into_iter().enumerate() {
@@ -882,7 +1070,10 @@ fn done(result: Result<String, String>) -> Notice {
 
 /// Whether the active collection's merged patch has anything in it.
 fn active_has_patch(library: &Library) -> bool {
-    library.patch.as_ref().is_some_and(|patch| !patch.merges().is_empty() || !patch.files().is_empty())
+    library
+        .patch
+        .as_ref()
+        .is_some_and(|patch| !patch.merges().is_empty() || !patch.files().is_empty())
 }
 
 fn delete_collection(library: &mut Library) -> Notice {
@@ -895,7 +1086,14 @@ fn delete_collection(library: &mut Library) -> Notice {
         let (user_dir, backup_dir) = (library.user_dir.clone(), library.backup_dir.clone());
         let deleted = snapshot::take(&user_dir, &target, &backup_dir, snapshot::BEFORE_DELETING).and_then(|_| patch::delete(&user_dir, &target));
         if let Err(e) = deleted {
-            return Some((tf!("Could not delete “{collection}”'s merged patch, so the collection was kept: {error}", collection = name, error = e), true));
+            return Some((
+                tf!(
+                    "Could not delete “{collection}”'s merged patch, so the collection was kept: {error}",
+                    collection = name,
+                    error = e
+                ),
+                true,
+            ));
         }
     }
     library.collections.remove(&name);
@@ -960,7 +1158,11 @@ fn missing_notice(name: &str, missing: &[String]) -> (String, bool) {
     }
     let shown: Vec<&str> = missing.iter().take(5).map(String::as_str).collect();
     let more = missing.len().saturating_sub(shown.len());
-    let list = if more > 0 { tf!("{mods} and {count} more", mods = shown.join(", "), count = more) } else { shown.join(", ") };
+    let list = if more > 0 {
+        tf!("{mods} and {count} more", mods = shown.join(", "), count = more)
+    } else {
+        shown.join(", ")
+    };
     (
         tnf!(
             "Imported “{name}”. {count} mod isn't installed, so it's kept in the collection for when it is: {mods}",
@@ -1073,9 +1275,17 @@ fn export_collection(library: &mut Library, name: &str, path: &Path, format: Exp
     }
     let shared = shared_collection(library, name, format != ExportFormat::Bundle, notes);
     let count = shared.mods.len();
-    let exported = tnf!("Exported “{name}” with {count} mod", "Exported “{name}” with {count} mods", count = count, name = name);
+    let exported = tnf!(
+        "Exported “{name}” with {count} mod",
+        "Exported “{name}” with {count} mods",
+        count = count,
+        name = name
+    );
     match format {
-        ExportFormat::Drukhal => match serde_json::to_vec_pretty(&shared).map_err(|e| e.to_string()).and_then(|json| std::fs::write(path, json).map_err(|e| e.to_string())) {
+        ExportFormat::Drukhal => match serde_json::to_vec_pretty(&shared)
+            .map_err(|e| e.to_string())
+            .and_then(|json| std::fs::write(path, json).map_err(|e| e.to_string()))
+        {
             Ok(()) => Some((exported, false)),
             Err(e) => Some((tf!("Could not export: {error}", error = e), true)),
         },
@@ -1083,16 +1293,23 @@ fn export_collection(library: &mut Library, name: &str, path: &Path, format: Exp
             let target = library.patch_target();
             match bundle::export(path, &shared, &library.user_dir, &target) {
                 Ok(0) => Some((tf!("{exported}; there's no merged patch yet", exported = exported), false)),
-                Ok(files) => Some((tf!(
-                    "{exported} and the merged patch ({files})",
-                    exported = exported,
-                    files = tnf!("{count} file", "{count} files", count = files)
-                ), false)),
+                Ok(files) => Some((
+                    tf!(
+                        "{exported} and the merged patch ({files})",
+                        exported = exported,
+                        files = tnf!("{count} file", "{count} files", count = files)
+                    ),
+                    false,
+                )),
                 Err(e) => Some((tf!("Could not export: {error}", error = e), true)),
             }
         }
         ExportFormat::Irony | ExportFormat::Launcher => {
-            let (json, skipped) = if format == ExportFormat::Irony { collections::to_irony_json(&shared) } else { collections::to_launcher_json(&shared) };
+            let (json, skipped) = if format == ExportFormat::Irony {
+                collections::to_irony_json(&shared)
+            } else {
+                collections::to_launcher_json(&shared)
+            };
             match std::fs::write(path, json) {
                 Ok(()) if skipped.is_empty() => Some((exported, false)),
                 Ok(()) => Some((
@@ -1136,7 +1353,11 @@ fn report_mods(request: &Request) -> Result<Vec<ModInput>, String> {
                 Some(content) => Some(archive::files(content).map_err(|e| tf!("Could not unpack the files of “{name}”: {error}", name = name, error = e))?),
                 None => None,
             };
-            Ok(ModInput { name: name.clone(), steam_id: *steam_id, root })
+            Ok(ModInput {
+                name: name.clone(),
+                steam_id: *steam_id,
+                root,
+            })
         })
         .collect()
 }
@@ -1148,17 +1369,33 @@ fn default_dir() -> PathBuf {
 }
 
 fn safe_file_name(name: &str) -> String {
-    let safe: String = name.trim().chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') { c } else { '_' }).collect();
+    let safe: String = name
+        .trim()
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     let safe = safe.trim().trim_matches('.').to_owned();
     if safe.is_empty() { "collection".to_owned() } else { safe }
 }
 
 fn default_export_path(name: &str, format: ExportFormat) -> String {
-    default_dir().join(format!("{}.{}", safe_file_name(name), format.extension())).display().to_string()
+    default_dir()
+        .join(format!("{}.{}", safe_file_name(name), format.extension()))
+        .display()
+        .to_string()
 }
 
 fn default_import_path(library: &Library) -> String {
-    default_dir().join(format!("{}.json", safe_file_name(&library.collections.active))).display().to_string()
+    default_dir()
+        .join(format!("{}.json", safe_file_name(&library.collections.active)))
+        .display()
+        .to_string()
 }
 
 /// A size for people: "1.5 GB".
@@ -1188,13 +1425,24 @@ impl State {
             Sheet::Name { title, value, .. } => {
                 let label = text(t!("Name")).size(12).color(c(p.muted));
                 let placeholder = t!("Collection name");
-                let input = text_input(&placeholder, value).on_input(Message::NameEdited).on_submit(Message::NameConfirmed).padding([10, 18]).style(move |_, _| field(p, 999.0, false));
+                let input = text_input(&placeholder, value)
+                    .on_input(Message::NameEdited)
+                    .on_submit(Message::NameConfirmed)
+                    .padding([10, 18])
+                    .style(move |_, _| field(p, 999.0, false));
                 (title.clone(), column![label, input].spacing(8).into())
             }
-            Sheet::Confirm { title, body, danger, .. } => {
-                (title.clone(), text(body.as_str()).size(14).color(c(if *danger { p.error } else { p.on_window })).into())
-            }
-            Sheet::Merge { active, name, count, left_out, zip } => {
+            Sheet::Confirm { title, body, danger, .. } => (
+                title.clone(),
+                text(body.as_str()).size(14).color(c(if *danger { p.error } else { p.on_window })).into(),
+            ),
+            Sheet::Merge {
+                active,
+                name,
+                count,
+                left_out,
+                zip,
+            } => {
                 let mut body = tnf!(
                     "Copies the files of {count} mod in the load order into a new local mod, “{name}”, the way the game would load them, and switches to a collection holding just that mod. Your mods and “{active}” aren't changed. The merge takes as much disk space as the mods.",
                     "Copies the files of {count} mods in the load order into a new local mod, “{name}”, the way the game would load them, and switches to a collection holding just that mod. Your mods and “{active}” aren't changed. The merge takes as much disk space as the mods.",
@@ -1206,21 +1454,43 @@ impl State {
                     body.push_str(&tf!("\n\nIt replaces the earlier merge in “{name}”.", name = name));
                 }
                 if !left_out.is_empty() {
-                    body.push_str(&tf!("\n\nThese mods' files weren't found, so they're left out: {mods}", mods = left_out.join(", ")));
+                    body.push_str(&tf!(
+                        "\n\nThese mods' files weren't found, so they're left out: {mods}",
+                        mods = left_out.join(", ")
+                    ));
                 }
                 let zip_label = column![
                     text(t!("Write one zip file")).size(14),
-                    text(t!("Easier to move, back up and share than thousands of files. The game reads it like a folder.")).size(12).color(c(p.muted)),
+                    text(t!(
+                        "Easier to move, back up and share than thousands of files. The game reads it like a folder."
+                    ))
+                    .size(12)
+                    .color(c(p.muted)),
                 ]
                 .spacing(2);
-                let content = column![text(body).size(14), row![toggler(*zip).on_toggle(Message::MergeZip).size(20), zip_label].spacing(12).align_y(iced::Center)]
-                    .spacing(14);
+                let content = column![
+                    text(body).size(14),
+                    row![toggler(*zip).on_toggle(Message::MergeZip).size(20), zip_label]
+                        .spacing(12)
+                        .align_y(iced::Center)
+                ]
+                .spacing(14);
                 (t!("Merge into One Mod?"), content.into())
             }
-            Sheet::Import { tab, path, link, playsets, picked } => {
+            Sheet::Import {
+                tab,
+                path,
+                link,
+                playsets,
+                picked,
+            } => {
                 let tabs = row(ImportTab::ALL.iter().map(|&t| {
                     let on = t == *tab;
-                    button(text(t.label()).size(12)).padding([8, 14]).on_press(Message::Tab(t)).style(move |_, s| segment(p, on, false, s)).into()
+                    button(text(t.label()).size(12))
+                        .padding([8, 14])
+                        .on_press(Message::Tab(t))
+                        .style(move |_, s| segment(p, on, false, s))
+                        .into()
                 }))
                 .spacing(4)
                 .wrap();
@@ -1261,7 +1531,11 @@ impl State {
             Sheet::Export { name, path, format, notes } => {
                 let formats = row(ExportFormat::ALL.iter().map(|&f| {
                     let on = f == *format;
-                    button(text(f.label()).size(12)).padding([8, 14]).on_press(Message::Format(f)).style(move |_, s| segment(p, on, false, s)).into()
+                    button(text(f.label()).size(12))
+                        .padding([8, 14])
+                        .on_press(Message::Format(f))
+                        .style(move |_, s| segment(p, on, false, s))
+                        .into()
                 }))
                 .spacing(4)
                 .wrap();
@@ -1269,20 +1543,35 @@ impl State {
                 let placeholder = t!("Path to write");
                 let notes_label = column![
                     text(t!("Include your notes")).size(14),
-                    text(t!("Whoever imports it sees them on mods they haven't noted themselves.")).size(12).color(c(p.muted)),
+                    text(t!("Whoever imports it sees them on mods they haven't noted themselves."))
+                        .size(12)
+                        .color(c(p.muted)),
                 ]
                 .spacing(2);
                 let content = column![
-                    text(tf!("Share “{name}” as a file, or copy it as text.", name = name)).size(13).color(c(p.muted)),
+                    text(tf!("Share “{name}” as a file, or copy it as text.", name = name))
+                        .size(13)
+                        .color(c(p.muted)),
                     formats,
                     text(t!("File")).size(12).color(c(p.muted)),
-                    text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 18]).style(move |_, _| field(p, 999.0, false)),
-                    row![toggler(*notes).on_toggle(Message::Notes).size(20), notes_label].spacing(12).align_y(iced::Center),
+                    text_input(&placeholder, path)
+                        .on_input(Message::PathEdited)
+                        .padding([10, 18])
+                        .style(move |_, _| field(p, 999.0, false)),
+                    row![toggler(*notes).on_toggle(Message::Notes).size(20), notes_label]
+                        .spacing(12)
+                        .align_y(iced::Center),
                 ]
                 .spacing(12);
                 (t!("Export Collection"), content.into())
             }
-            Sheet::Multiplayer { report, compare, all_files, result, theirs } => {
+            Sheet::Multiplayer {
+                report,
+                compare,
+                all_files,
+                result,
+                theirs,
+            } => {
                 // The result takes the whole sheet: the form would push it
                 // below the fold, where it's easy to miss.
                 let content: Element<'a, Message> = match result {
@@ -1305,7 +1594,11 @@ impl State {
                         ]
                         .spacing(10);
                         if library.game.as_ref().is_some_and(|g| Build::of(&g.exe) == Build::Linux) {
-                            form = form.push(text(tf!("Playing with Windows players: {note}", note = multiplayer::builds_differ())).size(12).color(c(p.warning)));
+                            form = form.push(
+                                text(tf!("Playing with Windows players: {note}", note = multiplayer::builds_differ()))
+                                    .size(12)
+                                    .color(c(p.warning)),
+                            );
                         }
                         form.into()
                     }
@@ -1315,7 +1608,12 @@ impl State {
             Sheet::FrozenUpdates { names } => {
                 let mods = if names.len() == 1 { t!("this mod") } else { t!("these mods") };
                 let list = names.iter().map(|n| format!("• {n}")).collect::<Vec<_>>().join("\n");
-                let body = tf!("Steam has newer versions of {mods} than “{name}” uses:\n\n{list}\n\nThe collection keeps its copies until you unfreeze it.", mods = &mods, name = &library.collections.active, list = &list);
+                let body = tf!(
+                    "Steam has newer versions of {mods} than “{name}” uses:\n\n{list}\n\nThe collection keeps its copies until you unfreeze it.",
+                    mods = &mods,
+                    name = &library.collections.active,
+                    list = &list
+                );
                 (t!("Updated on the Workshop"), text(body).size(14).into())
             }
         };
@@ -1324,12 +1622,26 @@ impl State {
 
     /// The buttons at the bottom of the sheet.
     fn sheet_actions<'a>(&self, p: &'a Palette) -> Element<'a, Message> {
-        let quiet = |label: String, message: Message| button(text(label).size(14)).padding([10, 18]).on_press(message).style(move |_, s| ghost(p.on_window, s));
+        let quiet = |label: String, message: Message| {
+            button(text(label).size(14))
+                .padding([10, 18])
+                .on_press(message)
+                .style(move |_, s| ghost(p.on_window, s))
+        };
         let primary = |label: String, message: Message| {
-            button(text(label).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(message).style(move |_, s| pill(p.accent, p.on_accent, s))
+            button(text(label).size(14).color(c(p.on_accent)))
+                .padding([10, 18])
+                .on_press(message)
+                .style(move |_, s| pill(p.accent, p.on_accent, s))
         };
         match self.sheet.as_ref() {
-            Some(Sheet::Name { .. }) => row![space().width(Fill), quiet(t!("Cancel"), Message::Close), primary(t!("Save"), Message::NameConfirmed)].spacing(8).into(),
+            Some(Sheet::Name { .. }) => row![
+                space().width(Fill),
+                quiet(t!("Cancel"), Message::Close),
+                primary(t!("Save"), Message::NameConfirmed)
+            ]
+            .spacing(8)
+            .into(),
             Some(Sheet::Confirm { confirm, danger, .. }) => {
                 let danger = *danger;
                 let confirm_button = button(text(confirm.clone()).size(14).color(c(p.on_accent)))
@@ -1338,12 +1650,25 @@ impl State {
                     .style(move |_, s| pill(if danger { p.error } else { p.accent }, p.on_accent, s));
                 row![space().width(Fill), quiet(t!("Cancel"), Message::Close), confirm_button].spacing(8).into()
             }
-            Some(Sheet::Merge { .. }) => {
-                row![space().width(Fill), quiet(t!("Cancel"), Message::Close), primary(t!("Merge"), Message::MergeConfirmed)].spacing(8).into()
-            }
-            Some(Sheet::Import { .. }) => row![space().width(Fill), quiet(t!("Cancel"), Message::Close), primary(t!("Import"), Message::ImportConfirmed)].spacing(8).into(),
+            Some(Sheet::Merge { .. }) => row![
+                space().width(Fill),
+                quiet(t!("Cancel"), Message::Close),
+                primary(t!("Merge"), Message::MergeConfirmed)
+            ]
+            .spacing(8)
+            .into(),
+            Some(Sheet::Import { .. }) => row![
+                space().width(Fill),
+                quiet(t!("Cancel"), Message::Close),
+                primary(t!("Import"), Message::ImportConfirmed)
+            ]
+            .spacing(8)
+            .into(),
             Some(Sheet::Export { .. }) => row![
-                button(text(t!("Copy as text")).size(14)).padding([10, 18]).on_press(Message::CopyText).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(text(t!("Copy as text")).size(14))
+                    .padding([10, 18])
+                    .on_press(Message::CopyText)
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
                 space().width(Fill),
                 quiet(t!("Cancel"), Message::Close),
                 primary(t!("Export"), Message::ExportConfirmed),
@@ -1354,15 +1679,24 @@ impl State {
                 if result.is_some() {
                     row![
                         space().width(Fill),
-                        button(text(t!("Compare another")).size(14)).padding([10, 18]).on_press(Message::ClearComparison).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        button(text(t!("Compare another")).size(14))
+                            .padding([10, 18])
+                            .on_press(Message::ClearComparison)
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
                         quiet(t!("Close"), Message::Close),
                     ]
                     .spacing(8)
                     .into()
                 } else {
                     row![
-                        button(text(t!("Save report")).size(14)).padding([10, 18]).on_press(Message::SaveReport).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                        button(text(t!("Compare")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::CompareReport).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                        button(text(t!("Save report")).size(14))
+                            .padding([10, 18])
+                            .on_press(Message::SaveReport)
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        button(text(t!("Compare")).size(14).color(c(p.on_accent)))
+                            .padding([10, 18])
+                            .on_press(Message::CompareReport)
+                            .style(move |_, s| pill(p.accent, p.on_accent, s)),
                         space().width(Fill),
                         quiet(t!("Close"), Message::Close),
                     ]
@@ -1370,7 +1704,13 @@ impl State {
                     .into()
                 }
             }
-            Some(Sheet::FrozenUpdates { .. }) => row![space().width(Fill), quiet(t!("Close"), Message::Close), primary(t!("Unfreeze…"), Message::Unfreeze)].spacing(8).into(),
+            Some(Sheet::FrozenUpdates { .. }) => row![
+                space().width(Fill),
+                quiet(t!("Close"), Message::Close),
+                primary(t!("Unfreeze…"), Message::Unfreeze)
+            ]
+            .spacing(8)
+            .into(),
             None => space().into(),
         }
     }
@@ -1383,7 +1723,13 @@ impl State {
             button(content)
                 .padding([8, 14])
                 .on_press_maybe(busy.is_none().then_some(message))
-                .style(move |_, s| if primary { pill(p.accent, p.on_accent, s) } else { pill(p.container_high, p.on_window, s) })
+                .style(move |_, s| {
+                    if primary {
+                        pill(p.accent, p.on_accent, s)
+                    } else {
+                        pill(p.container_high, p.on_window, s)
+                    }
+                })
         };
         let header = row![
             text(t!("Collections")).size(20),
@@ -1403,10 +1749,19 @@ impl State {
         let detail = if missing == 0 {
             tnf!("{count} mod", "{count} mods", count = collection.mods.len())
         } else {
-            tnf!("{count} mod, {missing} not installed", "{count} mods, {missing} not installed", count = collection.mods.len(), missing = missing)
+            tnf!(
+                "{count} mod, {missing} not installed",
+                "{count} mods, {missing} not installed",
+                count = collection.mods.len(),
+                missing = missing
+            )
         };
         let frozen = collection.frozen.len();
-        let patch_name = library.patch.as_ref().filter(|patch| !patch.merges().is_empty() || !patch.files().is_empty()).map(|patch| patch.target().name.clone());
+        let patch_name = library
+            .patch
+            .as_ref()
+            .filter(|patch| !patch.merges().is_empty() || !patch.files().is_empty())
+            .map(|patch| patch.target().name.clone());
         let mut facts = row![chip(detail, p.muted)].spacing(6);
         if let Some(name) = &patch_name {
             facts = facts.push(chip(name.clone(), p.accent));
@@ -1424,7 +1779,11 @@ impl State {
         .spacing(8)
         .align_y(iced::Center);
         if collection.patch.is_some() && (collection.patch_dir.is_some() || library.settings.game.extra_mod_dir.is_some()) {
-            let label = if collection.patch_dir.is_some() { t!("Move Patch to the Mod Folder") } else { t!("Move Patch to the Extra Mod Folder") };
+            let label = if collection.patch_dir.is_some() {
+                t!("Move Patch to the Mod Folder")
+            } else {
+                t!("Move Patch to the Extra Mod Folder")
+            };
             actions = actions.push(action(label, icons::FOLDER, Message::MovePatch, false));
         }
         actions = if frozen > 0 {
@@ -1437,8 +1796,17 @@ impl State {
         } else {
             row![
                 icon(icons::WARNING, 16, p.warning),
-                text(tnf!("{count} frozen mod updated on the Workshop", "{count} frozen mods updated on the Workshop", count = self.frozen_updates.len())).size(13).width(Fill),
-                button(text(t!("Show")).size(12).color(c(p.accent))).padding([4, 10]).on_press(Message::ShowFrozenUpdates).style(move |_, s| ghost(p.accent, s)),
+                text(tnf!(
+                    "{count} frozen mod updated on the Workshop",
+                    "{count} frozen mods updated on the Workshop",
+                    count = self.frozen_updates.len()
+                ))
+                .size(13)
+                .width(Fill),
+                button(text(t!("Show")).size(12).color(c(p.accent)))
+                    .padding([4, 10])
+                    .on_press(Message::ShowFrozenUpdates)
+                    .style(move |_, s| ghost(p.accent, s)),
             ]
             .spacing(8)
             .align_y(iced::Center)
@@ -1446,7 +1814,13 @@ impl State {
         };
         let active_card = container(
             column![
-                row![text(active.clone()).font(DISPLAY).size(26), space().width(Fill), filled_chip(t!("Playing"), p.accent, p.on_accent)].align_y(iced::Center).spacing(8),
+                row![
+                    text(active.clone()).font(DISPLAY).size(26),
+                    space().width(Fill),
+                    filled_chip(t!("Playing"), p.accent, p.on_accent)
+                ]
+                .align_y(iced::Center)
+                .spacing(8),
                 facts,
                 updated,
                 actions,
@@ -1457,7 +1831,11 @@ impl State {
         .width(Fill)
         .style(move |_| {
             let mut style = surface(p.container, p.on_window, 28.0);
-            style.border = iced::Border { radius: 28.0.into(), width: 2.0, color: c(p.accent) };
+            style.border = iced::Border {
+                radius: 28.0.into(),
+                width: 2.0,
+                color: c(p.accent),
+            };
             style
         });
 
@@ -1465,46 +1843,69 @@ impl State {
 
         let others: Vec<&drukhal_core::mods::collections::Collection> = library.collections.list.iter().filter(|coll| coll.name != active).collect();
         let cards: Element<'a, Message> = if others.is_empty() {
-            text(t!("No other collections yet. Make one with New, or Duplicate this one.")).size(12).color(c(p.muted)).into()
+            text(t!("No other collections yet. Make one with New, or Duplicate this one."))
+                .size(12)
+                .color(c(p.muted))
+                .into()
         } else {
             column(others.into_iter().map(|coll| {
                 let missing = coll.mods.iter().filter(|id| !installed.contains(id.as_str())).count();
                 let detail = if missing == 0 {
                     tnf!("{count} mod", "{count} mods", count = coll.mods.len())
                 } else {
-                    tnf!("{count} mods, {missing} not installed", "{count} mods, {missing} not installed", count = coll.mods.len(), missing = missing)
+                    tnf!(
+                        "{count} mods, {missing} not installed",
+                        "{count} mods, {missing} not installed",
+                        count = coll.mods.len(),
+                        missing = missing
+                    )
                 };
-                let badge: Element<'a, Message> = if !coll.frozen.is_empty() { chip(t!("frozen"), p.warning) } else { space().into() };
-                button(column![row![text(coll.name.as_str()).size(17), space().width(Fill), badge].align_y(iced::Center).spacing(8), text(detail).size(12).color(c(p.muted))].spacing(4))
-                    .padding(16)
-                    .width(Fill)
-                    .on_press_maybe(busy.is_none().then(|| Message::Switch(coll.name.clone())))
-                    .style(move |_, s| {
-                        let mut style = pill(p.container, p.on_window, s);
-                        style.border.radius = 28.0.into();
-                        style
-                    })
-                    .into()
+                let badge: Element<'a, Message> = if !coll.frozen.is_empty() {
+                    chip(t!("frozen"), p.warning)
+                } else {
+                    space().into()
+                };
+                button(
+                    column![
+                        row![text(coll.name.as_str()).size(17), space().width(Fill), badge]
+                            .align_y(iced::Center)
+                            .spacing(8),
+                        text(detail).size(12).color(c(p.muted))
+                    ]
+                    .spacing(4),
+                )
+                .padding(16)
+                .width(Fill)
+                .on_press_maybe(busy.is_none().then(|| Message::Switch(coll.name.clone())))
+                .style(move |_, s| {
+                    let mut style = pill(p.container, p.on_window, s);
+                    style.border.radius = 28.0.into();
+                    style
+                })
+                .into()
             }))
             .spacing(8)
             .into()
         };
 
         let note: Element<'a, Message> = match busy {
-            Some(what) => container(row![text(tf!("{what}", what = what)).size(12).color(c(p.warning))]).padding([8, 12]).width(Fill).style(move |_| outlined(p.warning, 20.0)).into(),
-            None => text(t!("A collection is a load order you can switch to. Switching saves the current one first, and sets the Paradox Launcher's playset too.")).size(12).color(c(p.muted)).into(),
+            Some(what) => container(row![text(tf!("{what}", what = what)).size(12).color(c(p.warning))])
+                .padding([8, 12])
+                .width(Fill)
+                .style(move |_| outlined(p.warning, 20.0))
+                .into(),
+            None => text(t!(
+                "A collection is a load order you can switch to. Switching saves the current one first, and sets the Paradox Launcher's playset too."
+            ))
+            .size(12)
+            .color(c(p.muted))
+            .into(),
         };
 
         container(
-            column![
-                header,
-                note,
-                active_card,
-                missing_list,
-                scrollable(cards).height(Fill),
-            ]
-            .spacing(12)
-            .max_width(900),
+            column![header, note, active_card, missing_list, scrollable(cards).height(Fill),]
+                .spacing(12)
+                .max_width(900),
         )
         .padding(20)
         .width(Fill)
@@ -1525,10 +1926,19 @@ pub fn not_installed<'a>(library: &'a Library, p: &'a Palette) -> Option<Element
     let steam_ids: Vec<u64> = placeholders.iter().filter_map(|ph| ph.steam_id).collect();
     let mut head = row![text(t!("Not Installed")).size(11).color(c(p.accent)), space().width(Fill)].align_y(iced::Center);
     if !steam_ids.is_empty() {
-        let tip = tnf!("Open {count} Workshop page in browser", "Open {count} Workshop pages in browser", count = steam_ids.len());
+        let tip = tnf!(
+            "Open {count} Workshop page in browser",
+            "Open {count} Workshop pages in browser",
+            count = steam_ids.len()
+        );
         head = head.push(tooltip(
-            button(text(t!("Open All in Browser")).size(11).color(c(p.accent))).padding([2, 8]).on_press(Message::OpenPages(steam_ids)).style(move |_, s| ghost(p.accent, s)),
-            container(text(tip).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
+            button(text(t!("Open All in Browser")).size(11).color(c(p.accent)))
+                .padding([2, 8])
+                .on_press(Message::OpenPages(steam_ids))
+                .style(move |_, s| ghost(p.accent, s)),
+            container(text(tip).size(12))
+                .padding([6, 10])
+                .style(move |_| surface(p.container_high, p.on_window, 20.0)),
             tooltip::Position::Top,
         ));
     }
@@ -1539,41 +1949,86 @@ pub fn not_installed<'a>(library: &'a Library, p: &'a Palette) -> Option<Element
             None => t!("Loads first once it's installed"),
         };
         let mut line = row![
-            tooltip(icon(icons::WARNING, 14, p.warning), container(text(t!("Not installed, so it's left out of the game's load order")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)), tooltip::Position::Top),
+            tooltip(
+                icon(icons::WARNING, 14, p.warning),
+                container(text(t!("Not installed, so it's left out of the game's load order")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 20.0)),
+                tooltip::Position::Top
+            ),
             column![text(ph.name).size(13), text(after).size(11).color(c(p.muted))].spacing(2).width(Fill),
         ]
         .spacing(8)
         .align_y(iced::Center);
         if let Some(id) = ph.steam_id {
             line = line.push(tooltip(
-                button(icon(icons::LINK, 14, p.accent)).padding([4, 8]).on_press(Message::OpenPage(id)).style(move |_, s| ghost(p.accent, s)),
-                container(text(t!("Open on the Steam Workshop to subscribe")).size(12)).padding([6, 10]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
+                button(icon(icons::LINK, 14, p.accent))
+                    .padding([4, 8])
+                    .on_press(Message::OpenPage(id))
+                    .style(move |_, s| ghost(p.accent, s)),
+                container(text(t!("Open on the Steam Workshop to subscribe")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 20.0)),
                 tooltip::Position::Top,
             ));
         }
-        line = line.push(button(text(t!("Remove")).size(11)).padding([4, 10]).on_press(Message::Forget(ph.id)).style(move |_, s| ghost(p.muted, s)));
-        list = list.push(container(line).padding([6, 14]).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0)));
+        line = line.push(
+            button(text(t!("Remove")).size(11))
+                .padding([4, 10])
+                .on_press(Message::Forget(ph.id))
+                .style(move |_, s| ghost(p.muted, s)),
+        );
+        list = list.push(
+            container(line)
+                .padding([6, 14])
+                .width(Fill)
+                .style(move |_| surface(p.container, p.on_window, 20.0)),
+        );
     }
     Some(list.into())
 }
 
 fn dialog_sheet<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, actions: Element<'a, Message>) -> Element<'a, Message> {
-    let card = container(column![text(title).size(21), scrollable(container(body).max_height(420.0)).height(Length::Shrink), actions].spacing(16))
-        .padding(24)
-        .width(640)
-        .max_height(660)
-        .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 28.0) });
-    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Close);
+    let card = container(
+        column![
+            text(title).size(21),
+            scrollable(container(body).max_height(420.0)).height(Length::Shrink),
+            actions
+        ]
+        .spacing(16),
+    )
+    .padding(24)
+    .width(640)
+    .max_height(660)
+    .style(move |_| container::Style {
+        shadow: Shadow {
+            color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+            offset: Vector::new(0.0, 12.0),
+            blur_radius: 40.0,
+        },
+        ..surface(p.container_high, p.on_window, 28.0)
+    });
+    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+        ..Default::default()
+    }))
+    .on_press(Message::Close);
     stack![scrim, container(opaque(card)).center(Fill)].into()
 }
 
 fn comparison_view<'a>(comp: &'a Comparison, theirs: &'a str, p: &'a Palette) -> Element<'a, Message> {
     let group = |title: String, description: String, rows: Vec<Element<'a, Message>>| -> Element<'a, Message> {
         let body = column(rows).spacing(4);
-        container(column![text(title).size(15), text(description).size(12).color(c(p.muted)), body].spacing(8)).padding([14, 20]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
+        container(column![text(title).size(15), text(description).size(12).color(c(p.muted)), body].spacing(8))
+            .padding([14, 20])
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .into()
     };
     let row_for = |title: String, detail: String, warning: bool| -> Element<'a, Message> {
-        let mut line = row![text(title).size(13).width(Fill), text(detail).size(12).color(c(p.muted))].spacing(10).align_y(iced::Center);
+        let mut line = row![text(title).size(13).width(Fill), text(detail).size(12).color(c(p.muted))]
+            .spacing(10)
+            .align_y(iced::Center);
         if warning {
             line = line.push(icon(icons::WARNING, 14, p.error));
         }
@@ -1583,39 +2038,82 @@ fn comparison_view<'a>(comp: &'a Comparison, theirs: &'a str, p: &'a Palette) ->
         return group(
             tf!("Compared With {name}", name = theirs),
             t!("Same game version, mods, load order and mod files"),
-            vec![container(row![icon(icons::OK, 18, p.success), text(t!("Everything matches")).size(14)].spacing(10).align_y(iced::Center)).padding(8).into()],
+            vec![
+                container(
+                    row![icon(icons::OK, 18, p.success), text(t!("Everything matches")).size(14)]
+                        .spacing(10)
+                        .align_y(iced::Center),
+                )
+                .padding(8)
+                .into(),
+            ],
         );
     }
     let mut sections = Vec::new();
     if comp.game_version.is_some() || comp.builds.is_some() || !comp.game_files.is_empty() {
         let mut rows = Vec::new();
         if let Some((mine, theirs)) = &comp.game_version {
-            rows.push(row_for(t!("Different game version"), tf!("Yours: {mine} · Theirs: {theirs}", mine = mine, theirs = theirs), false));
+            rows.push(row_for(
+                t!("Different game version"),
+                tf!("Yours: {mine} · Theirs: {theirs}", mine = mine, theirs = theirs),
+                false,
+            ));
         }
         if let Some((mine, theirs)) = comp.builds {
-            rows.push(row_for(t!("Different game build"), tf!("Yours: {mine} · Theirs: {theirs}", mine = mine.describe(), theirs = theirs.describe()), true));
+            rows.push(row_for(
+                t!("Different game build"),
+                tf!("Yours: {mine} · Theirs: {theirs}", mine = mine.describe(), theirs = theirs.describe()),
+                true,
+            ));
         }
         for f in comp.game_files.iter().take(ROWS) {
             rows.push(file_row(f, p));
         }
         if comp.game_files.len() > ROWS {
-            rows.push(text(tf!("…and {count} more", count = comp.game_files.len() - ROWS)).size(12).color(c(p.muted)).into());
+            rows.push(
+                text(tf!("…and {count} more", count = comp.game_files.len() - ROWS))
+                    .size(12)
+                    .color(c(p.muted))
+                    .into(),
+            );
         }
         sections.push(group(t!("Game"), t!("The base game's files differ."), rows));
     }
     if !comp.only_mine.is_empty() {
-        sections.push(group(t!("Only You Have"), t!("Enabled for you but not for them"), comp.only_mine.iter().take(ROWS).map(|m| row_for(m.clone(), String::new(), false)).collect()));
+        sections.push(group(
+            t!("Only You Have"),
+            t!("Enabled for you but not for them"),
+            comp.only_mine.iter().take(ROWS).map(|m| row_for(m.clone(), String::new(), false)).collect(),
+        ));
     }
     if !comp.only_theirs.is_empty() {
-        sections.push(group(t!("Only They Have"), t!("Enabled for them but not for you"), comp.only_theirs.iter().take(ROWS).map(|m| row_for(m.clone(), String::new(), false)).collect()));
+        sections.push(group(
+            t!("Only They Have"),
+            t!("Enabled for them but not for you"),
+            comp.only_theirs.iter().take(ROWS).map(|m| row_for(m.clone(), String::new(), false)).collect(),
+        ));
     }
     if !comp.order.is_empty() {
-        let rows = comp.order.iter().filter(|(_, a, b)| a != b).take(ROWS).map(|(name, mine, theirs)| row_for(name.clone(), tf!("Yours: {mine} · Theirs: {theirs}", mine = mine, theirs = theirs), false)).collect();
-        sections.push(group(t!("Different Load Order"), t!("The mods you both have load in a different order, which changes which files win"), rows));
+        let rows = comp
+            .order
+            .iter()
+            .filter(|(_, a, b)| a != b)
+            .take(ROWS)
+            .map(|(name, mine, theirs)| row_for(name.clone(), tf!("Yours: {mine} · Theirs: {theirs}", mine = mine, theirs = theirs), false))
+            .collect();
+        sections.push(group(
+            t!("Different Load Order"),
+            t!("The mods you both have load in a different order, which changes which files win"),
+            rows,
+        ));
     }
     for m in comp.mods.iter().take(ROWS) {
         let rows = m.files.iter().take(ROWS).map(|f| file_row(f, p)).collect();
-        sections.push(group(m.name.clone(), tnf!("{count} file differs", "{count} files differ", count = m.files.len()), rows));
+        sections.push(group(
+            m.name.clone(),
+            tnf!("{count} file differs", "{count} files differ", count = m.files.len()),
+            rows,
+        ));
     }
     if !comp.case.is_empty() {
         let rows = comp

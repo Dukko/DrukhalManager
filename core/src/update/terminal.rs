@@ -31,7 +31,10 @@ pub fn display(command: &[String]) -> String {
 /// that does.
 pub fn find_terminal(env: Option<&str>, exists: impl Fn(&str) -> Option<PathBuf>) -> Option<PathBuf> {
     let preferred = env.and_then(|e| shlex::split(e)?.into_iter().next());
-    preferred.into_iter().chain(TERMINALS.iter().map(|t| (*t).to_owned())).find_map(|name| exists(&name))
+    preferred
+        .into_iter()
+        .chain(TERMINALS.iter().map(|t| (*t).to_owned()))
+        .find_map(|name| exists(&name))
 }
 
 /// The arguments that make `terminal` run `script` in a shell. Terminals
@@ -50,7 +53,8 @@ pub fn terminal_args(terminal: &str, script: &str) -> Vec<String> {
 /// Runs `command` in a terminal window, which stays open until Enter is
 /// pressed so its result can be read.
 pub fn run_in_terminal(command: &[String]) -> Result<(), String> {
-    let terminal = find_terminal(std::env::var("TERMINAL").ok().as_deref(), crate::platform::find_program).ok_or_else(|| t!("No terminal was found. Copy the command and run it yourself"))?;
+    let terminal = find_terminal(std::env::var("TERMINAL").ok().as_deref(), crate::platform::find_program)
+        .ok_or_else(|| t!("No terminal was found. Copy the command and run it yourself"))?;
     let script = format!("{}; printf '\\nPress Enter to close. '; read _", display(command));
     let args: Vec<OsString> = terminal_args(&terminal.to_string_lossy(), &script).into_iter().map(OsString::from).collect();
     crate::diagnostics::log!("update", "Running “{}” in {}", display(command), terminal.display());
@@ -64,7 +68,10 @@ mod tests {
     #[test]
     fn prefers_paru_and_falls_back_to_yay() {
         assert_eq!(aur_command("drukhal-manager-git", |_| true).unwrap(), ["paru", "-Syu", "drukhal-manager-git"]);
-        assert_eq!(aur_command("drukhal-manager-git", |h| h == "yay").unwrap(), ["yay", "-Syu", "drukhal-manager-git"]);
+        assert_eq!(
+            aur_command("drukhal-manager-git", |h| h == "yay").unwrap(),
+            ["yay", "-Syu", "drukhal-manager-git"]
+        );
         assert!(aur_command("drukhal-manager-git", |_| false).is_none());
     }
 
@@ -85,6 +92,9 @@ mod tests {
 
     #[test]
     fn the_command_is_shown_as_one_line() {
-        assert_eq!(display(&["paru".into(), "-Syu".into(), "drukhal-manager-git".into()]), "paru -Syu drukhal-manager-git");
+        assert_eq!(
+            display(&["paru".into(), "-Syu".into(), "drukhal-manager-git".into()]),
+            "paru -Syu drukhal-manager-git"
+        );
     }
 }

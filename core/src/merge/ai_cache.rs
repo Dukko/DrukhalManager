@@ -40,20 +40,9 @@ pub fn sha256_hex(text: &str) -> String {
 
 /// Computes a stable cache key from provider, model, system prompt hash,
 /// deterministic request hash, and every source's [`Print`] fingerprint.
-pub fn cache_key(
-    provider_id: &str,
-    model: &str,
-    system: &str,
-    canonical_request: &str,
-    prints: &[Print],
-) -> String {
+pub fn cache_key(provider_id: &str, model: &str, system: &str, canonical_request: &str, prints: &[Print]) -> String {
     let mut h = Sha256::new();
-    for part in [
-        provider_id,
-        model,
-        &sha256_hex(system),
-        &sha256_hex(canonical_request),
-    ] {
+    for part in [provider_id, model, &sha256_hex(system), &sha256_hex(canonical_request)] {
         h.update((part.len() as u64).to_le_bytes());
         h.update(part.as_bytes());
     }

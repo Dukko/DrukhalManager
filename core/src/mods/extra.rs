@@ -36,7 +36,9 @@ pub fn link(user_dir: &Path, extra: Option<&Path>) -> Linked {
         }
         if name.starts_with(PREFIX) {
             ours.push(path);
-        } else if let Ok(d) = std::fs::read_to_string(&path).map_err(|_| ()).and_then(|s| super::Descriptor::parse(&s).map_err(|_| ()))
+        } else if let Ok(d) = std::fs::read_to_string(&path)
+            .map_err(|_| ())
+            .and_then(|s| super::Descriptor::parse(&s).map_err(|_| ()))
             && let Some(p) = d.path.filter(|p| !p.is_empty())
         {
             let p = Path::new(&p);
@@ -63,7 +65,9 @@ pub fn link(user_dir: &Path, extra: Option<&Path>) -> Linked {
                     match write_descriptor(&folder, &target) {
                         Ok(true) => linked.added += 1,
                         Ok(false) => {}
-                        Err(e) => linked.errors.push(tf!("Could not list the mod in {folder}: {error}", folder = folder.display(), error = e)),
+                        Err(e) => linked
+                            .errors
+                            .push(tf!("Could not list the mod in {folder}: {error}", folder = folder.display(), error = e)),
                     }
                 }
             }
@@ -128,15 +132,30 @@ mod tests {
         let _ = std::fs::remove_dir_all(&root);
         let (user, extra) = (root.join("user"), root.join("extra"));
         std::fs::create_dir_all(user.join("mod")).unwrap();
-        for (folder, descriptor) in [("My Mod", "name=\"Mine\"\npath=\"/old/place\"\ntags={\n\t\"Gameplay\"\n}\n"), ("other", "name=\"Other\"\n"), ("linked", "name=\"Linked\"\n")] {
+        for (folder, descriptor) in [
+            ("My Mod", "name=\"Mine\"\npath=\"/old/place\"\ntags={\n\t\"Gameplay\"\n}\n"),
+            ("other", "name=\"Other\"\n"),
+            ("linked", "name=\"Linked\"\n"),
+        ] {
             std::fs::create_dir_all(extra.join(folder)).unwrap();
             std::fs::write(extra.join(folder).join("descriptor.mod"), descriptor).unwrap();
         }
         std::fs::create_dir_all(extra.join("not a mod")).unwrap();
         // Already has a descriptor, e.g. a merged collection written there.
-        std::fs::write(user.join("mod/linked.mod"), format!("name=\"Linked\"\npath=\"{}\"\n", extra.join("linked").display())).unwrap();
+        std::fs::write(
+            user.join("mod/linked.mod"),
+            format!("name=\"Linked\"\npath=\"{}\"\n", extra.join("linked").display()),
+        )
+        .unwrap();
 
-        assert_eq!(link(&user, Some(&extra)), Linked { added: 2, removed: 0, errors: vec![] });
+        assert_eq!(
+            link(&user, Some(&extra)),
+            Linked {
+                added: 2,
+                removed: 0,
+                errors: vec![]
+            }
+        );
         let mods = crate::mods::discover(&user, &[]).unwrap();
         let mine = mods.iter().find(|m| m.descriptor.name == "Mine").unwrap();
         assert_eq!(mine.id, "mod/drukhal_extra_my_mod.mod");
@@ -147,7 +166,14 @@ mod tests {
 
         std::fs::remove_dir_all(extra.join("other")).unwrap();
         assert_eq!(link(&user, Some(&extra)).removed, 1);
-        assert_eq!(link(&user, None), Linked { added: 0, removed: 1, errors: vec![] });
+        assert_eq!(
+            link(&user, None),
+            Linked {
+                added: 0,
+                removed: 1,
+                errors: vec![]
+            }
+        );
         assert!(user.join("mod/linked.mod").exists(), "never removes others");
         assert_eq!(link(&user, Some(&root.join("missing"))).errors.len(), 1);
         std::fs::remove_dir_all(&root).unwrap();

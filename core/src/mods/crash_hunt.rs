@@ -45,7 +45,16 @@ impl Hunt {
         let mut suspects = order.clone();
         // Stable: suspects from the log first, the rest in load order.
         suspects.sort_by_key(|i| !first.contains(i));
-        Self { testing: order.clone(), order, needs, last_crash: suspects.clone(), suspects, cleared: BTreeSet::new(), seen_crash: false, launches: 0 }
+        Self {
+            testing: order.clone(),
+            order,
+            needs,
+            last_crash: suspects.clone(),
+            suspects,
+            cleared: BTreeSet::new(),
+            seen_crash: false,
+            launches: 0,
+        }
     }
 
     pub fn step(&self) -> Step {
@@ -103,7 +112,10 @@ impl Hunt {
                 // A test must leave a suspect out to narrow anything down,
                 // which dependencies can prevent for one half.
                 let leaves_out = |t: &Vec<usize>| suspects.iter().any(|s| !t.contains(s));
-                let test = [a, b].into_iter().map(|half| self.with_needs(self.cleared.iter().copied().chain(half.iter().copied()))).find(leaves_out);
+                let test = [a, b]
+                    .into_iter()
+                    .map(|half| self.with_needs(self.cleared.iter().copied().chain(half.iter().copied())))
+                    .find(leaves_out);
                 match test {
                     Some(test) => {
                         self.testing = test;

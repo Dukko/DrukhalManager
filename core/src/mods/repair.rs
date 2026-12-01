@@ -45,10 +45,25 @@ pub fn find(user_dir: &Path, mods: &[Mod]) -> Findings {
             continue; // an enabled entry whose descriptor is already gone
         }
         let Some(old) = m.descriptor.path.as_deref() else { continue };
-        let resolved = if Path::new(old).is_absolute() { PathBuf::from(old) } else { user_dir.join(old) };
+        let resolved = if Path::new(old).is_absolute() {
+            PathBuf::from(old)
+        } else {
+            user_dir.join(old)
+        };
         match &m.content {
-            Some(found) if !resolved.exists() && *found != resolved => findings.stale.push(StalePath { id: m.id.clone(), old: old.to_owned(), new: found.clone() }),
-            None => findings.orphans.push(Orphan { id: m.id.clone(), name: if m.descriptor.name.is_empty() { m.id.clone() } else { m.descriptor.name.clone() } }),
+            Some(found) if !resolved.exists() && *found != resolved => findings.stale.push(StalePath {
+                id: m.id.clone(),
+                old: old.to_owned(),
+                new: found.clone(),
+            }),
+            None => findings.orphans.push(Orphan {
+                id: m.id.clone(),
+                name: if m.descriptor.name.is_empty() {
+                    m.id.clone()
+                } else {
+                    m.descriptor.name.clone()
+                },
+            }),
             _ => {}
         }
     }
@@ -58,13 +73,18 @@ pub fn find(user_dir: &Path, mods: &[Mod]) -> Findings {
 /// `src` with its top-level `path` (or `archive`) value replaced.
 fn rewrite_path(src: &str, new: &Path) -> Option<String> {
     let entries = script::parse_with_spans(src).ok()?;
-    let (key, range) = entries.iter().find_map(|(e, r)| match e {
-        Entry::Assign { key, .. } if key == "path" => Some(("path", r.clone())),
-        _ => None,
-    }).or_else(|| entries.iter().find_map(|(e, r)| match e {
-        Entry::Assign { key, .. } if key == "archive" => Some(("archive", r.clone())),
-        _ => None,
-    }))?;
+    let (key, range) = entries
+        .iter()
+        .find_map(|(e, r)| match e {
+            Entry::Assign { key, .. } if key == "path" => Some(("path", r.clone())),
+            _ => None,
+        })
+        .or_else(|| {
+            entries.iter().find_map(|(e, r)| match e {
+                Entry::Assign { key, .. } if key == "archive" => Some(("archive", r.clone())),
+                _ => None,
+            })
+        })?;
     let value = crate::platform::descriptor_path(new);
     Some(format!("{}{key}=\"{value}\"{}", &src[..range.start], &src[range.end..]))
 }
@@ -102,7 +122,10 @@ pub fn apply(user_dir: &Path, backup_dir: &Path, stale: &[StalePath], remove: &[
         let src = match std::fs::read_to_string(&file) {
             Ok(src) => src,
             Err(e) => {
-                skipped.push(Skipped { id: s.id.clone(), error: e.to_string() });
+                skipped.push(Skipped {
+                    id: s.id.clone(),
+                    error: e.to_string(),
+                });
                 continue;
             }
         };
@@ -133,7 +156,12 @@ mod tests {
         let (user, workshop) = (root.join("user"), root.join("workshop"));
         std::fs::create_dir_all(user.join("mod")).unwrap();
         std::fs::create_dir_all(workshop.join("42")).unwrap();
-        let bad = [b"name=\"Bad ".as_slice(), &[0xff], b"\"\nremote_file_id=\"42\"\npath=\"/old/library/42\"\n".as_slice()].concat();
+        let bad = [
+            b"name=\"Bad ".as_slice(),
+            &[0xff],
+            b"\"\nremote_file_id=\"42\"\npath=\"/old/library/42\"\n".as_slice(),
+        ]
+        .concat();
         std::fs::write(user.join("mod/ugc_42.mod"), &bad).unwrap();
 
         let mods = crate::mods::discover(&user, std::slice::from_ref(&workshop)).unwrap();
@@ -160,12 +188,31 @@ mod tests {
 
         let mods = crate::mods::discover(&user, std::slice::from_ref(&workshop)).unwrap();
         let findings = find(&user, &mods);
-        assert_eq!(findings.stale, [StalePath { id: "mod/ugc_42.mod".into(), old: "/old/library/42".into(), new: workshop.join("42") }]);
-        assert_eq!(findings.orphans, [Orphan { id: "mod/gone.mod".into(), name: "Gone".into() }]);
+        assert_eq!(
+            findings.stale,
+            [StalePath {
+                id: "mod/ugc_42.mod".into(),
+                old: "/old/library/42".into(),
+                new: workshop.join("42")
+            }]
+        );
+        assert_eq!(
+            findings.orphans,
+            [Orphan {
+                id: "mod/gone.mod".into(),
+                name: "Gone".into()
+            }]
+        );
 
         let backup = apply(&user, &root.join("backups"), &findings.stale, &findings.orphans).unwrap().backup;
         let fixed = std::fs::read_to_string(user.join("mod/ugc_42.mod")).unwrap();
-        assert_eq!(fixed, format!("version=\"1\"\nname=\"Moved\"\npath=\"{}\"\nremote_file_id=\"42\"\n", crate::platform::descriptor_path(&workshop.join("42"))));
+        assert_eq!(
+            fixed,
+            format!(
+                "version=\"1\"\nname=\"Moved\"\npath=\"{}\"\nremote_file_id=\"42\"\n",
+                crate::platform::descriptor_path(&workshop.join("42"))
+            )
+        );
         assert!(!user.join("mod/gone.mod").exists());
         assert_eq!(std::fs::read_to_string(backup.join("ugc_42.mod")).unwrap(), moved);
         assert!(backup.join("gone.mod").is_file());

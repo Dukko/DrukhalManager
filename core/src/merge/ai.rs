@@ -6,8 +6,8 @@
 //! Calls are blocking; run them off the main thread.
 
 use std::io::{BufRead, Read};
-use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -38,11 +38,7 @@ pub enum Provider {
     },
     /// `base_url` is the part before `/chat/completions`, e.g.
     /// `https://openrouter.ai/api/v1` or `http://localhost:11434/v1`.
-    OpenAiCompatible {
-        base_url: String,
-        model: String,
-        api_key: String,
-    },
+    OpenAiCompatible { base_url: String, model: String, api_key: String },
 }
 
 fn default_claude_model() -> String {
@@ -107,10 +103,7 @@ pub fn builtin_claude_models() -> Vec<ClaudeModel> {
 
 /// A Claude model's price, if it's in the table.
 pub fn claude_price(model: &str) -> Option<Price> {
-    CLAUDE_MODELS.iter().find(|m| m.0 == model).map(|m| Price {
-        input: m.2,
-        output: m.3,
-    })
+    CLAUDE_MODELS.iter().find(|m| m.0 == model).map(|m| Price { input: m.2, output: m.3 })
 }
 
 /// The Claude models this key can use for merging, newest first, from the
@@ -141,9 +134,7 @@ fn listed_claude_models(list: &Value) -> Vec<ClaudeModel> {
         .flatten()
         .filter(|m| {
             let c = &m["capabilities"];
-            supported(&c["thinking"]["types"]["adaptive"])
-                && supported(&c["effort"]["high"])
-                && supported(&c["structured_outputs"])
+            supported(&c["thinking"]["types"]["adaptive"]) && supported(&c["effort"]["high"]) && supported(&c["structured_outputs"])
         })
         .filter_map(|m| {
             let id = m["id"].as_str()?;
@@ -307,28 +298,15 @@ pub fn estimate(ctx: &MergeContext, vanilla: Option<&Source>, sources: &[Source]
             prints: group.prints.clone(),
             ..Default::default()
         };
-        estimate += estimate_file(
-            &script_ctx,
-            &path,
-            group.vanilla.as_ref(),
-            &group.sources,
-        );
+        estimate += estimate_file(&script_ctx, &path, group.vanilla.as_ref(), &group.sources);
     }
     estimate
 }
 
 /// A rough guess at what merging an entire file or script fragment will use.
-pub fn estimate_file(
-    ctx: &MergeContext,
-    path: &str,
-    vanilla: Option<&Source>,
-    sources: &[Source],
-) -> Estimate {
+pub fn estimate_file(ctx: &MergeContext, path: &str, vanilla: Option<&Source>, sources: &[Source]) -> Estimate {
     let sys = merge_system(FILE_SYSTEM, modern_for(ctx.game_version.as_deref(), &[vanilla]));
-    let input = tokens(&sys)
-        + tokens(&file_prompt_with_nonce(
-            ctx, path, vanilla, sources, "00000000",
-        ));
+    let input = tokens(&sys) + tokens(&file_prompt_with_nonce(ctx, path, vanilla, sources, "00000000"));
     let largest = sources
         .iter()
         .chain(vanilla)
@@ -347,15 +325,7 @@ pub fn estimate_file(
 
 /// What bringing one mod copy up to date with a game update is expected to use.
 pub fn estimate_update(category: &str, key: &str, versions: &Versions) -> Estimate {
-    let input = tokens(&with_notes(UPDATE_SYSTEM))
-        + tokens(&update_prompt(
-            category,
-            key,
-            versions.before,
-            versions.after,
-            versions.mod_copy,
-            "00000000",
-        ));
+    let input = tokens(&with_notes(UPDATE_SYSTEM)) + tokens(&update_prompt(category, key, versions.before, versions.after, versions.mod_copy, "00000000"));
     let largest = [versions.before, versions.after, versions.mod_copy]
         .iter()
         .map(|s| tokens(&s.text))
@@ -389,11 +359,7 @@ impl Price {
 pub fn price(provider: &Provider) -> Option<Price> {
     match provider {
         Provider::Anthropic { model, .. } => claude_price(model),
-        Provider::OpenAiCompatible {
-            base_url,
-            model,
-            api_key,
-        } => {
+        Provider::OpenAiCompatible { base_url, model, api_key } => {
             let url = format!("{}/models", base_url.trim_end_matches('/'));
             let mut request = model_list_agent().get(&url);
             if !api_key.is_empty() {
@@ -412,16 +378,10 @@ pub fn price(provider: &Provider) -> Option<Price> {
 /// Reads a model's price from an OpenRouter-style model list, which gives
 /// dollars per token as strings.
 fn listed_price(list: &Value, model: &str) -> Option<Price> {
-    let entry = list["data"]
-        .as_array()?
-        .iter()
-        .find(|m| m["id"].as_str() == Some(model))?;
+    let entry = list["data"].as_array()?.iter().find(|m| m["id"].as_str() == Some(model))?;
     let per_million = |field: &str| -> Option<f64> {
         let v = &entry["pricing"][field];
-        let per_token = v
-            .as_str()
-            .and_then(|s| s.parse::<f64>().ok())
-            .or_else(|| v.as_f64())?;
+        let per_token = v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64())?;
         Some(per_token * 1_000_000.0)
     };
     Some(Price {
@@ -529,10 +489,7 @@ fn fix_schema() -> Value {
     })
 }
 
-fn shared_agent(
-    cell: &'static OnceLock<ureq::Agent>,
-    timeout: Duration,
-) -> ureq::Agent {
+fn shared_agent(cell: &'static OnceLock<ureq::Agent>, timeout: Duration) -> ureq::Agent {
     cell.get_or_init(|| {
         ureq::Agent::config_builder()
             .http_status_as_error(false)
@@ -588,11 +545,7 @@ pub fn merge_checked_cancellable(
     if let Some(w) = &ctx.working_result {
         all_sources.push(w.clone());
     }
-    let inline_names: Vec<(String, String)> = ctx
-        .inline
-        .iter()
-        .flat_map(|g| g.names.iter().cloned())
-        .collect();
+    let inline_names: Vec<(String, String)> = ctx.inline.iter().flat_map(|g| g.names.iter().cloned()).collect();
     let check = |text: &str| {
         // A replaced call is rewritten before validation, so an answer that
         // kept the vanilla name is accepted and corrected to the target.
@@ -621,13 +574,7 @@ pub fn merge_checked_cancellable(
             Provider::OpenAiCompatible { base_url, .. } => format!("openai:{base_url}"),
         };
         let key_system = cache_system(&sys);
-        let key = super::ai_cache::cache_key(
-            &pid,
-            provider.model_name(),
-            &key_system,
-            &canonical,
-            &ctx.prints,
-        );
+        let key = super::ai_cache::cache_key(&pid, provider.model_name(), &key_system, &canonical, &ctx.prints);
         if let Some(hit) = super::ai_cache::get_in(&super::ai_cache::dir(), &key) {
             let mut hit = Merged {
                 script: hit.script,
@@ -648,12 +595,7 @@ pub fn merge_checked_cancellable(
                         },
                     );
                 }
-                crate::diagnostics::log!(
-                    "ai",
-                    "model={} hash={} in=0 out=0 took=0.0s outcome=cached",
-                    provider.model_name(),
-                    &key[..12]
-                );
+                crate::diagnostics::log!("ai", "model={} hash={} in=0 out=0 took=0.0s outcome=cached", provider.model_name(), &key[..12]);
                 return Ok(Checked {
                     merged: hit,
                     script: Ok(val.normalized),
@@ -670,11 +612,7 @@ pub fn merge_checked_cancellable(
 
     let nonce = request_nonce();
     let request = prompt_with_nonce(ctx, vanilla, sources, &nonce);
-    let target = format!(
-        "`{}` in `{}`",
-        safe_inline(&ctx.key),
-        safe_inline(&ctx.category)
-    );
+    let target = format!("`{}` in `{}`", safe_inline(&ctx.key), safe_inline(&ctx.category));
     let attempts = ctx.max_attempts.unwrap_or(DEFAULT_MAX_ATTEMPTS).max(1);
     let brief = merge_brief(ctx);
     let retry_context = RetryContext {
@@ -682,27 +620,13 @@ pub fn merge_checked_cancellable(
         vanilla,
         sources,
     };
-    let res = checked_validated(
-        provider,
-        &sys,
-        &request,
-        &target,
-        &retry_context,
-        attempts,
-        modern,
-        &check,
-        cancel,
-        on,
-    )?;
+    let res = checked_validated(provider, &sys, &request, &target, &retry_context, attempts, modern, &check, cancel, on)?;
     let mut res = res;
     if needs_scripts && res.script.is_ok() {
         let mut scripts = Vec::new();
         for group in ctx.inline.iter().filter(|g| g.needs_merge()) {
             let Some(path) = super::inline_scripts::file_path(&group.target) else {
-                return Err(tf!(
-                    "The replaced inline script `{name}` has an unsafe path",
-                    name = &group.target
-                ));
+                return Err(tf!("The replaced inline script `{name}` has an unsafe path", name = &group.target));
             };
             let script_ctx = MergeContext {
                 category: "common/inline_scripts".into(),
@@ -712,16 +636,7 @@ pub fn merge_checked_cancellable(
                 prints: group.prints.clone(),
                 ..Default::default()
             };
-            let checked = merge_file_checked_cancellable(
-                provider,
-                &script_ctx,
-                &path,
-                group.vanilla.as_ref(),
-                &group.sources,
-                None,
-                cancel,
-                on,
-            )?;
+            let checked = merge_file_checked_cancellable(provider, &script_ctx, &path, group.vanilla.as_ref(), &group.sources, None, cancel, on)?;
             match checked.script {
                 Ok(script) => {
                     if let Some(usage) = checked.merged.usage {
@@ -751,9 +666,7 @@ pub fn merge_checked_cancellable(
             res.script = if val.is_ok() {
                 Ok(val.normalized)
             } else {
-                Err(val
-                    .error_summary()
-                    .unwrap_or_else(|| "Validation failed".into()))
+                Err(val.error_summary().unwrap_or_else(|| "Validation failed".into()))
             };
         }
         res.scripts = scripts;
@@ -787,8 +700,7 @@ pub fn merge_file_checked_cancellable(
 ) -> Result<Checked, String> {
     let modern = modern_for(ctx.game_version.as_deref(), &[vanilla]);
     let sys = merge_system(FILE_SYSTEM, modern);
-    let check =
-        |text: &str| super::validate::validate_file_gated(path, text, vanilla, sources, script_ctx, Some(modern));
+    let check = |text: &str| super::validate::validate_file_gated(path, text, vanilla, sources, script_ctx, Some(modern));
     let cache_key = if !ctx.prints.is_empty() {
         let canonical = file_prompt_with_nonce(ctx, path, vanilla, sources, "cache");
         let pid = match provider {
@@ -796,13 +708,7 @@ pub fn merge_file_checked_cancellable(
             Provider::OpenAiCompatible { base_url, .. } => format!("openai:{base_url}"),
         };
         let key_system = cache_system(&sys);
-        let key = super::ai_cache::cache_key(
-            &pid,
-            provider.model_name(),
-            &key_system,
-            &canonical,
-            &ctx.prints,
-        );
+        let key = super::ai_cache::cache_key(&pid, provider.model_name(), &key_system, &canonical, &ctx.prints);
         if let Some(hit) = super::ai_cache::get_in(&super::ai_cache::dir(), &key) {
             let mut hit = Merged {
                 script: hit.script,
@@ -823,12 +729,7 @@ pub fn merge_file_checked_cancellable(
                         },
                     );
                 }
-                crate::diagnostics::log!(
-                    "ai",
-                    "model={} hash={} in=0 out=0 took=0.0s outcome=cached",
-                    provider.model_name(),
-                    &key[..12]
-                );
+                crate::diagnostics::log!("ai", "model={} hash={} in=0 out=0 took=0.0s outcome=cached", provider.model_name(), &key[..12]);
                 return Ok(Checked {
                     merged: hit,
                     script: Ok(val.normalized),
@@ -853,18 +754,7 @@ pub fn merge_file_checked_cancellable(
         vanilla,
         sources,
     };
-    let res = checked_validated(
-        provider,
-        &sys,
-        &request,
-        &target,
-        &retry_context,
-        attempts,
-        modern,
-        &check,
-        cancel,
-        on,
-    )?;
+    let res = checked_validated(provider, &sys, &request, &target, &retry_context, attempts, modern, &check, cancel, on)?;
     if let (Some(key), Ok(_)) = (cache_key, &res.script) {
         super::ai_cache::put_in(
             &super::ai_cache::dir(),
@@ -915,14 +805,7 @@ pub fn update_checked_cancellable(
     checked_cancellable(
         provider,
         &with_notes(UPDATE_SYSTEM),
-        &update_prompt(
-            category,
-            key,
-            versions.before,
-            versions.after,
-            versions.mod_copy,
-            &request_nonce(),
-        ),
+        &update_prompt(category, key, versions.before, versions.after, versions.mod_copy, &request_nonce()),
         modern_for(None, &[Some(versions.after)]),
         check,
         cancel,
@@ -1138,9 +1021,7 @@ fn checked_validated(
                 scripts: Vec::new(),
             });
         }
-        let summary = val
-            .error_summary()
-            .unwrap_or_else(|| "Validation failed".into());
+        let summary = val.error_summary().unwrap_or_else(|| "Validation failed".into());
         if attempt >= max_attempts {
             current.usage = total_usage;
             return Ok(Checked {
@@ -1156,13 +1037,7 @@ fn checked_validated(
             "\n\nThe result was rejected: {summary}. Asking the model to correct it.\n\n"
         )));
         let errs: Vec<super::validate::Problem> = val.errors().cloned().collect();
-        let retry = correction_with_context(
-            target,
-            &current.script,
-            &errs,
-            retry_context,
-            &request_nonce(),
-        );
+        let retry = correction_with_context(target, &current.script, &errs, retry_context, &request_nonce());
         match complete_cancellable(provider, system, &retry, cancel, on) {
             Ok(mut next) => {
                 modernize_merged(&mut next, modern);
@@ -1296,19 +1171,11 @@ struct RetryContext<'a> {
 /// A correction prompt that keeps the merge brief and, for dropped additions,
 /// the source versions that contain the missing content. Without the sources
 /// the model can only re-invent what it never saw.
-fn correction_with_context(
-    target: &str,
-    previous: &str,
-    problems: &[super::validate::Problem],
-    retry: &RetryContext<'_>,
-    nonce: &str,
-) -> String {
+fn correction_with_context(target: &str, previous: &str, problems: &[super::validate::Problem], retry: &RetryContext<'_>, nonce: &str) -> String {
     let tag = format!("previous_answer-{nonce}");
     let body = neutralize_closing_tag(previous, nonce);
     let list: String = problems.iter().map(|p| format!("- {}\n", p.message)).collect();
-    let mut out = format!(
-        "Your previous answer for {target} was rejected:\n<problems-{nonce}>\n{list}</problems-{nonce}>\n\n<{tag}>\n{body}\n</{tag}>\n\n"
-    );
+    let mut out = format!("Your previous answer for {target} was rejected:\n<problems-{nonce}>\n{list}</problems-{nonce}>\n\n<{tag}>\n{body}\n</{tag}>\n\n");
 
     let unlabeled = problems
         .iter()
@@ -1331,23 +1198,14 @@ fn correction_with_context(
             out.push('\n');
         }
         if let Some(v) = retry.vanilla {
-            out.push_str(&tagged_block(
-                "vanilla",
-                nonce,
-                &format!("file=\"{}\"", safe_attr(&v.file)),
-                &v.text,
-            ));
+            out.push_str(&tagged_block("vanilla", nonce, &format!("file=\"{}\"", safe_attr(&v.file)), &v.text));
         }
         for s in retry.sources {
             if unlabeled || dropped.contains(&s.label.as_str()) {
                 out.push_str(&tagged_block(
                     "source",
                     nonce,
-                    &format!(
-                        "name=\"{}\" file=\"{}\"",
-                        safe_attr(&s.label),
-                        safe_attr(&s.file)
-                    ),
+                    &format!("name=\"{}\" file=\"{}\"", safe_attr(&s.label), safe_attr(&s.file)),
                     &s.text,
                 ));
             }
@@ -1492,17 +1350,11 @@ const OPTIONAL_SCOPE_RULE: &str = "HARD RULE, optional scopes: write `owner? = {
 /// scope rule when `modern`.
 fn merge_system(base: &str, modern: bool) -> String {
     let system = with_notes(base);
-    if modern {
-        format!("{system}\n\n{OPTIONAL_SCOPE_RULE}")
-    } else {
-        system
-    }
+    if modern { format!("{system}\n\n{OPTIONAL_SCOPE_RULE}") } else { system }
 }
 
 fn with_notes(system: &str) -> String {
-    format!(
-        "{system}\n\nKnown changes in recent Stellaris versions, checked against the game's files. Use them when a mod's script uses an old name:\n{NOTES}"
-    )
+    format!("{system}\n\nKnown changes in recent Stellaris versions, checked against the game's files. Use them when a mod's script uses an old name:\n{NOTES}")
 }
 
 const FIX_SYSTEM: &str = "You are an expert Stellaris modder repairing a mod's broken script.
@@ -1580,8 +1432,7 @@ fn parse_fix_reply(text: &str) -> Result<FixReply, String> {
     let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
         return Err("The reply did not contain a JSON object.".to_owned());
     };
-    serde_json::from_str(&text[start..=end])
-        .map_err(|e| format!("The reply was not in the expected format: {e}"))
+    serde_json::from_str(&text[start..=end]).map_err(|e| format!("The reply was not in the expected format: {e}"))
 }
 
 /// Applies the preservation rules to a repair reply for `object`, the text
@@ -1590,11 +1441,7 @@ fn parse_fix_reply(text: &str) -> Result<FixReply, String> {
 ///
 /// A reply that drops content is rejected unless it lists exactly those
 /// lines in `removed`; the message is for the model's correction request.
-fn decide_fix(
-    reply: &FixReply,
-    object: &str,
-    validate: &dyn Fn(&str) -> Result<String, String>,
-) -> Result<FixOutcome, String> {
+fn decide_fix(reply: &FixReply, object: &str, validate: &dyn Fn(&str) -> Result<String, String>) -> Result<FixOutcome, String> {
     if reply.unchanged {
         return Ok(FixOutcome::Unchanged {
             notes: reply.notes.trim().to_owned(),
@@ -1640,12 +1487,7 @@ fn decide_fix(
         return Err("The reply had no script. If the object already looks correct, reply with `unchanged` true.".to_owned());
     }
     let script = check(&reply.script, &reply.removed)?;
-    let removed: Vec<String> = reply
-        .removed
-        .iter()
-        .map(|l| l.trim().to_owned())
-        .filter(|l| !l.is_empty())
-        .collect();
+    let removed: Vec<String> = reply.removed.iter().map(|l| l.trim().to_owned()).filter(|l| !l.is_empty()).collect();
     Ok(FixOutcome::Fixed {
         shrank: removed.is_empty() && super::lint::shrank(object, &script),
         script,
@@ -1654,20 +1496,8 @@ fn decide_fix(
     })
 }
 
-fn fix_prompt(
-    category: &str,
-    key: &str,
-    object: &str,
-    damage: &super::lint::Damage,
-    mod_name: &str,
-    nonce: &str,
-) -> String {
-    let opened = damage
-        .open_lines
-        .iter()
-        .map(usize::to_string)
-        .collect::<Vec<_>>()
-        .join(", ");
+fn fix_prompt(category: &str, key: &str, object: &str, damage: &super::lint::Damage, mod_name: &str, nonce: &str) -> String {
+    let opened = damage.open_lines.iter().map(usize::to_string).collect::<Vec<_>>().join(", ");
     format!(
         "Repair `{}` in `{}` from the mod \"{}\".\n\nWhat the tool changed: it added {} `}}` on a new line after the last line of <original-...> (line {}), because the next top-level object starts right after. The blocks still open there were opened on line(s) {} of <original-...>. Line numbers count from 1 at the first line of <original-...>.\n\n{}{}",
         safe_inline(key),
@@ -1704,9 +1534,7 @@ pub fn fix_checked(
     };
     let checked = checked_cancellable_as(provider, Reply::Fix, FIX_SYSTEM, &prompt, false, &check, cancel, on)?;
     match checked.script {
-        Ok(_) => accepted
-            .take()
-            .ok_or_else(|| "The model's reply was not checked.".to_owned()),
+        Ok(_) => accepted.take().ok_or_else(|| "The model's reply was not checked.".to_owned()),
         Err(e) => Err(e),
     }
 }
@@ -1755,29 +1583,17 @@ fn explain_prompt(q: &ErrorQuestion, nonce: &str) -> String {
         prompt.push_str(&format!("Game version: {}\n", safe_inline(v)));
     }
     prompt.push('\n');
-    let attr = q
-        .mod_name
-        .map(|m| format!("mod=\"{}\"", safe_attr(m)))
-        .unwrap_or_default();
+    let attr = q.mod_name.map(|m| format!("mod=\"{}\"", safe_attr(m))).unwrap_or_default();
     prompt.push_str(&tagged_block("error", nonce, &attr, q.message));
     if let Some((path, excerpt)) = q.file {
-        prompt.push_str(&tagged_block(
-            "file",
-            nonce,
-            &format!("path=\"{}\"", safe_attr(path)),
-            excerpt,
-        ));
+        prompt.push_str(&tagged_block("file", nonce, &format!("path=\"{}\"", safe_attr(path)), excerpt));
     }
     prompt
 }
 
 /// Asks the provider what a game error means for the player. The answer is
 /// in `notes`; `script` is empty.
-pub fn explain(
-    provider: &Provider,
-    question: &ErrorQuestion,
-    on: &mut dyn FnMut(Progress),
-) -> Result<Merged, String> {
+pub fn explain(provider: &Provider, question: &ErrorQuestion, on: &mut dyn FnMut(Progress)) -> Result<Merged, String> {
     explain_cancellable(provider, question, None, on)
 }
 
@@ -1788,13 +1604,7 @@ pub fn explain_cancellable(
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Merged, String> {
-    let merged = complete_cancellable(
-        provider,
-        &with_notes(EXPLAIN_SYSTEM),
-        &explain_prompt(question, &request_nonce()),
-        cancel,
-        on,
-    )?;
+    let merged = complete_cancellable(provider, &with_notes(EXPLAIN_SYSTEM), &explain_prompt(question, &request_nonce()), cancel, on)?;
     if merged.notes.trim().is_empty() {
         return Err("The model returned no explanation".into());
     }
@@ -1829,10 +1639,7 @@ pub struct ReportQuestion<'a> {
 }
 
 fn report_prompt(q: &ReportQuestion, nonce: &str) -> String {
-    let mut prompt = format!(
-        "Write a bug report for the author of the mod \"{}\".\n",
-        safe_attr(q.mod_name)
-    );
+    let mut prompt = format!("Write a bug report for the author of the mod \"{}\".\n", safe_attr(q.mod_name));
     if let Some(v) = q.mod_version.filter(|v| !v.trim().is_empty()) {
         prompt.push_str(&format!("Mod version: {}\n", safe_inline(v)));
     }
@@ -1842,40 +1649,23 @@ fn report_prompt(q: &ReportQuestion, nonce: &str) -> String {
     if let Some(v) = q.game_version {
         prompt.push_str(&format!("Game version: {}\n", safe_inline(v)));
     }
-    prompt.push_str(&format!(
-        "Found by Drukhal Manager {} Script Check.\n\n",
-        safe_inline(q.manager_version)
-    ));
+    prompt.push_str(&format!("Found by Drukhal Manager {} Script Check.\n\n", safe_inline(q.manager_version)));
     let mut body = String::new();
     for p in q.problems {
         let lines = match p.lines.as_slice() {
             [] => String::new(),
             [line] => format!("line {line}"),
-            lines => format!(
-                "lines {}",
-                lines.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")
-            ),
+            lines => format!("lines {}", lines.iter().map(usize::to_string).collect::<Vec<_>>().join(", ")),
         };
-        let object = p
-            .object
-            .as_ref()
-            .map(|o| format!(" in `{}`", safe_inline(o)))
-            .unwrap_or_default();
+        let object = p.object.as_ref().map(|o| format!(" in `{}`", safe_inline(o))).unwrap_or_default();
         let separator = if lines.is_empty() { "" } else { ", " };
-        body.push_str(&format!(
-            "- `{}`{separator}{lines}{object}: {}\n",
-            safe_inline(&p.file),
-            p.problem
-        ));
+        body.push_str(&format!("- `{}`{separator}{lines}{object}: {}\n", safe_inline(&p.file), p.problem));
         if let Some(code) = &p.code {
             body.push_str(&format!("  `{}`\n", safe_inline(code)));
         }
     }
     if q.more > 0 {
-        body.push_str(&format!(
-            "- and {} more problems of the same kinds\n",
-            q.more
-        ));
+        body.push_str(&format!("- and {} more problems of the same kinds\n", q.more));
     }
     prompt.push_str(&tagged_block("problems", nonce, "", &body));
     prompt
@@ -1883,11 +1673,7 @@ fn report_prompt(q: &ReportQuestion, nonce: &str) -> String {
 
 /// Asks the provider to write a bug report that the player can send to the
 /// mod's author. The report is in `notes`; `script` is empty.
-pub fn report(
-    provider: &Provider,
-    question: &ReportQuestion,
-    on: &mut dyn FnMut(Progress),
-) -> Result<Merged, String> {
+pub fn report(provider: &Provider, question: &ReportQuestion, on: &mut dyn FnMut(Progress)) -> Result<Merged, String> {
     report_cancellable(provider, question, None, on)
 }
 
@@ -1898,13 +1684,7 @@ pub fn report_cancellable(
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
 ) -> Result<Merged, String> {
-    let merged = complete_cancellable(
-        provider,
-        &with_notes(REPORT_SYSTEM),
-        &report_prompt(question, &request_nonce()),
-        cancel,
-        on,
-    )?;
+    let merged = complete_cancellable(provider, &with_notes(REPORT_SYSTEM), &report_prompt(question, &request_nonce()), cancel, on)?;
     if merged.notes.trim().is_empty() {
         return Err("The model returned no report".into());
     }
@@ -1981,14 +1761,8 @@ fn model_limits(provider: &Provider) -> Limits {
             max_output: 64_000,
             context: None,
         },
-        Provider::OpenAiCompatible {
-            base_url,
-            model,
-            api_key,
-        } => {
-            let known = is_openrouter(base_url)
-                .then(|| openrouter_limits(base_url, model, api_key))
-                .flatten();
+        Provider::OpenAiCompatible { base_url, model, api_key } => {
+            let known = is_openrouter(base_url).then(|| openrouter_limits(base_url, model, api_key)).flatten();
             known.unwrap_or(Limits {
                 max_input: 115_000,
                 max_output: 32_768,
@@ -2013,10 +1787,7 @@ fn listed_limits(list: &Value) -> std::collections::HashMap<String, Limits> {
         .filter_map(|m| {
             let id = m["id"].as_str()?;
             let context = m["context_length"].as_u64().filter(|&c| c > 0)?;
-            let stated = m
-                .pointer("/top_provider/max_completion_tokens")
-                .and_then(Value::as_u64)
-                .filter(|&n| n > 0);
+            let stated = m.pointer("/top_provider/max_completion_tokens").and_then(Value::as_u64).filter(|&n| n > 0);
             Some((
                 id.to_owned(),
                 Limits {
@@ -2111,10 +1882,7 @@ fn budget_for(limits: Limits, model: &str, system: &str, prompt: &str) -> Result
         Some(largest) => (largest + largest / 4 + 1024).max(MIN_ANSWER_TOKENS),
         None => tokens(prompt) / 2 + 8192,
     };
-    let room = limits
-        .context
-        .map_or(u64::MAX, |c| c.saturating_sub(est_in))
-        .min(limits.max_output);
+    let room = limits.context.map_or(u64::MAX, |c| c.saturating_sub(est_in)).min(limits.max_output);
     Ok(Budget {
         tokens: (answer + REASONING_ALLOWANCE).min(room),
         retry_tokens: room,
@@ -2146,10 +1914,7 @@ fn is_unsupported_param_error(status: u16, reply: &Value) -> bool {
     ]
     .iter()
     .any(|p| msg.contains(p));
-    let names_a_field = msg.contains("parameter")
-        || msg.contains("field")
-        || msg.contains("argument")
-        || msg.contains("property");
+    let names_a_field = msg.contains("parameter") || msg.contains("field") || msg.contains("argument") || msg.contains("property");
     let rejects_it = msg.contains("unsupported")
         || msg.contains("not supported")
         || msg.contains("doesn't support")
@@ -2163,22 +1928,11 @@ fn is_unsupported_param_error(status: u16, reply: &Value) -> bool {
 }
 
 #[cfg(test)]
-fn complete(
-    provider: &Provider,
-    system: &str,
-    prompt: &str,
-    on: &mut dyn FnMut(Progress),
-) -> Result<Merged, String> {
+fn complete(provider: &Provider, system: &str, prompt: &str, on: &mut dyn FnMut(Progress)) -> Result<Merged, String> {
     complete_cancellable(provider, system, prompt, None, on)
 }
 
-fn complete_cancellable(
-    provider: &Provider,
-    system: &str,
-    prompt: &str,
-    cancel: Option<&CancelToken>,
-    on: &mut dyn FnMut(Progress),
-) -> Result<Merged, String> {
+fn complete_cancellable(provider: &Provider, system: &str, prompt: &str, cancel: Option<&CancelToken>, on: &mut dyn FnMut(Progress)) -> Result<Merged, String> {
     complete_as(provider, Reply::Merge, system, prompt, cancel, on)
 }
 
@@ -2198,31 +1952,14 @@ fn complete_as(
     // Who was asked and what it cost; never the prompt or the key.
     let who = match provider {
         Provider::Anthropic { model, .. } => format!("Claude {model}"),
-        Provider::OpenAiCompatible {
-            base_url, model, ..
-        } => format!("{model} at {}", host(base_url)),
+        Provider::OpenAiCompatible { base_url, model, .. } => format!("{model} at {}", host(base_url)),
     };
     let started = std::time::Instant::now();
     let result = match provider {
-        Provider::Anthropic { api_key, model } => {
-            merge_anthropic(api_key, model, &system, prompt, max_tokens, reply, cancel, on)
+        Provider::Anthropic { api_key, model } => merge_anthropic(api_key, model, &system, prompt, max_tokens, reply, cancel, on),
+        Provider::OpenAiCompatible { base_url, model, api_key } => {
+            merge_openai(base_url, model, api_key, &system, prompt, max_tokens, budget.retry_tokens, reply, cancel, on)
         }
-        Provider::OpenAiCompatible {
-            base_url,
-            model,
-            api_key,
-        } => merge_openai(
-            base_url,
-            model,
-            api_key,
-            &system,
-            prompt,
-            max_tokens,
-            budget.retry_tokens,
-            reply,
-            cancel,
-            on,
-        ),
     };
     // The stream parsers can only say the reply was cut off; name the model
     // and the way out here, where it is known.
@@ -2245,12 +1982,7 @@ fn complete_as(
     match &result {
         Ok(Merged { usage: Some(u), .. }) => {
             let cost = u.cost.map(|c| format!(" cost=${c:.4}")).unwrap_or_default();
-            crate::diagnostics::log!(
-                "ai",
-                "{who} hash={req_hash} in={} out={}{cost} took={took:.1}s outcome=ok",
-                u.input,
-                u.output
-            );
+            crate::diagnostics::log!("ai", "{who} hash={req_hash} in={} out={}{cost} took={took:.1}s outcome=ok", u.input, u.output);
         }
         Ok(_) => crate::diagnostics::log!("ai", "{who} hash={req_hash} took={took:.1}s outcome=ok"),
         Err(e) => {
@@ -2259,10 +1991,7 @@ fn complete_as(
             } else {
                 "error"
             };
-            crate::diagnostics::log!(
-                "ai",
-                "{who} hash={req_hash} took={took:.1}s outcome={outcome}: {e}"
-            );
+            crate::diagnostics::log!("ai", "{who} hash={req_hash} took={took:.1}s outcome={outcome}: {e}");
         }
     }
     result
@@ -2281,14 +2010,7 @@ fn has_fallback(model: &str) -> bool {
     !model.starts_with("claude-haiku")
 }
 
-fn anthropic_body(
-    model: &str,
-    system: &str,
-    prompt: &str,
-    max_tokens: u64,
-    reply: Reply,
-    caps: Capabilities,
-) -> Value {
+fn anthropic_body(model: &str, system: &str, prompt: &str, max_tokens: u64, reply: Reply, caps: Capabilities) -> Value {
     let mut body = json!({
         "model": model,
         "max_tokens": max_tokens,
@@ -2337,28 +2059,18 @@ fn merge_anthropic(
             if caps.fallbacks {
                 request = request.header("anthropic-beta", FALLBACK_BETA);
             }
-            request
-                .send_json(&body)
-                .map_err(|e| format!("Could not reach the Claude API: {e}"))
+            request.send_json(&body).map_err(|e| format!("Could not reach the Claude API: {e}"))
         })?;
         let status = response.status().as_u16();
         if status != 200 {
             let reply: Value = response.body_mut().read_json().unwrap_or(Value::Null);
-            if (caps.thinking || caps.effort || caps.structured_output || caps.fallbacks)
-                && is_unsupported_param_error(status, &reply)
-            {
+            if (caps.thinking || caps.effort || caps.structured_output || caps.fallbacks) && is_unsupported_param_error(status, &reply) {
                 caps = Capabilities::minimal();
                 continue;
             }
             return Err(http_error("The Claude API", status, &reply));
         }
-        return anthropic_stream(
-            stream_reader(response.into_body(), cancel),
-            claude_price(model),
-            reply,
-            cancel,
-            on,
-        );
+        return anthropic_stream(stream_reader(response.into_body(), cancel), claude_price(model), reply, cancel, on);
     }
 }
 
@@ -2514,15 +2226,9 @@ impl Read for CancellableReader {
 /// A reply body to read as it streams: capped at [`MAX_STREAM_BYTES`], and
 /// stopping promptly when `cancel` is set.
 fn stream_reader(body: ureq::Body, cancel: Option<&CancelToken>) -> Box<dyn BufRead> {
-    let reader = body
-        .into_with_config()
-        .limit(MAX_STREAM_BYTES)
-        .reader();
+    let reader = body.into_with_config().limit(MAX_STREAM_BYTES).reader();
     match cancel {
-        Some(cancel) => Box::new(std::io::BufReader::new(CancellableReader::spawn(
-            reader,
-            cancel.clone(),
-        ))),
+        Some(cancel) => Box::new(std::io::BufReader::new(CancellableReader::spawn(reader, cancel.clone()))),
         None => Box::new(std::io::BufReader::new(reader)),
     }
 }
@@ -2554,11 +2260,7 @@ fn line_too_long() -> String {
 
 /// Appends the next line, without its newline, to `line`; false at the end
 /// of the stream.
-fn read_capped_line(
-    reader: &mut impl BufRead,
-    line: &mut Vec<u8>,
-    cancel: Option<&CancelToken>,
-) -> Result<bool, String> {
+fn read_capped_line(reader: &mut impl BufRead, line: &mut Vec<u8>, cancel: Option<&CancelToken>) -> Result<bool, String> {
     loop {
         let buf = reader.fill_buf().map_err(|e| read_error(&e, cancel))?;
         if buf.is_empty() {
@@ -2599,15 +2301,8 @@ fn count_thinking(total: &mut usize, added: usize) -> Result<(), String> {
 /// shows whether the model spent the budget on reasoning.
 fn log_cut_off(usage: Option<&Usage>, reasoning: Option<u64>) {
     if let Some(u) = usage {
-        let split = reasoning
-            .map(|r| format!(" ({r} reasoning)"))
-            .unwrap_or_default();
-        crate::diagnostics::log!(
-            "ai",
-            "Reply cut off at the output limit after {} input, {} output{split}",
-            u.input,
-            u.output
-        );
+        let split = reasoning.map(|r| format!(" ({r} reasoning)")).unwrap_or_default();
+        crate::diagnostics::log!("ai", "Reply cut off at the output limit after {} input, {} output{split}", u.input, u.output);
     }
 }
 
@@ -2633,11 +2328,7 @@ fn should_retry_cut_off(cut: CutOff, retried: bool, request_can_change: bool) ->
 }
 
 /// Reads Server-Sent Events, calling `f` with each event's data.
-fn read_sse(
-    mut reader: impl BufRead,
-    cancel: Option<&CancelToken>,
-    mut f: impl FnMut(&str) -> Result<(), String>,
-) -> Result<(), String> {
+fn read_sse(mut reader: impl BufRead, cancel: Option<&CancelToken>, mut f: impl FnMut(&str) -> Result<(), String>) -> Result<(), String> {
     let mut data = String::new();
     let mut line = Vec::new();
     loop {
@@ -2684,14 +2375,11 @@ fn anthropic_stream(
     let mut usage = Usage::default();
     let count = |u: &Value, field: &str| u[field].as_u64().unwrap_or(0);
     read_sse(reader, cancel, |data| {
-        let event: Value = serde_json::from_str(data)
-            .map_err(|e| format!("Unreadable event from the Claude API: {e}"))?;
+        let event: Value = serde_json::from_str(data).map_err(|e| format!("Unreadable event from the Claude API: {e}"))?;
         match event["type"].as_str() {
             Some("message_start") => {
                 let u = &event["message"]["usage"];
-                usage.input = count(u, "input_tokens")
-                    + count(u, "cache_creation_input_tokens")
-                    + count(u, "cache_read_input_tokens");
+                usage.input = count(u, "input_tokens") + count(u, "cache_creation_input_tokens") + count(u, "cache_read_input_tokens");
                 usage.output = count(u, "output_tokens");
                 usage.cost = price.map(|p| p.cost(usage.input, usage.output));
             }
@@ -2732,21 +2420,11 @@ fn anthropic_stream(
             log_cut_off(Some(&usage), None);
             Err(t!("The merged result was too long and got cut off."))
         }
-        _ => parse_reply(reply, &text).map(|m| Merged {
-            usage: Some(usage),
-            ..m
-        }),
+        _ => parse_reply(reply, &text).map(|m| Merged { usage: Some(usage), ..m }),
     }
 }
 
-fn openai_body(
-    model: &str,
-    system: &str,
-    prompt: &str,
-    max_tokens: u64,
-    reply: Reply,
-    caps: Capabilities,
-) -> Value {
+fn openai_body(model: &str, system: &str, prompt: &str, max_tokens: u64, reply: Reply, caps: Capabilities) -> Value {
     let mut body = json!({
         "model": model,
         "max_tokens": max_tokens,
@@ -2779,9 +2457,7 @@ fn merge_openai(
     on: &mut dyn FnMut(Progress),
 ) -> Result<Merged, String> {
     if model.trim().is_empty() {
-        return Err(t!(
-            "Choose a model for the OpenAI-compatible provider in Preferences."
-        ));
+        return Err(t!("Choose a model for the OpenAI-compatible provider in Preferences."));
     }
     let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
     let mut caps = Capabilities::full(model);
@@ -2793,35 +2469,23 @@ fn merge_openai(
     loop {
         let body = openai_body(model, system, prompt, max_tokens, reply, caps);
         let mut response = with_backoff(cancel, on, || {
-            let mut request = agent()
-                .post(&url)
-                .header("content-type", "application/json");
+            let mut request = agent().post(&url).header("content-type", "application/json");
             if !api_key.is_empty() {
                 request = request.header("authorization", &format!("Bearer {}", api_key.trim()));
             }
-            request
-                .send_json(&body)
-                .map_err(|e| format!("Could not reach {url}: {e}"))
+            request.send_json(&body).map_err(|e| format!("Could not reach {url}: {e}"))
         })?;
         let status = response.status().as_u16();
         if status != 200 {
             let reply: Value = response.body_mut().read_json().unwrap_or(Value::Null);
-            if (caps.structured_output || caps.stream_options || caps.reasoning.is_some())
-                && is_unsupported_param_error(status, &reply)
-            {
+            if (caps.structured_output || caps.stream_options || caps.reasoning.is_some()) && is_unsupported_param_error(status, &reply) {
                 caps = Capabilities::minimal();
                 continue;
             }
             return Err(http_error("The AI provider", status, &reply));
         }
         let mut cut = None;
-        let result = openai_stream_counted(
-            stream_reader(response.into_body(), cancel),
-            reply,
-            cancel,
-            on,
-            &mut cut,
-        );
+        let result = openai_stream_counted(stream_reader(response.into_body(), cancel), reply, cancel, on, &mut cut);
         let Some(cut) = cut else {
             return result;
         };
@@ -2833,8 +2497,7 @@ fn merge_openai(
                 caps.reasoning = Some(RETRY_REASONING_EFFORT);
             }
             on(Progress::Thinking(
-                "\nThe model spent its output limit reasoning; trying once more with less reasoning.\n"
-                    .into(),
+                "\nThe model spent its output limit reasoning; trying once more with less reasoning.\n".into(),
             ));
             continue;
         }
@@ -2857,20 +2520,11 @@ fn split_think(raw: &str) -> (&str, &str) {
             None => (rest, ""),
         };
     }
-    if "<think>".starts_with(trimmed) {
-        ("", "")
-    } else {
-        ("", raw)
-    }
+    if "<think>".starts_with(trimmed) { ("", "") } else { ("", raw) }
 }
 
 #[cfg(test)]
-fn openai_stream(
-    reader: impl BufRead,
-    reply: Reply,
-    cancel: Option<&CancelToken>,
-    on: &mut dyn FnMut(Progress),
-) -> Result<Merged, String> {
+fn openai_stream(reader: impl BufRead, reply: Reply, cancel: Option<&CancelToken>, on: &mut dyn FnMut(Progress)) -> Result<Merged, String> {
     openai_stream_counted(reader, reply, cancel, on, &mut None)
 }
 
@@ -2892,16 +2546,10 @@ fn openai_stream_counted(
         .find(|b| !b.is_ascii_whitespace());
     if first == Some(b'{') {
         let mut body = String::new();
-        reader
-            .read_to_string(&mut body)
-            .map_err(|e| read_error(&e, cancel))?;
-        let reply: Value = serde_json::from_str(&body)
-            .map_err(|e| format!("Unreadable reply from the AI provider: {e}"))?;
+        reader.read_to_string(&mut body).map_err(|e| read_error(&e, cancel))?;
+        let reply: Value = serde_json::from_str(&body).map_err(|e| format!("Unreadable reply from the AI provider: {e}"))?;
         let message = &reply["choices"][0]["message"];
-        if let Some(reasoning) = message["reasoning"]
-            .as_str()
-            .or(message["reasoning_content"].as_str())
-        {
+        if let Some(reasoning) = message["reasoning"].as_str().or(message["reasoning_content"].as_str()) {
             on(Progress::Thinking(reasoning.to_owned()));
         }
         return parse_openai(200, &reply);
@@ -2916,8 +2564,7 @@ fn openai_stream_counted(
         if data.trim() == "[DONE]" {
             return Ok(());
         }
-        let chunk: Value = serde_json::from_str(data)
-            .map_err(|e| format!("Unreadable event from the AI provider: {e}"))?;
+        let chunk: Value = serde_json::from_str(data).map_err(|e| format!("Unreadable event from the AI provider: {e}"))?;
         if let Some(message) = chunk.pointer("/error/message").and_then(Value::as_str) {
             return Err(format!("The AI provider reported an error: {message}"));
         }
@@ -2931,11 +2578,7 @@ fn openai_stream_counted(
         }
         let delta = &choice["delta"];
         // OpenRouter sends `reasoning`; DeepSeek-style servers `reasoning_content`.
-        if let Some(reasoning) = delta["reasoning"]
-            .as_str()
-            .or(delta["reasoning_content"].as_str())
-            .filter(|r| !r.is_empty())
-        {
+        if let Some(reasoning) = delta["reasoning"].as_str().or(delta["reasoning_content"].as_str()).filter(|r| !r.is_empty()) {
             count_thinking(&mut thinking_total, reasoning.len())?;
             on(Progress::Thinking(reasoning.to_owned()));
         }
@@ -2960,9 +2603,7 @@ fn openai_stream_counted(
             // About four bytes a token when the provider doesn't count them.
             let estimate = |bytes: usize| (bytes as u64).div_ceil(4);
             let spent = CutOff {
-                output: usage
-                    .as_ref()
-                    .map_or(estimate(thinking_total + answer), |u| u.output),
+                output: usage.as_ref().map_or(estimate(thinking_total + answer), |u| u.output),
                 reasoning: reported_reasoning.unwrap_or(estimate(thinking_total)),
             };
             log_cut_off(usage.as_ref(), Some(spent.reasoning));
@@ -2976,8 +2617,7 @@ fn openai_stream_counted(
 
 /// The reasoning tokens a provider counted inside the completion, when it says.
 fn reasoning_tokens(u: &Value) -> Option<u64> {
-    u.pointer("/completion_tokens_details/reasoning_tokens")
-        .and_then(Value::as_u64)
+    u.pointer("/completion_tokens_details/reasoning_tokens").and_then(Value::as_u64)
 }
 
 fn openai_usage(u: &Value) -> Option<Usage> {
@@ -3052,10 +2692,7 @@ fn merge_brief(ctx: &MergeContext) -> String {
         } else {
             "last file/later mod wins"
         };
-        brief.push_str(&format!(
-            "- Folder: `{}` ({rule})\n",
-            safe_inline(&ctx.category)
-        ));
+        brief.push_str(&format!("- Folder: `{}` ({rule})\n", safe_inline(&ctx.category)));
     }
     if !ctx.key.is_empty() {
         brief.push_str(&format!("- Key: `{}`\n", safe_inline(&ctx.key)));
@@ -3079,27 +2716,16 @@ fn merge_brief(ctx: &MergeContext) -> String {
         ));
     }
     if !ctx.inline.is_empty() {
-        brief.push_str(
-            "- Replaced inline scripts: use the target name in the merged object; the script body is merged separately.\n",
-        );
+        brief.push_str("- Replaced inline scripts: use the target name in the merged object; the script body is merged separately.\n");
         for group in &ctx.inline {
-            brief.push_str(&format!(
-                "  - `{}` -> `{}`\n",
-                safe_inline(&group.vanilla_name),
-                safe_inline(&group.target)
-            ));
+            brief.push_str(&format!("  - `{}` -> `{}`\n", safe_inline(&group.vanilla_name), safe_inline(&group.target)));
         }
     }
     brief.push('\n');
     brief
 }
 
-fn prompt_with_nonce(
-    ctx: &MergeContext,
-    vanilla: Option<&Source>,
-    sources: &[Source],
-    nonce: &str,
-) -> String {
+fn prompt_with_nonce(ctx: &MergeContext, vanilla: Option<&Source>, sources: &[Source], nonce: &str) -> String {
     let category = ctx.category.as_str();
     let key = ctx.key.as_str();
     let kind = match category {
@@ -3107,25 +2733,18 @@ fn prompt_with_nonce(
         "localisation" => "localisation entry",
         _ => "object",
     };
-    let mut out = format!(
-        "Merge the {kind} `{}` from `{}`.\n\n",
-        safe_inline(key),
-        safe_inline(category)
-    );
+    let mut out = format!("Merge the {kind} `{}` from `{}`.\n\n", safe_inline(key), safe_inline(category));
     out.push_str(&merge_brief(ctx));
     match vanilla {
         Some(v) => out.push_str(&tagged_block("vanilla", nonce, &format!("file=\"{}\"", safe_attr(&v.file)), &v.text)),
-        None if !ctx.replace_path_mods.is_empty() => out.push_str("Base-game files in this folder are replaced by `replace_path`; do not re-add vanilla content.\n\n"),
+        None if !ctx.replace_path_mods.is_empty() => {
+            out.push_str("Base-game files in this folder are replaced by `replace_path`; do not re-add vanilla content.\n\n")
+        }
         None => out.push_str("The base game does not define this, or it could not be found.\n\n"),
     }
     if let Some(result) = &ctx.working_result {
         out.push_str("Current working merge result so far:\n\n");
-        out.push_str(&tagged_block(
-            "result",
-            nonce,
-            &format!("from=\"{}\"", safe_attr(&result.label)),
-            &result.text,
-        ));
+        out.push_str(&tagged_block("result", nonce, &format!("from=\"{}\"", safe_attr(&result.label)), &result.text));
     }
     if ctx.is_fios {
         out.push_str("Mod versions, in load order (FIOS folder: earlier file/stem wins on scalar conflicts):\n\n");
@@ -3134,61 +2753,40 @@ fn prompt_with_nonce(
     }
     for (i, s) in sources.iter().enumerate() {
         let pos = ctx.load_positions.get(i).map_or(i + 1, |p| p + 1);
-        let attrs = format!(
-            "priority=\"{pos}\" name=\"{}\" file=\"{}\"",
-            safe_attr(&s.label),
-            safe_attr(&s.file)
-        );
+        let attrs = format!("priority=\"{pos}\" name=\"{}\" file=\"{}\"", safe_attr(&s.label), safe_attr(&s.file));
         out.push_str(&tagged_block("mod", nonce, &attrs, &s.text));
     }
     out
 }
 
-fn file_prompt_with_nonce(
-    ctx: &MergeContext,
-    path: &str,
-    vanilla: Option<&Source>,
-    sources: &[Source],
-    nonce: &str,
-) -> String {
+fn file_prompt_with_nonce(ctx: &MergeContext, path: &str, vanilla: Option<&Source>, sources: &[Source], nonce: &str) -> String {
     let mut out = format!("Merge the conflicting file `{}`.\n\n", safe_inline(path));
     out.push_str(&merge_brief(ctx));
     match vanilla {
         Some(v) => out.push_str(&tagged_block("vanilla", nonce, &format!("file=\"{}\"", safe_attr(&v.file)), &v.text)),
-        None if !ctx.replace_path_mods.is_empty() => out.push_str("Base-game files in this folder are replaced by `replace_path`; do not re-add vanilla content.\n\n"),
+        None if !ctx.replace_path_mods.is_empty() => {
+            out.push_str("Base-game files in this folder are replaced by `replace_path`; do not re-add vanilla content.\n\n")
+        }
         None => out.push_str("The base game does not ship this file, or it could not be found.\n\n"),
     }
     out.push_str("Mod versions, from lowest to highest load-order priority:\n\n");
     for (i, s) in sources.iter().enumerate() {
         let pos = ctx.load_positions.get(i).map_or(i + 1, |p| p + 1);
-        let attrs = format!(
-            "priority=\"{pos}\" name=\"{}\" file=\"{}\"",
-            safe_attr(&s.label),
-            safe_attr(&s.file)
-        );
+        let attrs = format!("priority=\"{pos}\" name=\"{}\" file=\"{}\"", safe_attr(&s.label), safe_attr(&s.file));
         out.push_str(&tagged_block("mod", nonce, &attrs, &s.text));
     }
     out
 }
 
 fn file_block(tag: &str, nonce: &str, source: &Source) -> String {
-    tagged_block(
-        tag,
-        nonce,
-        &format!("file=\"{}\"", safe_attr(&source.file)),
-        &source.text,
-    )
+    tagged_block(tag, nonce, &format!("file=\"{}\"", safe_attr(&source.file)), &source.text)
 }
 
 fn mod_block(nonce: &str, source: &Source) -> String {
     tagged_block(
         "mod",
         nonce,
-        &format!(
-            "name=\"{}\" file=\"{}\"",
-            safe_attr(&source.label),
-            safe_attr(&source.file)
-        ),
+        &format!("name=\"{}\" file=\"{}\"", safe_attr(&source.label), safe_attr(&source.file)),
         &source.text,
     )
 }
@@ -3201,85 +2799,37 @@ fn object_kind(category: &str) -> &'static str {
     }
 }
 
-fn update_prompt(
-    category: &str,
-    key: &str,
-    before: &Source,
-    after: &Source,
-    mod_copy: &Source,
-    nonce: &str,
-) -> String {
+fn update_prompt(category: &str, key: &str, before: &Source, after: &Source, mod_copy: &Source, nonce: &str) -> String {
     let kind = match category {
         "common/inline_scripts" => "inline script",
         _ => object_kind(category),
     };
-    let mut out = format!(
-        "Update the {kind} `{}` from `{}`.\n\n",
-        safe_inline(key),
-        safe_inline(category)
-    );
+    let mut out = format!("Update the {kind} `{}` from `{}`.\n\n", safe_inline(key), safe_inline(category));
     out.push_str(&file_block("game_before", nonce, before));
     out.push_str(&file_block("game_after", nonce, after));
     out.push_str(&mod_block(nonce, mod_copy));
     out
 }
 
-fn repair_prompt(
-    category: &str,
-    key: &str,
-    game: &Source,
-    mod_copy: &Source,
-    error: &str,
-    nonce: &str,
-) -> String {
-    let mut out = format!(
-        "Fix the {} `{}` from `{}`.\n\n",
-        object_kind(category),
-        safe_inline(key),
-        safe_inline(category)
-    );
+fn repair_prompt(category: &str, key: &str, game: &Source, mod_copy: &Source, error: &str, nonce: &str) -> String {
+    let mut out = format!("Fix the {} `{}` from `{}`.\n\n", object_kind(category), safe_inline(key), safe_inline(category));
     out.push_str(&tagged_block("error", nonce, "", error));
     out.push_str(&file_block("game", nonce, game));
     out.push_str(&mod_block(nonce, mod_copy));
     out
 }
 
-fn repair_own_prompt(
-    category: &str,
-    key: &str,
-    mod_copy: &Source,
-    error: &str,
-    reference: &str,
-    nonce: &str,
-) -> String {
-    let mut out = format!(
-        "Fix the {} `{}` from `{}`.\n\n",
-        object_kind(category),
-        safe_inline(key),
-        safe_inline(category)
-    );
+fn repair_own_prompt(category: &str, key: &str, mod_copy: &Source, error: &str, reference: &str, nonce: &str) -> String {
+    let mut out = format!("Fix the {} `{}` from `{}`.\n\n", object_kind(category), safe_inline(key), safe_inline(category));
     out.push_str(&tagged_block("error", nonce, "", error));
     out.push_str(&tagged_block("reference", nonce, "", reference));
     out.push_str(&mod_block(nonce, mod_copy));
     out
 }
 
-fn fix_script_prompt(
-    category: &str,
-    key: &str,
-    mod_copy: &Source,
-    game: Option<&Source>,
-    problems: &[String],
-    reference: &str,
-    nonce: &str,
-) -> String {
+fn fix_script_prompt(category: &str, key: &str, mod_copy: &Source, game: Option<&Source>, problems: &[String], reference: &str, nonce: &str) -> String {
     let problems: String = problems.iter().map(|p| format!("- {p}\n")).collect();
-    let mut out = format!(
-        "Fix the {} `{}` from `{}`.\n\n",
-        object_kind(category),
-        safe_inline(key),
-        safe_inline(category)
-    );
+    let mut out = format!("Fix the {} `{}` from `{}`.\n\n", object_kind(category), safe_inline(key), safe_inline(category));
     out.push_str(&tagged_block("problems", nonce, "", problems.trim_end()));
     out.push_str(&tagged_block("reference", nonce, "", reference));
     if let Some(game) = game {
@@ -3318,9 +2868,7 @@ fn parse_openai(status: u16, reply: &Value) -> Result<Merged, String> {
         _ => {}
     }
     if let Some(refusal) = choice.pointer("/message/refusal").and_then(Value::as_str) {
-        return Err(format!(
-            "The model declined to merge this object: {refusal}"
-        ));
+        return Err(format!("The model declined to merge this object: {refusal}"));
     }
     let text = choice
         .pointer("/message/content")
@@ -3357,8 +2905,7 @@ fn parse_merged(text: &str) -> Result<Merged, String> {
     let (Some(start), Some(end)) = (text.find('{'), text.rfind('}')) else {
         return Err(t!("The model's reply did not contain the merged result."));
     };
-    serde_json::from_str(&text[start..=end])
-        .map_err(|e| format!("The model's reply was not in the expected format: {e}"))
+    serde_json::from_str(&text[start..=end]).map_err(|e| format!("The model's reply was not in the expected format: {e}"))
 }
 
 #[cfg(test)]
@@ -3373,10 +2920,7 @@ mod tests {
     fn logs_only_the_host() {
         assert_eq!(host("https://openrouter.ai/api/v1"), "openrouter.ai");
         assert_eq!(host("http://localhost:11434/v1"), "localhost:11434");
-        assert_eq!(
-            host("https://user:secret@example.com/v1?key=x"),
-            "example.com"
-        );
+        assert_eq!(host("https://user:secret@example.com/v1?key=x"), "example.com");
     }
 
     /// Serves OpenAI-style streamed replies, one per request, and records
@@ -3410,25 +2954,21 @@ mod tests {
                         }
                     }
                 }
-                tx.send(String::from_utf8_lossy(&request).into_owned())
-                    .unwrap();
+                tx.send(String::from_utf8_lossy(&request).into_owned()).unwrap();
                 let body = if status == 200 {
                     let chunk = json!({"choices": [{"delta": {"content": content}}]});
                     format!("data: {chunk}\n\ndata: [DONE]\n\n")
                 } else {
                     json!({"error": {"message": content}}).to_string()
                 };
-                let kind = if status == 200 {
-                    "text/event-stream"
-                } else {
-                    "application/json"
-                };
-                let extra = if status == 429 {
-                    "retry-after: 1\r\n"
-                } else {
-                    ""
-                };
-                write!(stream, "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}", body.len()).unwrap();
+                let kind = if status == 200 { "text/event-stream" } else { "application/json" };
+                let extra = if status == 429 { "retry-after: 1\r\n" } else { "" };
+                write!(
+                    stream,
+                    "HTTP/1.1 {status} X\r\ncontent-type: {kind}\r\n{extra}content-length: {}\r\nconnection: close\r\n\r\n{body}",
+                    body.len()
+                )
+                .unwrap();
             }
         });
         (url, rx)
@@ -3437,11 +2977,7 @@ mod tests {
     #[test]
     fn asks_again_once_when_the_result_is_rejected() {
         let answer = |script: &str| json!({"script": script, "notes": "n"}).to_string();
-        let (url, prompts) = fake_server(vec![
-            (429, "slow down".into()),
-            (200, answer("lab = {")),
-            (200, answer("lab = { cost = 1 }")),
-        ]);
+        let (url, prompts) = fake_server(vec![(429, "slow down".into()), (200, answer("lab = {")), (200, answer("lab = { cost = 1 }"))]);
         let provider = Provider::OpenAiCompatible {
             base_url: url,
             model: "m".into(),
@@ -3472,47 +3008,32 @@ mod tests {
         assert!(checked.retried);
         assert_eq!(checked.script.as_deref(), Ok("lab = { cost = 1 }"));
         assert!(
-            thinking.contains("trying again in 1 seconds")
-                && thinking.contains("The result was rejected"),
+            thinking.contains("trying again in 1 seconds") && thinking.contains("The result was rejected"),
             "{thinking}"
         );
         let sent: Vec<String> = prompts.try_iter().collect();
-        assert_eq!(
-            sent.len(),
-            3,
-            "the rate-limited request, the first answer and the correction"
-        );
+        assert_eq!(sent.len(), 3, "the rate-limited request, the first answer and the correction");
         assert!(
             sent[2].contains("previous_answer") && sent[2].contains("lab = {"),
             "the correction includes the rejected answer"
         );
-        assert!(
-            sent[2].len() < sent[1].len() + 200,
-            "compact correction should not replay the full request"
-        );
+        assert!(sent[2].len() < sent[1].len() + 200, "compact correction should not replay the full request");
     }
 
     #[test]
     fn waits_longer_each_time_unless_told() {
-        assert_eq!(
-            [0, 1, 2, 3].map(|a| backoff(a, None).as_secs()),
-            [5, 10, 20, 40]
-        );
+        assert_eq!([0, 1, 2, 3].map(|a| backoff(a, None).as_secs()), [5, 10, 20, 40]);
         assert_eq!(backoff(0, Some(30)).as_secs(), 30);
         assert_eq!(backoff(0, Some(9999)).as_secs(), 120, "capped");
         assert!(
-            correction_with_nonce("x = {", "syntax error at line 1", "deadbeef")
-                .contains("<previous_answer-deadbeef>\nx = {\n</previous_answer-deadbeef>")
+            correction_with_nonce("x = {", "syntax error at line 1", "deadbeef").contains("<previous_answer-deadbeef>\nx = {\n</previous_answer-deadbeef>")
         );
     }
 
     #[test]
     fn appends_the_working_instructions() {
         assert_eq!(with_instructions("Base.", "   "), "Base.");
-        assert_eq!(
-            with_instructions("Base.", " Be brief. "),
-            "Base.\n\nHow to work:\nBe brief."
-        );
+        assert_eq!(with_instructions("Base.", " Be brief. "), "Base.\n\nHow to work:\nBe brief.");
         assert!(DEFAULT_INSTRUCTIONS.contains("Keep your reasoning short"));
     }
 
@@ -3565,7 +3086,11 @@ mod tests {
             message: "Missing additions: lab_extra".into(),
             source_label: None,
         }];
-        let retry = RetryContext { brief: "", vanilla: None, sources: &[a, b] };
+        let retry = RetryContext {
+            brief: "",
+            vanilla: None,
+            sources: &[a, b],
+        };
         let prompt = correction_with_context("`lab`", "lab = {}", &problems, &retry, "nonce");
         assert!(prompt.contains("name=\"Mod A\""));
         assert!(prompt.contains("name=\"Mod B\""));
@@ -3595,10 +3120,7 @@ mod tests {
     #[test]
     fn old_style_scope_checks_in_an_answer_become_optional_scopes() {
         let old = "building_lab = {\n\tpotential = {\n\t\texists = owner\n\t\towner = { has_x = yes }\n\t}\n}";
-        let (url, _prompts) = fake_server(vec![(
-            200,
-            json!({"script": old, "notes": "Merged both."}).to_string(),
-        )]);
+        let (url, _prompts) = fake_server(vec![(200, json!({"script": old, "notes": "Merged both."}).to_string())]);
         let provider = Provider::OpenAiCompatible {
             base_url: url,
             model: "m".into(),
@@ -3632,10 +3154,7 @@ mod tests {
     #[test]
     fn sends_the_working_instructions_in_every_request() {
         let _guard = INSTRUCTIONS_LOCK.lock().unwrap();
-        let (url, requests) = fake_server(vec![(
-            200,
-            json!({"script": "lab = { cost = 1 }", "notes": "n"}).to_string(),
-        )]);
+        let (url, requests) = fake_server(vec![(200, json!({"script": "lab = { cost = 1 }", "notes": "n"}).to_string())]);
         let provider = Provider::OpenAiCompatible {
             base_url: url,
             model: "m".into(),
@@ -3686,10 +3205,7 @@ mod tests {
         };
         let p = prompt_with_nonce(&ctx, Some(&v), &[a, b], "deadbeef");
         assert!(p.contains("<vanilla-deadbeef file=\"common/buildings/00_buildings.txt\">\nbuilding_lab = {}\n</vanilla-deadbeef>"));
-        assert!(
-            p.find("priority=\"1\" name=\"Mod 'A'\"").unwrap()
-                < p.find("priority=\"2\" name=\"B\"").unwrap()
-        );
+        assert!(p.find("priority=\"1\" name=\"Mod 'A'\"").unwrap() < p.find("priority=\"2\" name=\"B\"").unwrap());
     }
 
     #[test]
@@ -3758,14 +3274,7 @@ mod tests {
     #[test]
     fn update_prompt_escapes_quotes_in_mod_names() {
         let s = src("x", "f.txt", "t");
-        let p = update_prompt(
-            "common/buildings",
-            "k",
-            &s,
-            &s,
-            &src("Mod \"A\"", "m.txt", "t"),
-            "abcd1234",
-        );
+        let p = update_prompt("common/buildings", "k", &s, &s, &src("Mod \"A\"", "m.txt", "t"), "abcd1234");
         assert!(p.contains("<mod-abcd1234 name=\"Mod 'A'\" file=\"m.txt\">"));
     }
 
@@ -3789,12 +3298,8 @@ mod tests {
             "abcd1234",
         );
         assert!(p.contains("<error-abcd1234>\nInvalid effect\n</error-abcd1234>"));
-        assert!(p.contains(
-            "<game-abcd1234 file=\"common/scripted_effects/a.txt\">\ngame text\n</game-abcd1234>"
-        ));
-        assert!(p.contains(
-            "<mod-abcd1234 name=\"Mod 'A'\" file=\"m.txt\">\nmod text\n</mod-abcd1234>"
-        ));
+        assert!(p.contains("<game-abcd1234 file=\"common/scripted_effects/a.txt\">\ngame text\n</game-abcd1234>"));
+        assert!(p.contains("<mod-abcd1234 name=\"Mod 'A'\" file=\"m.txt\">\nmod text\n</mod-abcd1234>"));
     }
 
     #[test]
@@ -3818,13 +3323,9 @@ mod tests {
         assert!(p.starts_with("Fix the object `k` from `common/scripted_effects`."));
         assert!(p.contains("<error-abcd1234>\nInvalid effect\n</error-abcd1234>"));
         assert!(p.contains("<reference-abcd1234>\nhas_job_type - doc\n</reference-abcd1234>"));
-        assert!(p.contains(
-            "<mod-abcd1234 name=\"Mod 'A'\" file=\"m.txt\">\nmod text\n</mod-abcd1234>"
-        ));
+        assert!(p.contains("<mod-abcd1234 name=\"Mod 'A'\" file=\"m.txt\">\nmod text\n</mod-abcd1234>"));
         assert!(!p.contains("<game"));
-        assert!(
-            p.find("<error-") < p.find("<reference-") && p.find("<reference-") < p.find("<mod-")
-        );
+        assert!(p.find("<error-") < p.find("<reference-") && p.find("<reference-") < p.find("<mod-"));
     }
 
     #[test]
@@ -3845,28 +3346,13 @@ mod tests {
             "Line 5: every_system_colony isn't an effect this game has".to_owned(),
         ];
         let g = src("Vanilla", "common/x/g.txt", "game text");
-        let with = fix_script_prompt(
-            "common/x",
-            "k",
-            &m,
-            Some(&g),
-            &problems,
-            "has_job_type - doc",
-            "abcd1234",
-        );
+        let with = fix_script_prompt("common/x", "k", &m, Some(&g), &problems, "has_job_type - doc", "abcd1234");
         assert!(with.starts_with("Fix the object `k` from `common/x`."));
         assert!(with.contains("<problems-abcd1234>\n- Line 3: has_job isn't a trigger this game has\n- Line 5: every_system_colony isn't an effect this game has\n</problems-abcd1234>"));
         assert!(with.contains("<reference-abcd1234>\nhas_job_type - doc\n</reference-abcd1234>"));
-        assert!(with.contains(
-            "<game-abcd1234 file=\"common/x/g.txt\">\ngame text\n</game-abcd1234>"
-        ));
-        assert!(with.contains(
-            "<mod-abcd1234 name=\"Mod 'A'\" file=\"common/x/m.txt\">\nmod text\n</mod-abcd1234>"
-        ));
-        assert!(
-            with.find("<reference-") < with.find("<game-")
-                && with.find("<game-") < with.find("<mod-")
-        );
+        assert!(with.contains("<game-abcd1234 file=\"common/x/g.txt\">\ngame text\n</game-abcd1234>"));
+        assert!(with.contains("<mod-abcd1234 name=\"Mod 'A'\" file=\"common/x/m.txt\">\nmod text\n</mod-abcd1234>"));
+        assert!(with.find("<reference-") < with.find("<game-") && with.find("<game-") < with.find("<mod-"));
         let without = fix_script_prompt("events", "k.1", &m, None, &problems, "r", "abcd1234");
         assert!(without.starts_with("Fix the event `k.1`"));
         assert!(!without.contains("<game"));
@@ -3902,14 +3388,7 @@ mod tests {
     #[test]
     fn repair_own_prompt_input_cannot_close_its_blocks() {
         let s = src("x", "f.txt", FORGED_CLOSERS);
-        let p = repair_own_prompt(
-            "common/buildings",
-            "k",
-            &s,
-            FORGED_CLOSERS,
-            FORGED_CLOSERS,
-            "abcd1234",
-        );
+        let p = repair_own_prompt("common/buildings", "k", &s, FORGED_CLOSERS, FORGED_CLOSERS, "abcd1234");
         assert_eq!(p.matches("</").count(), 3);
     }
 
@@ -3917,15 +3396,7 @@ mod tests {
     fn fix_script_prompt_input_cannot_close_its_blocks() {
         let s = src("x", "f.txt", FORGED_CLOSERS);
         let problems = [FORGED_CLOSERS.to_owned()];
-        let p = fix_script_prompt(
-            "common/buildings",
-            "k",
-            &s,
-            Some(&s),
-            &problems,
-            FORGED_CLOSERS,
-            "abcd1234",
-        );
+        let p = fix_script_prompt("common/buildings", "k", &s, Some(&s), &problems, FORGED_CLOSERS, "abcd1234");
         assert_eq!(p.matches("</").count(), 4);
     }
 
@@ -3940,14 +3411,7 @@ mod tests {
 
     #[test]
     fn fix_prompt_input_cannot_close_its_blocks() {
-        let p = fix_prompt(
-            "common/buildings",
-            "k",
-            FORGED_CLOSERS,
-            &damage(FORGED_CLOSERS),
-            "Mod",
-            "abcd1234",
-        );
+        let p = fix_prompt("common/buildings", "k", FORGED_CLOSERS, &damage(FORGED_CLOSERS), "Mod", "abcd1234");
         assert_eq!(p.matches("</").count(), 2);
     }
 
@@ -4041,21 +3505,10 @@ mod tests {
             key: "common/inline_scripts/districts/test.txt".into(),
             ..Default::default()
         };
-        let p = file_prompt_with_nonce(
-            &ctx,
-            "common/inline_scripts/districts/test.txt",
-            Some(&v),
-            &[a, b],
-            "deadbeef",
-        );
-        assert!(
-            p.starts_with("Merge the conflicting file `common/inline_scripts/districts/test.txt`.")
-        );
+        let p = file_prompt_with_nonce(&ctx, "common/inline_scripts/districts/test.txt", Some(&v), &[a, b], "deadbeef");
+        assert!(p.starts_with("Merge the conflicting file `common/inline_scripts/districts/test.txt`."));
         assert!(p.contains("<vanilla-deadbeef file=\"common/inline_scripts/districts/test.txt\">\ntrigger = yes\n</vanilla-deadbeef>"));
-        assert!(
-            p.find("priority=\"1\" name=\"Mod A\"").unwrap()
-                < p.find("priority=\"2\" name=\"Mod B\"").unwrap()
-        );
+        assert!(p.find("priority=\"1\" name=\"Mod A\"").unwrap() < p.find("priority=\"2\" name=\"Mod B\"").unwrap());
         assert!(FILE_SYSTEM.contains("data"));
         assert!(FILE_SYSTEM.contains("<vanilla-...>") && FILE_SYSTEM.contains("<mod-...>"));
     }
@@ -4066,34 +3519,17 @@ mod tests {
         let entries = NOTES.lines().filter(|l| l.starts_with("- ")).count();
         assert_eq!(entries, notes.len());
         assert_eq!(notes.len(), 28);
-        let colony = notes
-            .iter()
-            .find(|n| n.old == "every_system_colony")
-            .unwrap();
+        let colony = notes.iter().find(|n| n.old == "every_system_colony").unwrap();
         assert_eq!(colony.new.len(), 2);
-        assert!(
-            notes
-                .iter()
-                .any(|n| n.old == "ai_update_type" && n.new.is_empty())
-        );
-        assert!(
-            notes
-                .iter()
-                .any(|n| n.old == "LEADER_JOB_BACKGROUND_STRATA_WEIGHTS" && n.new.is_empty())
-        );
+        assert!(notes.iter().any(|n| n.old == "ai_update_type" && n.new.is_empty()));
+        assert!(notes.iter().any(|n| n.old == "LEADER_JOB_BACKGROUND_STRATA_WEIGHTS" && n.new.is_empty()));
         let inc = notes.iter().find(|n| n.old == "include").unwrap();
         assert_eq!(inc.new, ["included_buildings"]);
         let exc = notes.iter().find(|n| n.old == "exclude").unwrap();
         assert_eq!(exc.new, ["excluded_buildings"]);
-        let armies = notes
-            .iter()
-            .find(|n| n.old == "defense_armies_add")
-            .unwrap();
+        let armies = notes.iter().find(|n| n.old == "defense_armies_add").unwrap();
         assert_eq!(armies.new, ["planet_defense_armies_add"]);
-        let gov = notes
-            .iter()
-            .find(|n| n.old == "skill_scientist_planet_governor")
-            .unwrap();
+        let gov = notes.iter().find(|n| n.old == "skill_scientist_planet_governor").unwrap();
         assert_eq!(gov.new, ["skill_scientist_colony_governor"]);
         let pop = notes.iter().find(|n| n.old == "every_owned_pop").unwrap();
         assert_eq!(pop.new, ["every_owned_pop_group"]);
@@ -4127,9 +3563,7 @@ mod tests {
                 let path = entry.path();
                 if path.is_dir() {
                     walk(&path, out);
-                } else if path
-                    .extension()
-                    .is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+                } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("txt"))
                     && let Ok(bytes) = std::fs::read(&path)
                 {
                     out.push(String::from_utf8_lossy(&bytes).into_owned());
@@ -4155,10 +3589,7 @@ mod tests {
             }
             for new in &note.new {
                 if !texts.iter().any(|t| whole_word(t, new)) {
-                    failures.push(format!(
-                        "`{new}` (replacing `{}`) is not used in the game",
-                        note.old
-                    ));
+                    failures.push(format!("`{new}` (replacing `{}`) is not used in the game", note.old));
                 }
             }
         }
@@ -4186,9 +3617,7 @@ mod tests {
             },
             "abcd1234",
         );
-        assert!(
-            !bare.contains("mod=") && !bare.contains("<file-") && !bare.contains("Game version")
-        );
+        assert!(!bare.contains("mod=") && !bare.contains("<file-") && !bare.contains("Game version"));
     }
 
     #[test]
@@ -4262,9 +3691,7 @@ mod tests {
         assert!(REPORT_SYSTEM.contains("<problems-...>"));
     }
 
-    fn collect(
-        f: impl FnOnce(&mut dyn FnMut(Progress)) -> Result<Merged, String>,
-    ) -> (Result<Merged, String>, String, String) {
+    fn collect(f: impl FnOnce(&mut dyn FnMut(Progress)) -> Result<Merged, String>) -> (Result<Merged, String>, String, String) {
         let (mut thinking, mut output) = (String::new(), String::new());
         let result = f(&mut |p| match p {
             Progress::Thinking(t) => thinking.push_str(&t),
@@ -4276,21 +3703,16 @@ mod tests {
     #[test]
     fn streams_anthropic_thinking_and_answer() {
         let sse = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":10,\"cache_read_input_tokens\":20,\"output_tokens\":1}}}\n\nevent: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"Comparing the \"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"two versions.\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"signature_delta\",\"signature\":\"x\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"{\\\"script\\\":\\\"x = {}\\\",\"}}\n\ndata: {\"type\":\"content_block_delta\",\"index\":1,\"delta\":{\"type\":\"text_delta\",\"text\":\"\\\"notes\\\":\\\"n\\\"}\"}}\n\nevent: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":12}}\n\n";
-        let (result, thinking, output) =
-            collect(|on| anthropic_stream(sse.as_bytes(), claude_price(CLAUDE_MODEL), Reply::Merge, None, on));
+        let (result, thinking, output) = collect(|on| anthropic_stream(sse.as_bytes(), claude_price(CLAUDE_MODEL), Reply::Merge, None, on));
         let merged = result.unwrap();
-        assert_eq!(
-            (merged.script.as_str(), merged.notes.as_str()),
-            ("x = {}", "n")
-        );
+        assert_eq!((merged.script.as_str(), merged.notes.as_str()), ("x = {}", "n"));
         let usage = merged.usage.unwrap();
         assert_eq!((usage.input, usage.output), (30, 12));
         assert!((usage.cost.unwrap() - (30.0 * 4.0 + 12.0 * 20.0) / 1e6).abs() < 1e-12);
         assert_eq!(thinking, "Comparing the two versions.");
         assert!(output.starts_with("{\"script\""));
 
-        let refusal =
-            "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n";
+        let refusal = "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"refusal\"}}\n\n";
         assert!(
             collect(|on| anthropic_stream(refusal.as_bytes(), None, Reply::Merge, None, on))
                 .0
@@ -4323,10 +3745,7 @@ mod tests {
         .concat();
         let (result, thinking, _) = collect(|on| openai_stream(sse.as_bytes(), Reply::Merge, None, on));
         let merged = result.unwrap();
-        assert_eq!(
-            (merged.script.as_str(), thinking.as_str()),
-            ("a = {}", "Hmm. ")
-        );
+        assert_eq!((merged.script.as_str(), thinking.as_str()), ("a = {}", "Hmm. "));
         assert_eq!(
             merged.usage,
             Some(Usage {
@@ -4348,12 +3767,10 @@ mod tests {
         assert_eq!(thinking, "Let me see");
         assert!(output.starts_with('{'));
         // A server that ignores `stream`.
-        let plain = json!({"choices": [{"finish_reason": "stop", "message": {"reasoning_content": "R", "content": "{\"script\":\"c = {}\",\"notes\":\"\"}"}}]}).to_string();
+        let plain = json!({"choices": [{"finish_reason": "stop", "message": {"reasoning_content": "R", "content": "{\"script\":\"c = {}\",\"notes\":\"\"}"}}]})
+            .to_string();
         let (result, thinking, _) = collect(|on| openai_stream(plain.as_bytes(), Reply::Merge, None, on));
-        assert_eq!(
-            (result.unwrap().script, thinking.as_str()),
-            ("c = {}".to_owned(), "R")
-        );
+        assert_eq!((result.unwrap().script, thinking.as_str()), ("c = {}".to_owned(), "R"));
     }
 
     #[test]
@@ -4389,11 +3806,17 @@ mod tests {
 
     #[test]
     fn budget_is_capped_by_the_output_limit_and_the_window() {
-        let capped = Limits { max_output: 20_000, ..OPEN_LIMITS };
+        let capped = Limits {
+            max_output: 20_000,
+            ..OPEN_LIMITS
+        };
         let b = budget_for(capped, "m", "sys", &version_block(3000)).unwrap();
         assert_eq!((b.tokens, b.retry_tokens), (20_000, 20_000));
         // 30000 chars of input is ~10000 tokens, leaving 12000 of a 22000 window.
-        let windowed = Limits { context: Some(22_000), ..OPEN_LIMITS };
+        let windowed = Limits {
+            context: Some(22_000),
+            ..OPEN_LIMITS
+        };
         let b = budget_for(windowed, "m", "", &version_block(30_000)).unwrap();
         assert_eq!(b.tokens, 22_000 - tokens(&version_block(30_000)));
     }
@@ -4417,7 +3840,11 @@ mod tests {
         let limits = listed_limits(&list);
         assert_eq!(
             limits["vendor/reasoner"],
-            Limits { max_input: 114_688, max_output: 65_536, context: Some(131_072) }
+            Limits {
+                max_input: 114_688,
+                max_output: 65_536,
+                context: Some(131_072)
+            }
         );
         assert_eq!(limits["vendor/unstated"].max_output, 32_000);
         assert!(!limits.contains_key("vendor/no-context"));
@@ -4439,8 +3866,14 @@ mod tests {
 
     #[test]
     fn retries_a_cut_off_only_when_reasoning_ate_the_output() {
-        let thinking = CutOff { output: 20_000, reasoning: 19_000 };
-        let answering = CutOff { output: 20_000, reasoning: 2_000 };
+        let thinking = CutOff {
+            output: 20_000,
+            reasoning: 19_000,
+        };
+        let answering = CutOff {
+            output: 20_000,
+            reasoning: 2_000,
+        };
         assert!(should_retry_cut_off(thinking, false, true));
         assert!(!should_retry_cut_off(thinking, true, true), "only once");
         assert!(!should_retry_cut_off(thinking, false, false), "nothing to change");
@@ -4520,32 +3953,21 @@ mod tests {
 
     #[test]
     fn parses_openai_replies() {
-        let fenced = json!({"choices": [{"finish_reason": "stop", "message": {"content": "Here you go:\n```json\n{\"script\": \"x = {}\", \"notes\": \"n\"}\n```"}}]});
+        let fenced =
+            json!({"choices": [{"finish_reason": "stop", "message": {"content": "Here you go:\n```json\n{\"script\": \"x = {}\", \"notes\": \"n\"}\n```"}}]});
         let merged = parse_openai(200, &fenced).unwrap();
-        assert_eq!(
-            (merged.script.as_str(), merged.notes.as_str(), merged.usage),
-            ("x = {}", "n", None)
-        );
+        assert_eq!((merged.script.as_str(), merged.notes.as_str(), merged.usage), ("x = {}", "n", None));
         assert!(
-            parse_openai(
-                200,
-                &json!({"choices": [{"finish_reason": "length", "message": {"content": "{"}}]})
-            )
-            .unwrap_err()
-            .contains("cut off")
+            parse_openai(200, &json!({"choices": [{"finish_reason": "length", "message": {"content": "{"}}]}))
+                .unwrap_err()
+                .contains("cut off")
         );
         assert!(
             parse_openai(401, &json!({"error": "No auth credentials found"}))
                 .unwrap_err()
                 .contains("No auth credentials")
         );
-        assert!(
-            parse_openai(
-                200,
-                &json!({"choices": [{"message": {"content": "sorry"}}]})
-            )
-            .is_err()
-        );
+        assert!(parse_openai(200, &json!({"choices": [{"message": {"content": "sorry"}}]})).is_err());
     }
 
     #[test]
@@ -4562,12 +3984,7 @@ mod tests {
         };
         let e = estimate(&ctx, None, &[a.clone(), a]);
         assert!(e.input > 1000 && e.output_low > 500 && e.output_high > e.output_low);
-        assert_eq!(
-            price(&Provider::claude("k"))
-                .unwrap()
-                .cost(1_000_000, 100_000),
-            6.0
-        );
+        assert_eq!(price(&Provider::claude("k")).unwrap().cost(1_000_000, 100_000), 6.0);
         let list = json!({"data": [{"id": "a/b", "pricing": {"prompt": "0.0000003", "completion": "0.0000012"}}, {"id": "free", "pricing": {}}]});
         let p = listed_price(&list, "a/b").unwrap();
         assert!((p.input - 0.3).abs() < 1e-9 && (p.output - 1.2).abs() < 1e-9);
@@ -4612,10 +4029,7 @@ mod tests {
             file: "common/inline_scripts/x.txt".into(),
             text: text.to_owned(),
         };
-        let (small, big) = (
-            s("triggered_name = { text = a }"),
-            s(&"triggered_name = { text = b }\n".repeat(50)),
-        );
+        let (small, big) = (s("triggered_name = { text = a }"), s(&"triggered_name = { text = b }\n".repeat(50)));
         let ctx = MergeContext {
             category: "common/inline_scripts".into(),
             key: "common/inline_scripts/x.txt".into(),
@@ -4642,16 +4056,18 @@ mod tests {
         let v = Source {
             label: "Vanilla".into(),
             file: "common/buildings/00_buildings.txt".into(),
-            text: "building_lab = {\n\tcost = { minerals = 100 }\n\tupkeep = { energy = 2 }\n}"
-                .into(),
+            text: "building_lab = {\n\tcost = { minerals = 100 }\n\tupkeep = { energy = 2 }\n}".into(),
         };
         let a = Source {
             label: "Cheap Labs".into(),
             file: "common/buildings/a.txt".into(),
-            text: "building_lab = {\n\tcost = { minerals = 50 }\n\tupkeep = { energy = 2 }\n}"
-                .into(),
+            text: "building_lab = {\n\tcost = { minerals = 50 }\n\tupkeep = { energy = 2 }\n}".into(),
         };
-        let b = Source { label: "Lab Jobs".into(), file: "common/buildings/b.txt".into(), text: "building_lab = {\n\tcost = { minerals = 100 }\n\tupkeep = { energy = 2 }\n\tplanet_modifier = { job_researcher_add = 1 }\n}".into() };
+        let b = Source {
+            label: "Lab Jobs".into(),
+            file: "common/buildings/b.txt".into(),
+            text: "building_lab = {\n\tcost = { minerals = 100 }\n\tupkeep = { energy = 2 }\n\tplanet_modifier = { job_researcher_add = 1 }\n}".into(),
+        };
         let ctx = MergeContext {
             category: "common/buildings".into(),
             key: "building_lab".into(),
@@ -4662,13 +4078,8 @@ mod tests {
         let merged = merge_checked_cancellable(&provider, &ctx, Some(&v), &[a, b], None, None, &mut |_| {})
             .expect("merge failed")
             .merged;
-        println!(
-            "script:\n{}\nnotes: {}\nusage: {:?}",
-            merged.script, merged.notes, merged.usage
-        );
-        assert!(
-            merged.script.contains("minerals = 50") && merged.script.contains("job_researcher_add")
-        );
+        println!("script:\n{}\nnotes: {}\nusage: {:?}", merged.script, merged.notes, merged.usage);
+        assert!(merged.script.contains("minerals = 50") && merged.script.contains("job_researcher_add"));
     }
 
     #[test]
@@ -4690,10 +4101,7 @@ mod tests {
             api_key: "k".into(),
             model: "claude-sonnet-5-5".into(),
         };
-        assert_eq!(
-            serde_json::from_str::<Provider>(&serde_json::to_string(&sonnet).unwrap()).unwrap(),
-            sonnet
-        );
+        assert_eq!(serde_json::from_str::<Provider>(&serde_json::to_string(&sonnet).unwrap()).unwrap(), sonnet);
     }
 
     #[test]
@@ -4706,32 +4114,14 @@ mod tests {
             model: "claude-sonnet-5-5".into(),
         };
         assert_eq!(price(&sonnet).unwrap().cost(1_000_000, 100_000), 3.0);
-        assert_eq!(
-            claude_price("claude-next-9"),
-            None,
-            "unknown models have no estimate"
-        );
+        assert_eq!(claude_price("claude-next-9"), None, "unknown models have no estimate");
 
         // Haiku has no server-side fallback.
         assert_eq!(
-            anthropic_body(
-                CLAUDE_MODEL,
-                "s",
-                "p",
-                8192,
-                Reply::Merge,
-                Capabilities::full(CLAUDE_MODEL)
-            )["fallbacks"],
+            anthropic_body(CLAUDE_MODEL, "s", "p", 8192, Reply::Merge, Capabilities::full(CLAUDE_MODEL))["fallbacks"],
             "default"
         );
-        let haiku = anthropic_body(
-            "claude-haiku-5-5",
-            "s",
-            "p",
-            8192,
-            Reply::Merge,
-            Capabilities::full("claude-haiku-5-5"),
-        );
+        let haiku = anthropic_body("claude-haiku-5-5", "s", "p", 8192, Reply::Merge, Capabilities::full("claude-haiku-5-5"));
         assert_eq!(haiku["model"], "claude-haiku-5-5");
         assert!(haiku.get("fallbacks").is_none());
 
@@ -4756,32 +4146,17 @@ mod tests {
         let p = Provider::claude("k");
         let huge = "x".repeat(600_000);
         let err = output_budget(&p, "sys", &huge).unwrap_err();
-        assert!(
-            err.contains("too large") && err.contains("splitting"),
-            "{err}"
-        );
+        assert!(err.contains("too large") && err.contains("splitting"), "{err}");
     }
 
     #[test]
     fn only_retries_400s_about_optional_parameters() {
         let message = |text: &str| json!({"error": {"message": text}});
-        assert!(is_unsupported_param_error(
-            400,
-            &message("Unknown parameter: response_format")
-        ));
-        assert!(is_unsupported_param_error(
-            400,
-            &message("response_format is not supported")
-        ));
-        assert!(is_unsupported_param_error(
-            422,
-            &message("extra_forbidden")
-        ));
+        assert!(is_unsupported_param_error(400, &message("Unknown parameter: response_format")));
+        assert!(is_unsupported_param_error(400, &message("response_format is not supported")));
+        assert!(is_unsupported_param_error(422, &message("extra_forbidden")));
         assert!(!is_unsupported_param_error(400, &message("unknown model")));
-        assert!(!is_unsupported_param_error(
-            400,
-            &message("invalid API key")
-        ));
+        assert!(!is_unsupported_param_error(400, &message("invalid API key")));
         assert!(!is_unsupported_param_error(500, &message("unknown parameter")));
     }
 
@@ -4789,10 +4164,7 @@ mod tests {
     fn merges_replaced_inline_scripts_with_the_object() {
         let answer = |script: &str| json!({"script": script, "notes": "n"}).to_string();
         let (url, prompts) = fake_server(vec![
-            (
-                200,
-                answer("lab = { inline_script = { script = pop_faction_types/demands/imperialist } }"),
-            ),
+            (200, answer("lab = { inline_script = { script = pop_faction_types/demands/imperialist } }")),
             (200, answer("demand = { value = 3 }")),
         ]);
         let provider = Provider::OpenAiCompatible {
@@ -4800,12 +4172,20 @@ mod tests {
             model: "m".into(),
             api_key: String::new(),
         };
-        let vanilla = src("Vanilla", "f.txt", "lab = { inline_script = { script = pop_faction_types/demands/imperialist } }");
+        let vanilla = src(
+            "Vanilla",
+            "f.txt",
+            "lab = { inline_script = { script = pop_faction_types/demands/imperialist } }",
+        );
         let mecr = src("MECR", "f.txt", "lab = { inline_script = { script = MECR/factions/imperialist_460 } }");
         let group = crate::merge::inline_scripts::InlineGroup {
             vanilla_name: "pop_faction_types/demands/imperialist".into(),
             target: "MECR/factions/imperialist_460".into(),
-            vanilla: Some(src("Vanilla", "common/inline_scripts/pop_faction_types/demands/imperialist.txt", "demand = { value = 1 }")),
+            vanilla: Some(src(
+                "Vanilla",
+                "common/inline_scripts/pop_faction_types/demands/imperialist.txt",
+                "demand = { value = 1 }",
+            )),
             sources: vec![src("MECR", "common/inline_scripts/MECR/factions/imperialist_460.txt", "demand = { value = 3 }")],
             prints: Vec::new(),
             names: vec![
@@ -4819,17 +4199,11 @@ mod tests {
             inline: vec![group],
             ..Default::default()
         };
-        let checked = merge_checked_cancellable(
-            &provider,
-            &ctx,
-            Some(&vanilla),
-            &[mecr],
-            None,
-            None,
-            &mut |_| {},
-        )
-        .unwrap();
-        assert_eq!(checked.script.as_deref(), Ok("lab = { inline_script = { script = MECR/factions/imperialist_460 } }"));
+        let checked = merge_checked_cancellable(&provider, &ctx, Some(&vanilla), &[mecr], None, None, &mut |_| {}).unwrap();
+        assert_eq!(
+            checked.script.as_deref(),
+            Ok("lab = { inline_script = { script = MECR/factions/imperialist_460 } }")
+        );
         assert_eq!(checked.scripts.len(), 1);
         assert_eq!(checked.scripts[0].name, "MECR/factions/imperialist_460");
         assert_eq!(checked.scripts[0].script, "demand = { value = 3 }");
@@ -4839,12 +4213,10 @@ mod tests {
     }
 
     #[test]
-    fn retries_without_unsupported_params_on_400() {        let answer = json!({"script": "lab = { cost = 1 }", "notes": "ok"}).to_string();
+    fn retries_without_unsupported_params_on_400() {
+        let answer = json!({"script": "lab = { cost = 1 }", "notes": "ok"}).to_string();
         let (url, requests) = fake_server(vec![
-            (
-                400,
-                json!({"error": {"message": "Unknown parameter: response_format"}}).to_string(),
-            ),
+            (400, json!({"error": {"message": "Unknown parameter: response_format"}}).to_string()),
             (200, answer),
         ]);
         let provider = Provider::OpenAiCompatible {
@@ -4864,17 +4236,13 @@ mod tests {
     fn retries_500_with_backoff_and_respects_cancel_token() {
         let token = CancelToken::new();
         token.cancel();
-        let (url, _) = fake_server(vec![(
-            200,
-            json!({"script": "lab = {}", "notes": "ok"}).to_string(),
-        )]);
+        let (url, _) = fake_server(vec![(200, json!({"script": "lab = {}", "notes": "ok"}).to_string())]);
         let provider = Provider::OpenAiCompatible {
             base_url: url,
             model: "m".into(),
             api_key: String::new(),
         };
-        let err = complete_cancellable(&provider, "sys", "prompt", Some(&token), &mut |_| {})
-            .unwrap_err();
+        let err = complete_cancellable(&provider, "sys", "prompt", Some(&token), &mut |_| {}).unwrap_err();
         assert_eq!(err, "Cancelled");
     }
 
@@ -4900,26 +4268,13 @@ mod tests {
         let orig = "sv = {\n\tbase = 0\n\tmult = 2\n}";
         let stub = "sv = { base = 0 }";
         let repaired = "sv = {\n\tbase = 0\n\tmult = 2\n}";
-        let (url, seen) = fake_server(vec![
-            (200, fix_answer(stub, "simplified")),
-            (200, fix_answer(repaired, "moved brace")),
-        ]);
+        let (url, seen) = fake_server(vec![(200, fix_answer(stub, "simplified")), (200, fix_answer(repaired, "moved brace"))]);
         let provider = Provider::OpenAiCompatible {
             base_url: url,
             model: "m".into(),
             api_key: String::new(),
         };
-        let outcome = fix_checked(
-            &provider,
-            "common/script_values",
-            &damage(orig),
-            orig,
-            "Mod A",
-            &keep,
-            None,
-            &mut |_| {},
-        )
-        .unwrap();
+        let outcome = fix_checked(&provider, "common/script_values", &damage(orig), orig, "Mod A", &keep, None, &mut |_| {}).unwrap();
 
         assert_eq!(
             outcome,
@@ -5006,7 +4361,10 @@ mod tests {
         .unwrap();
         assert_eq!(
             r,
-            FixReply { options: vec![FixOption::default()], ..FixReply::default() }
+            FixReply {
+                options: vec![FixOption::default()],
+                ..FixReply::default()
+            }
         );
         assert_eq!(parse_fix_reply(r#"{"options": null, "script": "a = {}"}"#).unwrap().script, "a = {}");
     }
@@ -5015,7 +4373,12 @@ mod tests {
     fn unchanged_reply_carries_no_script() {
         let r = reply(json!({"unchanged": true, "notes": "  looks right "}));
         let outcome = decide_fix(&r, "a = {\n\tb = 1\n}", &keep).unwrap();
-        assert_eq!(outcome, FixOutcome::Unchanged { notes: "looks right".to_owned() });
+        assert_eq!(
+            outcome,
+            FixOutcome::Unchanged {
+                notes: "looks right".to_owned()
+            }
+        );
     }
 
     #[test]
@@ -5080,9 +4443,7 @@ mod tests {
     }
 
     /// Runs `handler` on its own thread for every connection, and counts them.
-    fn serve(
-        handler: impl Fn(std::net::TcpStream) + Send + Sync + 'static,
-    ) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    fn serve(handler: impl Fn(std::net::TcpStream) + Send + Sync + 'static) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
@@ -5164,10 +4525,7 @@ mod tests {
     #[test]
     fn a_stream_past_the_size_cap_stops_with_a_clear_error() {
         const PADDING: &[u8] = b": padding padding padding padding padding padding padding\n";
-        let url = serve_endless(
-            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n",
-            PADDING,
-        );
+        let url = serve_endless("HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n", PADDING);
 
         let err = merge_openai(&url, "m", "", "sys", "prompt", 1000, 1000, Reply::Merge, None, &mut |_| {}).unwrap_err();
 
@@ -5177,10 +4535,7 @@ mod tests {
     #[test]
     fn a_single_json_reply_past_the_size_cap_stops_with_a_clear_error() {
         const SPACES: &[u8] = &[b' '; 1024];
-        let url = serve_endless(
-            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{",
-            SPACES,
-        );
+        let url = serve_endless("HTTP/1.1 200 OK\r\ncontent-type: application/json\r\nconnection: close\r\n\r\n{", SPACES);
 
         let err = merge_openai(&url, "m", "", "sys", "prompt", 1000, 1000, Reply::Merge, None, &mut |_| {}).unwrap_err();
 
@@ -5224,14 +4579,10 @@ mod tests {
     fn crlf_line_endings_and_a_last_unterminated_event_still_read() {
         let mut events = Vec::new();
 
-        read_sse(
-            std::io::Cursor::new("data: one\r\n\r\ndata: two"),
-            None,
-            |data| {
-                events.push(data.to_owned());
-                Ok(())
-            },
-        )
+        read_sse(std::io::Cursor::new("data: one\r\n\r\ndata: two"), None, |data| {
+            events.push(data.to_owned());
+            Ok(())
+        })
         .unwrap();
 
         assert_eq!(events, ["one", "two"]);

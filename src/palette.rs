@@ -70,7 +70,11 @@ impl Rgb {
 
     /// Black or white, whichever reads on this colour.
     pub fn on(self) -> Rgb {
-        if self.luminance() > 0.4 { Rgb::new(0x11, 0x11, 0x11) } else { Rgb::new(0xff, 0xff, 0xff) }
+        if self.luminance() > 0.4 {
+            Rgb::new(0x11, 0x11, 0x11)
+        } else {
+            Rgb::new(0xff, 0xff, 0xff)
+        }
     }
 }
 
@@ -118,14 +122,32 @@ pub struct Palette {
 
 impl Default for Palette {
     fn default() -> Self {
-        Self::from_core(Source::Builtin, Rgb::new(0x14, 0x13, 0x18), Rgb::new(0xe6, 0xe0, 0xe9), Rgb::new(0xd0, 0xbc, 0xff), None, None, None, None)
+        Self::from_core(
+            Source::Builtin,
+            Rgb::new(0x14, 0x13, 0x18),
+            Rgb::new(0xe6, 0xe0, 0xe9),
+            Rgb::new(0xd0, 0xbc, 0xff),
+            None,
+            None,
+            None,
+            None,
+        )
     }
 }
 
 impl Palette {
     /// Works out the derived colours from the source's core ones.
     #[allow(clippy::too_many_arguments)]
-    pub fn from_core(source: Source, window: Rgb, on_window: Rgb, accent: Rgb, error: Option<Rgb>, success: Option<Rgb>, warning: Option<Rgb>, light: Option<bool>) -> Self {
+    pub fn from_core(
+        source: Source,
+        window: Rgb,
+        on_window: Rgb,
+        accent: Rgb,
+        error: Option<Rgb>,
+        success: Option<Rgb>,
+        warning: Option<Rgb>,
+        light: Option<bool>,
+    ) -> Self {
         let light = light.unwrap_or(window.luminance() > 0.4);
         // The GTK app's `--m3-container*`: currentColor then accent mixed in.
         let tone = |fg: f32, ac: f32| window.mix(on_window, fg).mix(accent, ac);
@@ -216,7 +238,16 @@ impl Palette {
                 _ => None,
             }
         };
-        Some(Self::from_core(source, window, on_window, accent, get("color1"), get("color2"), get("color3"), light))
+        Some(Self::from_core(
+            source,
+            window,
+            on_window,
+            accent,
+            get("color1"),
+            get("color2"),
+            get("color3"),
+            light,
+        ))
     }
 }
 
@@ -307,7 +338,10 @@ fn config_dir() -> PathBuf {
 
 #[cfg(unix)]
 fn omarchy_dirs() -> [PathBuf; 2] {
-    [drukhal_core::platform::host_state_dir().join("omarchy/current/theme"), config_dir().join("omarchy/current/theme")]
+    [
+        drukhal_core::platform::host_state_dir().join("omarchy/current/theme"),
+        config_dir().join("omarchy/current/theme"),
+    ]
 }
 
 #[cfg(windows)]

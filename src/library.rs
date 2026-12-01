@@ -102,7 +102,12 @@ impl Library {
                 (Vec::new(), Some(e.to_string()))
             }
         };
-        diagnostics::log!("app", "{} mods found; game {}", found.len(), game.as_ref().and_then(|g| g.version.as_deref()).unwrap_or("not found"));
+        diagnostics::log!(
+            "app",
+            "{} mods found; game {}",
+            found.len(),
+            game.as_ref().and_then(|g| g.version.as_deref()).unwrap_or("not found")
+        );
         let mut state = State::new(found);
         // What the mods' Workshop pages say they need, from the last fetch.
         let requirements = mods::requirements::Cache::load(&mods::requirements::Cache::path());
@@ -248,18 +253,30 @@ impl Library {
     /// (which can't start it itself), else directly with the launch
     /// options from Preferences.
     pub fn launch(&mut self, resume: bool) -> Result<String, String> {
-        let Some(game) = self.game.clone() else { return Err(t!("Stellaris wasn't found. Set where it is in Preferences.")) };
+        let Some(game) = self.game.clone() else {
+            return Err(t!("Stellaris wasn't found. Set where it is in Preferences."));
+        };
         if self.state.dirty {
             self.save()?;
         }
-        diagnostics::log!("game", "Launching with {} enabled mods{}", self.state.enabled.len(), if resume { ", continuing the last save" } else { "" });
+        diagnostics::log!(
+            "game",
+            "Launching with {} enabled mods{}",
+            self.state.enabled.len(),
+            if resume { ", continuing the last save" } else { "" }
+        );
         if platform::is_flatpak() {
             let id = steam::STELLARIS_APP_ID;
-            let uri = if resume { format!("steam://run/{id}//{}/", game::CONTINUE) } else { format!("steam://rungameid/{id}") };
+            let uri = if resume {
+                format!("steam://run/{id}//{}/", game::CONTINUE)
+            } else {
+                format!("steam://rungameid/{id}")
+            };
             platform::open(&uri).map_err(|e| tf!("Could not start Stellaris: {error}", error = e))?;
             return Ok(t!("Starting Stellaris through Steam…"));
         }
-        let mut extra = game::parse_launch_args(&self.settings.game.launch_args).map_err(|error| tf!("Check the game launch options in Preferences: {error}", error = error))?;
+        let mut extra = game::parse_launch_args(&self.settings.game.launch_args)
+            .map_err(|error| tf!("Check the game launch options in Preferences: {error}", error = error))?;
         if resume {
             extra.push(game::CONTINUE.to_owned());
         }
@@ -282,7 +299,9 @@ impl Library {
     /// The last session's `error.log`, with each error credited to the mod
     /// whose copy of the file loads.
     pub fn error_report(&self) -> error_log::Report {
-        let src = std::fs::read(error_log::path(&self.user_dir)).map(|b| String::from_utf8_lossy(&b).into_owned()).unwrap_or_default();
+        let src = std::fs::read(error_log::path(&self.user_dir))
+            .map(|b| String::from_utf8_lossy(&b).into_owned())
+            .unwrap_or_default();
         let mods: Vec<error_log::LogMod> = self
             .state
             .enabled
@@ -314,8 +333,20 @@ impl Library {
     /// The load order about to be played, to record when the session ends.
     pub fn played(&self) -> saves::Played {
         let mods = self.state.enabled_ids();
-        let names = self.state.enabled.iter().map(|&i| (self.state.mods[i].id.clone(), self.display_name(i).to_owned())).collect();
-        saves::Played { empire: String::new(), date: String::new(), collection: self.collections.active.clone(), mods, names, at: 0 }
+        let names = self
+            .state
+            .enabled
+            .iter()
+            .map(|&i| (self.state.mods[i].id.clone(), self.display_name(i).to_owned()))
+            .collect();
+        saves::Played {
+            empire: String::new(),
+            date: String::new(),
+            collection: self.collections.active.clone(),
+            mods,
+            names,
+            at: 0,
+        }
     }
 
     /// The campaign the last save belongs to and the save itself, when it
@@ -348,7 +379,11 @@ impl Library {
 
     /// The Workshop ids in the load order.
     pub fn enabled_workshop_ids(&self) -> Vec<u64> {
-        self.state.enabled.iter().filter_map(|&i| self.state.mods[i].descriptor.remote_file_id).collect()
+        self.state
+            .enabled
+            .iter()
+            .filter_map(|&i| self.state.mods[i].descriptor.remote_file_id)
+            .collect()
     }
 
     /// When Steam last updated each installed Workshop item.
@@ -383,7 +418,9 @@ impl Library {
 
     /// Saves the collections as they are now.
     pub fn save_collections(&self) -> Result<(), String> {
-        self.collections.save(&self.collections_path).map_err(|e| tf!("Could not save collections: {error}", error = e))
+        self.collections
+            .save(&self.collections_path)
+            .map_err(|e| tf!("Could not save collections: {error}", error = e))
     }
 
     pub fn game_dir(&self) -> Option<PathBuf> {
@@ -424,8 +461,12 @@ impl Library {
     /// Each enabled mod's folder by id, and the game's, for checking the
     /// patch's merges against what their sources hold now.
     fn stale_roots(&self) -> HashMap<String, PathBuf> {
-        let mut roots: HashMap<String, PathBuf> =
-            self.state.enabled.iter().filter_map(|&i| Some((self.state.mods[i].id.clone(), mods::archive::cached(self.state.mods[i].content.as_deref()?)?))).collect();
+        let mut roots: HashMap<String, PathBuf> = self
+            .state
+            .enabled
+            .iter()
+            .filter_map(|&i| Some((self.state.mods[i].id.clone(), mods::archive::cached(self.state.mods[i].content.as_deref()?)?)))
+            .collect();
         if let Some(dir) = self.game_dir() {
             roots.insert(patch::VANILLA.to_owned(), dir);
         }
@@ -443,11 +484,27 @@ impl Library {
         let analysis = self.analysis.clone();
         let definitions = |category: &str, key: &str| -> Vec<(String, String, String)> {
             let Some(a) = &analysis else { return Vec::new() };
-            a.report.defined.get(&(category.to_owned(), key.to_owned())).map(|defs| defs.iter().filter_map(|d| Some((a.ids.get(d.mod_position)?.clone(), a.name(d.mod_position).to_owned(), d.file.clone()))).collect()).unwrap_or_default()
+            a.report
+                .defined
+                .get(&(category.to_owned(), key.to_owned()))
+                .map(|defs| {
+                    defs.iter()
+                        .filter_map(|d| Some((a.ids.get(d.mod_position)?.clone(), a.name(d.mod_position).to_owned(), d.file.clone())))
+                        .collect()
+                })
+                .unwrap_or_default()
         };
         let shippers = |path: &str| -> Vec<(String, String)> {
             let Some(a) = &analysis else { return Vec::new() };
-            a.report.shippers.get(&path.to_lowercase()).map(|mods| mods.iter().filter_map(|(position, _)| Some((a.ids.get(*position)?.clone(), a.name(*position).to_owned()))).collect()).unwrap_or_default()
+            a.report
+                .shippers
+                .get(&path.to_lowercase())
+                .map(|mods| {
+                    mods.iter()
+                        .filter_map(|(position, _)| Some((a.ids.get(*position)?.clone(), a.name(*position).to_owned())))
+                        .collect()
+                })
+                .unwrap_or_default()
         };
         self.stale = match self.patch.as_mut() {
             Some(patch) => patch.check_with(&roots, version.as_deref(), &definitions, &shippers),
@@ -466,7 +523,9 @@ impl Library {
             Some(patch) => patch.target().clone(),
             None => self.patch_target(),
         };
-        snapshot::take(&self.user_dir, &target, &self.backup_dir, reason).map(drop).map_err(|e| tf!("Could not back up the merged patch first, so nothing was changed: {error}", error = e))
+        snapshot::take(&self.user_dir, &target, &self.backup_dir, reason)
+            .map(drop)
+            .map_err(|e| tf!("Could not back up the merged patch first, so nothing was changed: {error}", error = e))
     }
 
     /// Takes a merge (object or file) out of the patch.
@@ -506,9 +565,21 @@ impl Library {
         self.check_stale();
         match (failure, entries) {
             (Some(e), [_]) => Err(tf!("Could not change the merged patch: {error}", error = e)),
-            (Some(e), _) => Err(tf!("Removed {done} of {total}, then failed: {error}", done = done, total = entries.len(), error = e)),
-            (None, [(object, path)]) => Ok(tf!("Removed {what} from the merged patch", what = object.as_ref().map_or(path.as_str(), |(_, k)| k.as_str()))),
-            (None, _) => Ok(tnf!("Removed {count} merge from the patch", "Removed {count} merges from the patch", count = entries.len())),
+            (Some(e), _) => Err(tf!(
+                "Removed {done} of {total}, then failed: {error}",
+                done = done,
+                total = entries.len(),
+                error = e
+            )),
+            (None, [(object, path)]) => Ok(tf!(
+                "Removed {what} from the merged patch",
+                what = object.as_ref().map_or(path.as_str(), |(_, k)| k.as_str())
+            )),
+            (None, _) => Ok(tnf!(
+                "Removed {count} merge from the patch",
+                "Removed {count} merges from the patch",
+                count = entries.len()
+            )),
         }
     }
 
@@ -517,7 +588,11 @@ impl Library {
     pub fn still_outdated(&mut self, untracked: bool) -> Vec<patch::Stale> {
         let before: Vec<patch::Stale> = self.stale.iter().filter(|s| s.untracked == untracked).cloned().collect();
         self.check_stale();
-        self.stale.iter().filter(|s| s.untracked == untracked && before.iter().any(|b| b.object == s.object && b.path == s.path)).cloned().collect()
+        self.stale
+            .iter()
+            .filter(|s| s.untracked == untracked && before.iter().any(|b| b.object == s.object && b.path == s.path))
+            .cloned()
+            .collect()
     }
 
     /// Replaces a picked version that its mod changed with the new one.
@@ -533,10 +608,18 @@ impl Library {
         let version = self.game_version().map(str::to_owned);
         let user_dir = self.user_dir.clone();
         let patch = self.writable_patch()?;
-        let picks: Vec<patch::Pick> = patch.picks_to_update(&roots).into_iter().filter(|p| only.is_none_or(|stale| p.matches(stale))).collect();
+        let picks: Vec<patch::Pick> = patch
+            .picks_to_update(&roots)
+            .into_iter()
+            .filter(|p| only.is_none_or(|stale| p.matches(stale)))
+            .collect();
         if picks.is_empty() {
             self.check_stale();
-            return Err(if only.is_some() { t!("There's no newer version to take") } else { t!("Nothing to update: the mods changed again since the last check") });
+            return Err(if only.is_some() {
+                t!("There's no newer version to take")
+            } else {
+                t!("Nothing to update: the mods changed again since the last check")
+            });
         }
         let total = picks.len();
         self.backup_patch(snapshot::BEFORE_UPDATING_PICKS)?;
@@ -557,7 +640,11 @@ impl Library {
             (Some(e), Some(_)) => Err(tf!("Could not change the merged patch: {error}", error = e)),
             (Some(e), None) => Err(tf!("Updated {done} of {total}, then failed: {error}", done = done, total = total, error = e)),
             (None, Some(_)) => Ok(t!("Took the new version")),
-            (None, None) => Ok(tnf!("Took the new version of {count} pick", "Took the new versions of {count} picks", count = total)),
+            (None, None) => Ok(tnf!(
+                "Took the new version of {count} pick",
+                "Took the new versions of {count} picks",
+                count = total
+            )),
         }
     }
 
@@ -584,7 +671,12 @@ impl Library {
         }
         self.check_stale();
         match failure {
-            Some(e) => Err(tf!("Kept {kept} of {total}, then failed: {error}", kept = kept, total = merges.len(), error = e)),
+            Some(e) => Err(tf!(
+                "Kept {kept} of {total}, then failed: {error}",
+                kept = kept,
+                total = merges.len(),
+                error = e
+            )),
             None => Ok(kept),
         }
     }
@@ -621,7 +713,9 @@ impl Library {
         let version = self.game_version().map(str::to_owned);
         let user_dir = self.user_dir.clone();
         let patch = self.writable_patch()?;
-        patch.save_for_game(&user_dir, version.as_deref(), game_dir.as_deref(), category, key, script, prints).map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
+        patch
+            .save_for_game(&user_dir, version.as_deref(), game_dir.as_deref(), category, key, script, prints)
+            .map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
         self.check_stale();
         self.patch_saved()
     }
@@ -632,7 +726,9 @@ impl Library {
         let version = self.game_version().map(str::to_owned);
         let user_dir = self.user_dir.clone();
         let patch = self.writable_patch()?;
-        patch.save_file(&user_dir, version.as_deref(), path, contents, prints).map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
+        patch
+            .save_file(&user_dir, version.as_deref(), path, contents, prints)
+            .map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
         self.check_stale();
         self.patch_saved()
     }
@@ -645,14 +741,18 @@ impl Library {
 
     /// Records which inline scripts a merged object calls.
     pub fn set_object_scripts(&mut self, category: &str, key: &str, names: Vec<String>) -> Result<(), String> {
-        self.writable_patch()?.set_scripts(category, key, names).map_err(|e| tf!("Could not change the merged patch: {error}", error = e.to_string()))?;
+        self.writable_patch()?
+            .set_scripts(category, key, names)
+            .map_err(|e| tf!("Could not change the merged patch: {error}", error = e.to_string()))?;
         self.check_stale();
         Ok(())
     }
 
     /// Records which inline scripts a merged file ships.
     pub fn set_file_scripts(&mut self, path: &str, names: Vec<String>) -> Result<(), String> {
-        self.writable_patch()?.set_file_scripts(path, names).map_err(|e| tf!("Could not change the merged patch: {error}", error = e.to_string()))?;
+        self.writable_patch()?
+            .set_file_scripts(path, names)
+            .map_err(|e| tf!("Could not change the merged patch: {error}", error = e.to_string()))?;
         self.check_stale();
         Ok(())
     }
@@ -677,7 +777,10 @@ impl Library {
         let index = match self.state.mods.iter().position(|m| m.id == target.id()) {
             Some(i) => i,
             None => {
-                let descriptor = std::fs::read_to_string(self.user_dir.join(target.id())).ok().and_then(|src| mods::Descriptor::parse(&src).ok()).unwrap_or_default();
+                let descriptor = std::fs::read_to_string(self.user_dir.join(target.id()))
+                    .ok()
+                    .and_then(|src| mods::Descriptor::parse(&src).ok())
+                    .unwrap_or_default();
                 self.state.mods.push(Mod {
                     id: target.id(),
                     descriptor,
@@ -698,7 +801,10 @@ impl Library {
         self.state.set_enabled(index, true);
         self.save()?;
         self.recheck();
-        Ok(tf!("Saved to {name}, which was added to the end of the load order", name = target.name.as_str()))
+        Ok(tf!(
+            "Saved to {name}, which was added to the end of the load order",
+            name = target.name.as_str()
+        ))
     }
 
     /// Ignores conflicts by key (see `merge::scan`), or by an ignore rule
@@ -723,13 +829,21 @@ impl Library {
             self.settings.ignored.remove(key);
         }
         if let Some(rule) = rule {
-            self.settings.ignore_rules = self.settings.ignore_rules.lines().filter(|l| l.trim() != rule.trim()).map(|l| format!("{l}\n")).collect();
+            self.settings.ignore_rules = self
+                .settings
+                .ignore_rules
+                .lines()
+                .filter(|l| l.trim() != rule.trim())
+                .map(|l| format!("{l}\n"))
+                .collect();
         }
         self.save_settings()
     }
 
     pub fn save_settings(&self) -> Result<(), String> {
-        self.settings.save(&self.settings_path).map_err(|e| tf!("Could not save settings: {error}", error = e))
+        self.settings
+            .save(&self.settings_path)
+            .map_err(|e| tf!("Could not save settings: {error}", error = e))
     }
 
     /// Reads the installed mods again, after new descriptors appeared
@@ -777,11 +891,21 @@ impl Library {
             problems.push(if folder.is_empty() {
                 tf!("Could not remove {name} from the load order: {error}", name = name, error = error)
             } else {
-                tf!("Moved {name} to {folder}, but the load order could not be updated: {error}", name = name, folder = &folder, error = error)
+                tf!(
+                    "Moved {name} to {folder}, but the load order could not be updated: {error}",
+                    name = name,
+                    folder = &folder,
+                    error = error
+                )
             });
         }
         if let Some(path) = &removed.leftover {
-            problems.push(tf!("Copied {name} to {folder}, but the original could not be fully removed: {path}", name = name, folder = &folder, path = path.display()));
+            problems.push(tf!(
+                "Copied {name} to {folder}, but the original could not be fully removed: {path}",
+                name = name,
+                folder = &folder,
+                path = path.display()
+            ));
         }
         if let Err(error) = reloaded {
             problems.push(error);
@@ -789,7 +913,11 @@ impl Library {
         if !problems.is_empty() {
             return Err(problems.join("; "));
         }
-        Ok(if folder.is_empty() { tf!("Removed {name} from the load order", name = name) } else { tf!("Deleted {name}. A copy is in {folder}", name = name, folder = folder) })
+        Ok(if folder.is_empty() {
+            tf!("Removed {name} from the load order", name = name)
+        } else {
+            tf!("Deleted {name}. A copy is in {folder}", name = name, folder = folder)
+        })
     }
 
     /// Where the active collection's merged patch moves to: the Extra Mod
@@ -953,12 +1081,23 @@ fn drifted(saved: &[String], current: &[String]) -> bool {
 /// What a reload found, for the status line: "2 new mods: A, B · 1 updated: C · D was removed".
 fn reload_summary(added: &[String], updated: &[String], removed: &[String], restored: &[String]) -> String {
     let names = |names: &[String]| match names {
-        [first, second, third, rest @ ..] if !rest.is_empty() => tf!("{first}, {second}, {third} and {count} more", first = first, second = second, third = third, count = rest.len()),
+        [first, second, third, rest @ ..] if !rest.is_empty() => tf!(
+            "{first}, {second}, {third} and {count} more",
+            first = first,
+            second = second,
+            third = third,
+            count = rest.len()
+        ),
         _ => names.join(", "),
     };
     let mut parts = Vec::new();
     if !added.is_empty() {
-        parts.push(tnf!("{count} new mod: {names}", "{count} new mods: {names}", count = added.len(), names = names(added)));
+        parts.push(tnf!(
+            "{count} new mod: {names}",
+            "{count} new mods: {names}",
+            count = added.len(),
+            names = names(added)
+        ));
     }
     if !updated.is_empty() {
         parts.push(tf!("{count} updated: {names}", count = updated.len(), names = names(updated)));
@@ -971,7 +1110,11 @@ fn reload_summary(added: &[String], updated: &[String], removed: &[String], rest
     if !restored.is_empty() {
         parts.push(tf!("back in the load order: {names}", names = names(restored)));
     }
-    if parts.is_empty() { t!("Mods reloaded, none added or removed") } else { parts.join(" · ") }
+    if parts.is_empty() {
+        t!("Mods reloaded, none added or removed")
+    } else {
+        parts.join(" · ")
+    }
 }
 
 /// The settings, and the problem to show if they couldn't be read. A file
@@ -1012,7 +1155,15 @@ mod tests {
     use drukhal_core::merge::ai::Provider;
 
     fn answer(provider: Provider, key_in_keyring: bool) -> Keyring {
-        Keyring { settings: Settings { provider, key_in_keyring, ..Default::default() }, moved: false, moved_steam_key: None }
+        Keyring {
+            settings: Settings {
+                provider,
+                key_in_keyring,
+                ..Default::default()
+            },
+            moved: false,
+            moved_steam_key: None,
+        }
     }
 
     #[test]
@@ -1122,7 +1273,9 @@ mod tests {
         let mut library = library_in(&root);
         let target = Target::new("drukhal_patch_test", "Test");
         let mut opened = Patch::open(&library.user_dir, &target).unwrap();
-        opened.save(&library.user_dir, None, "common/buildings", "lab", "lab = { cost = 1 }", vec![]).unwrap();
+        opened
+            .save(&library.user_dir, None, "common/buildings", "lab", "lab = { cost = 1 }", vec![])
+            .unwrap();
         library.patch = Some(opened);
         (root, library)
     }
@@ -1141,7 +1294,10 @@ mod tests {
         let backed_up = library.backup_patch("test");
 
         let moving = "The merged patch is moving…";
-        assert_eq!((saved.unwrap_err(), file.unwrap_err(), removed.unwrap_err(), backed_up.unwrap_err()), (moving.to_owned(), moving.to_owned(), moving.to_owned(), moving.to_owned()));
+        assert_eq!(
+            (saved.unwrap_err(), file.unwrap_err(), removed.unwrap_err(), backed_up.unwrap_err()),
+            (moving.to_owned(), moving.to_owned(), moving.to_owned(), moving.to_owned())
+        );
         assert!(!old.exists(), "the patch must not reappear at the old path");
         assert!(library.patch.is_none());
         library.set_moving_patch(false);
@@ -1153,7 +1309,11 @@ mod tests {
         let (root, mut library) = with_patch("moving-scripts");
         let root_of_patch = library.patch.as_ref().unwrap().target().root(&library.user_dir);
         library.set_moving_patch(true);
-        let script = MergedScript { name: "MECR/lab_cost".into(), script: "cost = 2\n".into(), prints: Vec::new() };
+        let script = MergedScript {
+            name: "MECR/lab_cost".into(),
+            script: "cost = 2\n".into(),
+            prints: Vec::new(),
+        };
 
         let saved = library.save_merge_with_scripts("common/buildings", "farm", "farm = {}", vec![], &[script]);
 
@@ -1179,7 +1339,16 @@ mod tests {
     }
 
     fn lab_stale() -> patch::Stale {
-        patch::Stale { object: Some(("common/buildings".to_owned(), "lab".to_owned())), path: String::new(), reasons: Vec::new(), untracked: false, base_game: false, content: false, unmerged: false, pick: None }
+        patch::Stale {
+            object: Some(("common/buildings".to_owned(), "lab".to_owned())),
+            path: String::new(),
+            reasons: Vec::new(),
+            untracked: false,
+            base_game: false,
+            content: false,
+            unmerged: false,
+            pick: None,
+        }
     }
 
     #[test]
@@ -1187,8 +1356,16 @@ mod tests {
         let (root, mut library) = with_patch("remove-several");
         let target = library.patch.as_ref().unwrap().target().clone();
         let user_dir = library.user_dir.clone();
-        library.patch.as_mut().unwrap().save(&user_dir, None, "common/buildings", "farm", "farm = { cost = 2 }", vec![]).unwrap();
-        let farm = patch::Stale { object: Some(("common/buildings".to_owned(), "farm".to_owned())), ..lab_stale() };
+        library
+            .patch
+            .as_mut()
+            .unwrap()
+            .save(&user_dir, None, "common/buildings", "farm", "farm = { cost = 2 }", vec![])
+            .unwrap();
+        let farm = patch::Stale {
+            object: Some(("common/buildings".to_owned(), "farm".to_owned())),
+            ..lab_stale()
+        };
 
         let message = library.remove_merges(&[lab_stale(), farm]).unwrap();
 
@@ -1225,7 +1402,10 @@ mod tests {
     fn bulk_actions_without_a_patch_fail_instead_of_reporting_success() {
         let mut library = library_in(&std::env::temp_dir());
 
-        assert_eq!(library.keep_merges(&[(lab_stale(), Vec::new())]), Err("The merged patch couldn't be opened".to_owned()));
+        assert_eq!(
+            library.keep_merges(&[(lab_stale(), Vec::new())]),
+            Err("The merged patch couldn't be opened".to_owned())
+        );
         assert_eq!(library.remove_merges(&[lab_stale()]), Err("The merged patch couldn't be opened".to_owned()));
         assert_eq!(library.update_picks(None), Err("The merged patch couldn't be opened".to_owned()));
     }
@@ -1235,7 +1415,10 @@ mod tests {
         let (root, mut library) = with_patch("keep");
 
         assert_eq!(library.keep_merges(&[(lab_stale(), Vec::new())]), Ok(1));
-        assert_eq!(library.update_picks(None), Err("Nothing to update: the mods changed again since the last check".to_owned()));
+        assert_eq!(
+            library.update_picks(None),
+            Err("Nothing to update: the mods changed again since the last check".to_owned())
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -1247,7 +1430,11 @@ mod tests {
 
         let result = library.remove_merge(Some(&("common/buildings".to_owned(), "lab".to_owned())), "");
 
-        assert!(result.unwrap_err().starts_with("Could not back up the merged patch first, so nothing was changed"));
+        assert!(
+            result
+                .unwrap_err()
+                .starts_with("Could not back up the merged patch first, so nothing was changed")
+        );
         assert!(library.merged("common/buildings", "lab"));
         std::fs::remove_dir_all(root).unwrap();
     }

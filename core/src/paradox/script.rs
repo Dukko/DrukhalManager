@@ -61,7 +61,11 @@ struct Lexer<'a> {
 
 impl<'a> Lexer<'a> {
     fn new(src: &'a str) -> Self {
-        Self { chars: src.chars().peekable(), line: 1, pos: 0 }
+        Self {
+            chars: src.chars().peekable(),
+            line: 1,
+            pos: 0,
+        }
     }
 
     fn bump(&mut self) -> Option<char> {
@@ -103,7 +107,12 @@ impl<'a> Lexer<'a> {
                 let mut s = String::new();
                 loop {
                     match self.bump() {
-                        None => return Err(ParseError { line, message: "unterminated string".into() }),
+                        None => {
+                            return Err(ParseError {
+                                line,
+                                message: "unterminated string".into(),
+                            });
+                        }
                         Some('"') => break,
                         Some('\\') => match self.bump() {
                             Some('"') => s.push('"'),
@@ -112,7 +121,12 @@ impl<'a> Lexer<'a> {
                                 s.push('\\');
                                 s.push(other);
                             }
-                            None => return Err(ParseError { line, message: "unterminated string".into() }),
+                            None => {
+                                return Err(ParseError {
+                                    line,
+                                    message: "unterminated string".into(),
+                                });
+                            }
                         },
                         Some('\n') => {
                             self.line += 1;
@@ -136,7 +150,12 @@ impl<'a> Lexer<'a> {
                     ('>', true) => Token::Op(Op::Ge),
                     ('!', true) => Token::Op(Op::Ne),
                     ('?', true) => Token::Op(Op::SafeEq),
-                    _ => return Err(ParseError { line, message: format!("unexpected '{c}'") }),
+                    _ => {
+                        return Err(ParseError {
+                            line,
+                            message: format!("unexpected '{c}'"),
+                        });
+                    }
                 }
             }
             _ => {
@@ -195,14 +214,27 @@ impl<'a> Parser<'a> {
         loop {
             let Some((token, line, start)) = self.next()? else {
                 if nested {
-                    return Err(ParseError { line: self.lexer.line, message: "missing '}'".into() });
+                    return Err(ParseError {
+                        line: self.lexer.line,
+                        message: "missing '}'".into(),
+                    });
                 }
                 return Ok(entries);
             };
             let first = match token {
                 Token::Close if nested => return Ok(entries),
-                Token::Close => return Err(ParseError { line, message: "unexpected '}'".into() }),
-                Token::Op(_) => return Err(ParseError { line, message: "operator without a key".into() }),
+                Token::Close => {
+                    return Err(ParseError {
+                        line,
+                        message: "unexpected '}'".into(),
+                    });
+                }
+                Token::Op(_) => {
+                    return Err(ParseError {
+                        line,
+                        message: "operator without a key".into(),
+                    });
+                }
                 Token::Open => Value::Block(self.parse_entries(true)?),
                 Token::Word(s) | Token::Quoted(s) => Value::Scalar(s),
             };
@@ -211,7 +243,10 @@ impl<'a> Parser<'a> {
                 let op = *op;
                 self.next()?;
                 let Value::Scalar(key) = first else {
-                    return Err(ParseError { line, message: "a block cannot be used as a key".into() });
+                    return Err(ParseError {
+                        line,
+                        message: "a block cannot be used as a key".into(),
+                    });
                 };
                 let value = self.parse_value(line)?;
                 entries.push(Entry::Assign { key, op, value });
@@ -235,14 +270,24 @@ impl<'a> Parser<'a> {
         match self.next()? {
             Some((Token::Open, _, _)) => Ok(Value::Block(self.parse_entries(true)?)),
             Some((Token::Word(s) | Token::Quoted(s), _, _)) => Ok(Value::Scalar(s)),
-            Some((_, line, _)) => Err(ParseError { line, message: "expected a value".into() }),
-            None => Err(ParseError { line: key_line, message: "expected a value".into() }),
+            Some((_, line, _)) => Err(ParseError {
+                line,
+                message: "expected a value".into(),
+            }),
+            None => Err(ParseError {
+                line: key_line,
+                message: "expected a value".into(),
+            }),
         }
     }
 }
 
 pub fn parse(src: &str) -> Result<Vec<Entry>, ParseError> {
-    Parser { lexer: Lexer::new(src), peeked: None }.parse_entries(false)
+    Parser {
+        lexer: Lexer::new(src),
+        peeked: None,
+    }
+    .parse_entries(false)
 }
 
 /// Like [`parse`], also returning the byte range in `src` of each top-level
@@ -250,7 +295,11 @@ pub fn parse(src: &str) -> Result<Vec<Entry>, ParseError> {
 /// intact. Items get an empty range.
 pub fn parse_with_spans(src: &str) -> Result<Vec<(Entry, std::ops::Range<usize>)>, ParseError> {
     let mut spans = Vec::new();
-    let entries = Parser { lexer: Lexer::new(src), peeked: None }.parse_entries_with_spans(false, Some(&mut spans))?;
+    let entries = Parser {
+        lexer: Lexer::new(src),
+        peeked: None,
+    }
+    .parse_entries_with_spans(false, Some(&mut spans))?;
     Ok(entries.into_iter().zip(spans).collect())
 }
 
@@ -270,14 +319,27 @@ impl Parser<'_> {
         loop {
             let Some((token, line, _)) = self.next()? else {
                 if nested {
-                    return Err(ParseError { line: self.lexer.line, message: "missing '}'".into() });
+                    return Err(ParseError {
+                        line: self.lexer.line,
+                        message: "missing '}'".into(),
+                    });
                 }
                 return Ok(nodes);
             };
             let (scalar, block) = match token {
                 Token::Close if nested => return Ok(nodes),
-                Token::Close => return Err(ParseError { line, message: "unexpected '}'".into() }),
-                Token::Op(_) => return Err(ParseError { line, message: "operator without a key".into() }),
+                Token::Close => {
+                    return Err(ParseError {
+                        line,
+                        message: "unexpected '}'".into(),
+                    });
+                }
+                Token::Op(_) => {
+                    return Err(ParseError {
+                        line,
+                        message: "operator without a key".into(),
+                    });
+                }
                 Token::Open => (None, Some(self.parse_nodes(true)?)),
                 Token::Word(s) | Token::Quoted(s) => (Some(s), None),
             };
@@ -285,19 +347,47 @@ impl Parser<'_> {
             if let Some((Token::Op(_), _, _)) = self.peek()? {
                 self.next()?;
                 let Some(key) = scalar else {
-                    return Err(ParseError { line, message: "a block cannot be used as a key".into() });
+                    return Err(ParseError {
+                        line,
+                        message: "a block cannot be used as a key".into(),
+                    });
                 };
                 match self.next()? {
                     Some((Token::Open, _, _)) => {
                         let kids = self.parse_nodes(true)?;
-                        nodes.push(Node { key: Some(key), value: None, line, kids: Some(kids) });
+                        nodes.push(Node {
+                            key: Some(key),
+                            value: None,
+                            line,
+                            kids: Some(kids),
+                        });
                     }
-                    Some((Token::Word(v) | Token::Quoted(v), _, _)) => nodes.push(Node { key: Some(key), value: Some(v), line, kids: None }),
-                    Some((_, l, _)) => return Err(ParseError { line: l, message: "expected a value".into() }),
-                    None => return Err(ParseError { line, message: "expected a value".into() }),
+                    Some((Token::Word(v) | Token::Quoted(v), _, _)) => nodes.push(Node {
+                        key: Some(key),
+                        value: Some(v),
+                        line,
+                        kids: None,
+                    }),
+                    Some((_, l, _)) => {
+                        return Err(ParseError {
+                            line: l,
+                            message: "expected a value".into(),
+                        });
+                    }
+                    None => {
+                        return Err(ParseError {
+                            line,
+                            message: "expected a value".into(),
+                        });
+                    }
                 }
             } else {
-                nodes.push(Node { key: None, value: scalar, line, kids: block });
+                nodes.push(Node {
+                    key: None,
+                    value: scalar,
+                    line,
+                    kids: block,
+                });
             }
         }
     }
@@ -305,7 +395,11 @@ impl Parser<'_> {
 
 /// Parses `src` into [`Node`]s. Same grammar and errors as [`parse`].
 pub fn parse_lines(src: &str) -> Result<Vec<Node>, ParseError> {
-    Parser { lexer: Lexer::new(src), peeked: None }.parse_nodes(false)
+    Parser {
+        lexer: Lexer::new(src),
+        peeked: None,
+    }
+    .parse_nodes(false)
 }
 
 impl Value {
@@ -383,7 +477,12 @@ mod tests {
     #[test]
     fn records_top_level_spans() {
         let src = "# head\n@cost = 5\nbuilding_lab = {\n\tcost = @cost # ünïcode\n}\nlone\nb = \"x\"";
-        let spans: Vec<&str> = parse_with_spans(src).unwrap().iter().filter(|(_, r)| !r.is_empty()).map(|(_, r)| &src[r.clone()]).collect();
+        let spans: Vec<&str> = parse_with_spans(src)
+            .unwrap()
+            .iter()
+            .filter(|(_, r)| !r.is_empty())
+            .map(|(_, r)| &src[r.clone()])
+            .collect();
         assert_eq!(spans, ["@cost = 5", "building_lab = {\n\tcost = @cost # ünïcode\n}", "b = \"x\""]);
     }
 

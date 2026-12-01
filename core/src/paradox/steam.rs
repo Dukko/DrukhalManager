@@ -30,9 +30,19 @@ fn steam_roots(home: &Path) -> Vec<PathBuf> {
 #[cfg(windows)]
 fn steam_roots(_home: &Path) -> Vec<PathBuf> {
     use windows_registry::{CURRENT_USER, LOCAL_MACHINE};
-    let registry = [(CURRENT_USER, r"Software\Valve\Steam", "SteamPath"), (LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"), (LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath")];
-    let from_registry = registry.into_iter().filter_map(|(key, path, value)| key.open(path).and_then(|k| k.get_string(value)).ok()).map(PathBuf::from);
-    let defaults = ["ProgramFiles(x86)", "ProgramFiles"].into_iter().filter_map(std::env::var_os).map(|dir| PathBuf::from(dir).join("Steam"));
+    let registry = [
+        (CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
+        (LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
+        (LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
+    ];
+    let from_registry = registry
+        .into_iter()
+        .filter_map(|(key, path, value)| key.open(path).and_then(|k| k.get_string(value)).ok())
+        .map(PathBuf::from);
+    let defaults = ["ProgramFiles(x86)", "ProgramFiles"]
+        .into_iter()
+        .filter_map(std::env::var_os)
+        .map(|dir| PathBuf::from(dir).join("Steam"));
     // The same folder spelt differently is removed by `library_folders`.
     from_registry.chain(defaults).filter(|p| p.is_dir()).collect()
 }
@@ -48,7 +58,13 @@ pub fn unreachable_roots(home: &Path) -> Vec<PathBuf> {
         // Follow the links by hand: the final target is what's missing.
         for _ in 0..8 {
             match std::fs::read_link(&path) {
-                Ok(target) => path = if target.is_absolute() { target } else { path.parent().unwrap_or(Path::new("/")).join(target) },
+                Ok(target) => {
+                    path = if target.is_absolute() {
+                        target
+                    } else {
+                        path.parent().unwrap_or(Path::new("/")).join(target)
+                    }
+                }
                 Err(_) => break,
             }
         }
@@ -70,7 +86,11 @@ pub fn flatpak_override_command(app_id: &str, roots: &[PathBuf]) -> String {
 /// else in single quotes with each `'` written as `'\''`.
 fn shell_quote(word: &str) -> String {
     let safe = !word.is_empty() && word.chars().all(|c| c.is_ascii_alphanumeric() || "_-./:,@%+=".contains(c));
-    if safe { word.to_owned() } else { format!("'{}'", word.replace('\'', r"'\''")) }
+    if safe {
+        word.to_owned()
+    } else {
+        format!("'{}'", word.replace('\'', r"'\''"))
+    }
 }
 
 /// Only a sandbox hides folders, and there's none on Windows.
@@ -191,7 +211,10 @@ fn installed_in(src: &str) -> Vec<u64> {
 /// The items in the manifest's block `section`, with each one's
 /// `"key" "value"` pairs, in file order.
 fn items_in(tokens: &[Token], section: &str) -> Vec<(u64, HashMap<String, String>)> {
-    let Some(start) = tokens.windows(2).position(|w| matches!(&w[0], Token::Str(k) if k == section) && w[1] == Token::Open) else {
+    let Some(start) = tokens
+        .windows(2)
+        .position(|w| matches!(&w[0], Token::Str(k) if k == section) && w[1] == Token::Open)
+    else {
         return Vec::new();
     };
     let mut items: Vec<(u64, HashMap<String, String>)> = Vec::new();
@@ -246,8 +269,12 @@ pub fn item_states(content_dirs: &[PathBuf]) -> Option<HashMap<u64, ItemState>> 
     let mut states = HashMap::new();
     let mut read_any = false;
     for dir in content_dirs {
-        let (Some(app), Some(workshop)) = (dir.file_name().and_then(|a| a.to_str()), dir.parent().and_then(Path::parent)) else { continue };
-        let Ok(src) = std::fs::read_to_string(workshop.join(format!("appworkshop_{app}.acf"))) else { continue };
+        let (Some(app), Some(workshop)) = (dir.file_name().and_then(|a| a.to_str()), dir.parent().and_then(Path::parent)) else {
+            continue;
+        };
+        let Ok(src) = std::fs::read_to_string(workshop.join(format!("appworkshop_{app}.acf"))) else {
+            continue;
+        };
         read_any = true;
         for (id, state) in states_in(&src) {
             // An item in two libraries counts as installed if either has it.
@@ -265,8 +292,12 @@ pub fn item_states(content_dirs: &[PathBuf]) -> Option<HashMap<u64, ItemState>> 
 pub fn updated_times(content_dirs: &[PathBuf]) -> HashMap<u64, u64> {
     let mut times = HashMap::new();
     for dir in content_dirs {
-        let (Some(app), Some(workshop)) = (dir.file_name().and_then(|a| a.to_str()), dir.parent().and_then(Path::parent)) else { continue };
-        let Ok(src) = std::fs::read_to_string(workshop.join(format!("appworkshop_{app}.acf"))) else { continue };
+        let (Some(app), Some(workshop)) = (dir.file_name().and_then(|a| a.to_str()), dir.parent().and_then(Path::parent)) else {
+            continue;
+        };
+        let Ok(src) = std::fs::read_to_string(workshop.join(format!("appworkshop_{app}.acf"))) else {
+            continue;
+        };
         for (id, details) in items_in(&vdf_tokens(&src), "WorkshopItemsInstalled") {
             if let Some(t) = details.get("timeupdated").and_then(|t| t.parse::<u64>().ok()) {
                 let entry = times.entry(id).or_insert(t);
@@ -306,7 +337,10 @@ mod tests {
     fn the_override_command_names_every_folder_and_the_app() {
         let roots = [PathBuf::from("/mnt/games/Steam"), PathBuf::from("/data/steam")];
 
-        assert_eq!(flatpak_override_command("io.example.App", &roots), "flatpak override --user --filesystem=/mnt/games/Steam --filesystem=/data/steam io.example.App");
+        assert_eq!(
+            flatpak_override_command("io.example.App", &roots),
+            "flatpak override --user --filesystem=/mnt/games/Steam --filesystem=/data/steam io.example.App"
+        );
     }
 
     #[test]

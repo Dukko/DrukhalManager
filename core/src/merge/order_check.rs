@@ -68,11 +68,18 @@ pub fn relations(report: &Report, roots: &[Option<PathBuf>], depends_on: &[BTree
                 continue;
             }
             let replaced = *differs.get_or_insert_with(|| {
-                let (Some(Some(ra)), Some(Some(rb))) = (roots.get(a), roots.get(b)) else { return 0 };
+                let (Some(Some(ra)), Some(Some(rb))) = (roots.get(a), roots.get(b)) else {
+                    return 0;
+                };
                 conflicts.iter().filter(|&&c| differ(ra, rb, &report.files[c].path)).count()
             });
             if replaced >= MIN_FILES && replaced * 100 >= sx * SHARE_PERCENT {
-                found.push(Relation { patch: x, target: y, replaced, of: sx });
+                found.push(Relation {
+                    patch: x,
+                    target: y,
+                    replaced,
+                    of: sx,
+                });
             }
         }
     }
@@ -103,7 +110,10 @@ fn locate(root: &Path, path: &str) -> Option<PathBuf> {
     let mut current = root.to_path_buf();
     for component in relative.components() {
         let wanted = component.as_os_str().to_string_lossy().to_lowercase();
-        let entry = std::fs::read_dir(&current).ok()?.flatten().find(|e| e.file_name().to_string_lossy().to_lowercase() == wanted)?;
+        let entry = std::fs::read_dir(&current)
+            .ok()?
+            .flatten()
+            .find(|e| e.file_name().to_string_lossy().to_lowercase() == wanted)?;
         current = entry.path();
     }
     Some(current)
@@ -163,7 +173,10 @@ mod tests {
                 std::fs::create_dir_all(full.parent().unwrap()).unwrap();
                 std::fs::write(full, contents).unwrap();
             }
-            inputs.push(ModInput { root: Some(dir), replace_path: vec![] });
+            inputs.push(ModInput {
+                root: Some(dir),
+                replace_path: vec![],
+            });
         }
         let report = conflicts::analyze(&inputs, None);
         let roots: Vec<_> = inputs.iter().map(|m| m.root.clone()).collect();
@@ -195,7 +208,15 @@ mod tests {
     fn flags_a_patch_above_its_target() {
         let (small, big) = pair(4, 3, "small", "big");
         let found = run("above", &[small, big], &[]);
-        assert_eq!(found, vec![Relation { patch: 0, target: 1, replaced: 3, of: 4 }]);
+        assert_eq!(
+            found,
+            vec![Relation {
+                patch: 0,
+                target: 1,
+                replaced: 3,
+                of: 4
+            }]
+        );
         assert!(found[0].misplaced());
     }
 
@@ -203,7 +224,15 @@ mod tests {
     fn accepts_a_patch_below_its_target() {
         let (small, big) = pair(4, 3, "small", "big");
         let found = run("below", &[big, small], &[]);
-        assert_eq!(found, vec![Relation { patch: 1, target: 0, replaced: 3, of: 4 }]);
+        assert_eq!(
+            found,
+            vec![Relation {
+                patch: 1,
+                target: 0,
+                replaced: 3,
+                of: 4
+            }]
+        );
         assert!(!found[0].misplaced());
     }
 
@@ -250,7 +279,15 @@ mod tests {
         let mut big = files("b", 10, "big");
         big.extend((0..3).map(|n| (format!("GFX/models/s{n}.dds"), "big".to_string())));
         let found = run("case", &[small, big], &[]);
-        assert_eq!(found, vec![Relation { patch: 0, target: 1, replaced: 3, of: 4 }]);
+        assert_eq!(
+            found,
+            vec![Relation {
+                patch: 0,
+                target: 1,
+                replaced: 3,
+                of: 4
+            }]
+        );
     }
 
     #[test]
@@ -292,7 +329,10 @@ mod tests {
             }
             names.push(descriptor.name.clone());
             dependencies.push(descriptor.dependencies.clone());
-            inputs.push(ModInput { root: Some(root), replace_path: descriptor.replace_path.clone() });
+            inputs.push(ModInput {
+                root: Some(root),
+                replace_path: descriptor.replace_path.clone(),
+            });
         }
         let depends_on = conflicts::depends_on(&names, &dependencies);
         let report = conflicts::analyze(&inputs, None);
@@ -301,7 +341,16 @@ mod tests {
         let found = relations(&report, &roots, &depends_on);
         let took = start.elapsed();
         for r in &found {
-            println!("{} #{} {} vs #{} {}: {}/{}", if r.misplaced() { "ABOVE" } else { "ok" }, r.patch + 1, names[r.patch], r.target + 1, names[r.target], r.replaced, r.of);
+            println!(
+                "{} #{} {} vs #{} {}: {}/{}",
+                if r.misplaced() { "ABOVE" } else { "ok" },
+                r.patch + 1,
+                names[r.patch],
+                r.target + 1,
+                names[r.target],
+                r.replaced,
+                r.of
+            );
         }
         println!("relations took {} ms", took.as_millis());
     }

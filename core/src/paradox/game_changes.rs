@@ -26,7 +26,11 @@ pub fn notes() -> Vec<Note> {
             let (old, rest) = line.split_once('→')?;
             let old = ticked(old).into_iter().next()?;
             let (names, why) = rest.split_once(':').unwrap_or((rest, ""));
-            Some(Note { old, new: ticked(names), why: why.trim().to_owned() })
+            Some(Note {
+                old,
+                new: ticked(names),
+                why: why.trim().to_owned(),
+            })
         })
         .collect()
 }
@@ -34,5 +38,9 @@ pub fn notes() -> Vec<Note> {
 /// What the notes say about `keyword`, if the game removed it with nothing
 /// to replace it.
 pub fn removed(keyword: &str) -> Option<String> {
-    notes().into_iter().find(|n| n.old == keyword && n.new.is_empty()).map(|n| n.why).filter(|w| !w.is_empty())
+    notes()
+        .into_iter()
+        .find(|n| n.old == keyword && n.new.is_empty())
+        .map(|n| n.why)
+        .filter(|w| !w.is_empty())
 }

@@ -24,7 +24,10 @@ pub fn banner<'a, Message: 'a>(p: &'a Palette, message: String, tone: Rgb) -> El
     container(row![icon(icons::INFO, 20, tone), text(message).size(13)].spacing(12).align_y(iced::Center))
         .padding([14, 16])
         .width(Fill)
-        .style(move |_| container::Style { background: Some(Background::Color(alpha(tone, 0.14))), ..surface(p.container, p.on_window, 28.0) })
+        .style(move |_| container::Style {
+            background: Some(Background::Color(alpha(tone, 0.14))),
+            ..surface(p.container, p.on_window, 28.0)
+        })
         .into()
 }
 
@@ -45,13 +48,19 @@ pub fn code_pane<'a, Message: 'a>(p: &'a Palette, title: String, subtitle: Strin
     let lines = contents.lines().enumerate().map(|(n, line)| {
         row![
             text(format!("{:>4}", n + 1)).font(MONO).size(11).color(alpha(p.muted, 0.7)),
-            text(line.replace('\t', "    ")).font(MONO).size(12.5).wrapping(iced::widget::text::Wrapping::None),
+            text(line.replace('\t', "    "))
+                .font(MONO)
+                .size(12.5)
+                .wrapping(iced::widget::text::Wrapping::None),
         ]
         .spacing(10)
         .into()
     });
     let body = scrollable(container(column(lines).spacing(2)).padding([8, 10]))
-        .direction(scrollable::Direction::Both { vertical: scrollable::Scrollbar::default(), horizontal: scrollable::Scrollbar::default() })
+        .direction(scrollable::Direction::Both {
+            vertical: scrollable::Scrollbar::default(),
+            horizontal: scrollable::Scrollbar::default(),
+        })
         .width(Fill)
         .height(Fill);
     container(
@@ -70,5 +79,9 @@ pub fn code_pane<'a, Message: 'a>(p: &'a Palette, title: String, subtitle: Strin
 
 /// A card that holds one row of a list.
 pub fn card<'a, Message: 'a>(p: &'a Palette, content: Element<'a, Message>) -> Element<'a, Message> {
-    container(content).padding([14, 20]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
+    container(content)
+        .padding([14, 20])
+        .width(Fill)
+        .style(move |_| surface(p.container, p.on_window, 28.0))
+        .into()
 }

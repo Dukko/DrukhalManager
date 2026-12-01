@@ -26,10 +26,7 @@ pub fn parse_id(input: &str) -> Option<u64> {
         return Some(id);
     }
     let query = input.split_once('?')?.1;
-    query
-        .split(['&', '#'])
-        .find_map(|pair| pair.strip_prefix("id="))
-        .and_then(|id| id.parse().ok())
+    query.split(['&', '#']).find_map(|pair| pair.strip_prefix("id=")).and_then(|id| id.parse().ok())
 }
 
 pub fn page_url(id: u64) -> String {
@@ -47,7 +44,9 @@ pub struct Child {
 /// given a batch of ids and returns those that are collections.
 pub fn expand(root: u64, mut children: impl FnMut(&[u64]) -> Result<HashMap<u64, Vec<Child>>, String>) -> Result<Vec<u64>, String> {
     let mut known = children(&[root])?;
-    let Some(top) = known.get(&root).cloned() else { return Err("This isn't a Workshop collection".to_owned()) };
+    let Some(top) = known.get(&root).cloned() else {
+        return Err("This isn't a Workshop collection".to_owned());
+    };
     let mut items = Vec::new();
     let mut seen = HashSet::from([root]);
     // Depth first, so a nested collection's mods sit where it does.
@@ -125,7 +124,13 @@ struct FileDetails {
 
 fn parse_times(json: &str) -> Result<HashMap<u64, u64>, String> {
     let reply: Envelope<FileResponse> = serde_json::from_str(json).map_err(|e| format!("Unexpected reply from Steam: {e}"))?;
-    Ok(reply.response.publishedfiledetails.into_iter().filter(|f| f.result == OK && f.time_updated > 0).filter_map(|f| Some((f.publishedfileid.parse().ok()?, f.time_updated))).collect())
+    Ok(reply
+        .response
+        .publishedfiledetails
+        .into_iter()
+        .filter(|f| f.result == OK && f.time_updated > 0)
+        .filter_map(|f| Some((f.publishedfileid.parse().ok()?, f.time_updated)))
+        .collect())
 }
 
 /// When each of `ids` was last updated on the Workshop, in Unix seconds:
@@ -153,7 +158,12 @@ fn parse_collections(json: &str) -> Result<HashMap<u64, Vec<Child>>, String> {
             children.sort_by_key(|c| c.sortorder);
             let children = children
                 .into_iter()
-                .filter_map(|c| Some(Child { id: c.publishedfileid.parse().ok()?, collection: c.filetype == COLLECTION }))
+                .filter_map(|c| {
+                    Some(Child {
+                        id: c.publishedfileid.parse().ok()?,
+                        collection: c.filetype == COLLECTION,
+                    })
+                })
                 .collect();
             Some((c.publishedfileid.parse().ok()?, children))
         })
@@ -183,7 +193,11 @@ fn to_shared(root: u64, items: &[u64], files: &HashMap<u64, (String, u32)>) -> R
     let mods = items
         .iter()
         .map(|&id| SharedMod {
-            name: files.get(&id).map(|(t, _)| t.trim()).filter(|t| !t.is_empty()).map_or_else(|| format!("Workshop item {id}"), str::to_owned),
+            name: files
+                .get(&id)
+                .map(|(t, _)| t.trim())
+                .filter(|t| !t.is_empty())
+                .map_or_else(|| format!("Workshop item {id}"), str::to_owned),
             steam_id: Some(id),
             id: format!("mod/ugc_{id}.mod"),
             note: None,
@@ -209,7 +223,12 @@ fn parse_previews(json: &str) -> Result<HashMap<u64, String>, String> {
 fn agent() -> ureq::Agent {
     static AGENT: std::sync::OnceLock<ureq::Agent> = std::sync::OnceLock::new();
     AGENT
-        .get_or_init(|| ureq::Agent::config_builder().timeout_global(Some(std::time::Duration::from_secs(30))).build().into())
+        .get_or_init(|| {
+            ureq::Agent::config_builder()
+                .timeout_global(Some(std::time::Duration::from_secs(30)))
+                .build()
+                .into()
+        })
         .clone()
 }
 
@@ -245,7 +264,9 @@ pub fn download_previews(ids: &[u64], dir: &std::path::Path) -> Vec<u64> {
         return saved;
     }
     for batch in ids.chunks(100) {
-        let Ok(previews) = post(&agent, "GetPublishedFileDetails", "itemcount", batch).and_then(|json| parse_previews(&json)) else { continue };
+        let Ok(previews) = post(&agent, "GetPublishedFileDetails", "itemcount", batch).and_then(|json| parse_previews(&json)) else {
+            continue;
+        };
         for (id, url) in previews {
             let bytes = agent
                 .get(&url)
@@ -297,7 +318,12 @@ fn parse_details(json: &str) -> Result<HashMap<u64, (String, Vec<u64>)>, String>
         .publishedfiledetails
         .into_iter()
         .filter(|d| d.result == OK)
-        .filter_map(|d| Some((d.publishedfileid.parse().ok()?, (d.title, d.children.iter().filter_map(|c| c.publishedfileid.parse().ok()).collect()))))
+        .filter_map(|d| {
+            Some((
+                d.publishedfileid.parse().ok()?,
+                (d.title, d.children.iter().filter_map(|c| c.publishedfileid.parse().ok()).collect()),
+            ))
+        })
         .collect())
 }
 
@@ -327,16 +353,29 @@ pub fn requirements(key: &str, ids: &[u64]) -> Result<HashMap<u64, Vec<(u64, Str
     let agent = agent();
     let ids = &ids[..ids.len().min(ITEMS_PER_CALL)];
     let items = details(&agent, key, ids)?;
-    let wanted: Vec<u64> = items.values().flat_map(|(_, c)| c.iter().copied()).collect::<HashSet<_>>().into_iter().collect();
+    let wanted: Vec<u64> = items
+        .values()
+        .flat_map(|(_, c)| c.iter().copied())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
     let mut titles: HashMap<u64, String> = HashMap::new();
     for batch in wanted.chunks(ITEMS_PER_CALL) {
         titles.extend(details(&agent, key, batch)?.into_iter().map(|(id, (title, _))| (id, title)));
     }
-    let name = |id: u64| titles.get(&id).map(|t| t.trim()).filter(|t| !t.is_empty()).map_or_else(|| format!("Workshop item {id}"), str::to_owned);
+    let name = |id: u64| {
+        titles
+            .get(&id)
+            .map(|t| t.trim())
+            .filter(|t| !t.is_empty())
+            .map_or_else(|| format!("Workshop item {id}"), str::to_owned)
+    };
     // Items Steam doesn't know (removed, hidden) require nothing to get.
-    Ok(ids.iter().map(|id| (*id, items.get(id).map(|(_, c)| c.iter().map(|&r| (r, name(r))).collect()).unwrap_or_default())).collect())
+    Ok(ids
+        .iter()
+        .map(|id| (*id, items.get(id).map(|(_, c)| c.iter().map(|&r| (r, name(r))).collect()).unwrap_or_default()))
+        .collect())
 }
-
 
 /// A Workshop item that lists some mod among its required items, such as
 /// a compatibility patch.
@@ -540,7 +579,17 @@ mod tests {
         let (items, total, next) = parse_dependents(json).unwrap();
         assert_eq!((total, next.as_deref()), (3, Some("AoJ")));
         assert_eq!(items.len(), 2, "missing items are left out");
-        assert_eq!(items[0], Dependent { id: 3001, title: "GPM + EMEX Compatibility Patch".into(), requires: vec![10, 20], subscriptions: 5120, updated: 1730000000, tags: vec!["Compatibility".into(), "Gameplay".into()] });
+        assert_eq!(
+            items[0],
+            Dependent {
+                id: 3001,
+                title: "GPM + EMEX Compatibility Patch".into(),
+                requires: vec![10, 20],
+                subscriptions: 5120,
+                updated: 1730000000,
+                tags: vec!["Compatibility".into(), "Gameplay".into()]
+            }
+        );
         assert!(items[1].requires.is_empty());
     }
 
@@ -551,7 +600,11 @@ mod tests {
         let key = std::env::var("STEAM_KEY").expect("STEAM_KEY");
         // UI Overhaul Dynamic.
         let found = dependents(&key, 1623423360).unwrap();
-        println!("{} dependents, e.g. {:?}", found.len(), found.iter().take(3).map(|d| &d.title).collect::<Vec<_>>());
+        println!(
+            "{} dependents, e.g. {:?}",
+            found.len(),
+            found.iter().take(3).map(|d| &d.title).collect::<Vec<_>>()
+        );
         assert!(found.len() > ITEMS_PER_CALL, "more than one page");
         assert!(found.iter().all(|d| d.requires.contains(&1623423360)));
         let ids: HashSet<u64> = found.iter().map(|d| d.id).collect();
@@ -631,7 +684,10 @@ mod tests {
         let saved = download_previews(&ids, &dir);
         assert!(!saved.is_empty());
         let bytes = std::fs::read(dir.join(saved[0].to_string())).unwrap();
-        assert!(bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"GIF8"), "an image");
+        assert!(
+            bytes.starts_with(&[0xFF, 0xD8, 0xFF]) || bytes.starts_with(b"\x89PNG") || bytes.starts_with(b"GIF8"),
+            "an image"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -640,7 +696,15 @@ mod tests {
         let files = HashMap::from([(10, ("  Friends ".to_owned(), STELLARIS_APP_ID)), (1, ("Giga".to_owned(), STELLARIS_APP_ID))]);
         let shared = to_shared(10, &[1, 2], &files).unwrap();
         assert_eq!(shared.name, "Friends");
-        assert_eq!(shared.mods[0], SharedMod { name: "Giga".into(), steam_id: Some(1), id: "mod/ugc_1.mod".into(), note: None });
+        assert_eq!(
+            shared.mods[0],
+            SharedMod {
+                name: "Giga".into(),
+                steam_id: Some(1),
+                id: "mod/ugc_1.mod".into(),
+                note: None
+            }
+        );
         assert_eq!(shared.mods[1].name, "Workshop item 2");
 
         let other = HashMap::from([(10, ("Skyrim".to_owned(), 489830))]);
@@ -650,7 +714,10 @@ mod tests {
     #[test]
     fn reads_update_times() {
         let json = r#"{"response":{"publishedfiledetails":[{"publishedfileid":"1","result":1,"time_updated":1700000000},{"publishedfileid":"2","result":9},{"publishedfileid":"3","result":1}]}}"#;
-        assert_eq!(parse_times(json).unwrap(), HashMap::from([(1, 1_700_000_000)]), "missing and unknown items are left out");
+        assert_eq!(
+            parse_times(json).unwrap(),
+            HashMap::from([(1, 1_700_000_000)]),
+            "missing and unknown items are left out"
+        );
     }
 }
-

@@ -46,7 +46,11 @@ impl Cache {
     /// when `all`.
     pub fn stale(&self, ids: &[u64], all: bool) -> Vec<u64> {
         let now = now();
-        let mut ids: Vec<u64> = ids.iter().copied().filter(|id| all || self.items.get(id).is_none_or(|(at, _)| now.saturating_sub(*at) > FRESH.as_secs())).collect();
+        let mut ids: Vec<u64> = ids
+            .iter()
+            .copied()
+            .filter(|id| all || self.items.get(id).is_none_or(|(at, _)| now.saturating_sub(*at) > FRESH.as_secs()))
+            .collect();
         ids.sort_unstable();
         ids.dedup();
         ids
@@ -95,11 +99,17 @@ pub fn suggest(cache: &Cache, mods: &[Mod], enabled: &[usize], dismissed: &BTree
                 continue;
             }
             let required: Vec<u64> = d.requires.iter().copied().filter(|r| *r != d.id && !NOT_MODS.contains(r)).collect();
-            let Some(needs) = required.iter().map(|r| on.get(r).copied()).collect::<Option<Vec<usize>>>() else { continue };
+            let Some(needs) = required.iter().map(|r| on.get(r).copied()).collect::<Option<Vec<usize>>>() else {
+                continue;
+            };
             if needs.is_empty() {
                 continue;
             }
-            found.push(Suggestion { item: d.clone(), needs, patch: is_patch(d) });
+            found.push(Suggestion {
+                item: d.clone(),
+                needs,
+                patch: is_patch(d),
+            });
         }
     }
     found.sort_by_key(|s| (!s.patch, std::cmp::Reverse(s.item.subscriptions)));
@@ -118,12 +128,45 @@ fn is_patch(d: &Dependent) -> bool {
 /// Language names and words for translating; translations require the
 /// mod they translate but are never patches.
 const LANGUAGE_WORDS: [&str; 34] = [
-    "translation", "translations", "translated", "localisation", "localization", "localisations", "localizations", "russian", "japanese", "chinese",
-    "korean", "french", "german", "deutsch", "italian", "italiano", "spanish", "español", "espanol", "portuguese", "polish", "polski", "turkish",
-    "ukrainian", "czech", "traduction", "traducción", "traducao", "tradução", "traduzione", "übersetzung", "russification", "rus", "ptbr",
+    "translation",
+    "translations",
+    "translated",
+    "localisation",
+    "localization",
+    "localisations",
+    "localizations",
+    "russian",
+    "japanese",
+    "chinese",
+    "korean",
+    "french",
+    "german",
+    "deutsch",
+    "italian",
+    "italiano",
+    "spanish",
+    "español",
+    "espanol",
+    "portuguese",
+    "polish",
+    "polski",
+    "turkish",
+    "ukrainian",
+    "czech",
+    "traduction",
+    "traducción",
+    "traducao",
+    "tradução",
+    "traduzione",
+    "übersetzung",
+    "russification",
+    "rus",
+    "ptbr",
 ];
 /// Language codes, counted only in brackets: "[RU]", "(FR)".
-const LANGUAGE_CODES: [&str; 18] = ["ru", "rus", "jp", "ja", "cn", "zh", "kr", "ko", "fr", "de", "it", "es", "pt", "br", "pl", "tr", "ua", "cz"];
+const LANGUAGE_CODES: [&str; 18] = [
+    "ru", "rus", "jp", "ja", "cn", "zh", "kr", "ko", "fr", "de", "it", "es", "pt", "br", "pl", "tr", "ua", "cz",
+];
 /// Words in other scripts, matched anywhere.
 const LANGUAGE_TEXT: [&str; 9] = ["перевод", "русификатор", "локализация", "汉化", "中文", "翻译", "簡體", "日本語", "한국어"];
 
@@ -143,7 +186,9 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 fn bracketed(text: &str) -> impl Iterator<Item = &str> {
     let opens = |c: char| c == '[' || c == '(';
     let closes = |c: char| c == ']' || c == ')';
-    text.split(opens).skip(1).filter_map(move |rest| rest.split_once(closes).map(|(inside, _)| inside))
+    text.split(opens)
+        .skip(1)
+        .filter_map(move |rest| rest.split_once(closes).map(|(inside, _)| inside))
 }
 
 fn now() -> u64 {
@@ -156,11 +201,30 @@ mod tests {
     use crate::mods::{Descriptor, Source};
 
     fn m(id: u64) -> Mod {
-        Mod { id: format!("mod/ugc_{id}.mod"), descriptor: Descriptor { remote_file_id: Some(id), ..Default::default() }, content: None, source: Source::Workshop, load_position: None, error: None, steam: None, requires: Vec::new() }
+        Mod {
+            id: format!("mod/ugc_{id}.mod"),
+            descriptor: Descriptor {
+                remote_file_id: Some(id),
+                ..Default::default()
+            },
+            content: None,
+            source: Source::Workshop,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        }
     }
 
     fn item(id: u64, title: &str, requires: &[u64], subscriptions: u64, tags: &[&str]) -> Dependent {
-        Dependent { id, title: title.into(), requires: requires.to_vec(), subscriptions, updated: now(), tags: tags.iter().map(|t| t.to_string()).collect() }
+        Dependent {
+            id,
+            title: title.into(),
+            requires: requires.to_vec(),
+            subscriptions,
+            updated: now(),
+            tags: tags.iter().map(|t| t.to_string()).collect(),
+        }
     }
 
     #[test]
@@ -172,18 +236,21 @@ mod tests {
         assert_eq!(cache.stale(&enabled_ids(&mods, &enabled), false), [1, 2, 3]);
         let mut old = item(106, "Old A + B Patch", &[1, 2], 9000, &[]);
         old.updated = now() - 60 * 7 * 24 * 3600;
-        cache.update(1, vec![
-            item(100, "A + B Compatibility Patch", &[1, 2], 10, &[]),
-            item(101, "A – D Patch", &[1, 4], 50, &[]),
-            item(102, "A Expanded", &[1], 500, &[]),
-            item(103, "A [RUS]", &[1], 900, &[]),
-            item(104, "A Japanese Translation", &[1], 900, &[]),
-            item(105, "Something", &[1, 3], 20, &["Compatibility"]),
-            old,
-            item(5, "Installed Patch", &[1], 1, &[]),
-            item(107, "Dismissed Patch", &[1], 1, &[]),
-            item(108, "Make It Work Patch (with How to Read)", &[1, NOT_MODS[0]], 5, &[]),
-        ]);
+        cache.update(
+            1,
+            vec![
+                item(100, "A + B Compatibility Patch", &[1, 2], 10, &[]),
+                item(101, "A – D Patch", &[1, 4], 50, &[]),
+                item(102, "A Expanded", &[1], 500, &[]),
+                item(103, "A [RUS]", &[1], 900, &[]),
+                item(104, "A Japanese Translation", &[1], 900, &[]),
+                item(105, "Something", &[1, 3], 20, &["Compatibility"]),
+                old,
+                item(5, "Installed Patch", &[1], 1, &[]),
+                item(107, "Dismissed Patch", &[1], 1, &[]),
+                item(108, "Make It Work Patch (with How to Read)", &[1, NOT_MODS[0]], 5, &[]),
+            ],
+        );
         // A patch for A and B is listed under both.
         cache.update(2, vec![item(100, "A + B Compatibility Patch", &[1, 2], 10, &[])]);
         assert_eq!(cache.stale(&enabled_ids(&mods, &enabled), false), [3]);
@@ -191,7 +258,11 @@ mod tests {
 
         let found = suggest(&cache, &mods, &enabled, &BTreeSet::from([107]));
         let ids: Vec<(u64, bool)> = found.iter().map(|s| (s.item.id, s.patch)).collect();
-        assert_eq!(ids, [(106, true), (105, true), (100, true), (108, true), (102, false)], "patches by subscribers, then others");
+        assert_eq!(
+            ids,
+            [(106, true), (105, true), (100, true), (108, true), (102, false)],
+            "patches by subscribers, then others"
+        );
         let old = &found[0];
         assert!(!old.updated_within(52) && old.updated_within(61), "updated 60 weeks ago");
         assert!(found[1].updated_within(1));

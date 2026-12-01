@@ -80,11 +80,19 @@ pub fn size_label(bytes: usize) -> String {
 pub fn load(path: &str, game_dir: Option<&Path>, mods: Vec<(String, usize, Option<PathBuf>)>) -> Copies {
     let mut copies = Vec::new();
     if let Some(dir) = game_dir.filter(|dir| dir.join(path).is_file()) {
-        copies.push(ImageCopy { label: t!("Base Game"), position: None, picture: read(&dir.join(path)) });
+        copies.push(ImageCopy {
+            label: t!("Base Game"),
+            position: None,
+            picture: read(&dir.join(path)),
+        });
     }
     for (label, position, root) in mods {
         let picture = root.map_or_else(|| Err(t!("The mod's files weren't found")), |root| read(&root.join(path)));
-        copies.push(ImageCopy { label, position: Some(position), picture });
+        copies.push(ImageCopy {
+            label,
+            position: Some(position),
+            picture,
+        });
     }
     Copies { path: path.to_owned(), copies }
 }
@@ -102,7 +110,13 @@ fn read(file: &Path) -> Result<Picture, String> {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     let preview = scaled(width, height, rgba)?;
-    Ok(Picture { handle: Handle::from_rgba(preview.0, preview.1, preview.2), width, height, bytes: bytes.len(), digest: hasher.finish() })
+    Ok(Picture {
+        handle: Handle::from_rgba(preview.0, preview.1, preview.2),
+        width,
+        height,
+        bytes: bytes.len(),
+        digest: hasher.finish(),
+    })
 }
 
 /// The pixels of an image file. The format comes from the file's extension
@@ -114,7 +128,9 @@ fn decode(bytes: &[u8], file: &Path) -> Result<(u32, u32, Vec<u8>), String> {
     }
     let unreadable = |_| t!("This image can't be read");
     let image = match image::ImageFormat::from_path(file) {
-        Ok(format) => image::ImageReader::with_format(std::io::Cursor::new(bytes), format).decode().map_err(unreadable)?,
+        Ok(format) => image::ImageReader::with_format(std::io::Cursor::new(bytes), format)
+            .decode()
+            .map_err(unreadable)?,
         Err(_) => image::load_from_memory(bytes).map_err(unreadable)?,
     }
     .to_rgba8();
@@ -137,7 +153,9 @@ mod tests {
 
     fn png(width: u32, height: u32, shade: u8) -> Vec<u8> {
         let mut out = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(width, height, image::Rgba([shade, 0, 0, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
+        image::RgbaImage::from_pixel(width, height, image::Rgba([shade, 0, 0, 255]))
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
         out.into_inner()
     }
 
@@ -167,7 +185,11 @@ mod tests {
     #[test]
     fn copies_load_with_their_size_and_say_when_two_are_the_same_file() {
         let dir = scratch("image-copies");
-        let mods = vec![mod_with(&dir, "first", &png(4, 2, 10)), mod_with(&dir, "second", &png(4, 2, 10)), mod_with(&dir, "third", &png(4, 2, 200))];
+        let mods = vec![
+            mod_with(&dir, "first", &png(4, 2, 10)),
+            mod_with(&dir, "second", &png(4, 2, 10)),
+            mod_with(&dir, "third", &png(4, 2, 200)),
+        ];
 
         let loaded = load("gfx/icon.png", None, mods);
 
@@ -181,7 +203,11 @@ mod tests {
     #[test]
     fn a_copy_that_is_not_an_image_says_so_and_the_others_still_load() {
         let dir = scratch("image-broken");
-        let mods = vec![mod_with(&dir, "good", &png(2, 2, 1)), mod_with(&dir, "bad", b"not an image"), ("gone".to_owned(), 2, None)];
+        let mods = vec![
+            mod_with(&dir, "good", &png(2, 2, 1)),
+            mod_with(&dir, "bad", b"not an image"),
+            ("gone".to_owned(), 2, None),
+        ];
 
         let loaded = load("gfx/icon.png", None, mods);
 
@@ -202,7 +228,10 @@ mod tests {
         assert_eq!((picture.width, picture.height), (2048, 512));
         let (w, h, _) = scaled(2048, 512, vec![0; 2048 * 512 * 4]).unwrap();
         assert_eq!((w, h), (1024, 256));
-        assert!(scaled(2048, 512, vec![0; 16]).is_err(), "pixels that don't fit the size are an error, not a blank preview");
+        assert!(
+            scaled(2048, 512, vec![0; 16]).is_err(),
+            "pixels that don't fit the size are an error, not a blank preview"
+        );
     }
 
     #[test]
@@ -210,7 +239,9 @@ mod tests {
         let dir = scratch("image-tga");
         std::fs::create_dir_all(dir.join("mod/gfx")).unwrap();
         let mut tga = std::io::Cursor::new(Vec::new());
-        image::RgbaImage::from_pixel(6, 3, image::Rgba([1, 2, 3, 255])).write_to(&mut tga, image::ImageFormat::Tga).unwrap();
+        image::RgbaImage::from_pixel(6, 3, image::Rgba([1, 2, 3, 255]))
+            .write_to(&mut tga, image::ImageFormat::Tga)
+            .unwrap();
         std::fs::write(dir.join("mod/gfx/flag.tga"), tga.get_ref()).unwrap();
 
         let loaded = load("gfx/flag.tga", None, vec![("mod".to_owned(), 0, Some(dir.join("mod")))]);

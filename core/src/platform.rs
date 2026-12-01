@@ -29,7 +29,9 @@ pub enum InstallKind {
     WindowsPortable,
     /// Under `/usr`, put there by a package manager; `package` is its name
     /// when the license folder it installed gives it away.
-    LinuxPackage { package: Option<String> },
+    LinuxPackage {
+        package: Option<String>,
+    },
     /// A build from source or a development run.
     Other,
 }
@@ -60,7 +62,13 @@ pub fn install_kind() -> InstallKind {
     static KIND: std::sync::OnceLock<InstallKind> = std::sync::OnceLock::new();
     KIND.get_or_init(|| {
         let exe = std::env::current_exe().unwrap_or_default();
-        classify(&exe, is_flatpak(), cfg!(windows), |p| p.exists(), || owning_package(Path::new("/usr/share/licenses")))
+        classify(
+            &exe,
+            is_flatpak(),
+            cfg!(windows),
+            |p| p.exists(),
+            || owning_package(Path::new("/usr/share/licenses")),
+        )
     })
     .clone()
 }
@@ -91,7 +99,11 @@ fn owning_package(licenses: &Path) -> Option<String> {
     std::fs::read_dir(licenses)
         .ok()?
         .filter_map(|e| e.ok())
-        .filter_map(|e| e.file_name().into_string().ok().filter(|name| name.strip_prefix(PACKAGE_PREFIX).is_some_and(|rest| rest.is_empty() || rest.starts_with('-')) && e.path().join("NOTICE").is_file()))
+        .filter_map(|e| {
+            e.file_name().into_string().ok().filter(|name| {
+                name.strip_prefix(PACKAGE_PREFIX).is_some_and(|rest| rest.is_empty() || rest.starts_with('-')) && e.path().join("NOTICE").is_file()
+            })
+        })
         .min()
 }
 
@@ -108,7 +120,10 @@ pub fn home_dir() -> PathBuf {
 
 #[cfg(unix)]
 fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
-    std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute()).unwrap_or_else(|| home_dir().join(fallback))
+    std::env::var_os(var)
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .unwrap_or_else(|| home_dir().join(fallback))
 }
 
 /// An XDG directory as seen outside the sandbox.
@@ -233,7 +248,11 @@ pub fn find_program(program: &str) -> Option<PathBuf> {
         }
         // `code` is `code.cmd`, `meld` is `meld.exe`…
         #[cfg(windows)]
-        for ext in std::env::var("PATHEXT").unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into()).split(';').filter(|e| !e.is_empty()) {
+        for ext in std::env::var("PATHEXT")
+            .unwrap_or_else(|_| ".EXE;.CMD;.BAT;.COM".into())
+            .split(';')
+            .filter(|e| !e.is_empty())
+        {
             let path = dir.join(format!("{program}{ext}"));
             if path.is_file() {
                 return Some(path);
@@ -252,19 +271,33 @@ pub fn find_program(program: &str) -> Option<PathBuf> {
 pub fn os_name() -> String {
     #[cfg(unix)]
     {
-        let files: &[&Path] = if is_flatpak() { &[Path::new("/run/host/os-release"), Path::new("/run/host/usr/lib/os-release")] } else { &[Path::new("/etc/os-release"), Path::new("/usr/lib/os-release")] };
+        let files: &[&Path] = if is_flatpak() {
+            &[Path::new("/run/host/os-release"), Path::new("/run/host/usr/lib/os-release")]
+        } else {
+            &[Path::new("/etc/os-release"), Path::new("/usr/lib/os-release")]
+        };
         files
             .iter()
             .filter_map(|p| std::fs::read_to_string(p).ok())
-            .find_map(|text| text.lines().find_map(|l| l.strip_prefix("PRETTY_NAME=")).map(|v| v.trim_matches('"').to_owned()))
+            .find_map(|text| {
+                text.lines()
+                    .find_map(|l| l.strip_prefix("PRETTY_NAME="))
+                    .map(|v| v.trim_matches('"').to_owned())
+            })
             .unwrap_or_else(|| "unknown".to_owned())
     }
     #[cfg(windows)]
     {
-        let Ok(key) = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") else { return "Windows".to_owned() };
+        let Ok(key) = windows_registry::LOCAL_MACHINE.open(r"SOFTWARE\Microsoft\Windows NT\CurrentVersion") else {
+            return "Windows".to_owned();
+        };
         // `ProductName` still says Windows 10 on Windows 11; the build tells.
         let build = key.get_string("CurrentBuild").unwrap_or_default();
-        let name = if build.parse::<u32>().is_ok_and(|b| b >= 22000) { "Windows 11" } else { "Windows 10" };
+        let name = if build.parse::<u32>().is_ok_and(|b| b >= 22000) {
+            "Windows 11"
+        } else {
+            "Windows 10"
+        };
         match key.get_string("DisplayVersion") {
             Ok(version) => format!("{name} {version} (build {build})"),
             Err(_) => format!("{name} (build {build})"),
@@ -280,7 +313,11 @@ pub fn open(target: &str) -> std::io::Result<()> {
     let mut command = std::process::Command::new("explorer");
     #[cfg(not(windows))]
     let mut command = std::process::Command::new("xdg-open");
-    command.arg(target).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    command
+        .arg(target)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     // Reaped on its own thread: xdg-open returns quickly, explorer may not.
     let mut child = command.spawn()?;
     std::thread::spawn(move || drop(child.wait()));
@@ -292,7 +329,11 @@ pub fn open(target: &str) -> std::io::Result<()> {
 /// dropped.
 pub fn spawn_detached(program: &Path, args: &[std::ffi::OsString]) -> std::io::Result<()> {
     let mut command = std::process::Command::new(program);
-    command.args(args).stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+    command
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -339,15 +380,29 @@ mod tests {
 
     #[test]
     fn the_flatpak_wins_over_the_path() {
-        assert_eq!(classify(Path::new("/app/bin/drukhal-manager"), true, false, |_| false, || None), InstallKind::Flatpak);
+        assert_eq!(
+            classify(Path::new("/app/bin/drukhal-manager"), true, false, |_| false, || None),
+            InstallKind::Flatpak
+        );
     }
 
     #[test]
     fn under_usr_is_a_package_but_usr_local_and_cargo_are_not() {
         let named = || Some("drukhal-manager-git".to_owned());
-        assert_eq!(classify(Path::new("/usr/bin/drukhal-manager"), false, false, |_| false, named), InstallKind::LinuxPackage { package: Some("drukhal-manager-git".into()) });
-        assert_eq!(classify(Path::new("/usr/local/bin/drukhal-manager"), false, false, |_| false, || None), InstallKind::Other);
-        assert_eq!(classify(Path::new("/home/me/.cargo/bin/drukhal-manager"), false, false, |_| false, || None), InstallKind::Other);
+        assert_eq!(
+            classify(Path::new("/usr/bin/drukhal-manager"), false, false, |_| false, named),
+            InstallKind::LinuxPackage {
+                package: Some("drukhal-manager-git".into())
+            }
+        );
+        assert_eq!(
+            classify(Path::new("/usr/local/bin/drukhal-manager"), false, false, |_| false, || None),
+            InstallKind::Other
+        );
+        assert_eq!(
+            classify(Path::new("/home/me/.cargo/bin/drukhal-manager"), false, false, |_| false, || None),
+            InstallKind::Other
+        );
     }
 
     #[test]

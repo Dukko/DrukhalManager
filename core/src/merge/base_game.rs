@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
 
+use flate2::Compression;
 use flate2::read::GzDecoder;
 use flate2::write::GzEncoder;
-use flate2::Compression;
 use serde::{Deserialize, Serialize};
 
 use super::conflicts::{self, Definition, ObjectConflict};
@@ -89,7 +89,11 @@ impl Snapshot {
         std::fs::create_dir_all(dir)?;
         let path = path(dir, &self.version);
         let tmp = path.with_extension("tmp");
-        let stored = StoredRef { format: VERSION, version: &self.version, objects: &self.objects };
+        let stored = StoredRef {
+            format: VERSION,
+            version: &self.version,
+            objects: &self.objects,
+        };
         let mut encoder = GzEncoder::new(std::fs::File::create(&tmp)?, Compression::default());
         encoder.write_all(&serde_json::to_vec(&stored).map_err(io::Error::other)?)?;
         encoder.finish()?;
@@ -172,25 +176,22 @@ fn collect(game_dir: &Path, version: &str) -> Taken {
                     unreadable += 1;
                     continue;
                 };
-                let name = file
-                    .strip_prefix("common/inline_scripts/")
-                    .unwrap_or(&file);
-                let name = name
-                    .strip_suffix(".txt")
-                    .or_else(|| name.strip_suffix(".TXT"))
-                    .unwrap_or(name)
-                    .to_owned();
-                let text = String::from_utf8_lossy(&bytes)
-                    .trim_start_matches('\u{feff}')
-                    .to_owned();
-                objects
-                    .entry(id("common/inline_scripts", &name))
-                    .or_insert(Saved { file, text });
+                let name = file.strip_prefix("common/inline_scripts/").unwrap_or(&file);
+                let name = name.strip_suffix(".txt").or_else(|| name.strip_suffix(".TXT")).unwrap_or(name).to_owned();
+                let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned();
+                objects.entry(id("common/inline_scripts", &name)).or_insert(Saved { file, text });
                 read += 1;
             }
         }
     }
-    Taken { snapshot: Snapshot { version: version.to_owned(), objects }, files: read, unreadable }
+    Taken {
+        snapshot: Snapshot {
+            version: version.to_owned(),
+            objects,
+        },
+        files: read,
+        unreadable,
+    }
 }
 
 pub fn dir() -> PathBuf {
@@ -198,7 +199,10 @@ pub fn dir() -> PathBuf {
 }
 
 fn path(dir: &Path, version: &str) -> PathBuf {
-    let safe: String = version.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' }).collect();
+    let safe: String = version
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-') { c } else { '_' })
+        .collect();
     dir.join(format!("{safe}.json.gz"))
 }
 
@@ -208,7 +212,10 @@ fn read(path: &Path) -> Option<Snapshot> {
     let stored: Stored = serde_json::from_slice(&json).ok()?;
     // A file from an older parser isn't used: its objects may be incomplete
     // or mean something else now, so it would need retaking anyway.
-    (stored.format == VERSION).then_some(Snapshot { version: stored.version, objects: stored.objects })
+    (stored.format == VERSION).then_some(Snapshot {
+        version: stored.version,
+        objects: stored.objects,
+    })
 }
 
 /// The saved snapshot of `version`; `None` if there isn't one or it can't
@@ -228,7 +235,11 @@ fn saved_files(dir: &Path) -> Vec<(PathBuf, std::time::SystemTime)> {
 
 /// The numbers in a game version, so that `v4.10.0` sorts after `v4.9.2`.
 fn version_key(version: &str) -> Vec<u64> {
-    version.split(|c: char| !c.is_ascii_digit()).filter(|n| !n.is_empty()).filter_map(|n| n.parse().ok()).collect()
+    version
+        .split(|c: char| !c.is_ascii_digit())
+        .filter(|n| !n.is_empty())
+        .filter_map(|n| n.parse().ok())
+        .collect()
 }
 
 /// The saved snapshots' files, newest game version first.
@@ -285,7 +296,11 @@ pub fn ensure(dir: &Path, game_dir: &Path, version: &str) -> io::Result<Snapshot
 pub fn older(dir: &Path, version: &str) -> impl Iterator<Item = Snapshot> {
     let own = version_key(version);
     let version = version.to_owned();
-    by_version(dir).into_iter().filter(move |(_, key)| *key < own).filter_map(|(p, _)| read(&p)).filter(move |s| s.version != version)
+    by_version(dir)
+        .into_iter()
+        .filter(move |(_, key)| *key < own)
+        .filter_map(|(p, _)| read(&p))
+        .filter(move |s| s.version != version)
 }
 
 /// The newest saved snapshot of an older game version.
@@ -324,7 +339,12 @@ pub fn behind(previous: &Snapshot, current: &Snapshot, defined: &BTreeMap<(Strin
 
 /// As [`behind`], also giving how many objects were skipped because the
 /// mod's file, or the object in it, couldn't be read.
-pub fn behind_counting(previous: &Snapshot, current: &Snapshot, defined: &BTreeMap<(String, String), Vec<Definition>>, roots: &[Option<PathBuf>]) -> (Vec<Behind>, usize) {
+pub fn behind_counting(
+    previous: &Snapshot,
+    current: &Snapshot,
+    defined: &BTreeMap<(String, String), Vec<Definition>>,
+    roots: &[Option<PathBuf>],
+) -> (Vec<Behind>, usize) {
     let mut found = Vec::new();
     let mut unreadable = 0;
     let files = source::Files::default();
@@ -342,10 +362,20 @@ pub fn behind_counting(previous: &Snapshot, current: &Snapshot, defined: &BTreeM
         let game_file = now.unwrap_or(was).file.clone();
         let mut all = Vec::new();
         if !definitions.iter().any(|d| d.file.eq_ignore_ascii_case(&game_file)) {
-            all.push(Definition { mod_position: 0, file: game_file });
+            all.push(Definition {
+                mod_position: 0,
+                file: game_file,
+            });
         }
-        all.extend(definitions.iter().map(|d| Definition { mod_position: d.mod_position + 1, file: d.file.clone() }));
-        let conflict = ObjectConflict { category: category.clone(), key: key.clone(), definitions: all };
+        all.extend(definitions.iter().map(|d| Definition {
+            mod_position: d.mod_position + 1,
+            file: d.file.clone(),
+        }));
+        let conflict = ObjectConflict {
+            category: category.clone(),
+            key: key.clone(),
+            definitions: all,
+        };
         let Some((winner, _)) = conflict.winner() else { continue };
         let winner = &conflict.definitions[winner];
         if winner.mod_position == 0 {
@@ -353,7 +383,10 @@ pub fn behind_counting(previous: &Snapshot, current: &Snapshot, defined: &BTreeM
         }
         let position = winner.mod_position - 1;
         // Many objects come from the same file: each is read and parsed once.
-        let mod_text = roots.get(position).and_then(Option::as_ref).and_then(|root| files.object(root, &winner.file, category, key));
+        let mod_text = roots
+            .get(position)
+            .and_then(Option::as_ref)
+            .and_then(|root| files.object(root, &winner.file, category, key));
         let Some(mod_text) = mod_text else {
             unreadable += 1;
             continue;
@@ -361,7 +394,14 @@ pub fn behind_counting(previous: &Snapshot, current: &Snapshot, defined: &BTreeM
         if now.is_some_and(|n| same(&mod_text, &n.text)) {
             continue;
         }
-        found.push(Behind { category: category.clone(), key: key.clone(), mod_position: position, file: winner.file.clone(), was: was.clone(), now: now.cloned() });
+        found.push(Behind {
+            category: category.clone(),
+            key: key.clone(),
+            mod_position: position,
+            file: winner.file.clone(),
+            was: was.clone(),
+            now: now.cloned(),
+        });
     }
     found.sort_by(|a, b| (a.mod_position, &a.category, &a.key).cmp(&(b.mod_position, &b.category, &b.key)));
     (found, unreadable)
@@ -387,12 +427,37 @@ mod tests {
     }
 
     fn snapshot(version: &str, objects: &[(&str, &str, &str, &str)]) -> Snapshot {
-        Snapshot { version: version.to_owned(), objects: objects.iter().map(|(c, k, f, t)| (id(c, k), Saved { file: (*f).to_owned(), text: (*t).to_owned() })).collect() }
+        Snapshot {
+            version: version.to_owned(),
+            objects: objects
+                .iter()
+                .map(|(c, k, f, t)| {
+                    (
+                        id(c, k),
+                        Saved {
+                            file: (*f).to_owned(),
+                            text: (*t).to_owned(),
+                        },
+                    )
+                })
+                .collect(),
+        }
     }
 
     /// Definitions as the scan finds them, for one mod at position 0.
     fn defined(entries: &[(&str, &str, &str)]) -> BTreeMap<(String, String), Vec<Definition>> {
-        entries.iter().map(|(c, k, f)| ((c.to_string(), k.to_string()), vec![Definition { mod_position: 0, file: f.to_string() }])).collect()
+        entries
+            .iter()
+            .map(|(c, k, f)| {
+                (
+                    (c.to_string(), k.to_string()),
+                    vec![Definition {
+                        mod_position: 0,
+                        file: f.to_string(),
+                    }],
+                )
+            })
+            .collect()
     }
 
     #[test]
@@ -409,7 +474,13 @@ mod tests {
         );
         let snap = take(&dir, "v1");
         assert_eq!(snap.len(), 3);
-        assert_eq!(snap.get("common/technology", "tech_a"), Some(&Saved { file: "common/technology/00_tech.txt".into(), text: "tech_a = { cost = 1 }".into() }));
+        assert_eq!(
+            snap.get("common/technology", "tech_a"),
+            Some(&Saved {
+                file: "common/technology/00_tech.txt".into(),
+                text: "tech_a = { cost = 1 }".into()
+            })
+        );
         assert_eq!(snap.get("common/technology", "tech_b").unwrap().text, "tech_b = { cost = 2 }");
         assert_eq!(snap.get("events", "a.1").unwrap().file, "events/a.txt");
         assert_eq!(snap.get("events", "a.1").unwrap().text, "country_event = { id = a.1 }");
@@ -422,25 +493,14 @@ mod tests {
         write(
             &game,
             &[
-                (
-                    "common/inline_scripts/MECR/factions/imperialist_460.txt",
-                    "demand = { value = 1 }",
-                ),
-                (
-                    "common/pop_faction_types/00_imperialist.txt",
-                    "imperialist = { }",
-                ),
+                ("common/inline_scripts/MECR/factions/imperialist_460.txt", "demand = { value = 1 }"),
+                ("common/pop_faction_types/00_imperialist.txt", "imperialist = { }"),
             ],
         );
         let snap = take(&game, "v");
-        let script = snap
-            .script("MECR/factions/imperialist_460")
-            .expect("script recorded");
+        let script = snap.script("MECR/factions/imperialist_460").expect("script recorded");
         assert_eq!(script.text, "demand = { value = 1 }");
-        assert_eq!(
-            script.file,
-            "common/inline_scripts/MECR/factions/imperialist_460.txt"
-        );
+        assert_eq!(script.file, "common/inline_scripts/MECR/factions/imperialist_460.txt");
         std::fs::remove_dir_all(game).unwrap();
     }
 
@@ -464,7 +524,10 @@ mod tests {
     #[test]
     fn rejects_snapshots_from_an_older_format() {
         let cache = temp("format-cache");
-        let snap = snapshot("v1", &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")]);
+        let snap = snapshot(
+            "v1",
+            &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")],
+        );
         snap.save(&cache).unwrap();
         assert!(load(&cache, "v1").is_some());
 
@@ -563,9 +626,20 @@ mod tests {
     fn lists_objects_a_mod_replaces_that_the_update_changed() {
         let dir = temp("behind1");
         write(&dir, &[("m/common/technology/zz_mod.txt", "tech_a = { cost = 1 }\n")]);
-        let was = snapshot("v1", &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")]);
-        let now = snapshot("v2", &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 2 }")]);
-        let found = behind(&was, &now, &defined(&[("common/technology", "tech_a", "common/technology/zz_mod.txt")]), &[Some(dir.join("m"))]);
+        let was = snapshot(
+            "v1",
+            &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")],
+        );
+        let now = snapshot(
+            "v2",
+            &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 2 }")],
+        );
+        let found = behind(
+            &was,
+            &now,
+            &defined(&[("common/technology", "tech_a", "common/technology/zz_mod.txt")]),
+            &[Some(dir.join("m"))],
+        );
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].key, "tech_a");
         assert_eq!(found[0].mod_position, 0);
@@ -578,9 +652,28 @@ mod tests {
     fn ignores_objects_the_update_left_alone() {
         let dir = temp("behind2");
         write(&dir, &[("m/common/technology/zz_mod.txt", "tech_a = { cost = 1 }\n")]);
-        let was = snapshot("v1", &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")]);
-        let now = snapshot("v2", &[("common/technology", "tech_a", "common/technology/00_tech.txt", "# note\ntech_a = {\n  cost = 1 # same\n}")]);
-        assert!(behind(&was, &now, &defined(&[("common/technology", "tech_a", "common/technology/zz_mod.txt")]), &[Some(dir.join("m"))]).is_empty());
+        let was = snapshot(
+            "v1",
+            &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")],
+        );
+        let now = snapshot(
+            "v2",
+            &[(
+                "common/technology",
+                "tech_a",
+                "common/technology/00_tech.txt",
+                "# note\ntech_a = {\n  cost = 1 # same\n}",
+            )],
+        );
+        assert!(
+            behind(
+                &was,
+                &now,
+                &defined(&[("common/technology", "tech_a", "common/technology/zz_mod.txt")]),
+                &[Some(dir.join("m"))]
+            )
+            .is_empty()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -588,9 +681,23 @@ mod tests {
     fn ignores_a_mod_that_already_matches_the_new_game() {
         let dir = temp("behind3");
         write(&dir, &[("m/common/technology/zz_mod.txt", "tech_a = { cost = 2 }\n")]);
-        let was = snapshot("v1", &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")]);
-        let now = snapshot("v2", &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 2 }")]);
-        assert!(behind(&was, &now, &defined(&[("common/technology", "tech_a", "common/technology/zz_mod.txt")]), &[Some(dir.join("m"))]).is_empty());
+        let was = snapshot(
+            "v1",
+            &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")],
+        );
+        let now = snapshot(
+            "v2",
+            &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 2 }")],
+        );
+        assert!(
+            behind(
+                &was,
+                &now,
+                &defined(&[("common/technology", "tech_a", "common/technology/zz_mod.txt")]),
+                &[Some(dir.join("m"))]
+            )
+            .is_empty()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -598,9 +705,17 @@ mod tests {
     fn lists_objects_the_update_removed() {
         let dir = temp("behind4");
         write(&dir, &[("m/common/technology/zz_mod.txt", "tech_a = { cost = 1 }\n")]);
-        let was = snapshot("v1", &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")]);
+        let was = snapshot(
+            "v1",
+            &[("common/technology", "tech_a", "common/technology/00_tech.txt", "tech_a = { cost = 1 }")],
+        );
         let now = snapshot("v2", &[]);
-        let found = behind(&was, &now, &defined(&[("common/technology", "tech_a", "common/technology/zz_mod.txt")]), &[Some(dir.join("m"))]);
+        let found = behind(
+            &was,
+            &now,
+            &defined(&[("common/technology", "tech_a", "common/technology/zz_mod.txt")]),
+            &[Some(dir.join("m"))],
+        );
         assert_eq!(found.len(), 1);
         assert!(found[0].now.is_none());
         let _ = std::fs::remove_dir_all(&dir);
@@ -609,14 +724,30 @@ mod tests {
     #[test]
     fn respects_which_copy_the_game_uses() {
         let dir = temp("behind5");
-        write(&dir, &[("m/common/traits/zz.txt", "trait_a = { cost = 1 }\n"), ("n/common/traits/00_traits.txt", "trait_a = { cost = 1 }\n")]);
+        write(
+            &dir,
+            &[
+                ("m/common/traits/zz.txt", "trait_a = { cost = 1 }\n"),
+                ("n/common/traits/00_traits.txt", "trait_a = { cost = 1 }\n"),
+            ],
+        );
         let was = snapshot("v1", &[("common/traits", "trait_a", "common/traits/00_traits.txt", "trait_a = { cost = 1 }")]);
         let now = snapshot("v2", &[("common/traits", "trait_a", "common/traits/00_traits.txt", "trait_a = { cost = 2 }")]);
         // The folder keeps the first definition, and `00_traits` sorts before `zz`.
-        let loses = behind(&was, &now, &defined(&[("common/traits", "trait_a", "common/traits/zz.txt")]), &[Some(dir.join("m"))]);
+        let loses = behind(
+            &was,
+            &now,
+            &defined(&[("common/traits", "trait_a", "common/traits/zz.txt")]),
+            &[Some(dir.join("m"))],
+        );
         assert!(loses.is_empty());
         // A mod file at the game's own path replaces it.
-        let wins = behind(&was, &now, &defined(&[("common/traits", "trait_a", "common/traits/00_traits.txt")]), &[Some(dir.join("n"))]);
+        let wins = behind(
+            &was,
+            &now,
+            &defined(&[("common/traits", "trait_a", "common/traits/00_traits.txt")]),
+            &[Some(dir.join("n"))],
+        );
         assert_eq!(wins.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -651,17 +782,37 @@ mod tests {
             return;
         };
         let now = take(Path::new(&game), "vnow");
-        let mut folders: Vec<PathBuf> = std::fs::read_dir(&workshop).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        let mut folders: Vec<PathBuf> = std::fs::read_dir(&workshop)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
         folders.sort();
-        let inputs: Vec<conflicts::ModInput> = folders.iter().map(|f| conflicts::ModInput { root: Some(f.clone()), replace_path: Vec::new() }).collect();
+        let inputs: Vec<conflicts::ModInput> = folders
+            .iter()
+            .map(|f| conflicts::ModInput {
+                root: Some(f.clone()),
+                replace_path: Vec::new(),
+            })
+            .collect();
         let roots: Vec<Option<PathBuf>> = folders.iter().cloned().map(Some).collect();
         let report = conflicts::analyze(&inputs, None);
 
         // The older copy differs from the current one only by a comment, like
         // an update that left most objects alone.
-        let mut old = Snapshot { version: "vold".into(), objects: BTreeMap::new() };
+        let mut old = Snapshot {
+            version: "vold".into(),
+            objects: BTreeMap::new(),
+        };
         for (key, saved) in &now.objects {
-            old.objects.insert(key.clone(), Saved { file: saved.file.clone(), text: format!("{}\n# old", saved.text) });
+            old.objects.insert(
+                key.clone(),
+                Saved {
+                    file: saved.file.clone(),
+                    text: format!("{}\n# old", saved.text),
+                },
+            );
         }
         let cache = temp("check-cost");
         now.save(&cache).unwrap();
@@ -698,9 +849,20 @@ mod tests {
             return;
         };
         let now = take(Path::new(&game), "vnow");
-        let mut folders: Vec<PathBuf> = std::fs::read_dir(&workshop).unwrap().flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect();
+        let mut folders: Vec<PathBuf> = std::fs::read_dir(&workshop)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.is_dir())
+            .collect();
         folders.sort();
-        let inputs: Vec<conflicts::ModInput> = folders.iter().map(|f| conflicts::ModInput { root: Some(f.clone()), replace_path: Vec::new() }).collect();
+        let inputs: Vec<conflicts::ModInput> = folders
+            .iter()
+            .map(|f| conflicts::ModInput {
+                root: Some(f.clone()),
+                replace_path: Vec::new(),
+            })
+            .collect();
         let roots: Vec<Option<PathBuf>> = folders.iter().cloned().map(Some).collect();
         let report = conflicts::analyze(&inputs, None);
 
@@ -717,12 +879,18 @@ mod tests {
                 break;
             }
             let Some(game_copy) = now.get(category, key) else { continue };
-            if definitions.iter().any(|d| mod_text(category, key, d).is_some_and(|t| !same(&t, &game_copy.text))) {
+            if definitions
+                .iter()
+                .any(|d| mod_text(category, key, d).is_some_and(|t| !same(&t, &game_copy.text)))
+            {
                 changed.push((category.clone(), key.clone()));
             }
         }
 
-        let mut old = Snapshot { version: "vold".into(), objects: BTreeMap::new() };
+        let mut old = Snapshot {
+            version: "vold".into(),
+            objects: BTreeMap::new(),
+        };
         for (category, key) in report.defined.keys() {
             let Some(game_copy) = now.get(category, key) else { continue };
             let mut text = match game_copy.text.rfind('}') {
@@ -736,7 +904,13 @@ mod tests {
                     None => format!("{text}\nold_game_only = yes"),
                 };
             }
-            old.objects.insert(id(category, key), Saved { file: game_copy.file.clone(), text });
+            old.objects.insert(
+                id(category, key),
+                Saved {
+                    file: game_copy.file.clone(),
+                    text,
+                },
+            );
         }
 
         let found = behind(&old, &now, &report.defined, &roots);
@@ -753,12 +927,26 @@ mod tests {
             } else {
                 let mut all = Vec::new();
                 if !definitions.iter().any(|d| d.file.eq_ignore_ascii_case(&game_file)) {
-                    all.push(Definition { mod_position: 0, file: game_file.clone() });
+                    all.push(Definition {
+                        mod_position: 0,
+                        file: game_file.clone(),
+                    });
                 }
-                all.extend(definitions.iter().map(|d| Definition { mod_position: d.mod_position + 1, file: d.file.clone() }));
-                let winner = ObjectConflict { category: category.clone(), key: key.clone(), definitions: all }.winner().map(|(i, _)| i);
+                all.extend(definitions.iter().map(|d| Definition {
+                    mod_position: d.mod_position + 1,
+                    file: d.file.clone(),
+                }));
+                let winner = ObjectConflict {
+                    category: category.clone(),
+                    key: key.clone(),
+                    definitions: all,
+                }
+                .winner()
+                .map(|(i, _)| i);
                 match winner {
-                    Some(0) if !definitions.iter().any(|d| d.file.eq_ignore_ascii_case(&game_file)) => format!("not listed: the game's own file {game_file} wins over the mods' copies"),
+                    Some(0) if !definitions.iter().any(|d| d.file.eq_ignore_ascii_case(&game_file)) => {
+                        format!("not listed: the game's own file {game_file} wins over the mods' copies")
+                    }
                     _ => "not listed: the mod copy that is used already matches the new game (or couldn't be read)".to_owned(),
                 }
             };

@@ -36,7 +36,10 @@ pub struct Analysis {
 
 impl std::fmt::Debug for Analysis {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Analysis").field("objects", &self.report.objects.len()).field("files", &self.report.files.len()).finish()
+        f.debug_struct("Analysis")
+            .field("objects", &self.report.objects.len())
+            .field("files", &self.report.files.len())
+            .finish()
     }
 }
 
@@ -48,7 +51,14 @@ impl Analysis {
 
 /// Scans the enabled mods of `mods` (indices in load order). Blocking, and
 /// slow on a big load order: run it off the UI thread.
-pub fn run(mods: &[Mod], enabled: &[usize], revision: u64, languages: &BTreeSet<String>, game_dir: Option<&std::path::Path>, game_version: Option<&str>) -> Analysis {
+pub fn run(
+    mods: &[Mod],
+    enabled: &[usize],
+    revision: u64,
+    languages: &BTreeSet<String>,
+    game_dir: Option<&std::path::Path>,
+    game_version: Option<&str>,
+) -> Analysis {
     let started = std::time::Instant::now();
     let scanned: Vec<&Mod> = enabled.iter().filter_map(|&i| mods.get(i)).filter(|m| !patch::is_patch(&m.id)).collect();
     let names: Vec<String> = scanned.iter().map(|m| mods::display_name(m).to_owned()).collect();
@@ -56,7 +66,13 @@ pub fn run(mods: &[Mod], enabled: &[usize], revision: u64, languages: &BTreeSet<
     let descriptor_names: Vec<String> = scanned.iter().map(|m| m.descriptor.name.clone()).collect();
     let dependencies: Vec<Vec<String>> = scanned.iter().map(|m| m.descriptor.dependencies.clone()).collect();
     let depends_on = conflicts::depends_on(&descriptor_names, &dependencies);
-    let mut inputs: Vec<ModInput> = scanned.iter().map(|m| ModInput { root: m.content.clone(), replace_path: m.descriptor.replace_path.clone() }).collect();
+    let mut inputs: Vec<ModInput> = scanned
+        .iter()
+        .map(|m| ModInput {
+            root: m.content.clone(),
+            replace_path: m.descriptor.replace_path.clone(),
+        })
+        .collect();
     // Zipped mods are read from an unpacked copy; one that can't be
     // unpacked stays a zip, which the scan reports.
     for input in &mut inputs {
@@ -76,8 +92,24 @@ pub fn run(mods: &[Mod], enabled: &[usize], revision: u64, languages: &BTreeSet<
         crate::diagnostics::log!("scan", "Could not save the conflict scan cache: {e}");
     }
     let seconds = started.elapsed().as_secs_f32();
-    crate::diagnostics::log!("scan", "Scan done in {seconds:.1}s: {} file and {} object conflicts, {} files with errors, {} mods skipped", report.files.len(), report.objects.len(), report.errors.len(), report.skipped.len());
-    Analysis { revision, names, ids, roots, report, simple, depends_on, seconds }
+    crate::diagnostics::log!(
+        "scan",
+        "Scan done in {seconds:.1}s: {} file and {} object conflicts, {} files with errors, {} mods skipped",
+        report.files.len(),
+        report.objects.len(),
+        report.errors.len(),
+        report.skipped.len()
+    );
+    Analysis {
+        revision,
+        names,
+        ids,
+        roots,
+        report,
+        simple,
+        depends_on,
+        seconds,
+    }
 }
 
 // Keys for ignored conflicts, stored in the settings' `ignored` set. Kept
@@ -143,16 +175,62 @@ mod tests {
 
     #[test]
     fn keys_and_rules_hide_conflicts() {
-        let object = ObjectConflict { category: "common/buildings".into(), key: "lab".into(), definitions: vec![Definition { mod_position: 0, file: "common/buildings/a.txt".into() }, Definition { mod_position: 1, file: "common/buildings/b.txt".into() }] };
+        let object = ObjectConflict {
+            category: "common/buildings".into(),
+            key: "lab".into(),
+            definitions: vec![
+                Definition {
+                    mod_position: 0,
+                    file: "common/buildings/a.txt".into(),
+                },
+                Definition {
+                    mod_position: 1,
+                    file: "common/buildings/b.txt".into(),
+                },
+            ],
+        };
         let names = vec!["Mod A".to_owned(), "Mod B".to_owned()];
         let rules = Rules::parse("");
         let mut keys = BTreeSet::new();
-        assert!(!Ignores { keys: &keys, rules: &rules, names: &names, dependencies: None }.object(&object));
+        assert!(
+            !Ignores {
+                keys: &keys,
+                rules: &rules,
+                names: &names,
+                dependencies: None
+            }
+            .object(&object)
+        );
         keys.insert(objects_folder_key("common/buildings"));
-        assert!(Ignores { keys: &keys, rules: &rules, names: &names, dependencies: None }.object(&object));
+        assert!(
+            Ignores {
+                keys: &keys,
+                rules: &rules,
+                names: &names,
+                dependencies: None
+            }
+            .object(&object)
+        );
         let rules = Rules::parse(&mods_rule(&["Mod B", "Mod A"]));
-        assert!(Ignores { keys: &BTreeSet::new(), rules: &rules, names: &names, dependencies: None }.object(&object), "the rule names exactly these mods");
+        assert!(
+            Ignores {
+                keys: &BTreeSet::new(),
+                rules: &rules,
+                names: &names,
+                dependencies: None
+            }
+            .object(&object),
+            "the rule names exactly these mods"
+        );
         let others = Rules::parse(&mods_rule(&["Mod A", "Mod C"]));
-        assert!(!Ignores { keys: &BTreeSet::new(), rules: &others, names: &names, dependencies: None }.object(&object));
+        assert!(
+            !Ignores {
+                keys: &BTreeSet::new(),
+                rules: &others,
+                names: &names,
+                dependencies: None
+            }
+            .object(&object)
+        );
     }
 }

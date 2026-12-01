@@ -70,7 +70,11 @@ fn read_in(dir: &Path) -> Option<Pending> {
 /// What the note says happened, given the version running now.
 fn outcome(pending: Pending, current: &str) -> Outcome {
     if super::is_newer(&pending.version, current) {
-        Outcome::Failed { version: pending.version, log: pending.log, error: pending.error }
+        Outcome::Failed {
+            version: pending.version,
+            log: pending.log,
+            error: pending.error,
+        }
     } else {
         Outcome::Updated(pending.version)
     }
@@ -107,7 +111,11 @@ mod tests {
     }
 
     fn note(version: &str) -> Pending {
-        Pending { version: version.into(), log: "/logs/setup.log".into(), error: None }
+        Pending {
+            version: version.into(),
+            log: "/logs/setup.log".into(),
+            error: None,
+        }
     }
 
     #[test]
@@ -124,9 +132,23 @@ mod tests {
     #[test]
     fn running_an_older_version_means_it_failed_and_the_log_is_kept() {
         let dir = scratch("failed");
-        write_in(&dir, &Pending { error: Some("disk full".into()), ..note("3.1.0") }).unwrap();
+        write_in(
+            &dir,
+            &Pending {
+                error: Some("disk full".into()),
+                ..note("3.1.0")
+            },
+        )
+        .unwrap();
         std::fs::write(dir.join(SETUP_LOG), "log").unwrap();
-        assert_eq!(take_in(&dir, "3.0.2"), Some(Outcome::Failed { version: "3.1.0".into(), log: "/logs/setup.log".into(), error: Some("disk full".into()) }));
+        assert_eq!(
+            take_in(&dir, "3.0.2"),
+            Some(Outcome::Failed {
+                version: "3.1.0".into(),
+                log: "/logs/setup.log".into(),
+                error: Some("disk full".into())
+            })
+        );
         assert!(!dir.join(MARKER).exists());
         assert!(dir.join(SETUP_LOG).exists());
         std::fs::remove_dir_all(&dir).unwrap();

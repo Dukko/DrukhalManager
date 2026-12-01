@@ -17,14 +17,8 @@ use iced::advanced::widget::{self, Widget};
 use iced::advanced::{InputMethod, Shell};
 use iced::alignment;
 use iced::time::{Duration, Instant};
-use iced::widget::text_editor::{
-    Action, Binding, Catalog, Cursor, Edit, KeyPress, Line, LineEnding,
-    Selection, Status, Style, StyleFn,
-};
-use iced::{
-    Background, Border, Color, Element, Event, Length, Padding, Pixels, Point,
-    Rectangle, Size, Vector, keyboard, window,
-};
+use iced::widget::text_editor::{Action, Binding, Catalog, Cursor, Edit, KeyPress, Line, LineEnding, Selection, Status, Style, StyleFn};
+use iced::{Background, Border, Color, Element, Event, Length, Padding, Pixels, Point, Rectangle, Size, Vector, keyboard, window};
 
 use std::any::Any;
 use std::borrow::Cow;
@@ -34,8 +28,7 @@ use std::ops;
 use std::ops::DerefMut;
 use std::sync::Arc;
 
-type KeyBinding<'a, Message> =
-    Box<dyn Fn(KeyPress) -> Option<Binding<Message>> + 'a>;
+type KeyBinding<'a, Message> = Box<dyn Fn(KeyPress) -> Option<Binding<Message>> + 'a>;
 
 /// Caret distance from a viewport edge that horizontal following keeps.
 const CARET_MARGIN: f32 = 16.0;
@@ -45,13 +38,8 @@ const WHEEL_COLUMN_PX: f32 = 40.0;
 
 /// A multi-line text editor that can paint a background behind logical
 /// lines and report which line was right-clicked.
-pub struct TextEditor<
-    'a,
-    Highlighter,
-    Message,
-    Theme = iced::Theme,
-    Renderer = iced::Renderer,
-> where
+pub struct TextEditor<'a, Highlighter, Message, Theme = iced::Theme, Renderer = iced::Renderer>
+where
     Highlighter: text::Highlighter,
     Theme: Catalog,
     Renderer: text::Renderer,
@@ -74,17 +62,12 @@ pub struct TextEditor<
     on_right_click: Option<Box<dyn Fn(usize) -> Message + 'a>>,
     line_backgrounds: Vec<Option<Color>>,
     highlighter_settings: Highlighter::Settings,
-    highlighter_format: fn(
-        &Highlighter::Highlight,
-        &Theme,
-    ) -> highlighter::Format<Renderer::Font>,
+    highlighter_format: fn(&Highlighter::Highlight, &Theme) -> highlighter::Format<Renderer::Font>,
     last_status: Option<Status>,
 }
 
 /// Creates a [`TextEditor`] with the given [`Content`].
-pub fn code_editor<'a, Message, Theme, Renderer>(
-    content: &'a Content<Renderer>,
-) -> TextEditor<'a, highlighter::PlainText, Message, Theme, Renderer>
+pub fn code_editor<'a, Message, Theme, Renderer>(content: &'a Content<Renderer>) -> TextEditor<'a, highlighter::PlainText, Message, Theme, Renderer>
 where
     Theme: Catalog,
     Renderer: text::Renderer,
@@ -92,8 +75,7 @@ where
     TextEditor::new(content)
 }
 
-impl<'a, Message, Theme, Renderer>
-    TextEditor<'a, highlighter::PlainText, Message, Theme, Renderer>
+impl<'a, Message, Theme, Renderer> TextEditor<'a, highlighter::PlainText, Message, Theme, Renderer>
 where
     Theme: Catalog,
     Renderer: text::Renderer,
@@ -118,9 +100,7 @@ where
             on_right_click: None,
             line_backgrounds: Vec::new(),
             highlighter_settings: (),
-            highlighter_format: |_highlight, _theme| {
-                highlighter::Format::default()
-            },
+            highlighter_format: |_highlight, _theme| highlighter::Format::default(),
             last_status: None,
         }
     }
@@ -132,18 +112,14 @@ where
     }
 }
 
-impl<'a, Highlighter, Message, Theme, Renderer>
-    TextEditor<'a, Highlighter, Message, Theme, Renderer>
+impl<'a, Highlighter, Message, Theme, Renderer> TextEditor<'a, Highlighter, Message, Theme, Renderer>
 where
     Highlighter: text::Highlighter,
     Theme: Catalog,
     Renderer: text::Renderer,
 {
     /// Sets the placeholder of the [`TextEditor`].
-    pub fn placeholder(
-        mut self,
-        placeholder: impl text::IntoFragment<'a>,
-    ) -> Self {
+    pub fn placeholder(mut self, placeholder: impl text::IntoFragment<'a>) -> Self {
         self.placeholder = Some(placeholder.into_fragment());
         self
     }
@@ -174,10 +150,7 @@ where
 
     /// Sets the message produced when an action is performed in the
     /// [`TextEditor`]. Without it the [`TextEditor`] is disabled.
-    pub fn on_action(
-        mut self,
-        on_edit: impl Fn(Action) -> Message + 'a,
-    ) -> Self {
+    pub fn on_action(mut self, on_edit: impl Fn(Action) -> Message + 'a) -> Self {
         self.on_edit = Some(Box::new(on_edit));
         self
     }
@@ -212,10 +185,7 @@ where
     }
 
     /// Sets the [`LineHeight`] of the [`TextEditor`].
-    pub fn line_height(
-        mut self,
-        line_height: impl Into<text::LineHeight>,
-    ) -> Self {
+    pub fn line_height(mut self, line_height: impl Into<text::LineHeight>) -> Self {
         self.line_height = line_height.into();
         self
     }
@@ -237,10 +207,7 @@ where
     pub fn highlight_with<H: text::Highlighter>(
         self,
         settings: H::Settings,
-        to_format: fn(
-            &H::Highlight,
-            &Theme,
-        ) -> highlighter::Format<Renderer::Font>,
+        to_format: fn(&H::Highlight, &Theme) -> highlighter::Format<Renderer::Font>,
     ) -> TextEditor<'a, H, Message, Theme, Renderer> {
         TextEditor {
             id: self.id,
@@ -269,10 +236,7 @@ where
     /// Sets the closure to produce key bindings on key presses.
     ///
     /// See [`Binding`] for the list of available bindings.
-    pub fn key_binding(
-        mut self,
-        key_binding: impl Fn(KeyPress) -> Option<Binding<Message>> + 'a,
-    ) -> Self {
+    pub fn key_binding(mut self, key_binding: impl Fn(KeyPress) -> Option<Binding<Message>> + 'a) -> Self {
         self.key_binding = Some(Box::new(key_binding));
         self
     }
@@ -327,15 +291,10 @@ where
             Point::new(bounds.x + bounds.width - width - 2.0, text_bounds.y),
             Size::new(width, text_bounds.height),
         );
-        let thumb_height = (visible / line_count as f32 * track.height)
-            .max(24.0)
-            .min(track.height);
+        let thumb_height = (visible / line_count as f32 * track.height).max(24.0).min(track.height);
         let top = scroll.line as f32 + scroll.vertical / scroll.line_height;
         let thumb = Rectangle::new(
-            Point::new(
-                track.x,
-                track.y + top / max_top * (track.height - thumb_height),
-            ),
+            Point::new(track.x, track.y + top / max_top * (track.height - thumb_height)),
             Size::new(track.width, thumb_height),
         );
 
@@ -355,15 +314,10 @@ where
     /// Geometry of the horizontal scrollbar along the bottom of the text, if
     /// the widest line overflows. `vertical` reserves the corner that the
     /// vertical scrollbar occupies.
-    fn horizontal_scrollbar(
-        &self,
-        bounds: Rectangle,
-        vertical: bool,
-    ) -> Option<HScrollbar> {
+    fn horizontal_scrollbar(&self, bounds: Rectangle, vertical: bool) -> Option<HScrollbar> {
         let internal = self.content.0.borrow();
         let text_bounds = bounds.shrink(self.padding);
-        let max_offset =
-            self.max_horizontal(internal.content_width, text_bounds.width);
+        let max_offset = self.max_horizontal(internal.content_width, text_bounds.width);
 
         if max_offset <= 0.0 {
             return None;
@@ -375,33 +329,18 @@ where
             Point::new(text_bounds.x, bounds.y + bounds.height - height - 1.0),
             Size::new((text_bounds.width - corner).max(0.0), height),
         );
-        let thumb_width = (text_bounds.width / internal.content_width
-            * track.width)
-            .max(24.0)
-            .min(track.width);
+        let thumb_width = (text_bounds.width / internal.content_width * track.width).max(24.0).min(track.width);
         let offset = internal.horizontal.clamp(0.0, max_offset);
         let thumb = Rectangle::new(
-            Point::new(
-                track.x + offset / max_offset * (track.width - thumb_width),
-                track.y,
-            ),
+            Point::new(track.x + offset / max_offset * (track.width - thumb_width), track.y),
             Size::new(thumb_width, track.height),
         );
 
         Some(HScrollbar { track, thumb, max_offset })
     }
 
-    fn input_method<'b>(
-        &self,
-        state: &'b State<Highlighter>,
-        renderer: &Renderer,
-        layout: Layout<'_>,
-    ) -> InputMethod<&'b str> {
-        let Some(Focus {
-            is_window_focused: true,
-            ..
-        }) = &state.focus
-        else {
+    fn input_method<'b>(&self, state: &'b State<Highlighter>, renderer: &Renderer, layout: Layout<'_>) -> InputMethod<&'b str> {
+        let Some(Focus { is_window_focused: true, .. }) = &state.focus else {
             return InputMethod::Disabled;
         };
 
@@ -413,22 +352,15 @@ where
 
         let cursor = match internal.editor.selection() {
             Selection::Caret(position) => position,
-            Selection::Range(ranges) => {
-                ranges.first().cloned().unwrap_or_default().position()
-            }
+            Selection::Range(ranges) => ranges.first().cloned().unwrap_or_default().position(),
         };
 
-        let line_height = self.line_height.to_absolute(
-            self.text_size.unwrap_or_else(|| renderer.default_size()),
-        );
+        let line_height = self.line_height.to_absolute(self.text_size.unwrap_or_else(|| renderer.default_size()));
 
         let position = cursor + translation - Vector::new(internal.horizontal, 0.0);
 
         InputMethod::Enabled {
-            cursor: Rectangle::new(
-                position,
-                Size::new(1.0, f32::from(line_height)),
-            ),
+            cursor: Rectangle::new(position, Size::new(1.0, f32::from(line_height))),
             purpose: input_method::Purpose::Normal,
             preedit: state.preedit.as_ref().map(input_method::Preedit::as_ref),
         }
@@ -532,10 +464,7 @@ where
 
     /// Returns an iterator of the text of the lines in the [`Content`].
     pub fn lines(&self) -> impl Iterator<Item = Line<'_>> {
-        (0..)
-            .map(|i| self.line(i))
-            .take_while(Option::is_some)
-            .flatten()
+        (0..).map(|i| self.line(i)).take_while(Option::is_some).flatten()
     }
 
     /// Returns the text of the [`Content`].
@@ -600,9 +529,7 @@ where
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         let internal = self.0.borrow();
 
-        f.debug_struct("Content")
-            .field("editor", &internal.editor)
-            .finish()
+        f.debug_struct("Content").field("editor", &internal.editor).finish()
     }
 }
 
@@ -643,16 +570,11 @@ impl Focus {
     }
 
     fn is_cursor_visible(&self) -> bool {
-        self.is_window_focused
-            && ((self.now - self.updated_at).as_millis()
-                / Self::CURSOR_BLINK_INTERVAL_MILLIS)
-                .is_multiple_of(2)
+        self.is_window_focused && ((self.now - self.updated_at).as_millis() / Self::CURSOR_BLINK_INTERVAL_MILLIS).is_multiple_of(2)
     }
 }
 
-impl<Highlighter: text::Highlighter> operation::Focusable
-    for State<Highlighter>
-{
+impl<Highlighter: text::Highlighter> operation::Focusable for State<Highlighter> {
     fn is_focused(&self) -> bool {
         self.focus.is_some()
     }
@@ -679,9 +601,7 @@ impl Scrollbar {
     /// Scroll top that puts the thumb under a pointer at `y`.
     fn top_at(&self, y: f32) -> f32 {
         let usable = (self.track.height - self.thumb.height).max(1.0);
-        ((y - self.track.y - self.thumb.height / 2.0) / usable)
-            .clamp(0.0, 1.0)
-            * self.max_top
+        ((y - self.track.y - self.thumb.height / 2.0) / usable).clamp(0.0, 1.0) * self.max_top
     }
 }
 
@@ -697,8 +617,7 @@ impl HScrollbar {
     /// Scroll offset that puts the thumb under a pointer at `x`.
     fn offset_at(&self, x: f32) -> f32 {
         let usable = (self.track.width - self.thumb.width).max(1.0);
-        ((x - self.track.x - self.thumb.width / 2.0) / usable).clamp(0.0, 1.0)
-            * self.max_offset
+        ((x - self.track.x - self.thumb.width / 2.0) / usable).clamp(0.0, 1.0) * self.max_offset
     }
 }
 
@@ -721,9 +640,7 @@ fn follow_offset(offset: f32, caret_x: f32, visible_width: f32) -> f32 {
 fn caret_x(selection: Selection) -> f32 {
     match selection {
         Selection::Caret(position) => position.x,
-        Selection::Range(ranges) => {
-            ranges.last().map_or(0.0, |range| range.x + range.width)
-        }
+        Selection::Range(ranges) => ranges.last().map_or(0.0, |range| range.x + range.width),
     }
 }
 
@@ -768,34 +685,20 @@ fn scroll_of<E: Any>(editor: &E) -> Option<Scroll> {
 
 /// Top y of a logical line. Assumes `Wrapping::None`, so each logical line is
 /// one visual line.
-fn line_top(
-    text_top: f32,
-    line: usize,
-    scroll_line: usize,
-    vertical: f32,
-    line_height: f32,
-) -> f32 {
+fn line_top(text_top: f32, line: usize, scroll_line: usize, vertical: f32, line_height: f32) -> f32 {
     text_top + (line as f32 - scroll_line as f32) * line_height - vertical
 }
 
 /// Logical line under the pointer at `y`, clamped to `scroll_line` above the
 /// text; `None` below the last line.
-fn line_at(
-    y: f32,
-    text_top: f32,
-    scroll_line: usize,
-    vertical: f32,
-    line_height: f32,
-    line_count: usize,
-) -> Option<usize> {
+fn line_at(y: f32, text_top: f32, scroll_line: usize, vertical: f32, line_height: f32, line_count: usize) -> Option<usize> {
     let offset = ((y - text_top + vertical) / line_height).floor().max(0.0);
     let line = scroll_line + offset as usize;
 
     (line < line_count).then_some(line)
 }
 
-impl<Highlighter, Message, Theme, Renderer> Widget<Message, Theme, Renderer>
-    for TextEditor<'_, Highlighter, Message, Theme, Renderer>
+impl<Highlighter, Message, Theme, Renderer> Widget<Message, Theme, Renderer> for TextEditor<'_, Highlighter, Message, Theme, Renderer>
 where
     Highlighter: text::Highlighter,
     Theme: Catalog,
@@ -816,9 +719,7 @@ where
             hscrollbar_drag: false,
             modifiers: keyboard::Modifiers::default(),
             last_theme: RefCell::default(),
-            highlighter: RefCell::new(Highlighter::new(
-                &self.highlighter_settings,
-            )),
+            highlighter: RefCell::new(Highlighter::new(&self.highlighter_settings)),
             highlighter_settings: self.highlighter_settings.clone(),
             highlighter_format_address: self.highlighter_format as usize,
         })
@@ -831,27 +732,18 @@ where
         }
     }
 
-    fn layout(
-        &mut self,
-        tree: &mut widget::Tree,
-        renderer: &Renderer,
-        limits: &layout::Limits,
-    ) -> layout::Node {
+    fn layout(&mut self, tree: &mut widget::Tree, renderer: &Renderer, limits: &layout::Limits) -> layout::Node {
         let mut internal = self.content.0.borrow_mut();
         let state = tree.state.downcast_mut::<State<Highlighter>>();
 
-        if state.highlighter_format_address != self.highlighter_format as usize
-        {
+        if state.highlighter_format_address != self.highlighter_format as usize {
             state.highlighter.borrow_mut().change_line(0);
 
             state.highlighter_format_address = self.highlighter_format as usize;
         }
 
         if state.highlighter_settings != self.highlighter_settings {
-            state
-                .highlighter
-                .borrow_mut()
-                .update(&self.highlighter_settings);
+            state.highlighter.borrow_mut().update(&self.highlighter_settings);
 
             state.highlighter_settings = self.highlighter_settings.clone();
         }
@@ -873,34 +765,23 @@ where
             state.highlighter.borrow_mut().deref_mut(),
         );
 
-        internal.content_width = internal
-            .content_width
-            .max(widest_line(&internal.editor).unwrap_or(0.0));
+        internal.content_width = internal.content_width.max(widest_line(&internal.editor).unwrap_or(0.0));
 
         if std::mem::take(&mut internal.follow_caret) {
             let caret = caret_x(internal.editor.selection());
 
-            internal.horizontal =
-                follow_offset(internal.horizontal, caret, text_area.width);
+            internal.horizontal = follow_offset(internal.horizontal, caret, text_area.width);
         }
 
-        let max_offset =
-            self.max_horizontal(internal.content_width, text_area.width);
+        let max_offset = self.max_horizontal(internal.content_width, text_area.width);
         internal.horizontal = internal.horizontal.clamp(0.0, max_offset);
 
         match self.height {
-            Length::Fill | Length::FillPortion(_) | Length::Fixed(_) => {
-                layout::Node::new(limits.max())
-            }
+            Length::Fill | Length::FillPortion(_) | Length::Fixed(_) => layout::Node::new(limits.max()),
             Length::Shrink => {
                 let min_bounds = internal.editor.min_bounds();
 
-                layout::Node::new(
-                    limits
-                        .height(min_bounds.height)
-                        .max()
-                        .expand(Size::new(0.0, self.padding.y())),
-                )
+                layout::Node::new(limits.height(min_bounds.height).max().expand(Size::new(0.0, self.padding.y())))
             }
         }
     }
@@ -916,24 +797,16 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
-        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) =
-            event
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
             && let Some(on_right_click) = self.on_right_click.as_deref()
-            && let Some(point) =
-                cursor.position().filter(|_| cursor.is_over(layout.bounds()))
+            && let Some(point) = cursor.position().filter(|_| cursor.is_over(layout.bounds()))
             && let Some(line) = self.line_at_point(layout.bounds(), point.y)
         {
             if let Some(on_edit) = self.on_edit.as_ref() {
                 let horizontal = self.content.0.borrow().horizontal;
-                let local = point
-                    - Vector::new(
-                        layout.bounds().x + self.padding.left - horizontal,
-                        layout.bounds().y + self.padding.top,
-                    );
+                let local = point - Vector::new(layout.bounds().x + self.padding.left - horizontal, layout.bounds().y + self.padding.top);
                 let inside = match self.content.0.borrow().editor.selection() {
-                    Selection::Range(ranges) => {
-                        ranges.iter().any(|range| range.contains(local))
-                    }
+                    Selection::Range(ranges) => ranges.iter().any(|range| range.contains(local)),
                     Selection::Caret(_) => false,
                 };
 
@@ -965,9 +838,7 @@ where
         let hbar = self.horizontal_scrollbar(bounds, bar.is_some());
         let on_hbar = hbar.filter(|bar| cursor.position().is_some_and(|p| bar.track.contains(p)));
         match event {
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if on_hbar.is_some() =>
-            {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if on_hbar.is_some() => {
                 let bar = on_hbar.unwrap();
                 state.hscrollbar_drag = true;
                 let x = cursor.position().unwrap().x;
@@ -985,16 +856,12 @@ where
                 shell.capture_event();
                 return;
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                if state.hscrollbar_drag =>
-            {
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.hscrollbar_drag => {
                 state.hscrollbar_drag = false;
                 shell.capture_event();
                 return;
             }
-            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left))
-                if on_bar.is_some() =>
-            {
+            Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) if on_bar.is_some() => {
                 let bar = on_bar.unwrap();
                 state.scrollbar_drag = true;
                 let lines = bar.top_at(cursor.position().unwrap().y) - bar.top;
@@ -1013,9 +880,7 @@ where
                 shell.capture_event();
                 return;
             }
-            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left))
-                if state.scrollbar_drag =>
-            {
+            Event::Mouse(mouse::Event::ButtonReleased(mouse::Button::Left)) if state.scrollbar_drag => {
                 state.scrollbar_drag = false;
                 shell.capture_event();
                 return;
@@ -1023,10 +888,7 @@ where
             _ => {}
         }
 
-        let is_redraw = matches!(
-            event,
-            Event::Window(window::Event::RedrawRequested(_now)),
-        );
+        let is_redraw = matches!(event, Event::Window(window::Event::RedrawRequested(_now)),);
 
         match event {
             Event::Window(window::Event::Unfocused) => {
@@ -1049,14 +911,9 @@ where
                     focus.now = *now;
 
                     let millis_until_redraw =
-                        Focus::CURSOR_BLINK_INTERVAL_MILLIS
-                            - (focus.now - focus.updated_at).as_millis()
-                                % Focus::CURSOR_BLINK_INTERVAL_MILLIS;
+                        Focus::CURSOR_BLINK_INTERVAL_MILLIS - (focus.now - focus.updated_at).as_millis() % Focus::CURSOR_BLINK_INTERVAL_MILLIS;
 
-                    shell.request_redraw_at(
-                        focus.now
-                            + Duration::from_millis(millis_until_redraw as u64),
-                    );
+                    shell.request_redraw_at(focus.now + Duration::from_millis(millis_until_redraw as u64));
                 }
             }
             _ => {}
@@ -1064,21 +921,11 @@ where
 
         let horizontal = self.content.0.borrow().horizontal;
 
-        if let Some(update) = Update::from_event(
-            event,
-            state,
-            layout.bounds(),
-            self.padding,
-            horizontal,
-            cursor,
-            self.key_binding.as_deref(),
-        ) {
+        if let Some(update) = Update::from_event(event, state, layout.bounds(), self.padding, horizontal, cursor, self.key_binding.as_deref()) {
             match update {
                 Update::Click(click) => {
                     let action = match click.kind() {
-                        mouse::click::Kind::Single => {
-                            Action::Click(click.position())
-                        }
+                        mouse::click::Kind::Single => Action::Click(click.position()),
                         mouse::click::Kind::Double => Action::SelectWord,
                         mouse::click::Kind::Triple => Action::SelectLine,
                     };
@@ -1106,16 +953,13 @@ where
                     let lines = lines + state.partial_scroll;
                     state.partial_scroll = lines.fract();
 
-                    shell.publish(on_edit(Action::Scroll {
-                        lines: lines as i32,
-                    }));
+                    shell.publish(on_edit(Action::Scroll { lines: lines as i32 }));
                     shell.capture_event();
                 }
                 Update::ScrollX(dx) => {
                     let text_width = bounds.shrink(self.padding).width;
                     let mut internal = self.content.0.borrow_mut();
-                    let max_offset =
-                        self.max_horizontal(internal.content_width, text_width);
+                    let max_offset = self.max_horizontal(internal.content_width, text_width);
 
                     if max_offset > 0.0 {
                         let next = (internal.horizontal + dx).clamp(0.0, max_offset);
@@ -1126,8 +970,7 @@ where
                 }
                 Update::InputMethod(update) => match update {
                     Ime::Toggle(is_open) => {
-                        state.preedit =
-                            is_open.then(input_method::Preedit::new);
+                        state.preedit = is_open.then(input_method::Preedit::new);
 
                         shell.request_redraw();
                     }
@@ -1141,17 +984,11 @@ where
                         shell.request_redraw();
                     }
                     Ime::Commit(text) => {
-                        shell.publish(on_edit(Action::Edit(Edit::Paste(
-                            Arc::new(text),
-                        ))));
+                        shell.publish(on_edit(Action::Edit(Edit::Paste(Arc::new(text)))));
                     }
                 },
                 Update::Binding(binding) => {
-                    fn apply_binding<
-                        H: text::Highlighter,
-                        R: text::Renderer,
-                        Message,
-                    >(
+                    fn apply_binding<H: text::Highlighter, R: text::Renderer, Message>(
                         binding: Binding<Message>,
                         content: &Content<R>,
                         state: &mut State<H>,
@@ -1159,8 +996,7 @@ where
                         clipboard: &mut dyn Clipboard,
                         shell: &mut Shell<'_, Message>,
                     ) {
-                        let mut publish =
-                            |action| shell.publish(on_edit(action));
+                        let mut publish = |action| shell.publish(on_edit(action));
 
                         match binding {
                             Binding::Unfocus => {
@@ -1169,29 +1005,19 @@ where
                             }
                             Binding::Copy => {
                                 if let Some(selection) = content.selection() {
-                                    clipboard.write(
-                                        clipboard::Kind::Standard,
-                                        selection,
-                                    );
+                                    clipboard.write(clipboard::Kind::Standard, selection);
                                 }
                             }
                             Binding::Cut => {
                                 if let Some(selection) = content.selection() {
-                                    clipboard.write(
-                                        clipboard::Kind::Standard,
-                                        selection,
-                                    );
+                                    clipboard.write(clipboard::Kind::Standard, selection);
 
                                     publish(Action::Edit(Edit::Delete));
                                 }
                             }
                             Binding::Paste => {
-                                if let Some(contents) =
-                                    clipboard.read(clipboard::Kind::Standard)
-                                {
-                                    publish(Action::Edit(Edit::Paste(
-                                        Arc::new(contents),
-                                    )));
+                                if let Some(contents) = clipboard.read(clipboard::Kind::Standard) {
+                                    publish(Action::Edit(Edit::Paste(Arc::new(contents))));
                                 }
                             }
                             Binding::Move(motion) => {
@@ -1223,10 +1049,7 @@ where
                             }
                             Binding::Sequence(sequence) => {
                                 for binding in sequence {
-                                    apply_binding(
-                                        binding, content, state, on_edit,
-                                        clipboard, shell,
-                                    );
+                                    apply_binding(binding, content, state, on_edit, clipboard, shell);
                                 }
                             }
                             Binding::Custom(message) => {
@@ -1239,14 +1062,7 @@ where
                         shell.capture_event();
                     }
 
-                    apply_binding(
-                        binding,
-                        self.content,
-                        state,
-                        on_edit,
-                        clipboard,
-                        shell,
-                    );
+                    apply_binding(binding, self.content, state, on_edit, clipboard, shell);
 
                     if let Some(focus) = &mut state.focus {
                         focus.updated_at = Instant::now();
@@ -1273,13 +1089,8 @@ where
         if is_redraw {
             self.last_status = Some(status);
 
-            shell.request_input_method(
-                &self.input_method(state, renderer, layout),
-            );
-        } else if self
-            .last_status
-            .is_some_and(|last_status| status != last_status)
-        {
+            shell.request_input_method(&self.input_method(state, renderer, layout));
+        } else if self.last_status.is_some_and(|last_status| status != last_status) {
             shell.request_redraw();
         }
     }
@@ -1306,25 +1117,16 @@ where
 
         let theme_name = theme.name();
 
-        if state
-            .last_theme
-            .borrow()
-            .as_ref()
-            .is_none_or(|last_theme| last_theme != theme_name)
-        {
+        if state.last_theme.borrow().as_ref().is_none_or(|last_theme| last_theme != theme_name) {
             state.highlighter.borrow_mut().change_line(0);
-            let _ =
-                state.last_theme.borrow_mut().replace(theme_name.to_owned());
+            let _ = state.last_theme.borrow_mut().replace(theme_name.to_owned());
         }
 
-        internal.editor.highlight(
-            font,
-            state.highlighter.borrow_mut().deref_mut(),
-            |highlight| (self.highlighter_format)(highlight, theme),
-        );
+        internal.editor.highlight(font, state.highlighter.borrow_mut().deref_mut(), |highlight| {
+            (self.highlighter_format)(highlight, theme)
+        });
 
-        let style = theme
-            .style(&self.class, self.last_status.unwrap_or(Status::Active));
+        let style = theme.style(&self.class, self.last_status.unwrap_or(Status::Active));
 
         renderer.fill_quad(
             renderer::Quad {
@@ -1349,23 +1151,14 @@ where
             };
 
             for line in scroll.line..line_count {
-                let top = line_top(
-                    text_bounds.y,
-                    line,
-                    scroll.line,
-                    scroll.vertical,
-                    scroll.line_height,
-                );
+                let top = line_top(text_bounds.y, line, scroll.line, scroll.vertical, scroll.line_height);
 
                 if top >= text_bottom {
                     break;
                 }
 
                 if let Some(Some(color)) = self.line_backgrounds.get(line) {
-                    let rect = Rectangle::new(
-                        Point::new(visible.x, top),
-                        Size::new(visible.width, scroll.line_height),
-                    );
+                    let rect = Rectangle::new(Point::new(visible.x, top), Size::new(visible.width, scroll.line_height));
 
                     if let Some(clipped) = visible.intersection(&rect) {
                         renderer.fill_quad(
@@ -1386,9 +1179,7 @@ where
                     Text {
                         content: placeholder.into_owned(),
                         bounds: text_bounds.size(),
-                        size: self
-                            .text_size
-                            .unwrap_or_else(|| renderer.default_size()),
+                        size: self.text_size.unwrap_or_else(|| renderer.default_size()),
                         line_height: self.line_height,
                         font,
                         align_x: text::Alignment::Default,
@@ -1410,28 +1201,20 @@ where
             );
         }
 
-        let translation = text_bounds.position() - Point::ORIGIN
-            - Vector::new(internal.horizontal, 0.0);
+        let translation = text_bounds.position() - Point::ORIGIN - Vector::new(internal.horizontal, 0.0);
 
         if let Some(focus) = state.focus.as_ref() {
             match internal.editor.selection() {
                 Selection::Caret(position) if focus.is_cursor_visible() => {
-                    let cursor =
-                        Rectangle::new(
-                            position + translation,
-                            Size::new(
-                                1.0,
-                                self.line_height
-                                    .to_absolute(self.text_size.unwrap_or_else(
-                                        || renderer.default_size(),
-                                    ))
-                                    .into(),
-                            ),
-                        );
+                    let cursor = Rectangle::new(
+                        position + translation,
+                        Size::new(
+                            1.0,
+                            self.line_height.to_absolute(self.text_size.unwrap_or_else(|| renderer.default_size())).into(),
+                        ),
+                    );
 
-                    if let Some(clipped_cursor) =
-                        text_bounds.intersection(&cursor)
-                    {
+                    if let Some(clipped_cursor) = text_bounds.intersection(&cursor) {
                         renderer.fill_quad(
                             renderer::Quad {
                                 bounds: clipped_cursor,
@@ -1442,9 +1225,7 @@ where
                     }
                 }
                 Selection::Range(ranges) => {
-                    for range in ranges.into_iter().filter_map(|range| {
-                        text_bounds.intersection(&(range + translation))
-                    }) {
+                    for range in ranges.into_iter().filter_map(|range| text_bounds.intersection(&(range + translation))) {
                         renderer.fill_quad(
                             renderer::Quad {
                                 bounds: range,
@@ -1462,10 +1243,7 @@ where
         track.a *= 0.12;
         let mut thumb = style.selection;
         thumb.a = 0.7;
-        let bars = [
-            scrollbar.map(|bar| (bar.track, bar.thumb)),
-            hscrollbar.map(|bar| (bar.track, bar.thumb)),
-        ];
+        let bars = [scrollbar.map(|bar| (bar.track, bar.thumb)), hscrollbar.map(|bar| (bar.track, bar.thumb))];
         for (track_rect, thumb_rect) in bars.into_iter().flatten() {
             for (rect, color) in [(track_rect, track), (thumb_rect, thumb)] {
                 renderer.fill_quad(
@@ -1495,15 +1273,11 @@ where
 
         if cursor.is_over(layout.bounds()) {
             let bounds = layout.bounds();
-            let on_track = |bar: Option<Rectangle>| {
-                bar.is_some_and(|track| cursor.position().is_some_and(|p| track.contains(p)))
-            };
+            let on_track = |bar: Option<Rectangle>| bar.is_some_and(|track| cursor.position().is_some_and(|p| track.contains(p)));
             let vertical = self.scrollbar(bounds);
             let horizontal = self.horizontal_scrollbar(bounds, vertical.is_some());
 
-            if on_track(vertical.map(|bar| bar.track))
-                || on_track(horizontal.map(|bar| bar.track))
-            {
+            if on_track(vertical.map(|bar| bar.track)) || on_track(horizontal.map(|bar| bar.track)) {
                 mouse::Interaction::Grab
             } else if is_disabled {
                 mouse::Interaction::NotAllowed
@@ -1515,31 +1289,21 @@ where
         }
     }
 
-    fn operate(
-        &mut self,
-        tree: &mut widget::Tree,
-        layout: Layout<'_>,
-        _renderer: &Renderer,
-        operation: &mut dyn widget::Operation,
-    ) {
+    fn operate(&mut self, tree: &mut widget::Tree, layout: Layout<'_>, _renderer: &Renderer, operation: &mut dyn widget::Operation) {
         let state = tree.state.downcast_mut::<State<Highlighter>>();
 
         operation.focusable(self.id.as_ref(), layout.bounds(), state);
     }
 }
 
-impl<'a, Highlighter, Message, Theme, Renderer>
-    From<TextEditor<'a, Highlighter, Message, Theme, Renderer>>
-    for Element<'a, Message, Theme, Renderer>
+impl<'a, Highlighter, Message, Theme, Renderer> From<TextEditor<'a, Highlighter, Message, Theme, Renderer>> for Element<'a, Message, Theme, Renderer>
 where
     Highlighter: text::Highlighter,
     Message: 'a,
     Theme: Catalog + 'a,
     Renderer: text::Renderer,
 {
-    fn from(
-        text_editor: TextEditor<'a, Highlighter, Message, Theme, Renderer>,
-    ) -> Self {
+    fn from(text_editor: TextEditor<'a, Highlighter, Message, Theme, Renderer>) -> Self {
         Self::new(text_editor)
     }
 }
@@ -1556,10 +1320,7 @@ enum Update<Message> {
 
 enum Ime {
     Toggle(bool),
-    Preedit {
-        content: String,
-        selection: Option<ops::Range<usize>>,
-    },
+    Preedit { content: String, selection: Option<ops::Range<usize>> },
     Commit(String),
 }
 
@@ -1579,15 +1340,9 @@ impl<Message> Update<Message> {
             Event::Mouse(event) => match event {
                 mouse::Event::ButtonPressed(mouse::Button::Left) => {
                     if let Some(cursor_position) = cursor.position_in(bounds) {
-                        let cursor_position = cursor_position
-                            - Vector::new(padding.left, padding.top)
-                            + Vector::new(horizontal, 0.0);
+                        let cursor_position = cursor_position - Vector::new(padding.left, padding.top) + Vector::new(horizontal, 0.0);
 
-                        let click = mouse::Click::new(
-                            cursor_position,
-                            mouse::Button::Left,
-                            state.last_click,
-                        );
+                        let click = mouse::Click::new(cursor_position, mouse::Button::Left, state.last_click);
 
                         Some(Update::Click(click))
                     } else if state.focus.is_some() {
@@ -1596,26 +1351,18 @@ impl<Message> Update<Message> {
                         None
                     }
                 }
-                mouse::Event::ButtonReleased(mouse::Button::Left) => {
-                    Some(Update::Release)
-                }
+                mouse::Event::ButtonReleased(mouse::Button::Left) => Some(Update::Release),
                 mouse::Event::CursorMoved { .. } => match state.drag_click {
                     Some(mouse::click::Kind::Single) => {
-                        let cursor_position = cursor.position_in(bounds)?
-                            - Vector::new(padding.left, padding.top)
-                            + Vector::new(horizontal, 0.0);
+                        let cursor_position = cursor.position_in(bounds)? - Vector::new(padding.left, padding.top) + Vector::new(horizontal, 0.0);
 
                         Some(Update::Drag(cursor_position))
                     }
                     _ => None,
                 },
-                mouse::Event::WheelScrolled { delta }
-                    if cursor.is_over(bounds) =>
-                {
+                mouse::Event::WheelScrolled { delta } if cursor.is_over(bounds) => {
                     let (x, y) = match *delta {
-                        mouse::ScrollDelta::Lines { x, y } => {
-                            (x * WHEEL_COLUMN_PX, y * WHEEL_COLUMN_PX)
-                        }
+                        mouse::ScrollDelta::Lines { x, y } => (x * WHEEL_COLUMN_PX, y * WHEEL_COLUMN_PX),
                         mouse::ScrollDelta::Pixels { x, y } => (x, y),
                     };
 
@@ -1640,24 +1387,13 @@ impl<Message> Update<Message> {
             },
             Event::InputMethod(event) => match event {
                 input_method::Event::Opened | input_method::Event::Closed => {
-                    Some(Update::InputMethod(Ime::Toggle(matches!(
-                        event,
-                        input_method::Event::Opened
-                    ))))
+                    Some(Update::InputMethod(Ime::Toggle(matches!(event, input_method::Event::Opened))))
                 }
-                input_method::Event::Preedit(content, selection)
-                    if state.focus.is_some() =>
-                {
-                    Some(Update::InputMethod(Ime::Preedit {
-                        content: content.clone(),
-                        selection: selection.clone(),
-                    }))
-                }
-                input_method::Event::Commit(content)
-                    if state.focus.is_some() =>
-                {
-                    Some(Update::InputMethod(Ime::Commit(content.clone())))
-                }
+                input_method::Event::Preedit(content, selection) if state.focus.is_some() => Some(Update::InputMethod(Ime::Preedit {
+                    content: content.clone(),
+                    selection: selection.clone(),
+                })),
+                input_method::Event::Commit(content) if state.focus.is_some() => Some(Update::InputMethod(Ime::Commit(content.clone()))),
                 _ => None,
             },
             Event::Keyboard(keyboard::Event::KeyPressed {
@@ -1699,9 +1435,7 @@ impl<Message> Update<Message> {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        HScrollbar, Scrollbar, caret_x, follow_offset, line_at, line_top,
-    };
+    use super::{HScrollbar, Scrollbar, caret_x, follow_offset, line_at, line_top};
     use iced::widget::text_editor::Selection;
     use iced::{Point, Rectangle, Size};
 

@@ -122,7 +122,11 @@ mod tests {
 
         save_disabled_dlcs(&dir, &dir.join("backups"), &["dlc/y".into()]).unwrap();
         let read = DlcLoad::read(&dir).unwrap();
-        assert_eq!((read.enabled_mods.as_slice(), read.disabled_dlcs.as_slice()), (["mod/b.mod".to_owned(), "mod/a.mod".to_owned()].as_slice(), ["dlc/y".to_owned()].as_slice()), "keeps the load order");
+        assert_eq!(
+            (read.enabled_mods.as_slice(), read.disabled_dlcs.as_slice()),
+            (["mod/b.mod".to_owned(), "mod/a.mod".to_owned()].as_slice(), ["dlc/y".to_owned()].as_slice()),
+            "keeps the load order"
+        );
 
         std::fs::remove_dir_all(dir).unwrap();
     }

@@ -43,7 +43,11 @@ pub struct Target {
 impl Target {
     /// The patch of the collection `collection`, kept in `folder`.
     pub fn new(folder: &str, collection: &str) -> Self {
-        Self { folder: folder.to_owned(), name: format!("{collection} (Patch)"), dir: None }
+        Self {
+            folder: folder.to_owned(),
+            name: format!("{collection} (Patch)"),
+            dir: None,
+        }
     }
 
     /// The same patch, kept in `dir` (`None`: the user's `mod` folder).
@@ -82,11 +86,22 @@ pub fn is_patch(id: &str) -> bool {
 /// A folder for a new patch of the collection `collection`, unlike any
 /// `taken` says is in use.
 pub fn folder_for(collection: &str, taken: impl Fn(&str) -> bool) -> String {
-    let slug: String = collection.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let slug: String = collection
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
     let slug = slug.split('_').filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_");
-    let slug: String = if slug.is_empty() { "collection".into() } else { slug.chars().take(40).collect() };
+    let slug: String = if slug.is_empty() {
+        "collection".into()
+    } else {
+        slug.chars().take(40).collect()
+    };
     let base = format!("{FOLDER_PREFIX}{slug}");
-    (1..).map(|n| if n == 1 { base.clone() } else { format!("{base}_{n}") }).find(|f| !taken(f)).unwrap()
+    (1..)
+        .map(|n| if n == 1 { base.clone() } else { format!("{base}_{n}") })
+        .find(|f| !taken(f))
+        .unwrap()
 }
 
 /// UTF-8 sorts after every ASCII name, including `zzz_` and `~` prefixes
@@ -156,7 +171,12 @@ pub fn fingerprint(text: &str) -> String {
 
 impl Print {
     pub fn new(mod_id: &str, name: &str, file: &str, text: &str) -> Self {
-        Self { mod_id: mod_id.into(), name: name.into(), file: file.into(), hash: fingerprint(text) }
+        Self {
+            mod_id: mod_id.into(),
+            name: name.into(),
+            file: file.into(),
+            hash: fingerprint(text),
+        }
     }
 }
 
@@ -226,7 +246,9 @@ pub fn object_prints(category: &str, key: &str, game_dir: Option<&Path>, mods: &
     let vanilla = game_dir.and_then(|dir| super::source::vanilla(dir, category, key));
     let mut prints: Vec<Print> = vanilla.iter().map(|v| Print::new(VANILLA, "Vanilla", &v.file, &v.text)).collect();
     for ((id, name, root), file) in mods {
-        let text = std::fs::read(root.join(file)).ok().and_then(|b| super::source::extract(category, key, &String::from_utf8_lossy(&b)));
+        let text = std::fs::read(root.join(file))
+            .ok()
+            .and_then(|b| super::source::extract(category, key, &String::from_utf8_lossy(&b)));
         if let Some(text) = text {
             prints.push(Print::new(id, name, file, &text));
         }
@@ -286,9 +308,17 @@ impl Manifest {
             .chain(manifest.files.iter().flat_map(|f| f.prints.iter().map(|p| &p.file)))
             .find(|p| !is_inside(p));
         if let Some(path) = unsafe_path {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("the patch lists \"{path}\", which is outside its folder")));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the patch lists \"{path}\", which is outside its folder"),
+            ));
         }
-        let bad_language = manifest.merges.iter().filter(|m| m.category == "localisation").filter_map(|m| m.key.split_once(':')).find(|(language, _)| !conflicts::is_language_header(language));
+        let bad_language = manifest
+            .merges
+            .iter()
+            .filter(|m| m.category == "localisation")
+            .filter_map(|m| m.key.split_once(':'))
+            .find(|(language, _)| !conflicts::is_language_header(language));
         let unsafe_script = manifest
             .merges
             .iter()
@@ -296,10 +326,16 @@ impl Manifest {
             .chain(manifest.files.iter().flat_map(|f| &f.scripts))
             .find(|name| super::inline_scripts::file_path(name).is_none());
         if let Some(name) = unsafe_script {
-            return Err(io::Error::new(io::ErrorKind::InvalidData, format!("the patch lists the inline script \"{name}\", which is not a safe path")));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the patch lists the inline script \"{name}\", which is not a safe path"),
+            ));
         }
         match bad_language {
-            Some((language, _)) => Err(io::Error::new(io::ErrorKind::InvalidData, format!("the patch lists the language \"{language}\", which is not one"))),
+            Some((language, _)) => Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("the patch lists the language \"{language}\", which is not one"),
+            )),
             None => Ok(manifest),
         }
     }
@@ -337,7 +373,11 @@ impl Patch {
             Err(e) if e.kind() == io::ErrorKind::NotFound => Manifest::default(),
             Err(e) => return Err(e),
         };
-        let mut patch = Self { root, target: target.clone(), manifest };
+        let mut patch = Self {
+            root,
+            target: target.clone(),
+            manifest,
+        };
         patch.rename_misplaced()?;
         Ok(patch)
     }
@@ -425,7 +465,14 @@ impl Patch {
         crate::diagnostics::outcome("patch", || format!("Saved {path} to {}", self.target.name), result)
     }
 
-    fn save_file_unlogged(&mut self, user_dir: &Path, game_version: Option<&str>, path: &str, contents: impl AsRef<[u8]>, prints: Vec<Print>) -> io::Result<()> {
+    fn save_file_unlogged(
+        &mut self,
+        user_dir: &Path,
+        game_version: Option<&str>,
+        path: &str,
+        contents: impl AsRef<[u8]>,
+        prints: Vec<Print>,
+    ) -> io::Result<()> {
         if !is_inside(path) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{path} is outside the patch folder")));
         }
@@ -441,7 +488,13 @@ impl Patch {
             .find(|f| f.path.eq_ignore_ascii_case(path))
             .map(|f| f.scripts.clone())
             .unwrap_or_default();
-        let merge = FileMerge { path: path.to_owned(), sources, prints, game_version: game_version.map(str::to_owned), scripts };
+        let merge = FileMerge {
+            path: path.to_owned(),
+            sources,
+            prints,
+            game_version: game_version.map(str::to_owned),
+            scripts,
+        };
         match self.manifest.files.iter_mut().find(|f| f.path.eq_ignore_ascii_case(path)) {
             Some(existing) => *existing = merge,
             None => self.manifest.files.push(merge),
@@ -464,16 +517,8 @@ impl Patch {
             let merge = self.manifest.merges.remove(at);
             remove_if_present(&self.root.join(&merge.file))?;
             for name in &merge.scripts {
-                let shared = self
-                    .manifest
-                    .merges
-                    .iter()
-                    .any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)))
-                    || self
-                        .manifest
-                        .files
-                        .iter()
-                        .any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)));
+                let shared = self.manifest.merges.iter().any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)))
+                    || self.manifest.files.iter().any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)));
                 if !shared {
                     self.remove_script(name)?;
                 }
@@ -485,16 +530,8 @@ impl Patch {
     /// Records the inline scripts merged with an object, removing script
     /// files the object no longer needs.
     pub fn set_scripts(&mut self, category: &str, key: &str, scripts: Vec<String>) -> io::Result<()> {
-        let safe: Vec<String> = scripts
-            .into_iter()
-            .filter(|name| super::inline_scripts::file_path(name).is_some())
-            .collect();
-        if let Some(at) = self
-            .manifest
-            .merges
-            .iter()
-            .position(|m| m.category == category && m.key == key)
-        {
+        let safe: Vec<String> = scripts.into_iter().filter(|name| super::inline_scripts::file_path(name).is_some()).collect();
+        if let Some(at) = self.manifest.merges.iter().position(|m| m.category == category && m.key == key) {
             let old = self.manifest.merges[at].scripts.clone();
             for name in old {
                 if safe.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
@@ -506,11 +543,7 @@ impl Patch {
                     .iter()
                     .enumerate()
                     .any(|(i, m)| i != at && m.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)))
-                    || self
-                        .manifest
-                        .files
-                        .iter()
-                        .any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)));
+                    || self.manifest.files.iter().any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)));
                 if !shared {
                     self.remove_script(&name)?;
                 }
@@ -525,40 +558,24 @@ impl Patch {
             return Ok(());
         };
         remove_if_present(&self.root.join(&path))?;
-        self.manifest
-            .files
-            .retain(|f| !f.path.eq_ignore_ascii_case(&path));
+        self.manifest.files.retain(|f| !f.path.eq_ignore_ascii_case(&path));
         for file in &mut self.manifest.files {
-            file.scripts.retain(|n| {
-                !super::inline_scripts::file_path(n)
-                    .is_some_and(|script| script.eq_ignore_ascii_case(&path))
-            });
+            file.scripts
+                .retain(|n| !super::inline_scripts::file_path(n).is_some_and(|script| script.eq_ignore_ascii_case(&path)));
         }
         Ok(())
     }
 
     /// Records the inline scripts merged with objects in a file.
     pub fn set_file_scripts(&mut self, path: &str, scripts: Vec<String>) -> io::Result<()> {
-        let safe: Vec<String> = scripts
-            .into_iter()
-            .filter(|name| super::inline_scripts::file_path(name).is_some())
-            .collect();
-        if let Some(at) = self
-            .manifest
-            .files
-            .iter()
-            .position(|f| f.path.eq_ignore_ascii_case(path))
-        {
+        let safe: Vec<String> = scripts.into_iter().filter(|name| super::inline_scripts::file_path(name).is_some()).collect();
+        if let Some(at) = self.manifest.files.iter().position(|f| f.path.eq_ignore_ascii_case(path)) {
             let old = self.manifest.files[at].scripts.clone();
             for name in old {
                 if safe.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
                     continue;
                 }
-                let shared = self
-                    .manifest
-                    .merges
-                    .iter()
-                    .any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)))
+                let shared = self.manifest.merges.iter().any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)))
                     || self
                         .manifest
                         .files
@@ -585,26 +602,17 @@ impl Patch {
             let merge = self.manifest.files.remove(at);
             remove_if_present(&self.root.join(&merge.path))?;
             for name in &merge.scripts {
-                let shared = self
-                    .manifest
-                    .merges
-                    .iter()
-                    .any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)))
-                    || self
-                        .manifest
-                        .files
-                        .iter()
-                        .any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)));
+                let shared = self.manifest.merges.iter().any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)))
+                    || self.manifest.files.iter().any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)));
                 if !shared {
                     self.remove_script(name)?;
                 }
             }
         }
         for merge in &mut self.manifest.merges {
-            merge.scripts.retain(|name| {
-                !super::inline_scripts::file_path(name)
-                    .is_some_and(|script| script.eq_ignore_ascii_case(path))
-            });
+            merge
+                .scripts
+                .retain(|name| !super::inline_scripts::file_path(name).is_some_and(|script| script.eq_ignore_ascii_case(path)));
         }
         self.write_manifest()
     }
@@ -624,18 +632,34 @@ impl Patch {
         for m in &self.manifest.merges {
             let read = |root: &Path, file: &str| sources.object(root, file, &m.category, &m.key);
             if let Some((i, now, prints)) = picked_update(&m.script, &m.prints, roots, game_dir, &read) {
-                picks.push(Pick { object: Some((m.category.clone(), m.key.clone())), path: m.file.clone(), name: m.prints[i].name.clone(), contents: now.into_bytes(), prints });
+                picks.push(Pick {
+                    object: Some((m.category.clone(), m.key.clone())),
+                    path: m.file.clone(),
+                    name: m.prints[i].name.clone(),
+                    contents: now.into_bytes(),
+                    prints,
+                });
             }
         }
         for f in &self.manifest.files {
             let Some(kept) = read_text(&self.root, &f.path) else { continue };
             let read = |root: &Path, file: &str| sources.text(root, file).map(|t| t.as_str().to_owned());
-            let Some((i, _, prints)) = picked_update(&kept, &f.prints, roots, game_dir, &read) else { continue };
+            let Some((i, _, prints)) = picked_update(&kept, &f.prints, roots, game_dir, &read) else {
+                continue;
+            };
             // The file as the mod ships it, byte for byte.
             let Some(root) = roots.get(&f.prints[i].mod_id) else { continue };
-            let Some(path) = super::source::contained(root, &f.prints[i].file) else { continue };
+            let Some(path) = super::source::contained(root, &f.prints[i].file) else {
+                continue;
+            };
             let Some(contents) = std::fs::read(path).ok() else { continue };
-            picks.push(Pick { object: None, path: f.path.clone(), name: f.prints[i].name.clone(), contents, prints });
+            picks.push(Pick {
+                object: None,
+                path: f.path.clone(),
+                name: f.prints[i].name.clone(),
+                contents,
+                prints,
+            });
         }
         picks
     }
@@ -670,7 +694,9 @@ impl Patch {
     /// file. That bookkeeping is saved if it changed.
     #[cfg(test)]
     pub fn recheck(&mut self, roots: &HashMap<String, PathBuf>, game_version: Option<&str>) -> Vec<Stale> {
-        self.recheck_with(roots, game_version, &Sources::default(), &|_, _| Vec::new(), &|_, _| Vec::new(), &|_| Vec::new())
+        self.recheck_with(roots, game_version, &Sources::default(), &|_, _| Vec::new(), &|_, _| Vec::new(), &|_| {
+            Vec::new()
+        })
     }
 
     /// [`Patch::check`], with each entry's pick marked as
@@ -703,10 +729,20 @@ impl Patch {
         let sources = Sources::default();
         let previous = std::cell::OnceCell::new();
         let previous_game = |category: &str, key: &str| {
-            let snapshots = previous.get_or_init(|| game_version.map(|v| super::base_game::older(&super::base_game::dir(), v).collect::<Vec<_>>()).unwrap_or_default());
+            let snapshots = previous.get_or_init(|| {
+                game_version
+                    .map(|v| super::base_game::older(&super::base_game::dir(), v).collect::<Vec<_>>())
+                    .unwrap_or_default()
+            });
             snapshots
                 .iter()
-                .filter_map(|s| s.get(category, key).map(|saved| Source { label: s.version.clone(), file: saved.file.clone(), text: saved.text.clone() }))
+                .filter_map(|s| {
+                    s.get(category, key).map(|saved| Source {
+                        label: s.version.clone(),
+                        file: saved.file.clone(),
+                        text: saved.text.clone(),
+                    })
+                })
                 .collect()
         };
         let mut stale = self.recheck_with(roots, game_version, &sources, &previous_game, definitions, shippers);
@@ -757,7 +793,16 @@ impl Patch {
         for m in &mut self.manifest.merges {
             let (category, key) = (m.category.clone(), m.key.clone());
             if m.prints.is_empty() {
-                stale.push(Stale { object: Some((category, key)), path: m.file.clone(), reasons: vec![UNTRACKED.to_owned()], untracked: true, base_game: false, content: false, unmerged: false, pick: None });
+                stale.push(Stale {
+                    object: Some((category, key)),
+                    path: m.file.clone(),
+                    reasons: vec![UNTRACKED.to_owned()],
+                    untracked: true,
+                    base_game: false,
+                    content: false,
+                    unmerged: false,
+                    pick: None,
+                });
                 continue;
             }
             let read = |root: &Path, file: &str| sources.object(root, file, &category, &key);
@@ -827,7 +872,9 @@ impl Patch {
             for (id, name, _) in definitions(&category, &key) {
                 if id != VANILLA && !known.contains(id.as_str()) && reported.insert(id) {
                     unmerged = true;
-                    check.reasons.push(tf!("{name} also defines this, but the saved merge was made without it", name = &name));
+                    check
+                        .reasons
+                        .push(tf!("{name} also defines this, but the saved merge was made without it", name = &name));
                 }
             }
             dirty |= check.confirm(&mut m.game_version, game_dir, game_version);
@@ -837,7 +884,11 @@ impl Patch {
                 if m.accepted.as_deref() != Some(hash.as_str()) {
                     // One source's version kept whole is a deliberate choice.
                     let kept_whole = m.prints.iter().any(|p| p.mod_id != VANILLA && p.hash == hash);
-                    let outcome = if kept_whole { MergeContent::Clean } else { merge_content(m, roots, sources, previous_game) };
+                    let outcome = if kept_whole {
+                        MergeContent::Clean
+                    } else {
+                        merge_content(m, roots, sources, previous_game)
+                    };
                     match outcome {
                         MergeContent::Problems(problems) => {
                             check.reasons.push(tf!(
@@ -855,12 +906,30 @@ impl Patch {
                 }
             }
             if !check.reasons.is_empty() {
-                stale.push(Stale { object: Some((category, key)), path: m.file.clone(), base_game: check.base_game, reasons: check.reasons, untracked: false, content, unmerged, pick: None });
+                stale.push(Stale {
+                    object: Some((category, key)),
+                    path: m.file.clone(),
+                    base_game: check.base_game,
+                    reasons: check.reasons,
+                    untracked: false,
+                    content,
+                    unmerged,
+                    pick: None,
+                });
             }
         }
         for f in &mut self.manifest.files {
             if f.prints.is_empty() {
-                stale.push(Stale { object: None, path: f.path.clone(), reasons: vec![UNTRACKED.to_owned()], untracked: true, base_game: false, content: false, unmerged: false, pick: None });
+                stale.push(Stale {
+                    object: None,
+                    path: f.path.clone(),
+                    reasons: vec![UNTRACKED.to_owned()],
+                    untracked: true,
+                    base_game: false,
+                    content: false,
+                    unmerged: false,
+                    pick: None,
+                });
                 continue;
             }
             let read = |root: &Path, file: &str| sources.text(root, file).map(|t| t.as_str().to_owned());
@@ -892,12 +961,23 @@ impl Patch {
             for (id, name) in shippers(&f.path) {
                 if id != VANILLA && !known.contains(id.as_str()) && reported.insert(id) {
                     unmerged = true;
-                    check.reasons.push(tf!("{name} also ships this file, but the saved merge was made without it", name = &name));
+                    check
+                        .reasons
+                        .push(tf!("{name} also ships this file, but the saved merge was made without it", name = &name));
                 }
             }
             dirty |= check.confirm(&mut f.game_version, game_dir, game_version);
             if !check.reasons.is_empty() {
-                stale.push(Stale { object: None, path: f.path.clone(), base_game: check.base_game, reasons: check.reasons, untracked: false, content: false, unmerged, pick: None });
+                stale.push(Stale {
+                    object: None,
+                    path: f.path.clone(),
+                    base_game: check.base_game,
+                    reasons: check.reasons,
+                    untracked: false,
+                    content: false,
+                    unmerged,
+                    pick: None,
+                });
             }
         }
         if dirty && let Err(e) = self.write_manifest() {
@@ -987,13 +1067,31 @@ impl Patch {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn save_at(&mut self, user_dir: &Path, game_version: Option<&str>, category: &str, key: &str, file: &str, script: &str, prints: Vec<Print>) -> io::Result<()> {
+    fn save_at(
+        &mut self,
+        user_dir: &Path,
+        game_version: Option<&str>,
+        category: &str,
+        key: &str,
+        file: &str,
+        script: &str,
+        prints: Vec<Print>,
+    ) -> io::Result<()> {
         let result = self.save_unlogged(user_dir, game_version, category, key, file, script, prints);
         crate::diagnostics::outcome("patch", || format!("Saved {category}/{key} to {}", self.target.name), result)
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn save_unlogged(&mut self, user_dir: &Path, game_version: Option<&str>, category: &str, key: &str, file: &str, script: &str, prints: Vec<Print>) -> io::Result<()> {
+    fn save_unlogged(
+        &mut self,
+        user_dir: &Path,
+        game_version: Option<&str>,
+        category: &str,
+        key: &str,
+        file: &str,
+        script: &str,
+        prints: Vec<Print>,
+    ) -> io::Result<()> {
         let sources = prints.iter().filter(|p| p.mod_id != VANILLA).map(|p| p.name.clone()).collect();
         self.write_descriptors(user_dir, game_version)?;
         let file = file.to_owned();
@@ -1014,7 +1112,17 @@ impl Patch {
             .iter()
             .find(|m| m.category == category && m.key == key && m.script == script)
             .and_then(|m| m.accepted.clone());
-        let merge = Merge { category: category.into(), key: key.into(), script: script.into(), sources, file, prints, game_version: game_version.map(str::to_owned), scripts, accepted };
+        let merge = Merge {
+            category: category.into(),
+            key: key.into(),
+            script: script.into(),
+            sources,
+            file,
+            prints,
+            game_version: game_version.map(str::to_owned),
+            scripts,
+            accepted,
+        };
         match self.manifest.merges.iter_mut().find(|m| m.category == category && m.key == key) {
             Some(existing) => {
                 if existing.file != merge.file {
@@ -1030,7 +1138,10 @@ impl Patch {
     fn write_descriptors(&self, user_dir: &Path, game_version: Option<&str>) -> io::Result<()> {
         std::fs::create_dir_all(&self.root)?;
         let version = supported_version(game_version);
-        let inner = format!("name=\"{}\"\ntags={{\n\t\"Fixes\"\n}}\nsupported_version=\"{version}\"\n", descriptor_text(&self.target.name));
+        let inner = format!(
+            "name=\"{}\"\ntags={{\n\t\"Fixes\"\n}}\nsupported_version=\"{version}\"\n",
+            descriptor_text(&self.target.name)
+        );
         write_atomic(&self.root.join("descriptor.mod"), inner.as_bytes())?;
         write_outer(user_dir, &self.target, &inner)
     }
@@ -1044,7 +1155,18 @@ pub fn link(user_dir: &Path, target: &Target) -> io::Result<()> {
     match std::fs::read_to_string(root.join("descriptor.mod")) {
         Ok(inner) => {
             let named = format!("name=\"{}\"", descriptor_text(&target.name));
-            let inner: String = inner.lines().map(|l| if l.trim_start().starts_with("name=") || l.trim_start().starts_with("name =") { named.as_str() } else { l }).collect::<Vec<_>>().join("\n") + "\n";
+            let inner: String = inner
+                .lines()
+                .map(|l| {
+                    if l.trim_start().starts_with("name=") || l.trim_start().starts_with("name =") {
+                        named.as_str()
+                    } else {
+                        l
+                    }
+                })
+                .collect::<Vec<_>>()
+                .join("\n")
+                + "\n";
             write_atomic(&root.join("descriptor.mod"), inner.as_bytes())?;
             write_outer(user_dir, target, &inner)
         }
@@ -1161,7 +1283,13 @@ impl Check {
 /// its new version and the updated prints. `read` gives a source's
 /// version from its folder and file; the base game is only checked when
 /// `game_dir` is known, as [`Patch::check`] does.
-fn picked_update(kept: &str, prints: &[Print], roots: &HashMap<String, PathBuf>, game_dir: Option<&Path>, read: &dyn Fn(&Path, &str) -> Option<String>) -> Option<(usize, String, Vec<Print>)> {
+fn picked_update(
+    kept: &str,
+    prints: &[Print],
+    roots: &HashMap<String, PathBuf>,
+    game_dir: Option<&Path>,
+    read: &dyn Fn(&Path, &str) -> Option<String>,
+) -> Option<(usize, String, Vec<Print>)> {
     let kept = fingerprint(kept);
     let picked = prints.iter().position(|p| p.mod_id != VANILLA && p.hash == kept)?;
     let mut now = None;
@@ -1196,11 +1324,15 @@ fn read_text(root: &Path, file: &str) -> Option<String> {
 /// A descriptor's `supported_version` for the installed game: `v4.5.3`
 /// gives `v4.5.*`, unknown gives `*`.
 pub fn supported_version(game_version: Option<&str>) -> String {
-    game_version.and_then(|v| v.rsplit_once('.')).map_or("*".to_owned(), |(major_minor, _)| format!("{major_minor}.*"))
+    game_version
+        .and_then(|v| v.rsplit_once('.'))
+        .map_or("*".to_owned(), |(major_minor, _)| format!("{major_minor}.*"))
 }
 
 fn safe_name(key: &str) -> String {
-    key.chars().map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' }).collect()
+    key.chars()
+        .map(|c| if c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.') { c } else { '_' })
+        .collect()
 }
 
 fn file_for(category: &str, key: &str) -> String {
@@ -1213,7 +1345,11 @@ fn file_for(category: &str, key: &str) -> String {
         let language: String = language.chars().map(|c| if c.is_ascii_lowercase() || c == '_' { c } else { '_' }).collect();
         let folder = language.strip_prefix("l_").unwrap_or(&language);
         let (raw_language, raw_name) = key.split_once(':').unwrap_or(("l_english", key));
-        let tag = if raw_language == language && raw_name == name { String::new() } else { key_hash(key) };
+        let tag = if raw_language == language && raw_name == name {
+            String::new()
+        } else {
+            key_hash(key)
+        };
         return format!("localisation/replace/{folder}/drukhal_{name}{tag}_{language}.yml");
     }
     let prefix = if conflicts::is_fios(category) { SORT_FIRST } else { SORT_LAST };
@@ -1272,7 +1408,9 @@ fn file_for_script(category: &str, key: &str, script: &str, prints: &[Print], ga
     }
     let Some(base) = event_base(script) else { return default };
     let Some(game_dir) = game_dir else { return default };
-    let Some(base_source) = super::source::vanilla(game_dir, "events", &base) else { return default };
+    let Some(base_source) = super::source::vanilla(game_dir, "events", &base) else {
+        return default;
+    };
     // The copy has to sort before every definition it replaces.
     let Some(target) = prints.iter().map(|p| p.file.as_str()).min_by_key(|f| f.to_ascii_lowercase()) else {
         return default;
@@ -1324,7 +1462,9 @@ fn merge_content(merge: &Merge, roots: &HashMap<String, PathBuf>, sources: &Sour
     let mut vanilla = None;
     let mut mods = Vec::new();
     for print in &merge.prints {
-        let Some(root) = roots.get(&print.mod_id) else { return MergeContent::Unavailable };
+        let Some(root) = roots.get(&print.mod_id) else {
+            return MergeContent::Unavailable;
+        };
         let Some(text) = sources.object(root, &print.file, &merge.category, &merge.key) else {
             return MergeContent::Unavailable;
         };
@@ -1362,7 +1502,6 @@ fn merge_content(merge: &Merge, roots: &HashMap<String, PathBuf>, sources: &Sour
         MergeContent::Problems(problems)
     }
 }
-
 
 fn render(category: &str, key: &str, script: &str) -> String {
     let script = script.trim();
@@ -1432,7 +1571,10 @@ mod tests {
         }
         let mut files: Vec<PathBuf> = manifest.files.iter().map(|f| dir.join(&f.path)).collect();
         script_files(&dir.join("common/inline_scripts"), &mut files);
-        let is_script = |p: &Path| p.extension().is_some_and(|e| ["txt", "gfx", "gui", "asset", "sfx", "yml"].iter().any(|x| e.eq_ignore_ascii_case(x)));
+        let is_script = |p: &Path| {
+            p.extension()
+                .is_some_and(|e| ["txt", "gfx", "gui", "asset", "sfx", "yml"].iter().any(|x| e.eq_ignore_ascii_case(x)))
+        };
         files.retain(|p| is_script(p));
         for path in &files {
             let relative = path.strip_prefix(&dir).unwrap().to_string_lossy().replace('\\', "/");
@@ -1448,7 +1590,10 @@ mod tests {
     #[test]
     fn names_each_collections_patch() {
         assert_eq!(folder_for("Main Campaign!", |_| false), "drukhal_patch_main_campaign");
-        assert_eq!(folder_for("Main Campaign", |f| f == "drukhal_patch_main_campaign"), "drukhal_patch_main_campaign_2");
+        assert_eq!(
+            folder_for("Main Campaign", |f| f == "drukhal_patch_main_campaign"),
+            "drukhal_patch_main_campaign_2"
+        );
         assert_eq!(folder_for("Ψ", |_| false), "drukhal_patch_collection");
         let t = Target::new("drukhal_patch_main", "Main");
         assert_eq!((t.id().as_str(), t.name.as_str()), ("mod/drukhal_patch_main.mod", "Main (Patch)"));
@@ -1484,10 +1629,20 @@ mod tests {
         patch.save(&user, None, "common/buildings", "a:b", "b = {}", vec![]).unwrap();
 
         assert_eq!(patch.manifest.merges.len(), 2);
-        assert_ne!(patch.get("common/buildings", "a b").unwrap().file, patch.get("common/buildings", "a:b").unwrap().file);
+        assert_ne!(
+            patch.get("common/buildings", "a b").unwrap().file,
+            patch.get("common/buildings", "a:b").unwrap().file
+        );
         let root = test_target().root(&user);
-        assert!(std::fs::read_to_string(root.join(&patch.get("common/buildings", "a b").unwrap().file)).unwrap().contains("a = {}"));
-        assert_eq!(file_for("localisation", "l_english:a b"), "localisation/replace/english/drukhal_a_b_c61402c1_l_english.yml");
+        assert!(
+            std::fs::read_to_string(root.join(&patch.get("common/buildings", "a b").unwrap().file))
+                .unwrap()
+                .contains("a = {}")
+        );
+        assert_eq!(
+            file_for("localisation", "l_english:a b"),
+            "localisation/replace/english/drukhal_a_b_c61402c1_l_english.yml"
+        );
         assert_ne!(file_for("localisation", "l_english:a b"), file_for("localisation", "l_english:a:b"));
         std::fs::remove_dir_all(user).unwrap();
     }
@@ -1510,7 +1665,11 @@ mod tests {
         let wanted = file_for("common/component_templates", "c");
         assert_eq!(patch.get("common/component_templates", "c").unwrap().file, wanted);
         assert!(root.join(&wanted).is_file() && !root.join(old).exists());
-        assert_eq!(Patch::open(&user, &test_target()).unwrap().get("common/component_templates", "c").unwrap().file, wanted, "saved");
+        assert_eq!(
+            Patch::open(&user, &test_target()).unwrap().get("common/component_templates", "c").unwrap().file,
+            wanted,
+            "saved"
+        );
         std::fs::remove_dir_all(user).unwrap();
     }
 
@@ -1523,25 +1682,39 @@ mod tests {
             std::fs::create_dir_all(dir.join("common/buildings")).unwrap();
         }
         std::fs::write(game.join("common/buildings/00.txt"), "lab = { cost = { minerals = 100 } }\n").unwrap();
-        std::fs::write(a.join("common/buildings/a.txt"), "lab = { cost = { minerals = 50 } planet_modifier = { job_researcher_add = 1 } }\n").unwrap();
+        std::fs::write(
+            a.join("common/buildings/a.txt"),
+            "lab = { cost = { minerals = 50 } planet_modifier = { job_researcher_add = 1 } }\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(user.join("mod")).unwrap();
 
         let prints = object_prints(
             "common/buildings",
             "lab",
             Some(&game),
-            &[(
-                ("mod/a.mod".to_owned(), "A".to_owned(), a.clone()),
-                "common/buildings/a.txt".to_owned(),
-            )],
+            &[(("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/a.txt".to_owned())],
         );
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         // The mod's planet_modifier is missing.
-        patch.save(&user, Some("v4.5.3"), "common/buildings", "lab", "lab = { cost = { minerals = 50 } }", prints.clone()).unwrap();
+        patch
+            .save(
+                &user,
+                Some("v4.5.3"),
+                "common/buildings",
+                "lab",
+                "lab = { cost = { minerals = 50 } }",
+                prints.clone(),
+            )
+            .unwrap();
         let roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), (VANILLA.to_owned(), game)].into();
         let stale = patch.check(&roots, Some("v4.5.3"));
         assert_eq!(stale.len(), 1, "{stale:?}");
-        assert!(stale[0].reasons.iter().any(|r| r.contains("Missing additions from A")), "{:?}", stale[0].reasons);
+        assert!(
+            stale[0].reasons.iter().any(|r| r.contains("Missing additions from A")),
+            "{:?}",
+            stale[0].reasons
+        );
         assert_eq!(patch.get("common/buildings", "lab").unwrap().accepted, None);
 
         // Accepting the merge keeps its current content without re-merging.
@@ -1567,19 +1740,13 @@ mod tests {
             "common/buildings",
             "lab",
             Some(&game),
-            &[(
-                ("mod/a.mod".to_owned(), "A".to_owned(), a.clone()),
-                "common/buildings/a.txt".to_owned(),
-            )],
+            &[(("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/a.txt".to_owned())],
         );
         let mut patch = Patch::open(&user, &test_target()).unwrap();
-        patch.save(&user, Some("v4.5.3"), "common/buildings", "lab", "lab = { cost = { minerals = 50 } }", prints).unwrap();
-        let roots: std::collections::HashMap<String, PathBuf> = [
-            ("mod/a.mod".to_owned(), a),
-            ("mod/b.mod".to_owned(), b),
-            (VANILLA.to_owned(), game),
-        ]
-        .into();
+        patch
+            .save(&user, Some("v4.5.3"), "common/buildings", "lab", "lab = { cost = { minerals = 50 } }", prints)
+            .unwrap();
+        let roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b), (VANILLA.to_owned(), game)].into();
 
         // Rechecking only the recorded source can't see B, which was not part
         // of the merge, even though the enabled mods define the object twice.
@@ -1597,7 +1764,14 @@ mod tests {
         };
         let stale = patch.check_with(&roots, Some("v4.5.3"), &definitions, &|_| Vec::new());
         assert_eq!(stale.len(), 1, "{stale:?}");
-        assert!(stale[0].reasons.iter().any(|r| r.contains("B also defines this, but the saved merge was made without it")), "{:?}", stale[0].reasons);
+        assert!(
+            stale[0]
+                .reasons
+                .iter()
+                .any(|r| r.contains("B also defines this, but the saved merge was made without it")),
+            "{:?}",
+            stale[0].reasons
+        );
         assert!(stale[0].unmerged, "the note offers Keep As Is for it");
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1618,8 +1792,7 @@ mod tests {
         let prints = file_prints(path, None, &[("mod/a.mod".to_owned(), "A".to_owned(), a.clone())]);
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         patch.save_file(&user, None, path, b"NAI = { X = 1 }\n", prints).unwrap();
-        let roots: std::collections::HashMap<String, PathBuf> =
-            [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b)].into();
+        let roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b)].into();
 
         assert!(patch.check(&roots, None).is_empty());
 
@@ -1632,7 +1805,14 @@ mod tests {
         };
         let stale = patch.check_with(&roots, None, &|_, _| Vec::new(), &shippers);
         assert_eq!(stale.len(), 1, "{stale:?}");
-        assert!(stale[0].reasons.iter().any(|r| r.contains("B also ships this file, but the saved merge was made without it")), "{:?}", stale[0].reasons);
+        assert!(
+            stale[0]
+                .reasons
+                .iter()
+                .any(|r| r.contains("B also ships this file, but the saved merge was made without it")),
+            "{:?}",
+            stale[0].reasons
+        );
         assert!(stale[0].unmerged, "the note offers Keep As Is for it");
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1654,8 +1834,22 @@ mod tests {
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         patch.save(&user, Some("v4.6.0"), "common/ethics", "ethic", merged, prints).unwrap();
         let roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), (VANILLA.to_owned(), game)].into();
-        let previous: Vec<Source> = previous.iter().map(|text| Source { label: "Previous".into(), file: "common/ethics/00.txt".into(), text: (*text).into() }).collect();
-        let stale = patch.recheck_with(&roots, Some("v4.6.0"), &Sources::default(), &|_, _| previous.clone(), &|_, _| Vec::new(), &|_| Vec::new());
+        let previous: Vec<Source> = previous
+            .iter()
+            .map(|text| Source {
+                label: "Previous".into(),
+                file: "common/ethics/00.txt".into(),
+                text: (*text).into(),
+            })
+            .collect();
+        let stale = patch.recheck_with(
+            &roots,
+            Some("v4.6.0"),
+            &Sources::default(),
+            &|_, _| previous.clone(),
+            &|_, _| Vec::new(),
+            &|_| Vec::new(),
+        );
         let accepted = patch.get("common/ethics", "ethic").unwrap().accepted.clone();
         std::fs::remove_dir_all(root).unwrap();
         (stale, accepted)
@@ -1694,7 +1888,14 @@ mod tests {
             &["ethic = { category_value = 4 }"],
         );
         assert_eq!(stale.len(), 1, "{stale:?}");
-        assert!(stale[0].reasons.iter().any(|r| r.contains("Missing additions from A") && r.contains("army_damage_mult")), "{:?}", stale[0].reasons);
+        assert!(
+            stale[0]
+                .reasons
+                .iter()
+                .any(|r| r.contains("Missing additions from A") && r.contains("army_damage_mult")),
+            "{:?}",
+            stale[0].reasons
+        );
         assert_eq!(accepted, None);
     }
 
@@ -1705,13 +1906,31 @@ mod tests {
         let (user, game) = (root.join("user"), root.join("game"));
         std::fs::create_dir_all(game.join("events")).unwrap();
         std::fs::create_dir_all(user.join("mod")).unwrap();
-        std::fs::write(game.join("events/overlord_enclaves_events.txt"), "country_event = { id = enclave.405 is_triggered_only = yes }\n").unwrap();
-        std::fs::write(game.join("events/shroud_events.txt"), "country_event = { id = shroud.5310 base = enclave.405 }\n").unwrap();
+        std::fs::write(
+            game.join("events/overlord_enclaves_events.txt"),
+            "country_event = { id = enclave.405 is_triggered_only = yes }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            game.join("events/shroud_events.txt"),
+            "country_event = { id = shroud.5310 base = enclave.405 }\n",
+        )
+        .unwrap();
 
         let script = "country_event = {\n\tid = shroud.5310\n\tbase = enclave.405\n}\n";
         let prints = vec![
-            Print::new(VANILLA, "Vanilla", "events/shroud_events.txt", "country_event = { id = shroud.5310 base = enclave.405 }"),
-            Print::new("mod/bts.mod", "BTS", "events/p_bts_shroudwalker_attunement_override.txt", "country_event = { id = shroud.5310 base = enclave.405 }"),
+            Print::new(
+                VANILLA,
+                "Vanilla",
+                "events/shroud_events.txt",
+                "country_event = { id = shroud.5310 base = enclave.405 }",
+            ),
+            Print::new(
+                "mod/bts.mod",
+                "BTS",
+                "events/p_bts_shroudwalker_attunement_override.txt",
+                "country_event = { id = shroud.5310 base = enclave.405 }",
+            ),
         ];
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         patch.save_for_game(&user, None, Some(&game), "events", "shroud.5310", script, prints).unwrap();
@@ -1750,7 +1969,11 @@ mod tests {
         }
         let _cleanup = Cleanup(root.clone());
         let (user, a, game) = (root.join("user"), root.join("a"), root.join("game"));
-        let file_text = |m: usize, cost: usize| (0..per_file).map(|i| format!("obj_{m}_{i} = {{\n\tcost = {cost}\n\tupkeep = 2\n}}\n")).collect::<String>();
+        let file_text = |m: usize, cost: usize| {
+            (0..per_file)
+                .map(|i| format!("obj_{m}_{i} = {{\n\tcost = {cost}\n\tupkeep = 2\n}}\n"))
+                .collect::<String>()
+        };
         for dir in [&a, &game] {
             std::fs::create_dir_all(dir.join("common/buildings")).unwrap();
         }
@@ -1768,9 +1991,16 @@ mod tests {
         let roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), (VANILLA.to_owned(), game)].into();
         let start = std::time::Instant::now();
         let stale = patch.check(&roots, Some("v4.5.3"));
-        println!("check of {merges} merges of {} line files: {:?} ({} stale)", per_file * 4, start.elapsed(), stale.len());
+        println!(
+            "check of {merges} merges of {} line files: {:?} ({} stale)",
+            per_file * 4,
+            start.elapsed(),
+            stale.len()
+        );
         let start = std::time::Instant::now();
-        patch.save(&user, None, "common/buildings", "obj_0_0", "obj = {}", patch.manifest.merges[0].prints.clone()).unwrap();
+        patch
+            .save(&user, None, "common/buildings", "obj_0_0", "obj = {}", patch.manifest.merges[0].prints.clone())
+            .unwrap();
         println!("one more save: {:?}", start.elapsed());
     }
 
@@ -1778,7 +2008,11 @@ mod tests {
     fn notices_when_sources_change() {
         let root = std::env::temp_dir().join(format!("drukhal-stale-{}", std::process::id()));
         let (user, a, b, game) = (root.join("user"), root.join("a"), root.join("b"), root.join("game"));
-        for (dir, file, text) in [(&a, "common/buildings/a.txt", "lab = { cost = 1 }\nfarm = {}"), (&b, "common/buildings/b.txt", "lab = { cost = 2 }"), (&game, "common/buildings/00.txt", "lab = { cost = 0 }")] {
+        for (dir, file, text) in [
+            (&a, "common/buildings/a.txt", "lab = { cost = 1 }\nfarm = {}"),
+            (&b, "common/buildings/b.txt", "lab = { cost = 2 }"),
+            (&game, "common/buildings/00.txt", "lab = { cost = 0 }"),
+        ] {
             std::fs::create_dir_all(dir.join("common/buildings")).unwrap();
             std::fs::write(dir.join(file), text).unwrap();
         }
@@ -1789,12 +2023,21 @@ mod tests {
             Print::new("mod/a.mod", "A", "common/buildings/a.txt", "lab = {\n\tcost = 1\n}"),
             Print::new("mod/b.mod", "B", "common/buildings/b.txt", "lab = { cost = 2 }"),
         ];
-        patch.save(&user, None, "common/buildings", "lab", "lab = { cost = 3 }", prints.clone()).unwrap();
+        patch
+            .save(&user, None, "common/buildings", "lab", "lab = { cost = 3 }", prints.clone())
+            .unwrap();
         // The test merge deliberately chooses a value neither mod ships;
         // keep it so the change detection below is what's under test.
         let file = patch.get("common/buildings", "lab").unwrap().file.clone();
-        patch.track(Some(&("common/buildings".to_owned(), "lab".to_owned())), &file, prints, None).unwrap();
-        let mut roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a.clone()), ("mod/b.mod".to_owned(), b.clone()), (VANILLA.to_owned(), game.clone())].into();
+        patch
+            .track(Some(&("common/buildings".to_owned(), "lab".to_owned())), &file, prints, None)
+            .unwrap();
+        let mut roots: std::collections::HashMap<String, PathBuf> = [
+            ("mod/a.mod".to_owned(), a.clone()),
+            ("mod/b.mod".to_owned(), b.clone()),
+            (VANILLA.to_owned(), game.clone()),
+        ]
+        .into();
         assert!(patch.recheck(&roots, None).is_empty(), "reformatting and unrelated objects don't count");
 
         std::fs::write(b.join("common/buildings/b.txt"), "lab = { cost = 5 }").unwrap();
@@ -1803,7 +2046,10 @@ mod tests {
         let stale = patch.recheck(&roots, None);
         assert_eq!(stale.len(), 1);
         assert_eq!(stale[0].object, Some(("common/buildings".into(), "lab".into())));
-        assert_eq!(stale[0].reasons, ["The base game no longer defines it", "A isn't enabled any more", "B changed it"]);
+        assert_eq!(
+            stale[0].reasons,
+            ["The base game no longer defines it", "A isn't enabled any more", "B changed it"]
+        );
 
         patch.remove("common/buildings", "lab").unwrap();
         assert!(Patch::open(&user, &test_target()).unwrap().get("common/buildings", "lab").is_none());
@@ -1815,7 +2061,11 @@ mod tests {
     fn tracks_merges_saved_before_fingerprints() {
         let root = std::env::temp_dir().join(format!("drukhal-untracked-{}", std::process::id()));
         let (user, a, b, game) = (root.join("user"), root.join("a"), root.join("b"), root.join("game"));
-        for (dir, file, text) in [(&a, "common/buildings/a.txt", "lab = { cost = 1 }"), (&b, "common/buildings/b.txt", "lab = { cost = 2 }"), (&game, "common/buildings/00.txt", "lab = { cost = 0 }")] {
+        for (dir, file, text) in [
+            (&a, "common/buildings/a.txt", "lab = { cost = 1 }"),
+            (&b, "common/buildings/b.txt", "lab = { cost = 2 }"),
+            (&game, "common/buildings/00.txt", "lab = { cost = 0 }"),
+        ] {
             std::fs::create_dir_all(dir.join("common/buildings")).unwrap();
             std::fs::write(dir.join(file), text).unwrap();
         }
@@ -1828,7 +2078,12 @@ mod tests {
                          "files":[{"path":"common/buildings/shared.txt","sources":["A","B"]}]}"#;
         std::fs::write(dir.join(MANIFEST), legacy).unwrap();
         let mut patch = Patch::open(&user, &test_target()).unwrap();
-        let mut roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a.clone()), ("mod/b.mod".to_owned(), b.clone()), (VANILLA.to_owned(), game.clone())].into();
+        let mut roots: std::collections::HashMap<String, PathBuf> = [
+            ("mod/a.mod".to_owned(), a.clone()),
+            ("mod/b.mod".to_owned(), b.clone()),
+            (VANILLA.to_owned(), game.clone()),
+        ]
+        .into();
 
         let stale = patch.recheck(&roots, None);
         assert_eq!(stale.len(), 2);
@@ -1836,11 +2091,29 @@ mod tests {
         assert_eq!(patch.sources(stale[0].object.as_ref(), &stale[0].path).unwrap(), ["A", "B"]);
 
         // Keeping them records the mods' (and the game's) current versions.
-        let (ma, mb) = (("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), ("mod/b.mod".to_owned(), "B".to_owned(), b.clone()));
-        let prints = object_prints("common/buildings", "lab", Some(&game), &[(ma.clone(), "common/buildings/a.txt".into()), (mb.clone(), "common/buildings/b.txt".into())]);
-        assert_eq!(prints.iter().map(|p| p.mod_id.as_str()).collect::<Vec<_>>(), [VANILLA, "mod/a.mod", "mod/b.mod"]);
+        let (ma, mb) = (
+            ("mod/a.mod".to_owned(), "A".to_owned(), a.clone()),
+            ("mod/b.mod".to_owned(), "B".to_owned(), b.clone()),
+        );
+        let prints = object_prints(
+            "common/buildings",
+            "lab",
+            Some(&game),
+            &[(ma.clone(), "common/buildings/a.txt".into()), (mb.clone(), "common/buildings/b.txt".into())],
+        );
+        assert_eq!(
+            prints.iter().map(|p| p.mod_id.as_str()).collect::<Vec<_>>(),
+            [VANILLA, "mod/a.mod", "mod/b.mod"]
+        );
         patch.track(stale[0].object.as_ref(), &stale[0].path, prints, None).unwrap();
-        patch.track(None, "common/buildings/shared.txt", file_prints("common/buildings/shared.txt", Some(&game), &[ma, mb]), None).unwrap();
+        patch
+            .track(
+                None,
+                "common/buildings/shared.txt",
+                file_prints("common/buildings/shared.txt", Some(&game), &[ma, mb]),
+                None,
+            )
+            .unwrap();
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         assert!(patch.recheck(&roots, None).is_empty(), "tracked and unchanged");
 
@@ -1848,10 +2121,13 @@ mod tests {
         std::fs::write(b.join("common/buildings/b.txt"), "lab = { cost = 9 }").unwrap();
         roots.remove("mod/a.mod");
         let stale = patch.recheck(&roots, None);
-        assert_eq!(stale.iter().map(|s| (s.untracked, s.reasons.clone())).collect::<Vec<_>>(), [
-            (false, vec!["A isn't enabled any more".to_owned(), "B changed it".to_owned()]),
-            (false, vec!["A isn't enabled any more".to_owned()]),
-        ]);
+        assert_eq!(
+            stale.iter().map(|s| (s.untracked, s.reasons.clone())).collect::<Vec<_>>(),
+            [
+                (false, vec!["A isn't enabled any more".to_owned(), "B changed it".to_owned()]),
+                (false, vec!["A isn't enabled any more".to_owned()]),
+            ]
+        );
         assert!(patch.track(Some(&("events".into(), "gone".into())), "", vec![], None).is_err());
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -1871,7 +2147,10 @@ mod tests {
         assert!(!home.root(&user).exists());
         assert!(away.root(&user).join(MANIFEST).is_file());
         let outer = std::fs::read_to_string(user.join(home.id())).unwrap();
-        assert!(outer.contains(&format!("path=\"{}\"", crate::platform::descriptor_path(&away.root(&user)))), "{outer}");
+        assert!(
+            outer.contains(&format!("path=\"{}\"", crate::platform::descriptor_path(&away.root(&user)))),
+            "{outer}"
+        );
         assert_eq!(Patch::open(&user, &away).unwrap().manifest.merges.len(), 1);
 
         std::fs::create_dir_all(home.root(&user)).unwrap();
@@ -1897,14 +2176,48 @@ mod tests {
         write(&b, "interface/x.gui", "b's gui");
         write(&game, "common/buildings/00.txt", "lab = { cost = 0 }");
         std::fs::create_dir_all(user.join("mod")).unwrap();
-        let mods = [(("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/m.txt".to_owned()), (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/buildings/m.txt".to_owned())];
+        let mods = [
+            (("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/m.txt".to_owned()),
+            (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/buildings/m.txt".to_owned()),
+        ];
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         // Picked A's lab, merged farm by hand, picked B's file.
-        patch.save(&user, None, "common/buildings", "lab", "lab = {\n\tcost = 1\n}", object_prints("common/buildings", "lab", Some(&game), &mods)).unwrap();
-        patch.save(&user, None, "common/buildings", "farm", "farm = { cost = 3 }", object_prints("common/buildings", "farm", Some(&game), &mods)).unwrap();
+        patch
+            .save(
+                &user,
+                None,
+                "common/buildings",
+                "lab",
+                "lab = {\n\tcost = 1\n}",
+                object_prints("common/buildings", "lab", Some(&game), &mods),
+            )
+            .unwrap();
+        patch
+            .save(
+                &user,
+                None,
+                "common/buildings",
+                "farm",
+                "farm = { cost = 3 }",
+                object_prints("common/buildings", "farm", Some(&game), &mods),
+            )
+            .unwrap();
         let file_mods: Vec<SourceMod> = mods.iter().map(|(m, _)| m.clone()).collect();
-        patch.save_file(&user, None, "interface/x.gui", "b's gui", file_prints("interface/x.gui", Some(&game), &file_mods)).unwrap();
-        let roots: HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a.clone()), ("mod/b.mod".to_owned(), b.clone()), (VANILLA.to_owned(), game.clone())].into();
+        patch
+            .save_file(
+                &user,
+                None,
+                "interface/x.gui",
+                "b's gui",
+                file_prints("interface/x.gui", Some(&game), &file_mods),
+            )
+            .unwrap();
+        let roots: HashMap<String, PathBuf> = [
+            ("mod/a.mod".to_owned(), a.clone()),
+            ("mod/b.mod".to_owned(), b.clone()),
+            (VANILLA.to_owned(), game.clone()),
+        ]
+        .into();
         assert!(patch.picks_to_update(&roots).is_empty(), "nothing changed");
 
         // A updates lab and farm, B updates its file.
@@ -1912,7 +2225,11 @@ mod tests {
         write(&b, "interface/x.gui", "b's new gui");
         let picks = patch.picks_to_update(&roots);
         let found: Vec<(Option<(String, String)>, &str)> = picks.iter().map(|p| (p.object.clone(), p.name.as_str())).collect();
-        assert_eq!(found, [(Some(("common/buildings".into(), "lab".into())), "A"), (None, "B")], "the hand merge of farm isn't a pick");
+        assert_eq!(
+            found,
+            [(Some(("common/buildings".into(), "lab".into())), "A"), (None, "B")],
+            "the hand merge of farm isn't a pick"
+        );
         // Nothing changes until asked; the outdated list says which are picks.
         let mut stale = patch.recheck(&roots, None);
         Patch::mark_picks(&mut stale, &picks);
@@ -1946,9 +2263,21 @@ mod tests {
         std::fs::write(a.join("common/buildings/m.txt"), "lab = { cost = 0 a_extra = 1 }\n").unwrap();
         std::fs::write(b.join("common/buildings/m.txt"), "lab = { cost = 0 b_extra = 1 }\n").unwrap();
         std::fs::create_dir_all(user.join("mod")).unwrap();
-        let mods = [(("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/m.txt".to_owned()), (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/buildings/m.txt".to_owned())];
+        let mods = [
+            (("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/m.txt".to_owned()),
+            (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/buildings/m.txt".to_owned()),
+        ];
         let mut patch = Patch::open(&user, &test_target()).unwrap();
-        patch.save(&user, None, "common/buildings", "lab", merged, object_prints("common/buildings", "lab", Some(&game), &mods)).unwrap();
+        patch
+            .save(
+                &user,
+                None,
+                "common/buildings",
+                "lab",
+                merged,
+                object_prints("common/buildings", "lab", Some(&game), &mods),
+            )
+            .unwrap();
         after(&a, &b);
         let roots: HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b), (VANILLA.to_owned(), game)].into();
         let stale = patch.check(&roots, None);
@@ -1996,15 +2325,33 @@ mod tests {
         }
         write(&game, "common/buildings/00.txt", "lab = { cost = 0 }");
         std::fs::create_dir_all(user.join("mod")).unwrap();
-        let mods = [(("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/m.txt".to_owned()), (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/buildings/m.txt".to_owned())];
+        let mods = [
+            (("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/m.txt".to_owned()),
+            (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/buildings/m.txt".to_owned()),
+        ];
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         for key in ["lab", "farm", "mine"] {
             let prints = object_prints("common/buildings", key, Some(&game), &mods);
-            patch.save(&user, Some("v4.5.3"), "common/buildings", key, &format!("{key} = {{}}"), prints).unwrap();
+            patch
+                .save(&user, Some("v4.5.3"), "common/buildings", key, &format!("{key} = {{}}"), prints)
+                .unwrap();
         }
         let file_mods: Vec<SourceMod> = mods.iter().map(|(m, _)| m.clone()).collect();
-        patch.save_file(&user, Some("v4.5.3"), "interface/x.gui", "guiTypes = {}", file_prints("interface/x.gui", Some(&game), &file_mods)).unwrap();
-        let roots: HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a.clone()), ("mod/b.mod".to_owned(), b.clone()), (VANILLA.to_owned(), game.clone())].into();
+        patch
+            .save_file(
+                &user,
+                Some("v4.5.3"),
+                "interface/x.gui",
+                "guiTypes = {}",
+                file_prints("interface/x.gui", Some(&game), &file_mods),
+            )
+            .unwrap();
+        let roots: HashMap<String, PathBuf> = [
+            ("mod/a.mod".to_owned(), a.clone()),
+            ("mod/b.mod".to_owned(), b.clone()),
+            (VANILLA.to_owned(), game.clone()),
+        ]
+        .into();
         assert!(patch.recheck(&roots, Some("v4.5.3")).is_empty());
 
         // Without the base game's folder, its versions aren't checked.
@@ -2017,10 +2364,17 @@ mod tests {
         write(&game, "common/buildings/01.txt", "lab = { cost = 0 }\nfarm = { cost = 7 }");
         write(&game, "interface/x.gui", "guiTypes = { new = yes }");
         let stale = patch.recheck(&roots, Some("v4.6.0"));
-        assert_eq!(stale.iter().map(|s| (s.path.as_str(), s.reasons.clone(), s.base_game)).collect::<Vec<_>>(), [
-            (file_for("common/buildings", "farm").as_str(), vec!["The base game added it in v4.6.0".to_owned()], true),
-            ("interface/x.gui", vec!["The base game added this file in v4.6.0".to_owned()], true),
-        ]);
+        assert_eq!(
+            stale.iter().map(|s| (s.path.as_str(), s.reasons.clone(), s.base_game)).collect::<Vec<_>>(),
+            [
+                (
+                    file_for("common/buildings", "farm").as_str(),
+                    vec!["The base game added it in v4.6.0".to_owned()],
+                    true
+                ),
+                ("interface/x.gui", vec!["The base game added this file in v4.6.0".to_owned()], true),
+            ]
+        );
 
         // The unchanged merges count as checked against the new version,
         // and lab's fingerprint follows it to its new file.
@@ -2028,7 +2382,11 @@ mod tests {
         assert_eq!(patch.get("common/buildings", "lab").unwrap().game_version.as_deref(), Some("v4.6.0"));
         assert_eq!(patch.get("common/buildings", "lab").unwrap().prints[0].file, "common/buildings/01.txt");
         assert_eq!(patch.get("common/buildings", "mine").unwrap().game_version.as_deref(), Some("v4.6.0"));
-        assert_eq!(patch.get("common/buildings", "farm").unwrap().game_version.as_deref(), Some("v4.5.3"), "still outdated");
+        assert_eq!(
+            patch.get("common/buildings", "farm").unwrap().game_version.as_deref(),
+            Some("v4.5.3"),
+            "still outdated"
+        );
         assert_eq!(patch.recheck(&roots, Some("v4.6.0")).len(), 2, "until re-merged");
 
         // A later change to lab names the update it came with.
@@ -2049,7 +2407,13 @@ mod tests {
         let lab_stale = stale.iter().find(|s| s.object.as_ref().is_some_and(|(_, k)| k == "lab")).unwrap();
         assert_eq!(lab_stale.reasons, ["The base game changed it in an update"]);
         let reopened = Patch::open(&user, &test_target()).unwrap();
-        let a_print = reopened.get("common/buildings", "lab").unwrap().prints.iter().find(|p| p.mod_id == "mod/a.mod").unwrap();
+        let a_print = reopened
+            .get("common/buildings", "lab")
+            .unwrap()
+            .prints
+            .iter()
+            .find(|p| p.mod_id == "mod/a.mod")
+            .unwrap();
         assert_eq!(a_print.file, "common/buildings/m_renamed.txt");
 
         std::fs::remove_dir_all(root).unwrap();
@@ -2062,8 +2426,15 @@ mod tests {
         assert_eq!(file_for("events", "ns.12"), "events/!!!!!!_drukhal_ns.12.txt");
         assert_eq!(file_for("common/component_templates", "c"), "common/component_templates/!!!!!!_drukhal_c.txt");
         assert_eq!(file_for("localisation", "l_german:lab"), "localisation/replace/german/drukhal_lab_l_german.yml");
-        assert_eq!(file_for("localisation", "l_braz_por:lab"), "localisation/replace/braz_por/drukhal_lab_l_braz_por.yml");
-        assert_eq!(file_for("localisation", "../../x:lab"), "localisation/replace/______x/drukhal_lab_b2e89022_______x.yml", "a crafted language stays in the folder");
+        assert_eq!(
+            file_for("localisation", "l_braz_por:lab"),
+            "localisation/replace/braz_por/drukhal_lab_l_braz_por.yml"
+        );
+        assert_eq!(
+            file_for("localisation", "../../x:lab"),
+            "localisation/replace/______x/drukhal_lab_b2e89022_______x.yml",
+            "a crafted language stays in the folder"
+        );
         assert!(SORT_LAST > "zzzz_" && SORT_LAST > "~ste" && SORT_LAST > "伞伞zzz_");
         assert!(SORT_FIRST < "!_pd" && SORT_FIRST < "00_");
     }
@@ -2073,9 +2444,32 @@ mod tests {
         let user = std::env::temp_dir().join(format!("drukhal-patch-{}", std::process::id()));
         std::fs::create_dir_all(user.join("mod")).unwrap();
         let mut patch = Patch::open(&user, &test_target()).unwrap();
-        patch.save(&user, Some("v4.5.3"), "events", "ns.1", "country_event = { id = ns.1 }", vec![Print::new("mod/a.mod", "A", "events/a.txt", "x"), Print::new("mod/b.mod", "B", "events/b.txt", "y")]).unwrap();
-        patch.save(&user, Some("v4.5.3"), "localisation", "l_english:lab", "lab:0 \"Lab\"", vec![]).unwrap();
-        patch.save(&user, Some("v4.5.3"), "events", "ns.1", "country_event = { id = ns.1 hide_window = yes }", vec![Print::new("mod/a.mod", "A", "events/a.txt", "x")]).unwrap();
+        patch
+            .save(
+                &user,
+                Some("v4.5.3"),
+                "events",
+                "ns.1",
+                "country_event = { id = ns.1 }",
+                vec![
+                    Print::new("mod/a.mod", "A", "events/a.txt", "x"),
+                    Print::new("mod/b.mod", "B", "events/b.txt", "y"),
+                ],
+            )
+            .unwrap();
+        patch
+            .save(&user, Some("v4.5.3"), "localisation", "l_english:lab", "lab:0 \"Lab\"", vec![])
+            .unwrap();
+        patch
+            .save(
+                &user,
+                Some("v4.5.3"),
+                "events",
+                "ns.1",
+                "country_event = { id = ns.1 hide_window = yes }",
+                vec![Print::new("mod/a.mod", "A", "events/a.txt", "x")],
+            )
+            .unwrap();
 
         let patch = Patch::open(&user, &test_target()).unwrap();
         assert_eq!(patch.get("events", "ns.1").unwrap().sources, ["A"]);
@@ -2089,11 +2483,25 @@ mod tests {
         assert_eq!(parsed.name, "Main (Patch)");
 
         let mut patch = Patch::open(&user, &test_target()).unwrap();
-        patch.save_file(&user, None, "common/buildings/00_x.txt", "a = {}\n", vec![Print::new("mod/a.mod", "A", "common/buildings/00_x.txt", "a"), Print::new("mod/b.mod", "B", "common/buildings/00_x.txt", "b")]).unwrap();
+        patch
+            .save_file(
+                &user,
+                None,
+                "common/buildings/00_x.txt",
+                "a = {}\n",
+                vec![
+                    Print::new("mod/a.mod", "A", "common/buildings/00_x.txt", "a"),
+                    Print::new("mod/b.mod", "B", "common/buildings/00_x.txt", "b"),
+                ],
+            )
+            .unwrap();
         let patch = Patch::open(&user, &test_target()).unwrap();
         assert!(patch.get("events", "ns.1").is_some(), "object merges survive");
         assert_eq!(patch.get_file("common/buildings/00_X.txt").unwrap().sources, ["A", "B"]);
-        assert_eq!(std::fs::read_to_string(test_target().root(&user).join("common/buildings/00_x.txt")).unwrap(), "a = {}\n");
+        assert_eq!(
+            std::fs::read_to_string(test_target().root(&user).join("common/buildings/00_x.txt")).unwrap(),
+            "a = {}\n"
+        );
 
         std::fs::remove_dir_all(user).unwrap();
     }
@@ -2139,7 +2547,15 @@ mod tests {
         std::fs::create_dir_all(user.join("mod")).unwrap();
         for f in ["a", "b", "c", "d"] {
             let text: String = (0..500).map(|i| timing_object(&format!("bld_{f}_{i}"), 100)).collect();
-            let file = format!("common/buildings/{}_{f}.txt", match f { "a" => "00", "b" => "01", "c" => "02", _ => "03" });
+            let file = format!(
+                "common/buildings/{}_{f}.txt",
+                match f {
+                    "a" => "00",
+                    "b" => "01",
+                    "c" => "02",
+                    _ => "03",
+                }
+            );
             timing_write(&game, &file, &text);
         }
         let mut loc = String::from("l_english:\n");
@@ -2193,17 +2609,30 @@ mod tests {
             let kept = super::super::source::extract("localisation", &key, &std::fs::read_to_string(mods[0].0.2.join(&mods[0].1)).unwrap()).unwrap();
             patch.save(&user, Some("v4.0.0"), "localisation", &key, &kept, prints).unwrap();
         }
-        TimingFixture { root, game, mods_dir, patch, roots }
+        TimingFixture {
+            root,
+            game,
+            mods_dir,
+            patch,
+            roots,
+        }
     }
 
     /// A game update and two mods' edits: 20 merges go out of date and 50
     /// definitions move to a new file, unchanged.
     fn timing_update(f: &TimingFixture) {
         for n in 0..2 {
-            let text: String = timing_mod_buildings(n).iter().enumerate().map(|(j, b)| timing_object(b, if j < 10 { 999 } else { 200 })).collect();
+            let text: String = timing_mod_buildings(n)
+                .iter()
+                .enumerate()
+                .map(|(j, b)| timing_object(b, if j < 10 { 999 } else { 200 }))
+                .collect();
             timing_write(&f.mods_dir.join(format!("m{n}")), &format!("common/buildings/zz_m{n}.txt"), &text);
         }
-        let (kept, moved): (String, String) = ((50..500).map(|i| timing_object(&format!("bld_a_{i}"), 100)).collect(), (0..50).map(|i| timing_object(&format!("bld_a_{i}"), 100)).collect());
+        let (kept, moved): (String, String) = (
+            (50..500).map(|i| timing_object(&format!("bld_a_{i}"), 100)).collect(),
+            (0..50).map(|i| timing_object(&format!("bld_a_{i}"), 100)).collect(),
+        );
         timing_write(&f.game, "common/buildings/00_a.txt", &kept);
         timing_write(&f.game, "common/buildings/04_e.txt", &moved);
     }
@@ -2261,10 +2690,22 @@ mod tests {
         std::fs::write(dir.join("a.yml"), loc).unwrap();
         let sources = Sources::default();
         for key in ["building_lab", "building_other", "building_missing"] {
-            assert_eq!(sources.object(&dir, "a.txt", "common/buildings", key), super::super::source::extract("common/buildings", key, text), "{key}");
+            assert_eq!(
+                sources.object(&dir, "a.txt", "common/buildings", key),
+                super::super::source::extract("common/buildings", key, text),
+                "{key}"
+            );
         }
-        assert!(sources.object(&dir, "a.txt", "common/buildings", "building_lab").unwrap().contains("@cost = 10"));
-        assert_eq!(sources.object(&dir, "a.yml", "localisation", "l_english:lab"), super::super::source::extract("localisation", "l_english:lab", loc));
+        assert!(
+            sources
+                .object(&dir, "a.txt", "common/buildings", "building_lab")
+                .unwrap()
+                .contains("@cost = 10")
+        );
+        assert_eq!(
+            sources.object(&dir, "a.yml", "localisation", "l_english:lab"),
+            super::super::source::extract("localisation", "l_english:lab", loc)
+        );
         assert!(sources.object(&dir, "a.yml", "localisation", "l_english:lab").is_some());
         assert_eq!(sources.object(&dir, "nope.txt", "common/buildings", "building_lab"), None);
         std::fs::remove_dir_all(dir).unwrap();
@@ -2280,7 +2721,11 @@ mod tests {
         assert_eq!(sources.text(&dir, "a.txt").as_deref().map(String::as_str), Some("x = {}"));
         assert!(sources.text(&dir, "a.txt").is_some());
         std::fs::remove_file(dir.join("a.txt")).unwrap();
-        assert_eq!(sources.text(&dir, "a.txt").as_deref().map(String::as_str), Some("x = {}"), "served from the cache");
+        assert_eq!(
+            sources.text(&dir, "a.txt").as_deref().map(String::as_str),
+            Some("x = {}"),
+            "served from the cache"
+        );
         std::fs::remove_dir_all(dir).unwrap();
     }
 
@@ -2290,7 +2735,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&user);
         let victim = user.join("victim.txt");
         let absolute = victim.to_string_lossy().replace('\\', "\\\\");
-        let merge_keyed = |category: &str, key: &str, file: &str| format!(r#"{{"merges":[{{"category":"{category}","key":"{key}","script":"","sources":[],"file":"{file}"}}]}}"#);
+        let merge_keyed = |category: &str, key: &str, file: &str| {
+            format!(r#"{{"merges":[{{"category":"{category}","key":"{key}","script":"","sources":[],"file":"{file}"}}]}}"#)
+        };
         let merge = |category: &str, file: &str| merge_keyed(category, "lab", file);
         let manifests = [
             merge("common/buildings", &absolute),
@@ -2301,7 +2748,8 @@ mod tests {
             r#"{"merges":[],"files":[{"path":"common/../../victim.txt","sources":[]}]}"#.to_owned(),
             merge_keyed("localisation", "../../x:lab", "localisation/replace/english/a.yml"),
             merge_keyed("localisation", "l_english/..:lab", "localisation/replace/english/a.yml"),
-            r#"{"merges":[{"category":"common/buildings","key":"lab","script":"","sources":[],"file":"common/buildings/a.txt","scripts":["../../victim"]}]}"#.to_owned(),
+            r#"{"merges":[{"category":"common/buildings","key":"lab","script":"","sources":[],"file":"common/buildings/a.txt","scripts":["../../victim"]}]}"#
+                .to_owned(),
         ];
         for manifest in manifests {
             let root = test_target().root(&user);
@@ -2327,15 +2775,9 @@ mod tests {
             .save(&user, None, "common/pop_faction_types", "imperialist", "imperialist = {}", vec![])
             .unwrap();
         let script = "common/inline_scripts/MECR/factions/imperialist_460.txt";
+        patch.save_file(&user, None, script, "demand = {}", vec![]).unwrap();
         patch
-            .save_file(&user, None, script, "demand = {}", vec![])
-            .unwrap();
-        patch
-            .set_scripts(
-                "common/pop_faction_types",
-                "imperialist",
-                vec!["MECR/factions/imperialist_460".into()],
-            )
+            .set_scripts("common/pop_faction_types", "imperialist", vec!["MECR/factions/imperialist_460".into()])
             .unwrap();
         let root = test_target().root(&user);
         assert!(root.join(script).is_file());
@@ -2347,9 +2789,7 @@ mod tests {
             patch.get("common/pop_faction_types", "imperialist").unwrap().scripts,
             vec!["MECR/factions/imperialist_460".to_owned()]
         );
-        patch
-            .remove("common/pop_faction_types", "imperialist")
-            .unwrap();
+        patch.remove("common/pop_faction_types", "imperialist").unwrap();
         assert!(!root.join(script).is_file());
         assert!(patch.get_file(script).is_none());
         std::fs::remove_dir_all(&user).unwrap();
@@ -2361,7 +2801,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&user);
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         for key in ["imperialist", "isolationist"] {
-            patch.save(&user, None, "common/pop_faction_types", key, &format!("{key} = {{}}"), vec![]).unwrap();
+            patch
+                .save(&user, None, "common/pop_faction_types", key, &format!("{key} = {{}}"), vec![])
+                .unwrap();
         }
         let script = "common/inline_scripts/MECR/factions/imperialist_460.txt";
         patch.save_file(&user, None, script, "demand = {}", vec![]).unwrap();
@@ -2387,9 +2829,7 @@ mod tests {
         let script = "common/inline_scripts/MECR/factions/imperialist_460.txt";
         patch.save_file(&user, None, merged, "imperialist = {}", vec![]).unwrap();
         patch.save_file(&user, None, script, "demand = {}", vec![]).unwrap();
-        patch
-            .set_file_scripts(merged, vec!["MECR/factions/imperialist_460".into()])
-            .unwrap();
+        patch.set_file_scripts(merged, vec!["MECR/factions/imperialist_460".into()]).unwrap();
         let root = test_target().root(&user);
         assert!(root.join(script).is_file());
         patch.remove_file(merged).unwrap();
@@ -2409,7 +2849,11 @@ mod tests {
             std::fs::create_dir_all(dir.join("common/ascension_perks")).unwrap();
         }
         std::fs::create_dir_all(user.join("mod")).unwrap();
-        std::fs::write(game.join("common/ascension_perks/00_vanilla.txt"), "ap_engineered_evolution = { is_origin = yes }\n").unwrap();
+        std::fs::write(
+            game.join("common/ascension_perks/00_vanilla.txt"),
+            "ap_engineered_evolution = { is_origin = yes }\n",
+        )
+        .unwrap();
         std::fs::write(
             a.join("common/ascension_perks/zzz_a_overrides.txt"),
             "ap_engineered_evolution = {\n\tpotential = {\n\t\tNOR = {\n\t\t\thas_ascension_perk = ap_engineered_evolution\n\t\t\thas_origin = origin_a\n\t\t}\n\t}\n\ttradition_swap = { inherit_effects = yes }\n}\n",
@@ -2426,15 +2870,30 @@ mod tests {
             "ap_engineered_evolution",
             Some(&game),
             &[
-                (("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/ascension_perks/zzz_a_overrides.txt".to_owned()),
-                (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/ascension_perks/zzz_b_overwrite.txt".to_owned()),
+                (
+                    ("mod/a.mod".to_owned(), "A".to_owned(), a.clone()),
+                    "common/ascension_perks/zzz_a_overrides.txt".to_owned(),
+                ),
+                (
+                    ("mod/b.mod".to_owned(), "B".to_owned(), b.clone()),
+                    "common/ascension_perks/zzz_b_overwrite.txt".to_owned(),
+                ),
             ],
         );
         let merged = "ap_engineered_evolution = {\n\tpotential = {\n\t\tNOR = {\n\t\t\thas_ascension_perk = ap_engineered_evolution\n\t\t\thas_origin = origin_a\n\t\t\thas_valid_civic = civic_b\n\t\t\t# EMEX start\n\t\t\thas_valid_civic = civic_c\n\t\t\t# EMEX end\n\t\t}\n\t}\n\ttradition_swap = { inherit_effects = yes }\n}\n";
         let mut patch = Patch::open(&user, &test_target()).unwrap();
-        patch.save_for_game(&user, Some("v4.6.0"), Some(&game), "common/ascension_perks", "ap_engineered_evolution", merged, prints).unwrap();
-        let roots: std::collections::HashMap<String, PathBuf> =
-            [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b), (VANILLA.to_owned(), game)].into();
+        patch
+            .save_for_game(
+                &user,
+                Some("v4.6.0"),
+                Some(&game),
+                "common/ascension_perks",
+                "ap_engineered_evolution",
+                merged,
+                prints,
+            )
+            .unwrap();
+        let roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b), (VANILLA.to_owned(), game)].into();
         let definitions = |category: &str, key: &str| {
             if (category, key) == ("common/ascension_perks", "ap_engineered_evolution") {
                 vec![
@@ -2555,11 +3014,13 @@ mod tests {
         ];
         patch.save_file(&user, None, "common/buildings/a.txt", kept, prints).unwrap();
 
-        let roots: std::collections::HashMap<String, PathBuf> =
-            [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b)].into();
+        let roots: std::collections::HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b)].into();
         let picks = patch.picks_to_update(&roots);
         for pick in &picks {
-            assert!(!String::from_utf8_lossy(&pick.contents).contains("SECRET CONTENTS"), "the secret was copied into a pick");
+            assert!(
+                !String::from_utf8_lossy(&pick.contents).contains("SECRET CONTENTS"),
+                "the secret was copied into a pick"
+            );
         }
 
         std::fs::remove_dir_all(root).unwrap();

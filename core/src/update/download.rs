@@ -80,13 +80,22 @@ pub fn verify(actual: &str, expected: &str) -> Result<(), String> {
     if actual.eq_ignore_ascii_case(expected) {
         return Ok(());
     }
-    Err(t!("The download doesn't match its checksum, so it was deleted. Try again, or download it from the release page"))
+    Err(t!(
+        "The download doesn't match its checksum, so it was deleted. Try again, or download it from the release page"
+    ))
 }
 
 /// Copies `from` to `to`, hashing what passes, and gives up when more than
 /// `limit` bytes come. `progress` hears of the bytes copied so far every so
 /// often; `cancel` is looked at between chunks.
-fn copy_hashed(from: &mut impl Read, to: &mut impl Write, total: u64, limit: u64, progress: &mut dyn FnMut(u64, u64), cancel: &AtomicBool) -> Result<String, Error> {
+fn copy_hashed(
+    from: &mut impl Read,
+    to: &mut impl Write,
+    total: u64,
+    limit: u64,
+    progress: &mut dyn FnMut(u64, u64),
+    cancel: &AtomicBool,
+) -> Result<String, Error> {
     let mut hasher = Sha256::new();
     let mut buffer = vec![0u8; 64 * 1024];
     let (mut received, mut reported) = (0u64, 0u64);
@@ -140,14 +149,22 @@ fn open(agent: &ureq::Agent, url: &str) -> Result<Response<ureq::Body>, String> 
         if !is_allowed(&url) {
             return Err(tf!("Refusing to download from {url}: it isn't a GitHub release address", url = url));
         }
-        let response = agent.get(&url).header("user-agent", &format!("DrukhalManager/{CURRENT}")).call().map_err(|e| match e {
-            ureq::Error::StatusCode(404) => t!("The file isn't on GitHub (404)"),
-            e => tf!("Could not download: {error}", error = e),
-        })?;
+        let response = agent
+            .get(&url)
+            .header("user-agent", &format!("DrukhalManager/{CURRENT}"))
+            .call()
+            .map_err(|e| match e {
+                ureq::Error::StatusCode(404) => t!("The file isn't on GitHub (404)"),
+                e => tf!("Could not download: {error}", error = e),
+            })?;
         if !response.status().is_redirection() {
             return Ok(response);
         }
-        let location = response.headers().get("location").and_then(|v| v.to_str().ok()).ok_or_else(|| t!("GitHub redirected the download without saying where"))?;
+        let location = response
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .ok_or_else(|| t!("GitHub redirected the download without saying where"))?;
         url = match location.strip_prefix('/') {
             Some(path) => format!("https://github.com/{path}"),
             None => location.to_owned(),
@@ -161,9 +178,18 @@ fn expected_checksum(agent: &ureq::Agent, asset: &Asset) -> Result<String, Strin
     let url = format!("{}.sha256", asset.url);
     let mut response = match open(agent, &url) {
         Ok(response) => response,
-        Err(_) => return Err(t!("This release has no checksum, so it can't be installed from here. Download it from the release page")),
+        Err(_) => {
+            return Err(t!(
+                "This release has no checksum, so it can't be installed from here. Download it from the release page"
+            ));
+        }
     };
-    let text = response.body_mut().with_config().limit(MAX_CHECKSUM_BYTES).read_to_string().map_err(|e| tf!("Could not read the checksum: {error}", error = e))?;
+    let text = response
+        .body_mut()
+        .with_config()
+        .limit(MAX_CHECKSUM_BYTES)
+        .read_to_string()
+        .map_err(|e| tf!("Could not read the checksum: {error}", error = e))?;
     parse_checksum(&text, &asset.name)
 }
 
@@ -182,7 +208,13 @@ struct ChannelReader<'a> {
 
 impl<'a> ChannelReader<'a> {
     fn new(chunks: Receiver<io::Result<Vec<u8>>>, idle: Duration, cancel: &'a AtomicBool) -> Self {
-        Self { chunks, pending: Vec::new(), taken: 0, idle, cancel }
+        Self {
+            chunks,
+            pending: Vec::new(),
+            taken: 0,
+            idle,
+            cancel,
+        }
     }
 
     /// Starts reading `body` and returns the reader of what it yields.
@@ -249,7 +281,16 @@ pub fn download(asset: &Asset, dest_dir: &Path, progress: &mut dyn FnMut(u64, u6
     // Before the download, so a release without one costs nothing.
     let expected = expected_checksum(&agent, asset)?;
     let response = open(&agent, &asset.url)?;
-    let total = if asset.size > 0 { asset.size } else { response.headers().get("content-length").and_then(|v| v.to_str().ok()).and_then(|v| v.parse().ok()).unwrap_or(0) };
+    let total = if asset.size > 0 {
+        asset.size
+    } else {
+        response
+            .headers()
+            .get("content-length")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(0)
+    };
     let limit = if asset.size > 0 { asset.size } else { MAX_UNSIZED };
 
     let dir = dest_dir.join(uuid::Uuid::new_v4().to_string());
@@ -257,7 +298,16 @@ pub fn download(asset: &Asset, dest_dir: &Path, progress: &mut dyn FnMut(u64, u6
     let file = dir.join(&asset.name);
     let result = std::fs::File::create(&file)
         .map_err(|e| Error::Failed(tf!("Could not save the download: {error}", error = e)))
-        .and_then(|mut out| copy_hashed(&mut ChannelReader::spawn(response.into_body().into_reader(), IDLE, cancel), &mut out, total, limit, progress, cancel))
+        .and_then(|mut out| {
+            copy_hashed(
+                &mut ChannelReader::spawn(response.into_body().into_reader(), IDLE, cancel),
+                &mut out,
+                total,
+                limit,
+                progress,
+                cancel,
+            )
+        })
         .and_then(|actual| verify(&actual, &expected).map_err(Error::Failed));
     match result {
         Ok(()) => Ok(Downloaded { file, sha256: expected }),
@@ -296,7 +346,13 @@ fn clean_older_than(dest_dir: &Path, keep: Duration) {
     for entry in entries.filter_map(|e| e.ok()) {
         let path = entry.path();
         let Ok(meta) = entry.metadata() else { continue };
-        if !meta.is_dir() || meta.modified().ok().and_then(|m| SystemTime::now().duration_since(m).ok()).is_none_or(|age| age < keep) {
+        if !meta.is_dir()
+            || meta
+                .modified()
+                .ok()
+                .and_then(|m| SystemTime::now().duration_since(m).ok())
+                .is_none_or(|age| age < keep)
+        {
             continue;
         }
         let _ = std::fs::remove_dir_all(&path);
@@ -348,7 +404,15 @@ mod tests {
     fn streams_and_hashes_the_data_and_reports_progress() {
         let mut out = Vec::new();
         let mut seen = Vec::new();
-        let digest = copy_hashed(&mut &b"hello"[..], &mut out, 5, 5, &mut |received, total| seen.push((received, total)), &AtomicBool::new(false)).unwrap();
+        let digest = copy_hashed(
+            &mut &b"hello"[..],
+            &mut out,
+            5,
+            5,
+            &mut |received, total| seen.push((received, total)),
+            &AtomicBool::new(false),
+        )
+        .unwrap();
         assert_eq!(out, b"hello");
         assert_eq!(digest, HELLO_SHA256);
         assert_eq!(seen.first(), Some(&(0, 5)));

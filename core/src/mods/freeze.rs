@@ -49,10 +49,21 @@ pub fn is_frozen(id: &str) -> bool {
 /// The folder a collection's copies go in, by a name free of other
 /// collections' (`taken`).
 pub fn folder_name(collection: &str, taken: impl Fn(&str) -> bool) -> String {
-    let slug: String = collection.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let slug: String = collection
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
     let slug = slug.split('_').filter(|w| !w.is_empty()).collect::<Vec<_>>().join("_");
-    let slug: String = if slug.is_empty() { "collection".into() } else { slug.chars().take(40).collect() };
-    (1..).map(|n| if n == 1 { slug.clone() } else { format!("{slug}_{n}") }).find(|f| !taken(f)).unwrap()
+    let slug: String = if slug.is_empty() {
+        "collection".into()
+    } else {
+        slug.chars().take(40).collect()
+    };
+    (1..)
+        .map(|n| if n == 1 { slug.clone() } else { format!("{slug}_{n}") })
+        .find(|f| !taken(f))
+        .unwrap()
 }
 
 /// How many bytes copying `contents` takes.
@@ -103,7 +114,14 @@ pub fn freeze(user_dir: &Path, folder: &str, sources: &[Source], updated: &HashM
             std::fs::write(dest.join("descriptor.mod"), &inner)?;
             let key = if path.1 { "archive" } else { "path" };
             std::fs::write(user_dir.join(&id), format!("{inner}{key}=\"{}\"\n", path.0.display()))?;
-            done.insert(id, Frozen { workshop: s.id.to_owned(), steam_id: s.steam_id, updated: updated.get(&s.steam_id).copied() });
+            done.insert(
+                id,
+                Frozen {
+                    workshop: s.id.to_owned(),
+                    steam_id: s.steam_id,
+                    updated: updated.get(&s.steam_id).copied(),
+                },
+            );
         }
         Ok(())
     })();
@@ -119,10 +137,18 @@ pub fn unfreeze(user_dir: &Path, frozen: &BTreeMap<String, Frozen>) -> io::Resul
     let base = user_dir.join("mod").join(FOLDER);
     for id in frozen.keys().filter(|id| is_frozen(id)) {
         let descriptor = user_dir.join(id);
-        let copy = std::fs::read_to_string(&descriptor).ok().and_then(|src| Descriptor::parse(&src).ok()).and_then(|d| d.path).map(PathBuf::from);
+        let copy = std::fs::read_to_string(&descriptor)
+            .ok()
+            .and_then(|src| Descriptor::parse(&src).ok())
+            .and_then(|d| d.path)
+            .map(PathBuf::from);
         if let Some(copy) = copy {
             // The copy's folder: the zip's for an archive.
-            let dir = if copy.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) { copy.parent().map(Path::to_path_buf) } else { Some(copy) };
+            let dir = if copy.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
+                copy.parent().map(Path::to_path_buf)
+            } else {
+                Some(copy)
+            };
             if let Some(dir) = dir.filter(|d| d.starts_with(&base) && *d != base) {
                 match std::fs::remove_dir_all(&dir) {
                     Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e),
@@ -158,7 +184,13 @@ pub fn swap(mods: &mut [String], map: &HashMap<&str, &str>) {
 fn render(d: &Descriptor) -> String {
     // Backslashes first, or they'd escape the quotes added after them.
     let q = |s: &str| s.replace('\\', "\\\\").replace('"', "\\\"");
-    let list = |key: &str, items: &[String]| if items.is_empty() { String::new() } else { format!("{key}={{\n{}}}\n", items.iter().map(|i| format!("\t\"{}\"\n", q(i))).collect::<String>()) };
+    let list = |key: &str, items: &[String]| {
+        if items.is_empty() {
+            String::new()
+        } else {
+            format!("{key}={{\n{}}}\n", items.iter().map(|i| format!("\t\"{}\"\n", q(i))).collect::<String>())
+        }
+    };
     let mut out = format!("name=\"{}\"\n", q(&d.name));
     if !d.version.is_empty() {
         out += &format!("version=\"{}\"\n", q(&d.version));
@@ -200,8 +232,18 @@ mod tests {
 
     #[test]
     fn only_copies_whose_workshop_mod_is_newer_count_as_updated() {
-        let copy = |steam_id: u64, updated: Option<u64>| Frozen { workshop: format!("mod/ugc_{steam_id}.mod"), steam_id, updated };
-        let frozen: BTreeMap<String, Frozen> = [("a".to_owned(), copy(1, Some(100))), ("b".to_owned(), copy(2, Some(100))), ("c".to_owned(), copy(3, None)), ("d".to_owned(), copy(4, Some(100)))].into();
+        let copy = |steam_id: u64, updated: Option<u64>| Frozen {
+            workshop: format!("mod/ugc_{steam_id}.mod"),
+            steam_id,
+            updated,
+        };
+        let frozen: BTreeMap<String, Frozen> = [
+            ("a".to_owned(), copy(1, Some(100))),
+            ("b".to_owned(), copy(2, Some(100))),
+            ("c".to_owned(), copy(3, None)),
+            ("d".to_owned(), copy(4, Some(100))),
+        ]
+        .into();
         let times: HashMap<u64, u64> = [(1, 200), (2, 100), (3, 500)].into();
 
         assert_eq!(updated_on_workshop(&frozen, &times), ["a"]);
@@ -216,14 +258,29 @@ mod tests {
         std::fs::create_dir_all(workshop.join("common/traits")).unwrap();
         std::fs::write(workshop.join("common/traits/t.txt"), "t = {}").unwrap();
         let descriptor = Descriptor::parse("name=\"Big \\\"Mod\\\"\"\nsupported_version=\"v4.5.*\"\ntags={\n\t\"Gameplay\"\n}\ndependencies={\n\t\"Core\"\n}\nremote_file_id=\"111\"\npath=\"x\"").unwrap();
-        let sources = [Source { id: "mod/ugc_111.mod", steam_id: 111, descriptor: &descriptor, content: &workshop }];
+        let sources = [Source {
+            id: "mod/ugc_111.mod",
+            steam_id: 111,
+            descriptor: &descriptor,
+            content: &workshop,
+        }];
         let frozen = freeze(&user, "main", &sources, &[(111, 1700)].into()).unwrap();
         let id = "mod/drukhal_frozen_main_111.mod";
         assert!(is_frozen(id) && !is_frozen("mod/ugc_111.mod"));
-        assert_eq!(frozen[id], Frozen { workshop: "mod/ugc_111.mod".into(), steam_id: 111, updated: Some(1700) });
+        assert_eq!(
+            frozen[id],
+            Frozen {
+                workshop: "mod/ugc_111.mod".into(),
+                steam_id: 111,
+                updated: Some(1700)
+            }
+        );
 
         let copy = Descriptor::parse(&std::fs::read_to_string(user.join(id)).unwrap()).unwrap();
-        assert_eq!((copy.name.as_str(), copy.remote_file_id, copy.dependencies.as_slice()), (descriptor.name.as_str(), None, ["Core".to_owned()].as_slice()));
+        assert_eq!(
+            (copy.name.as_str(), copy.remote_file_id, copy.dependencies.as_slice()),
+            (descriptor.name.as_str(), None, ["Core".to_owned()].as_slice())
+        );
         let folder = PathBuf::from(copy.path.unwrap());
         assert_eq!(std::fs::read_to_string(folder.join("common/traits/t.txt")).unwrap(), "t = {}");
 
@@ -239,7 +296,11 @@ mod tests {
 
     #[test]
     fn escapes_backslashes_in_frozen_descriptors() {
-        let d = Descriptor { name: "Ends \\".into(), version: "1\\2".into(), ..Default::default() };
+        let d = Descriptor {
+            name: "Ends \\".into(),
+            version: "1\\2".into(),
+            ..Default::default()
+        };
         let parsed = Descriptor::parse(&render(&d)).unwrap();
         assert_eq!(parsed.name, "Ends \\");
         assert_eq!(parsed.version, "1\\2");

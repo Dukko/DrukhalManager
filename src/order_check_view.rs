@@ -58,10 +58,9 @@ impl State {
         }
         self.loading = true;
         let analysis = analysis.clone();
-        Task::perform(
-            async move { tokio::task::spawn_blocking(move || build(&analysis)).await.ok() },
-            |data| Message::Loaded(Arc::new(data.unwrap_or_default())),
-        )
+        Task::perform(async move { tokio::task::spawn_blocking(move || build(&analysis)).await.ok() }, |data| {
+            Message::Loaded(Arc::new(data.unwrap_or_default()))
+        })
     }
 
     pub fn update(&mut self, library: &mut Library, message: Message) -> (Task<Message>, Notice) {
@@ -85,19 +84,33 @@ impl State {
 
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let Some(data) = &self.data else {
-            let title = if self.loading { t!("Checking the load order…") } else { t!("Load Order Check") };
+            let title = if self.loading {
+                t!("Checking the load order…")
+            } else {
+                t!("Load Order Check")
+            };
             return placeholder(p, title, t!("Scan the load order to find mods whose files later mods replace."));
         };
         let misplaced: Vec<usize> = (0..data.relations.len()).filter(|&i| is_misplaced(library, data, i)).collect();
         let head = row![
             text(t!("Changes Thrown Away by Load Order")).size(20),
             space().width(Fill),
-            text(tnf!("{count} mod loads above what replaces it", "{count} mods load above what replaces them", count = misplaced.len())).size(12).color(c(if misplaced.is_empty() { p.muted } else { p.warning })),
+            text(tnf!(
+                "{count} mod loads above what replaces it",
+                "{count} mods load above what replaces them",
+                count = misplaced.len()
+            ))
+            .size(12)
+            .color(c(if misplaced.is_empty() { p.muted } else { p.warning })),
         ]
         .align_y(iced::Center);
         let mut list = column![].spacing(6);
         if data.relations.is_empty() {
-            list = list.push(text(t!("No mod here loads above a mod that ships most of its files in other versions.")).size(13).color(c(p.muted)));
+            list = list.push(
+                text(t!("No mod here loads above a mod that ships most of its files in other versions."))
+                    .size(13)
+                    .color(c(p.muted)),
+            );
         }
         // Misplaced relations come first, as the ones to act on.
         let mut order: Vec<usize> = misplaced.clone();
@@ -107,10 +120,24 @@ impl State {
             let patch = data.names.get(r.patch).cloned().unwrap_or_default();
             let target = data.names.get(r.target).cloned().unwrap_or_default();
             let is_misplaced = is_misplaced(library, data, i);
-            let subtitle = tnf!("{target} replaces {count} of its {total} file", "{target} replaces {count} of its {total} files", count = r.replaced, target = target.as_str(), total = r.of);
-            let mark = if is_misplaced { text(t!("Thrown away")).size(11).color(c(p.warning)) } else { text(t!("Fine")).size(11).color(c(p.success)) };
+            let subtitle = tnf!(
+                "{target} replaces {count} of its {total} file",
+                "{target} replaces {count} of its {total} files",
+                count = r.replaced,
+                target = target.as_str(),
+                total = r.of
+            );
+            let mark = if is_misplaced {
+                text(t!("Thrown away")).size(11).color(c(p.warning))
+            } else {
+                text(t!("Fine")).size(11).color(c(p.success))
+            };
             let action: Element<'a, Message> = if is_misplaced {
-                button(text(t!("Move Below")).size(13)).padding([8, 14]).on_press(Message::MoveBelow(i)).style(move |_, s| pill(p.accent, p.on_accent, s)).into()
+                button(text(t!("Move Below")).size(13))
+                    .padding([8, 14])
+                    .on_press(Message::MoveBelow(i))
+                    .style(move |_, s| pill(p.accent, p.on_accent, s))
+                    .into()
             } else {
                 space().into()
             };
@@ -167,7 +194,9 @@ fn load_position(library: &Library, id: &str) -> Option<usize> {
 /// Whether the patch mod still loads above its target.
 fn is_misplaced(library: &Library, data: &Data, i: usize) -> bool {
     let Some(r) = data.relations.get(i) else { return false };
-    let (Some(patch_id), Some(target_id)) = (data.ids.get(r.patch), data.ids.get(r.target)) else { return false };
+    let (Some(patch_id), Some(target_id)) = (data.ids.get(r.patch), data.ids.get(r.target)) else {
+        return false;
+    };
     match (load_position(library, patch_id), load_position(library, target_id)) {
         (Some(from), Some(to)) => from < to,
         _ => false,
@@ -177,16 +206,31 @@ fn is_misplaced(library: &Library, data: &Data, i: usize) -> bool {
 /// Puts the patch mod directly below the target, as the GTK app did. Returns
 /// what to tell the player, or why it couldn't.
 fn move_below(library: &mut Library, patch_id: &str, target_id: &str) -> (String, bool) {
-    let name = |mods: &[drukhal_core::mods::Mod], id: &str| mods.iter().find(|m| m.id == id).map(|m| drukhal_core::mods::display_name(m).to_owned()).unwrap_or_else(|| id.to_owned());
+    let name = |mods: &[drukhal_core::mods::Mod], id: &str| {
+        mods.iter()
+            .find(|m| m.id == id)
+            .map(|m| drukhal_core::mods::display_name(m).to_owned())
+            .unwrap_or_else(|| id.to_owned())
+    };
     let (Some(from), Some(to)) = (load_position(library, patch_id), load_position(library, target_id)) else {
-        return (t!("That mod isn't in the load order any more. Rescan to see the relations that are left."), true);
+        return (
+            t!("That mod isn't in the load order any more. Rescan to see the relations that are left."),
+            true,
+        );
     };
     let (patch, target) = (name(&library.state.mods, patch_id), name(&library.state.mods, target_id));
     if from > to {
         return (tf!("{patch} already loads below {target}", patch = patch, target = target), false);
     }
     library.state.move_enabled(from, to + 1);
-    (tf!("Moved {patch} below {target}. Save the load order in the Mods mode.", patch = patch, target = target), false)
+    (
+        tf!(
+            "Moved {patch} below {target}. Save the load order in the Mods mode.",
+            patch = patch,
+            target = target
+        ),
+        false,
+    )
 }
 
 #[cfg(test)]
@@ -202,8 +246,18 @@ mod tests {
             names: vec!["Small".into(), "Big".into(), "Huge".into()],
             ids: vec!["mod/s.mod".into(), "mod/b.mod".into(), "mod/h.mod".into()],
             relations: vec![
-                Relation { patch: 0, target: 1, replaced: 3, of: 4 },
-                Relation { patch: 0, target: 2, replaced: 4, of: 4 },
+                Relation {
+                    patch: 0,
+                    target: 1,
+                    replaced: 3,
+                    of: 4,
+                },
+                Relation {
+                    patch: 0,
+                    target: 2,
+                    replaced: 4,
+                    of: 4,
+                },
             ],
         };
         assert_eq!(data.relations.len(), 2);

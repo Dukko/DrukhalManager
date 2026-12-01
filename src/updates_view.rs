@@ -61,9 +61,17 @@ pub struct State {
 /// An update downloaded and installed by the app itself.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Download {
-    Running { version: String, received: u64, total: u64 },
+    Running {
+        version: String,
+        received: u64,
+        total: u64,
+    },
     /// Downloaded and checked; waiting for the user to let the app close.
-    Ready { version: String, file: PathBuf, sha256: String },
+    Ready {
+        version: String,
+        file: PathBuf,
+        sha256: String,
+    },
     /// The installer or the new version was started; the app is quitting.
     Starting,
     Failed(String),
@@ -183,7 +191,10 @@ impl State {
         };
         let ids = library.enabled_workshop_ids();
         let published: HashMap<u64, u64> = published.iter().filter(|(id, _)| ids.contains(id)).map(|(id, t)| (*id, *t)).collect();
-        self.waiting = last_session::waiting(times, &published).into_iter().filter_map(|(id, at)| Some((library.state.mods.iter().position(|m| m.descriptor.remote_file_id == Some(id))?, at))).collect();
+        self.waiting = last_session::waiting(times, &published)
+            .into_iter()
+            .filter_map(|(id, at)| Some((library.state.mods.iter().position(|m| m.descriptor.remote_file_id == Some(id))?, at)))
+            .collect();
     }
 
     /// Starts a Workshop check. The timer's check is rate-limited like GTK's
@@ -207,7 +218,13 @@ impl State {
                     Err(_) => Err(t!("The check failed unexpectedly").to_owned()),
                 }
             },
-            move |result| if quiet { Message::AutoChecked(result) } else { Message::WorkshopChecked(result) },
+            move |result| {
+                if quiet {
+                    Message::AutoChecked(result)
+                } else {
+                    Message::WorkshopChecked(result)
+                }
+            },
         );
         (task, None)
     }
@@ -264,14 +281,20 @@ impl State {
         if matches!(self.download, Some(Download::Running { .. } | Download::Starting)) {
             return (Task::none(), None);
         }
-        let (Some(name), Some(Ok(release))) = (self.asset_name(), &self.release) else { return (Task::none(), None) };
+        let (Some(name), Some(Ok(release))) = (self.asset_name(), &self.release) else {
+            return (Task::none(), None);
+        };
         let Some(asset) = release.asset(name).cloned() else {
             let message = tf!("This release has no {name}. Download it from the release page", name = name);
             self.download = Some(Download::Failed(message.clone()));
             return (Task::none(), Some((message, true)));
         };
         self.cancel = Arc::new(AtomicBool::new(false));
-        self.download = Some(Download::Running { version: release.version.clone(), received: 0, total: asset.size });
+        self.download = Some(Download::Running {
+            version: release.version.clone(),
+            received: 0,
+            total: asset.size,
+        });
         drukhal_core::diagnostics::log!("updates", "Downloading {} ({} bytes)", asset.name, asset.size);
         (Task::run(fetch(asset, self.cancel.clone()), Message::Downloading), None)
     }
@@ -306,7 +329,13 @@ impl State {
                 };
                 match event {
                     DownloadEvent::Progress { received, total } => self.download = Some(Download::Running { version, received, total }),
-                    DownloadEvent::Done(done) => self.download = Some(Download::Ready { version, file: done.file, sha256: done.sha256 }),
+                    DownloadEvent::Done(done) => {
+                        self.download = Some(Download::Ready {
+                            version,
+                            file: done.file,
+                            sha256: done.sha256,
+                        })
+                    }
                     DownloadEvent::Failed(e) => {
                         drukhal_core::diagnostics::log!("updates", "Could not download {version}: {e}");
                         notice = Some((e.clone(), true));
@@ -332,7 +361,9 @@ impl State {
                 Task::none()
             }
             Message::ConfirmInstall => {
-                let Some(Download::Ready { file, sha256, version }) = &self.download else { return (Task::none(), None) };
+                let Some(Download::Ready { file, sha256, version }) = &self.download else {
+                    return (Task::none(), None);
+                };
                 if library.state.dirty
                     && let Err(e) = library.save()
                 {
@@ -340,7 +371,14 @@ impl State {
                 }
                 let (kind, file, sha256, version) = (self.kind.clone(), file.clone(), sha256.clone(), version.clone());
                 self.download = Some(Download::Starting);
-                Task::perform(async move { tokio::task::spawn_blocking(move || launch(&kind, &file, &sha256, &version)).await.unwrap_or_else(|_| Err(t!("The update failed unexpectedly"))) }, Message::Launched)
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || launch(&kind, &file, &sha256, &version))
+                            .await
+                            .unwrap_or_else(|_| Err(t!("The update failed unexpectedly")))
+                    },
+                    Message::Launched,
+                )
             }
             Message::Launched(Ok(())) => iced::exit(),
             Message::Launched(Err(e)) => {
@@ -351,12 +389,21 @@ impl State {
                 Task::none()
             }
             Message::CopyCommand => {
-                let Some(command) = self.detect_package_command() else { return (Task::none(), Some((t!("No AUR helper was found. Update the package with the tool you installed it with"), true))) };
+                let Some(command) = self.detect_package_command() else {
+                    return (
+                        Task::none(),
+                        Some((t!("No AUR helper was found. Update the package with the tool you installed it with"), true)),
+                    );
+                };
                 notice = Some((t!("Copied the update command"), false));
                 iced::clipboard::write(terminal::display(&command))
             }
             Message::RunInTerminal => {
-                notice = match self.detect_package_command().ok_or_else(|| t!("No AUR helper was found. Update the package with the tool you installed it with")).and_then(|command| terminal::run_in_terminal(&command)) {
+                notice = match self
+                    .detect_package_command()
+                    .ok_or_else(|| t!("No AUR helper was found. Update the package with the tool you installed it with"))
+                    .and_then(|command| terminal::run_in_terminal(&command))
+                {
                     Ok(()) => None,
                     Err(e) => Some((e, true)),
                 };
@@ -400,11 +447,14 @@ impl State {
                     && update::is_newer(&release.version, update::CURRENT)
                     && self.skipped.as_deref() != Some(release.version.as_str())
                 {
-                    notice = Some((if release.prerelease {
-                        tf!("Test version {version} of DrukhalManager is available", version = &release.version)
-                    } else {
-                        tf!("DrukhalManager {version} is available", version = &release.version)
-                    }, false));
+                    notice = Some((
+                        if release.prerelease {
+                            tf!("Test version {version} of DrukhalManager is available", version = &release.version)
+                        } else {
+                            tf!("DrukhalManager {version} is available", version = &release.version)
+                        },
+                        false,
+                    ));
                 }
                 self.release = Some(result);
                 self.package_command = self.detect_package_command();
@@ -475,7 +525,11 @@ impl State {
             }
             Message::MarkSeen => {
                 let times = library.workshop_times();
-                let ids: Vec<u64> = self.since_last.iter().filter_map(|&(i, _)| library.state.mods.get(i).and_then(|m| m.descriptor.remote_file_id)).collect();
+                let ids: Vec<u64> = self
+                    .since_last
+                    .iter()
+                    .filter_map(|&(i, _)| library.state.mods.get(i).and_then(|m| m.descriptor.remote_file_id))
+                    .collect();
                 let saved = library.last_session.as_mut().map(|last| {
                     last.mark_seen(&ids, &times);
                     last.save(&last_session::path())
@@ -498,18 +552,40 @@ impl State {
         match (&self.kind, &self.download) {
             (_, Some(Download::Running { received, total, .. })) => {
                 let line = if *total > 0 {
-                    tf!("Downloading DrukhalManager {version}… {received} of {total}", version = &release.version, received = human_size(*received), total = human_size(*total))
+                    tf!(
+                        "Downloading DrukhalManager {version}… {received} of {total}",
+                        version = &release.version,
+                        received = human_size(*received),
+                        total = human_size(*total)
+                    )
                 } else {
-                    tf!("Downloading DrukhalManager {version}… {received}", version = &release.version, received = human_size(*received))
+                    tf!(
+                        "Downloading DrukhalManager {version}… {received}",
+                        version = &release.version,
+                        received = human_size(*received)
+                    )
                 };
-                column![note(line), progress_bar(0.0..=(*total).max(1) as f32, (*received).min((*total).max(1)) as f32).girth(6)].spacing(6).into()
+                column![
+                    note(line),
+                    progress_bar(0.0..=(*total).max(1) as f32, (*received).min((*total).max(1)) as f32).girth(6)
+                ]
+                .spacing(6)
+                .into()
             }
             (_, Some(Download::Ready { version, .. })) => column![
                 text(tf!("DrukhalManager will close to install {version}", version = version)).size(14),
-                note(t!("Unsaved load-order changes are saved first. DrukhalManager starts again when the update is installed.")),
+                note(t!(
+                    "Unsaved load-order changes are saved first. DrukhalManager starts again when the update is installed."
+                )),
                 row![
-                    button(text(t!("Close and install")).size(14).color(c(p.on_accent))).padding([9, 18]).on_press(Message::ConfirmInstall).style(move |_, s| pill(p.accent, p.on_accent, s)),
-                    button(text(t!("Not now")).size(14)).padding([9, 18]).on_press(Message::DiscardDownload).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Close and install")).size(14).color(c(p.on_accent)))
+                        .padding([9, 18])
+                        .on_press(Message::ConfirmInstall)
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    button(text(t!("Not now")).size(14))
+                        .padding([9, 18])
+                        .on_press(Message::DiscardDownload)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
                 ]
                 .spacing(8),
             ]
@@ -518,8 +594,17 @@ impl State {
             (_, Some(Download::Starting)) => note(t!("Starting the update…")),
             (_, Some(Download::Failed(e))) => text(e).size(12).color(c(p.error)).into(),
             (InstallKind::LinuxPackage { .. }, None) => match (&self.package_command, &self.kind) {
-                (Some(command), _) => column![note(t!("Update the package from a terminal:")), text(terminal::display(command)).size(13).font(MONO), note(t!("This updates the whole system, not only DrukhalManager."))].spacing(4).into(),
-                (None, InstallKind::LinuxPackage { package: Some(package) }) => note(tf!("No AUR helper (paru or yay) was found. Update {package} with the tool you installed it with.", package = package)),
+                (Some(command), _) => column![
+                    note(t!("Update the package from a terminal:")),
+                    text(terminal::display(command)).size(13).font(MONO),
+                    note(t!("This updates the whole system, not only DrukhalManager."))
+                ]
+                .spacing(4)
+                .into(),
+                (None, InstallKind::LinuxPackage { package: Some(package) }) => note(tf!(
+                    "No AUR helper (paru or yay) was found. Update {package} with the tool you installed it with.",
+                    package = package
+                )),
                 _ => note(t!("DrukhalManager came from a package. Update it with your package manager.")),
             },
             (InstallKind::Other, None) => note(t!("This copy was built from source. To update, fetch the new source and build it again.")),
@@ -532,10 +617,17 @@ impl State {
             text(t!("Updates")).size(20),
             space().width(Fill),
             text(tf!("DrukhalManager {version}", version = update::CURRENT)).size(12).color(c(p.muted)),
-            button(row![icon(icons::REFRESH, 16, p.on_window), text(if self.checking { t!("Checking…") } else { t!("Check now") }).size(13)].spacing(6).align_y(iced::Center))
-                .padding([8, 14])
-                .on_press(Message::CheckNow)
-                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            button(
+                row![
+                    icon(icons::REFRESH, 16, p.on_window),
+                    text(if self.checking { t!("Checking…") } else { t!("Check now") }).size(13)
+                ]
+                .spacing(6)
+                .align_y(iced::Center)
+            )
+            .padding([8, 14])
+            .on_press(Message::CheckNow)
+            .style(move |_, s| pill(p.container_high, p.on_window, s)),
         ]
         .spacing(8)
         .align_y(iced::Center);
@@ -618,12 +710,29 @@ impl State {
             row![
                 column![
                     text(t!("Mod updates")).size(16),
-                    text(if let Some(at) = self.last_at { tf!("Since the game was last launched from here, {when}.", when = age(at)) } else { t!("Launch the game once from here to tell which mods Steam changes between sessions.").to_owned() }).size(12).color(c(p.muted)),
-                    text(if self.checking_workshop { t!("Checking the Workshop…") } else if let Some(at) = self.last_check_at { tf!("Workshop checked {when}", when = age(at)) } else { String::new() }).size(11).color(c(p.muted)),
+                    text(if let Some(at) = self.last_at {
+                        tf!("Since the game was last launched from here, {when}.", when = age(at))
+                    } else {
+                        t!("Launch the game once from here to tell which mods Steam changes between sessions.").to_owned()
+                    })
+                    .size(12)
+                    .color(c(p.muted)),
+                    text(if self.checking_workshop {
+                        t!("Checking the Workshop…")
+                    } else if let Some(at) = self.last_check_at {
+                        tf!("Workshop checked {when}", when = age(at))
+                    } else {
+                        String::new()
+                    })
+                    .size(11)
+                    .color(c(p.muted)),
                 ]
                 .spacing(2)
                 .width(Fill),
-                button(text(t!("Check the Workshop")).size(13)).padding([8, 14]).on_press(Message::CheckWorkshop).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(text(t!("Check the Workshop")).size(13))
+                    .padding([8, 14])
+                    .on_press(Message::CheckWorkshop)
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
             ]
             .spacing(8)
             .align_y(iced::Center),
@@ -633,34 +742,81 @@ impl State {
             for &(index, at) in &self.waiting {
                 workshop = workshop.push(mod_row(library, p, index, tf!("Updated on the Workshop {when}", when = age(at))));
             }
-            workshop = workshop.push(row![space().width(Fill), button(text(t!("Steam Downloads")).size(12)).padding([6, 12]).on_press(Message::SteamDownloads).style(move |_, s| ghost(p.on_window, s))]);
+            workshop = workshop.push(row![
+                space().width(Fill),
+                button(text(t!("Steam Downloads")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::SteamDownloads)
+                    .style(move |_, s| ghost(p.on_window, s))
+            ]);
         }
         if self.since_last.is_empty() {
-            workshop = workshop.push(text(if self.last_at.is_some() { t!("Steam hasn't changed any of the enabled mods since then.") } else { String::new() }).size(13).color(c(p.muted)));
+            workshop = workshop.push(
+                text(if self.last_at.is_some() {
+                    t!("Steam hasn't changed any of the enabled mods since then.")
+                } else {
+                    String::new()
+                })
+                .size(13)
+                .color(c(p.muted)),
+            );
         } else {
-            workshop = workshop.push(section(t!("Updated since you last played"), tnf!("Steam updated {count} mod since you last launched the game. Read what changed before continuing a campaign: an update can break saves.", "Steam updated {count} mods since you last launched the game. Read what changed before continuing a campaign: an update can break saves.", count = self.since_last.len()), p));
+            workshop = workshop.push(section(
+                t!("Updated since you last played"),
+                tnf!(
+                    "Steam updated {count} mod since you last launched the game. Read what changed before continuing a campaign: an update can break saves.",
+                    "Steam updated {count} mods since you last launched the game. Read what changed before continuing a campaign: an update can break saves.",
+                    count = self.since_last.len()
+                ),
+                p,
+            ));
             for &(index, at) in &self.since_last {
                 workshop = workshop.push(mod_row(library, p, index, tf!("Updated {when}", when = age(at))));
             }
-            workshop = workshop.push(row![space().width(Fill), button(text(t!("Mark as seen")).size(12)).padding([6, 12]).on_press(Message::MarkSeen).style(move |_, s| ghost(p.on_window, s))]);
+            workshop = workshop.push(row![
+                space().width(Fill),
+                button(text(t!("Mark as seen")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::MarkSeen)
+                    .style(move |_, s| ghost(p.on_window, s))
+            ]);
         }
         if let Some(Err(e)) = &self.published {
             workshop = workshop.push(text(tf!("The Workshop couldn't be checked: {error}", error = e)).size(12).color(c(p.error)));
         }
-        let workshop: Element<'a, Message> = container(workshop).padding(16).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into();
+        let workshop: Element<'a, Message> = container(workshop)
+            .padding(16)
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .into();
         let startup = row![
             toggler(self.startup_check).on_toggle(Message::ToggleStartupCheck).size(20),
-            column![text(t!("Check at start-up")).size(14), text(t!("Ask GitHub for a new release whenever DrukhalManager starts. Nothing is downloaded.")).size(12).color(c(p.muted))].width(Fill),
+            column![
+                text(t!("Check at start-up")).size(14),
+                text(t!("Ask GitHub for a new release whenever DrukhalManager starts. Nothing is downloaded."))
+                    .size(12)
+                    .color(c(p.muted))
+            ]
+            .width(Fill),
         ]
         .spacing(10)
         .align_y(iced::Center);
         let prereleases = row![
             toggler(self.prereleases).on_toggle(Message::TogglePrereleases).size(20),
-            column![text(t!("Offer test versions")).size(14), text(t!("Betas and release candidates, as they're published.")).size(12).color(c(p.muted))].width(Fill),
+            column![
+                text(t!("Offer test versions")).size(14),
+                text(t!("Betas and release candidates, as they're published.")).size(12).color(c(p.muted))
+            ]
+            .width(Fill),
         ]
         .spacing(10)
         .align_y(iced::Center);
-        container(column![head, release, workshop, startup, prereleases].spacing(12)).padding(20).width(Fill).height(Fill).style(move |_| surface(p.container_low, p.on_window, 28.0)).into()
+        container(column![head, release, workshop, startup, prereleases].spacing(12))
+            .padding(20)
+            .width(Fill)
+            .height(Fill)
+            .style(move |_| surface(p.container_low, p.on_window, 28.0))
+            .into()
     }
 }
 
@@ -669,7 +825,9 @@ impl State {
 /// those, from a terminal or a software centre.
 fn failure(message: &str) -> String {
     if message.to_lowercase().contains("permission") {
-        return t!("This update needs a new permission, which only you can approve. Run “flatpak update io.github.dukko.DrukhalManager” in a terminal, or update from your software centre");
+        return t!(
+            "This update needs a new permission, which only you can approve. Run “flatpak update io.github.dukko.DrukhalManager” in a terminal, or update from your software centre"
+        );
     }
     if message.contains("ServiceUnknown") {
         return t!("Flatpak could not ask whether DrukhalManager may update itself. Run “flatpak update io.github.dukko.DrukhalManager” instead");
@@ -725,7 +883,13 @@ mod portal {
         let mut finished = false;
         if updated.is_ok() {
             while let Some(signal) = signals.next().await {
-                let progress = read_progress(signal.status().map(|s| s as u32), signal.n_ops(), signal.op(), signal.progress(), signal.error_message());
+                let progress = read_progress(
+                    signal.status().map(|s| s as u32),
+                    signal.n_ops(),
+                    signal.op(),
+                    signal.progress(),
+                    signal.error_message(),
+                );
                 finished = !matches!(progress, Progress::Running(_));
                 let _ = out.send(progress).await;
                 if finished {
@@ -753,7 +917,18 @@ mod portal {
     pub async fn relaunch() -> Result<(), String> {
         let portal = Flatpak::new().await.map_err(|e| e.to_string())?;
         let argv = ["sh", "-c", "sleep 1; exec drukhal-manager"];
-        portal.spawn("/", &argv, HashMap::<u32, OwnedFd>::new(), HashMap::new(), SpawnFlags::LATEST_VERSION, SpawnOptions::default()).await.map(drop).map_err(|e| e.to_string())
+        portal
+            .spawn(
+                "/",
+                &argv,
+                HashMap::<u32, OwnedFd>::new(),
+                HashMap::new(),
+                SpawnFlags::LATEST_VERSION,
+                SpawnOptions::default(),
+            )
+            .await
+            .map(drop)
+            .map_err(|e| e.to_string())
     }
 }
 
@@ -783,7 +958,12 @@ fn fetch(asset: Asset, cancel: Arc<AtomicBool>) -> impl iced::futures::Stream<It
         let (done, result) = oneshot::channel();
         std::thread::spawn(move || {
             // A report dropped because the page is behind is made up by the next.
-            let result = download::download(&asset, &drukhal_core::update::pending::dir(), &mut |received, total| drop(progress.try_send(DownloadEvent::Progress { received, total })), &cancel);
+            let result = download::download(
+                &asset,
+                &drukhal_core::update::pending::dir(),
+                &mut |received, total| drop(progress.try_send(DownloadEvent::Progress { received, total })),
+                &cancel,
+            );
             let _ = done.send(result);
         });
         let event = match result.await {
@@ -806,10 +986,16 @@ fn launch(kind: &InstallKind, file: &std::path::Path, sha256: &str, version: &st
     match kind {
         InstallKind::WindowsInstaller => {
             let log = update::pending::setup_log();
-            update::pending::write(&update::pending::Pending { version: version.to_owned(), log: log.display().to_string(), error: None })?;
+            update::pending::write(&update::pending::Pending {
+                version: version.to_owned(),
+                log: log.display().to_string(),
+                error: None,
+            })?;
             let mut log_arg = std::ffi::OsString::from("/LOG=");
             log_arg.push(&log);
-            let mut args = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"].map(std::ffi::OsString::from).to_vec();
+            let mut args = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS", "/RELAUNCH=1"]
+                .map(std::ffi::OsString::from)
+                .to_vec();
             args.push(log_arg);
             drukhal_core::diagnostics::log!("updates", "Starting the installer {}", file.display());
             drukhal_core::platform::spawn_detached(file, &args).map_err(|e| tf!("Could not start the installer: {error}", error = e))
@@ -833,7 +1019,10 @@ async fn check_release(prereleases: bool) -> Result<Release, String> {
 fn updated_since(library: &Library, times: &HashMap<u64, u64>) -> Vec<(usize, u64)> {
     let Some(last) = &library.last_session else { return Vec::new() };
     let ids = library.enabled_workshop_ids();
-    last.updated_since(&ids, times).into_iter().filter_map(|(id, at)| Some((library.state.mods.iter().position(|m| m.descriptor.remote_file_id == Some(id))?, at))).collect()
+    last.updated_since(&ids, times)
+        .into_iter()
+        .filter_map(|(id, at)| Some((library.state.mods.iter().position(|m| m.descriptor.remote_file_id == Some(id))?, at)))
+        .collect()
 }
 
 fn section<'a>(title: String, description: String, p: &'a Palette) -> Element<'a, Message> {
@@ -844,15 +1033,26 @@ fn mod_row<'a>(library: &'a Library, p: &'a Palette, index: usize, detail: Strin
     let Some(m) = library.state.mods.get(index) else {
         return space().into();
     };
-    let mut row = row![
-        column![text(library.display_name(index)).size(14), text(detail).size(11).color(c(p.muted))].width(Fill),
-    ]
-    .spacing(8)
-    .align_y(iced::Center);
+    let mut row = row![column![text(library.display_name(index)).size(14), text(detail).size(11).color(c(p.muted))].width(Fill),]
+        .spacing(8)
+        .align_y(iced::Center);
     if let Some(id) = m.descriptor.remote_file_id {
-        row = row.push(button(row![icon(icons::LINK, 14, p.on_window), text(t!("Change notes")).size(12)].spacing(4).align_y(iced::Center)).padding([5, 10]).on_press(Message::Notes(id)).style(move |_, s| pill(p.container_high, p.on_window, s)));
+        row = row.push(
+            button(
+                row![icon(icons::LINK, 14, p.on_window), text(t!("Change notes")).size(12)]
+                    .spacing(4)
+                    .align_y(iced::Center),
+            )
+            .padding([5, 10])
+            .on_press(Message::Notes(id))
+            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+        );
     }
-    container(row).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0)).into()
+    container(row)
+        .padding([8, 12])
+        .width(Fill)
+        .style(move |_| surface(p.container_high, p.on_window, 28.0))
+        .into()
 }
 
 #[cfg(test)]

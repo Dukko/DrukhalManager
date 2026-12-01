@@ -5,9 +5,9 @@
 use std::collections::BTreeSet;
 use std::path::PathBuf;
 
+use drukhal_core::diagnostics;
 use drukhal_core::merge::ai::{self, Provider};
 use drukhal_core::merge::{collection, conflicts, external};
-use drukhal_core::diagnostics;
 use drukhal_core::settings::{self, DisabledOrder, GameOptions, Settings, UpdateOptions};
 use drukhal_core::update::{self, Release};
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input};
@@ -79,12 +79,21 @@ pub const CONFLICT_SHORTCUTS: &[Shortcut] = &[
 fn diagnostic_facts(library: &Library) -> Vec<(&'static str, String)> {
     let env = |name: &str| std::env::var(name).unwrap_or_else(|_| "unknown".to_owned());
     vec![
-        ("DrukhalManager", format!("{} ({})", update::CURRENT, drukhal_core::platform::install_kind().name())),
-        ("Stellaris", library.game.as_ref().and_then(|g| g.version.clone()).unwrap_or_else(|| "not found".to_owned())),
+        (
+            "DrukhalManager",
+            format!("{} ({})", update::CURRENT, drukhal_core::platform::install_kind().name()),
+        ),
+        (
+            "Stellaris",
+            library.game.as_ref().and_then(|g| g.version.clone()).unwrap_or_else(|| "not found".to_owned()),
+        ),
         ("System", diagnostics::distro()),
         ("Desktop", format!("{} ({})", env("XDG_CURRENT_DESKTOP"), env("XDG_SESSION_TYPE"))),
         ("UI", "iced".to_owned()),
-        ("Mods", format!("{} installed, {} enabled", library.state.mods.len(), library.state.enabled.len())),
+        (
+            "Mods",
+            format!("{} installed, {} enabled", library.state.mods.len(), library.state.enabled.len()),
+        ),
         ("Collection", library.collections.active.clone()),
     ]
 }
@@ -149,7 +158,18 @@ pub enum Tab {
 }
 
 impl Tab {
-    const ALL: [Tab; 10] = [Tab::Game, Tab::Mods, Tab::Merging, Tab::Ai, Tab::Steam, Tab::Appearance, Tab::Backups, Tab::Updates, Tab::Shortcuts, Tab::About];
+    const ALL: [Tab; 10] = [
+        Tab::Game,
+        Tab::Mods,
+        Tab::Merging,
+        Tab::Ai,
+        Tab::Steam,
+        Tab::Appearance,
+        Tab::Backups,
+        Tab::Updates,
+        Tab::Shortcuts,
+        Tab::About,
+    ];
 
     fn label(self) -> String {
         match self {
@@ -324,9 +344,16 @@ impl Draft {
             game_language,
             scan_languages: chosen,
             skip_localisation: s.game.skip_localisation,
-            parallel: s.parallel_merges.unwrap_or_else(|| settings::default_parallel(&s.provider)).clamp(1, settings::MAX_PARALLEL),
+            parallel: s
+                .parallel_merges
+                .unwrap_or_else(|| settings::default_parallel(&s.provider))
+                .clamp(1, settings::MAX_PARALLEL),
             instructions: text_editor::Content::with_text(&s.ai_instructions),
-            merge_tool: if s.merge_tool.is_empty() { external::detect().unwrap_or_default().to_owned() } else { s.merge_tool.clone() },
+            merge_tool: if s.merge_tool.is_empty() {
+                external::detect().unwrap_or_default().to_owned()
+            } else {
+                s.merge_tool.clone()
+            },
             steam_key: s.steam_key.clone(),
             steam_saved: !s.steam_key.is_empty(),
             steam_touched: false,
@@ -351,7 +378,11 @@ impl Draft {
     /// available simply leaves the field as it was.
     pub fn load_steam_key(&self) -> Task<Message> {
         Task::perform(
-            async { tokio::task::spawn_blocking(|| drukhal_core::secrets::get(drukhal_core::secrets::STEAM)).await.unwrap_or_else(|_| Err(t!("The keyring call failed"))) },
+            async {
+                tokio::task::spawn_blocking(|| drukhal_core::secrets::get(drukhal_core::secrets::STEAM))
+                    .await
+                    .unwrap_or_else(|_| Err(t!("The keyring call failed")))
+            },
             |found| Message::SteamKeyLoaded(found.ok().flatten().filter(|key| !key.is_empty())),
         )
     }
@@ -417,7 +448,9 @@ impl Draft {
                 self.steam_touched = true;
             }
             Message::SteamKeyLoaded(key) => {
-                if !self.steam_touched && let Some(key) = key {
+                if !self.steam_touched
+                    && let Some(key) = key
+                {
                     self.steam_key = key;
                     self.steam_saved = true;
                 }
@@ -436,16 +469,34 @@ impl Draft {
                 self.checking = true;
                 self.checked = None;
                 let prereleases = self.prereleases;
-                task = Task::perform(async move { tokio::task::spawn_blocking(move || update::latest(prereleases)).await.unwrap_or_else(|_| Err(t!("The check failed"))) }, Message::Checked);
+                task = Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || update::latest(prereleases))
+                            .await
+                            .unwrap_or_else(|_| Err(t!("The check failed")))
+                    },
+                    Message::Checked,
+                );
             }
             Message::Checked(result) => {
                 self.checking = false;
                 self.checked = Some(result);
             }
-            Message::ClearAiCache => task = Task::perform(async { tokio::task::spawn_blocking(|| drukhal_core::merge::ai_cache::clear().map_err(|e| e.to_string())).await.unwrap_or_else(|_| Err(t!("The cache couldn't be cleared"))) }, |result| Message::Cleared(match result {
-                Ok(()) => t!("Cache cleared"),
-                Err(error) => tf!("Could not clear the AI cache: {error}", error = error),
-            })),
+            Message::ClearAiCache => {
+                task = Task::perform(
+                    async {
+                        tokio::task::spawn_blocking(|| drukhal_core::merge::ai_cache::clear().map_err(|e| e.to_string()))
+                            .await
+                            .unwrap_or_else(|_| Err(t!("The cache couldn't be cleared")))
+                    },
+                    |result| {
+                        Message::Cleared(match result {
+                            Ok(()) => t!("Cache cleared"),
+                            Err(error) => tf!("Could not clear the AI cache: {error}", error = error),
+                        })
+                    },
+                )
+            }
             Message::Cleared(notice) => self.notice = Some((notice, false)),
             Message::OpenBackups => self.open(&self.backup_dir.display().to_string()),
             Message::OpenReleases => self.open(update::RELEASES_URL),
@@ -480,8 +531,15 @@ impl Draft {
         let mut s = current.clone();
         let key = self.api_key.trim().to_owned();
         s.provider = match self.kind {
-            Kind::Claude => Provider::Anthropic { api_key: String::new(), model: self.model.trim().to_owned() },
-            Kind::OpenRouter | Kind::Other => Provider::OpenAiCompatible { base_url: self.base_url.trim().to_owned(), model: self.model.trim().to_owned(), api_key: String::new() },
+            Kind::Claude => Provider::Anthropic {
+                api_key: String::new(),
+                model: self.model.trim().to_owned(),
+            },
+            Kind::OpenRouter | Kind::Other => Provider::OpenAiCompatible {
+                base_url: self.base_url.trim().to_owned(),
+                model: self.model.trim().to_owned(),
+                api_key: String::new(),
+            },
         };
         let mut notice = t!("Settings saved");
         if !key.is_empty() {
@@ -491,7 +549,10 @@ impl Draft {
                 Err(e) => {
                     *settings::api_key_mut(&mut s.provider) = key;
                     s.key_in_keyring = false;
-                    notice = tf!("Settings saved. The keyring couldn't be reached ({error}), so the key is in the settings file, readable only by you.", error = e);
+                    notice = tf!(
+                        "Settings saved. The keyring couldn't be reached ({error}), so the key is in the settings file, readable only by you.",
+                        error = e
+                    );
                 }
             }
         } else if !self.key_saved {
@@ -504,7 +565,10 @@ impl Draft {
                 Ok(()) => s.steam_key.clear(),
                 Err(e) => {
                     s.steam_key = steam;
-                    notice = tf!("Settings saved. The keyring couldn't be reached ({error}), so the Steam key is in the settings file, readable only by you.", error = e);
+                    notice = tf!(
+                        "Settings saved. The keyring couldn't be reached ({error}), so the Steam key is in the settings file, readable only by you.",
+                        error = e
+                    );
                 }
             }
         }
@@ -515,7 +579,11 @@ impl Draft {
         s.hide_category_headers = self.hide_category_headers;
         s.show_dependency_conflicts = self.show_dependency_conflicts;
         s.patch_weeks = self.patch_weeks.trim().parse().unwrap_or(current.patch_weeks).clamp(1, 520);
-        s.updates = UpdateOptions { check_at_startup: self.check_at_startup, skipped_version: self.skipped_version.clone(), prereleases: self.prereleases };
+        s.updates = UpdateOptions {
+            check_at_startup: self.check_at_startup,
+            skipped_version: self.skipped_version.clone(),
+            prereleases: self.prereleases,
+        };
         let path = |t: &str| (!t.trim().is_empty()).then(|| PathBuf::from(t.trim()));
         let merged = self.merged_name.trim();
         s.game = GameOptions {
@@ -536,7 +604,8 @@ impl Draft {
             merge_to_extra: self.merge_to_extra,
         };
         s.save(&settings::path()).map_err(|e| tf!("Could not save settings: {error}", error = e))?;
-        let reload = s.game.data_dir != current.game.data_dir || s.game.executable != current.game.executable || s.game.extra_mod_dir != current.game.extra_mod_dir;
+        let reload =
+            s.game.data_dir != current.game.data_dir || s.game.executable != current.game.executable || s.game.extra_mod_dir != current.game.extra_mod_dir;
         Ok(Saved { settings: s, reload, notice })
     }
 
@@ -556,12 +625,16 @@ impl Draft {
         let rail = column(Tab::ALL.into_iter().map(|tab| {
             let on = tab == self.tab;
             let fg = if on { p.on_window } else { p.muted };
-            button(row![icon(tab.icon(), 18, fg), text(tab.label()).size(13).color(c(fg))].spacing(10).align_y(iced::Center))
-                .width(Fill)
-                .padding([9, 12])
-                .on_press(Message::Tab(tab))
-                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
-                .into()
+            button(
+                row![icon(tab.icon(), 18, fg), text(tab.label()).size(13).color(c(fg))]
+                    .spacing(10)
+                    .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([9, 12])
+            .on_press(Message::Tab(tab))
+            .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+            .into()
         }))
         .spacing(3)
         .width(190);
@@ -576,8 +649,14 @@ impl Draft {
                 row![rail, container(scrollable(content).height(Fill)).width(Fill)].spacing(14).height(Fill),
                 row![
                     space().width(Fill),
-                    button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
-                    button(text(t!("Save")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::Save).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    button(text(t!("Cancel")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::Close)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Save")).size(14).color(c(p.on_accent)))
+                        .padding([10, 18])
+                        .on_press(Message::Save)
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
                 ]
                 .spacing(8),
             ]
@@ -586,19 +665,28 @@ impl Draft {
         .padding(22)
         .width(880)
         .max_height(760)
-        .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 24.0) });
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Close);
+        .style(move |_| container::Style {
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
+            ..surface(p.container_high, p.on_window, 24.0)
+        });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::Close);
         stack![scrim, container(opaque(card)).center(Fill)].into()
     }
 
     fn group<'a>(&'a self, p: &'a Palette, title: String, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
-        container(
-            column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8),
-        )
-        .padding([14, 20])
-        .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 28.0))
-        .into()
+        container(column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8))
+            .padding([14, 20])
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .into()
     }
 
     fn label<'a>(&'a self, p: &'a Palette, hint: String) -> Element<'a, Message> {
@@ -606,11 +694,19 @@ impl Draft {
     }
 
     fn input<'a>(&'a self, p: &'a Palette, placeholder: String, value: &'a str, on: fn(String) -> Message) -> Element<'a, Message> {
-        text_input(&placeholder, value).on_input(on).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into()
+        text_input(&placeholder, value)
+            .on_input(on)
+            .padding([8, 18])
+            .width(Fill)
+            .style(move |_, _| field(p, 999.0, false))
+            .into()
     }
 
     fn toggle<'a>(&'a self, _p: &'a Palette, label: String, on: bool, on_toggle: fn(bool) -> Message) -> Element<'a, Message> {
-        row![text(label).size(13).width(Fill), iced::widget::toggler(on).on_toggle(on_toggle).size(18)].spacing(12).align_y(iced::Center).into()
+        row![text(label).size(13).width(Fill), iced::widget::toggler(on).on_toggle(on_toggle).size(18)]
+            .spacing(12)
+            .align_y(iced::Center)
+            .into()
     }
 
     fn game_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
@@ -633,11 +729,20 @@ impl Draft {
             vec![
                 self.label(p, t!("Game launch options")),
                 self.input(p, "-debug".to_owned(), &self.launch_args, Message::LaunchArgs),
-                self.toggle(p, t!("Refresh descriptors before playing"), self.refresh_descriptors, Message::RefreshDescriptors),
+                self.toggle(
+                    p,
+                    t!("Refresh descriptors before playing"),
+                    self.refresh_descriptors,
+                    Message::RefreshDescriptors,
+                ),
                 self.toggle(p, t!("Close after launching the game"), self.close_after_launch, Message::CloseAfterLaunch),
             ],
         );
-        let note = if drukhal_core::platform::is_flatpak() { t!("In the Flatpak, Steam starts the game, so set launch options in Steam: right-click Stellaris, choose Properties, then Launch Options.") } else { String::new() };
+        let note = if drukhal_core::platform::is_flatpak() {
+            t!("In the Flatpak, Steam starts the game, so set launch options in Steam: right-click Stellaris, choose Properties, then Launch Options.")
+        } else {
+            String::new()
+        };
         let mut page = column![folders, launching].spacing(12);
         if !note.is_empty() {
             page = page.push(text(note).size(12).color(c(p.warning)));
@@ -648,14 +753,22 @@ impl Draft {
     fn mods_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let segment = |label: String, order: DisabledOrder| {
             let on = self.disabled_order == order;
-            button(text(label).size(13)).padding([8, 14]).on_press(Message::DisabledOrder(order)).style(move |_, s| crate::style::segment(p, on, false, s))
+            button(text(label).size(13))
+                .padding([8, 14])
+                .on_press(Message::DisabledOrder(order))
+                .style(move |_, s| crate::style::segment(p, on, false, s))
         };
         let list = self.group(
             p,
             t!("The load order"),
             vec![
                 self.toggle(p, t!("Hide category headers"), self.hide_category_headers, Message::HideCategoryHeaders),
-                self.toggle(p, t!("Show conflicts between a mod and the mods it depends on"), self.show_dependency_conflicts, Message::ShowDependencyConflicts),
+                self.toggle(
+                    p,
+                    t!("Show conflicts between a mod and the mods it depends on"),
+                    self.show_dependency_conflicts,
+                    Message::ShowDependencyConflicts,
+                ),
                 self.label(p, t!("Smart Sort sections and where you placed mods are set in Sort Load Order.")),
             ],
         );
@@ -664,7 +777,16 @@ impl Draft {
             t!("The disabled list"),
             vec![
                 self.label(p, t!("How the mods you turned off are ordered")),
-                container(row![segment(t!("By name"), DisabledOrder::Name), segment(t!("Recently updated"), DisabledOrder::RecentlyUpdated)].spacing(4)).padding(4).style(move |_| segment_track(p)).into(),
+                container(
+                    row![
+                        segment(t!("By name"), DisabledOrder::Name),
+                        segment(t!("Recently updated"), DisabledOrder::RecentlyUpdated)
+                    ]
+                    .spacing(4),
+                )
+                .padding(4)
+                .style(move |_| segment_track(p))
+                .into(),
             ],
         );
         let patches = self.group(
@@ -682,7 +804,11 @@ impl Draft {
         let mut languages = column![].spacing(4);
         for &(id, name) in conflicts::LANGUAGES {
             let on = self.scan_languages.contains(id);
-            let subtitle = if self.game_language == id { tf!("{name} · the game's language", name = name) } else { name.to_owned() };
+            let subtitle = if self.game_language == id {
+                tf!("{name} · the game's language", name = name)
+            } else {
+                name.to_owned()
+            };
             languages = languages.push(
                 row![
                     text(subtitle).size(13).width(Fill),
@@ -696,7 +822,10 @@ impl Draft {
             p,
             t!("Conflict scan"),
             vec![
-                self.label(p, t!("Localisation in languages you don't play in adds conflicts you don't need to solve. Changes apply on the next scan.")),
+                self.label(
+                    p,
+                    t!("Localisation in languages you don't play in adds conflicts you don't need to solve. Changes apply on the next scan."),
+                ),
                 self.toggle(p, t!("Read localisation at all"), !self.skip_localisation, |on| Message::SkipLocalisation(!on)),
                 languages.into(),
             ],
@@ -708,12 +837,24 @@ impl Draft {
             vec![
                 self.label(p, t!("Merged mod name; {Name} stands for the collection's name")),
                 self.input(p, collection::DEFAULT_TEMPLATE.to_owned(), &self.merged_name, Message::MergedName),
-                if name_ok { space().height(0).into() } else { text(t!("Needs {Name}, or every collection's merge gets the same name")).size(12).color(c(p.error)).into() },
+                if name_ok {
+                    space().height(0).into()
+                } else {
+                    text(t!("Needs {Name}, or every collection's merge gets the same name"))
+                        .size(12)
+                        .color(c(p.error))
+                        .into()
+                },
             ],
         );
         let mut presets = row![].spacing(6);
         for (i, (name, _)) in external::PRESETS.iter().enumerate() {
-            presets = presets.push(button(text(*name).size(12)).padding([6, 10]).on_press(Message::MergeToolPreset(i)).style(move |_, s| pill(p.container_high, p.on_window, s)));
+            presets = presets.push(
+                button(text(*name).size(12))
+                    .padding([6, 10])
+                    .on_press(Message::MergeToolPreset(i))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            );
         }
         let tool = self.group(
             p,
@@ -730,20 +871,47 @@ impl Draft {
     fn ai_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let segment = |label: String, kind: Kind| {
             let on = self.kind == kind;
-            button(text(label).size(13)).padding([8, 14]).on_press(Message::Kind(kind)).style(move |_, s| crate::style::segment(p, on, false, s))
+            button(text(label).size(13))
+                .padding([8, 14])
+                .on_press(Message::Kind(kind))
+                .style(move |_, s| crate::style::segment(p, on, false, s))
         };
-        let key_hint = if self.key_saved && self.api_key.is_empty() { t!("A key is saved in the keyring; type a new one to replace it") } else { t!("API key") };
+        let key_hint = if self.key_saved && self.api_key.is_empty() {
+            t!("A key is saved in the keyring; type a new one to replace it")
+        } else {
+            t!("API key")
+        };
         let mut fields = vec![
-            container(row![segment(t!("Claude"), Kind::Claude), segment(t!("OpenRouter"), Kind::OpenRouter), segment(t!("Other"), Kind::Other)].spacing(4)).padding(4).style(move |_| segment_track(p)).into(),
+            container(
+                row![
+                    segment(t!("Claude"), Kind::Claude),
+                    segment(t!("OpenRouter"), Kind::OpenRouter),
+                    segment(t!("Other"), Kind::Other)
+                ]
+                .spacing(4),
+            )
+            .padding(4)
+            .style(move |_| segment_track(p))
+            .into(),
             self.label(p, t!("API key")),
-            text_input(&key_hint, &self.api_key).on_input(Message::ApiKey).secure(true).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into(),
+            text_input(&key_hint, &self.api_key)
+                .on_input(Message::ApiKey)
+                .secure(true)
+                .padding([8, 18])
+                .width(Fill)
+                .style(move |_, _| field(p, 999.0, false))
+                .into(),
         ];
         match self.kind {
             Kind::Claude => {
                 fields.push(self.label(p, t!("Model")));
                 let models = row(ai::builtin_claude_models().into_iter().map(|m| {
                     let on = m.id == self.model;
-                    button(text(m.name).size(12)).padding([7, 12]).on_press(Message::Model(m.id)).style(move |_, s| crate::style::segment(p, on, false, s)).into()
+                    button(text(m.name).size(12))
+                        .padding([7, 12])
+                        .on_press(Message::Model(m.id))
+                        .style(move |_, s| crate::style::segment(p, on, false, s))
+                        .into()
                 }))
                 .spacing(4)
                 .wrap();
@@ -767,27 +935,47 @@ impl Draft {
             p,
             t!("Merge All"),
             vec![
-                self.label(p, tf!("Merges at once: {count} (1 to {max})", count = self.parallel, max = settings::MAX_PARALLEL)),
+                self.label(
+                    p,
+                    tf!("Merges at once: {count} (1 to {max})", count = self.parallel, max = settings::MAX_PARALLEL),
+                ),
                 row![
-                    iced::widget::slider(1..=settings::MAX_PARALLEL, self.parallel, Message::Parallel).width(Fill).step(1_u32),
+                    iced::widget::slider(1..=settings::MAX_PARALLEL, self.parallel, Message::Parallel)
+                        .width(Fill)
+                        .step(1_u32),
                     text(self.parallel.to_string()).font(MONO).size(13).color(c(p.muted)).width(24),
                 ]
                 .spacing(10)
                 .align_y(iced::Center)
                 .into(),
-                self.label(p, t!("How many objects Merge All sends to the provider at the same time. Lower it if the provider rate-limits you.")),
+                self.label(
+                    p,
+                    t!("How many objects Merge All sends to the provider at the same time. Lower it if the provider rate-limits you."),
+                ),
             ],
         );
         let instructions = self.group(
             p,
             t!("Model instructions"),
             vec![
-                self.label(p, t!("Sent with every AI request. The default asks the model to work from the text it was given and keep its reasoning short.")),
-                container(text_editor(&self.instructions).on_action(Message::Instructions).padding(8).height(150)).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into(),
+                self.label(
+                    p,
+                    t!("Sent with every AI request. The default asks the model to work from the text it was given and keep its reasoning short."),
+                ),
+                container(text_editor(&self.instructions).on_action(Message::Instructions).padding(8).height(150))
+                    .width(Fill)
+                    .style(move |_| surface(p.container_low, p.on_window, 20.0))
+                    .into(),
                 row![
-                    button(text(t!("Reset to default")).size(12)).padding([6, 12]).on_press(Message::ResetInstructions).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Reset to default")).size(12))
+                        .padding([6, 12])
+                        .on_press(Message::ResetInstructions)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
                     space().width(Fill),
-                    button(text(t!("Clear AI cache")).size(12)).padding([6, 12]).on_press(Message::ClearAiCache).style(move |_, s| ghost(p.muted, s)),
+                    button(text(t!("Clear AI cache")).size(12))
+                        .padding([6, 12])
+                        .on_press(Message::ClearAiCache)
+                        .style(move |_, s| ghost(p.muted, s)),
                 ]
                 .spacing(6)
                 .into(),
@@ -797,7 +985,13 @@ impl Draft {
     }
 
     fn steam_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
-        let hint = if self.steam_saved { t!("Type a new key to replace the saved one; leave it empty to keep it.") } else { t!("With your own Steam Web API key, the mod list also checks the Workshop's “Required items” of enabled mods, and suggested compatibility patches can be found on the Workshop. Get a key at steamcommunity.com/dev/apikey.") };
+        let hint = if self.steam_saved {
+            t!("Type a new key to replace the saved one; leave it empty to keep it.")
+        } else {
+            t!(
+                "With your own Steam Web API key, the mod list also checks the Workshop's “Required items” of enabled mods, and suggested compatibility patches can be found on the Workshop. Get a key at steamcommunity.com/dev/apikey."
+            )
+        };
         self.group(
             p,
             t!("Steam Workshop"),
@@ -806,9 +1000,19 @@ impl Draft {
                 self.label(p, t!("Steam Web API key")),
                 {
                     let placeholder = t!("Steam Web API key");
-                    text_input(&placeholder, &self.steam_key).on_input(Message::SteamKey).secure(true).padding([8, 18]).width(Fill).style(move |_, _| field(p, 999.0, false)).into()
+                    text_input(&placeholder, &self.steam_key)
+                        .on_input(Message::SteamKey)
+                        .secure(true)
+                        .padding([8, 18])
+                        .width(Fill)
+                        .style(move |_, _| field(p, 999.0, false))
+                        .into()
                 },
-                button(text(t!("Open the Steam Web API key page")).size(12)).padding([6, 12]).on_press(Message::OpenSteamKeyPage).style(move |_, s| pill(p.container_high, p.on_window, s)).into(),
+                button(text(t!("Open the Steam Web API key page")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::OpenSteamKeyPage)
+                    .style(move |_, s| pill(p.container_high, p.on_window, s))
+                    .into(),
             ],
         )
     }
@@ -818,9 +1022,20 @@ impl Draft {
             p,
             t!("Backups"),
             vec![
-                self.label(p, t!("The load order and the merged patch are backed up before DrukhalManager changes them. The copies are kept here:")),
-                container(text(self.backup_dir.display().to_string()).font(MONO).size(12)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into(),
-                button(text(t!("Open the backups folder")).size(12)).padding([6, 12]).on_press(Message::OpenBackups).style(move |_, s| pill(p.container_high, p.on_window, s)).into(),
+                self.label(
+                    p,
+                    t!("The load order and the merged patch are backed up before DrukhalManager changes them. The copies are kept here:"),
+                ),
+                container(text(self.backup_dir.display().to_string()).font(MONO).size(12))
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(move |_| surface(p.container_low, p.on_window, 20.0))
+                    .into(),
+                button(text(t!("Open the backups folder")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::OpenBackups)
+                    .style(move |_, s| pill(p.container_high, p.on_window, s))
+                    .into(),
             ],
         )
     }
@@ -833,8 +1048,14 @@ impl Draft {
             self.toggle(p, t!("Check for updates at startup"), self.check_at_startup, Message::CheckAtStartup),
             self.toggle(p, t!("Include test versions, which may have bugs"), self.prereleases, Message::Prereleases),
             row![
-                text(if self.checking { t!("Asking GitHub…") } else { t!("Check for updates") }).size(13).color(c(p.muted)).width(Fill),
-                button(text(t!("Check")).size(12)).padding([6, 12]).on_press_maybe((!self.checking).then_some(Message::CheckUpdates)).style(move |_, s| pill(p.secondary, p.on_window, s)),
+                text(if self.checking { t!("Asking GitHub…") } else { t!("Check for updates") })
+                    .size(13)
+                    .color(c(p.muted))
+                    .width(Fill),
+                button(text(t!("Check")).size(12))
+                    .padding([6, 12])
+                    .on_press_maybe((!self.checking).then_some(Message::CheckUpdates))
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
             ]
             .spacing(8)
             .align_y(iced::Center)
@@ -843,24 +1064,52 @@ impl Draft {
         if let Some(result) = &self.checked {
             match result {
                 Ok(release) if update::is_newer(&release.version, update::CURRENT) => {
-                    let title = if release.prerelease { tf!("Test version {version} is available", version = &release.version) } else { tf!("Version {version} is available", version = &release.version) };
+                    let title = if release.prerelease {
+                        tf!("Test version {version} is available", version = &release.version)
+                    } else {
+                        tf!("Version {version} is available", version = &release.version)
+                    };
                     rows.push(text(title).size(13).color(c(p.success)).into());
                     if !release.notes.is_empty() {
-                        rows.push(container(scrollable(text(release.notes.replace("**", "")).size(12)).height(140)).padding(10).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into());
+                        rows.push(
+                            container(scrollable(text(release.notes.replace("**", "")).size(12)).height(140))
+                                .padding(10)
+                                .width(Fill)
+                                .style(move |_| surface(p.container_low, p.on_window, 20.0))
+                                .into(),
+                        );
                     }
                     rows.push(
                         row![
-                            button(text(t!("Open release page")).size(12)).padding([6, 12]).on_press(Message::OpenRelease(release.url.clone())).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                            button(text(t!("Ignore this version")).size(12)).padding([6, 12]).on_press(Message::IgnoreVersion(release.version.clone())).style(move |_, s| ghost(p.muted, s)),
+                            button(text(t!("Open release page")).size(12))
+                                .padding([6, 12])
+                                .on_press(Message::OpenRelease(release.url.clone()))
+                                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                            button(text(t!("Ignore this version")).size(12))
+                                .padding([6, 12])
+                                .on_press(Message::IgnoreVersion(release.version.clone()))
+                                .style(move |_, s| ghost(p.muted, s)),
                         ]
                         .spacing(6)
                         .into(),
                     );
                     use drukhal_core::platform::InstallKind;
                     match kind {
-                        InstallKind::Flatpak if !release.prerelease => rows.push(text(t!("To install it, open the Updates page and press Update.")).size(12).color(c(p.muted)).into()),
-                        InstallKind::WindowsInstaller | InstallKind::WindowsPortable => rows.push(text(t!("To install it, open the Updates page and press Install update.")).size(12).color(c(p.muted)).into()),
-                        InstallKind::LinuxPackage { .. } | InstallKind::Other => rows.push(text(t!("The Updates page shows how to update this install.")).size(12).color(c(p.muted)).into()),
+                        InstallKind::Flatpak if !release.prerelease => rows.push(
+                            text(t!("To install it, open the Updates page and press Update."))
+                                .size(12)
+                                .color(c(p.muted))
+                                .into(),
+                        ),
+                        InstallKind::WindowsInstaller | InstallKind::WindowsPortable => rows.push(
+                            text(t!("To install it, open the Updates page and press Install update."))
+                                .size(12)
+                                .color(c(p.muted))
+                                .into(),
+                        ),
+                        InstallKind::LinuxPackage { .. } | InstallKind::Other => {
+                            rows.push(text(t!("The Updates page shows how to update this install.")).size(12).color(c(p.muted)).into())
+                        }
                         InstallKind::Flatpak => {}
                     }
                 }
@@ -868,14 +1117,25 @@ impl Draft {
                 Err(e) => rows.push(text(e.as_str()).size(12).color(c(p.error)).into()),
             }
         }
-        rows.push(button(text(t!("Open the releases on GitHub")).size(12)).padding([6, 12]).on_press(Message::OpenReleases).style(move |_, s| pill(p.container_high, p.on_window, s)).into());
+        rows.push(
+            button(text(t!("Open the releases on GitHub")).size(12))
+                .padding([6, 12])
+                .on_press(Message::OpenReleases)
+                .style(move |_, s| pill(p.container_high, p.on_window, s))
+                .into(),
+        );
         self.group(p, t!("Updates"), rows)
     }
 }
 
 impl Draft {
     fn about_page<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
-        let link = |label: String, message: Message| button(text(label).size(12)).padding([6, 12]).on_press(message).style(move |_, s| pill(p.container_high, p.on_window, s));
+        let link = |label: String, message: Message| {
+            button(text(label).size(12))
+                .padding([6, 12])
+                .on_press(message)
+                .style(move |_, s| pill(p.container_high, p.on_window, s))
+        };
         let about = self.group(
             p,
             t!("About DrukhalManager"),
@@ -884,7 +1144,9 @@ impl Draft {
                 text(version_line()).size(13).into(),
                 self.label(p, t!("Manage Stellaris mods and merge their conflicts")),
                 self.label(p, t!("Made by Dukko. Released under the MIT License.")),
-                row![link(t!("Website"), Message::OpenWebsite), link(t!("Report an Issue"), Message::OpenIssues)].spacing(6).into(),
+                row![link(t!("Website"), Message::OpenWebsite), link(t!("Report an Issue"), Message::OpenIssues)]
+                    .spacing(6)
+                    .into(),
                 text(t!("A Fork Of")).size(13).color(c(p.accent)).into(),
                 self.label(p, t!("Irony Mod Manager by Mario (bcssov), © 2020 Mario, MIT License")),
             ],
@@ -893,8 +1155,16 @@ impl Draft {
             p,
             t!("Troubleshooting"),
             vec![
-                self.label(p, t!("Paste the diagnostics into a bug report. They hold versions, the system and the end of the log, never keys or file contents.")),
-                row![link(t!("Copy Diagnostics"), Message::CopyDiagnostics), link(t!("Open Log Folder"), Message::OpenLogFolder)].spacing(6).into(),
+                self.label(
+                    p,
+                    t!("Paste the diagnostics into a bug report. They hold versions, the system and the end of the log, never keys or file contents."),
+                ),
+                row![
+                    link(t!("Copy Diagnostics"), Message::CopyDiagnostics),
+                    link(t!("Open Log Folder"), Message::OpenLogFolder)
+                ]
+                .spacing(6)
+                .into(),
             ],
         );
         column![about, troubleshooting].spacing(14).into()
@@ -906,9 +1176,15 @@ fn appearance_page<'a>(p: &'a Palette) -> Element<'a, Message> {
     container(
         column![
             text(t!("Colours")).size(15).color(c(p.accent)),
-            text(tf!("DrukhalManager follows the desktop's colours: {source}.", source = crate::source_name(&p.source))).size(13),
+            text(tf!(
+                "DrukhalManager follows the desktop's colours: {source}.",
+                source = crate::source_name(&p.source)
+            ))
+            .size(13),
             row([p.accent, p.secondary, p.container_high, p.success, p.warning, p.error].map(swatch)).spacing(6),
-            text(t!("A theme switch shows here at once; there's nothing to set.")).size(12).color(c(p.muted)),
+            text(t!("A theme switch shows here at once; there's nothing to set."))
+                .size(12)
+                .color(c(p.muted)),
         ]
         .spacing(8),
     )
@@ -923,15 +1199,27 @@ fn shortcuts_page<'a>(p: &'a Palette) -> Element<'a, Message> {
         let rows = items.iter().map(|item| {
             row![
                 text((item.label)()).size(13).width(Fill),
-                container(text(item.keys).font(MONO).size(12)).padding([3, 8]).style(move |_| surface(p.container_low, p.on_window, 999.0)),
+                container(text(item.keys).font(MONO).size(12))
+                    .padding([3, 8])
+                    .style(move |_| surface(p.container_low, p.on_window, 999.0)),
             ]
             .spacing(12)
             .align_y(iced::Center)
             .into()
         });
-        container(column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8)).padding([14, 20]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
+        container(column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8))
+            .padding([14, 20])
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .into()
     };
-    column![list(t!("General"), GENERAL_SHORTCUTS), list(t!("Load Order"), LOAD_ORDER_SHORTCUTS), list(t!("Conflicts"), CONFLICT_SHORTCUTS)].spacing(14).into()
+    column![
+        list(t!("General"), GENERAL_SHORTCUTS),
+        list(t!("Load Order"), LOAD_ORDER_SHORTCUTS),
+        list(t!("Conflicts"), CONFLICT_SHORTCUTS)
+    ]
+    .spacing(14)
+    .into()
 }
 
 #[cfg(test)]

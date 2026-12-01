@@ -52,7 +52,11 @@ impl Descriptor {
 
     /// The game version this mod targets, as shown to the user.
     pub fn game_version(&self) -> &str {
-        if self.supported_version.is_empty() { &self.version } else { &self.supported_version }
+        if self.supported_version.is_empty() {
+            &self.version
+        } else {
+            &self.supported_version
+        }
     }
 }
 
@@ -75,7 +79,10 @@ mod tests {
 
     #[test]
     fn handles_archive_and_replace_paths() {
-        let d = Descriptor::parse("name=\"Old\" archive=\"mod/old.zip\" version=\"2.8\" replace_path=\"common/ethics\" replace_path=\"events\" dependencies={ \"Base\" }").unwrap();
+        let d = Descriptor::parse(
+            "name=\"Old\" archive=\"mod/old.zip\" version=\"2.8\" replace_path=\"common/ethics\" replace_path=\"events\" dependencies={ \"Base\" }",
+        )
+        .unwrap();
         assert!(d.is_archive);
         assert_eq!(d.path.as_deref(), Some("mod/old.zip"));
         assert_eq!(d.game_version(), "2.8");

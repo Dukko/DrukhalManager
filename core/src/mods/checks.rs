@@ -107,7 +107,14 @@ pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> Has
     let names = by_name(mods);
     let position: HashMap<usize, usize> = enabled.iter().enumerate().map(|(p, &i)| (i, p)).collect();
     let mut issues: HashMap<usize, Vec<Issue>> = HashMap::new();
-    let mut add = |i: usize, severity, message: String, fixed_by_sorting, requirement| issues.entry(i).or_default().push(Issue { severity, message, fixed_by_sorting, requirement });
+    let mut add = |i: usize, severity, message: String, fixed_by_sorting, requirement| {
+        issues.entry(i).or_default().push(Issue {
+            severity,
+            message,
+            fixed_by_sorting,
+            requirement,
+        })
+    };
 
     // Mods found loading before a mod that needs them.
     let mut late = std::collections::HashSet::new();
@@ -116,9 +123,21 @@ pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> Has
             match names.get(&dep.trim().to_lowercase()) {
                 // Mods also list optional compatibility targets here, so a
                 // missing dependency isn't necessarily a problem.
-                None => add(i, Severity::Info, tf!("Lists “{name}” as a dependency, but it isn't installed (it may be optional)", name = dep), false, None),
+                None => add(
+                    i,
+                    Severity::Info,
+                    tf!("Lists “{name}” as a dependency, but it isn't installed (it may be optional)", name = dep),
+                    false,
+                    None,
+                ),
                 Some(d) => match position.get(d) {
-                    None => add(i, Severity::Info, tf!("Lists “{name}” as a dependency, but it's disabled (it may be optional)", name = dep), false, None),
+                    None => add(
+                        i,
+                        Severity::Info,
+                        tf!("Lists “{name}” as a dependency, but it's disabled (it may be optional)", name = dep),
+                        false,
+                        None,
+                    ),
                     Some(&dp) if dp > p => {
                         late.insert((i, *d));
                         add(i, Severity::Warning, tf!("Should load after “{name}”", name = dep), true, None);
@@ -168,7 +187,11 @@ pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> Has
                 add(
                     i,
                     Severity::Info,
-                    tf!("Made for Stellaris {supported}; you have {installed}. It may still work.", supported = supported, installed = game),
+                    tf!(
+                        "Made for Stellaris {supported}; you have {installed}. It may still work.",
+                        supported = supported,
+                        installed = game
+                    ),
                     false,
                     None,
                 );
@@ -197,7 +220,11 @@ pub fn sort_by_dependencies(mods: &[Mod], enabled: &[usize]) -> Vec<usize> {
             return; // placed already, or a dependency cycle
         }
         state.insert(i, false);
-        let deps = mods[i].descriptor.dependencies.iter().filter_map(|dep| by.names.get(&dep.trim().to_lowercase()));
+        let deps = mods[i]
+            .descriptor
+            .dependencies
+            .iter()
+            .filter_map(|dep| by.names.get(&dep.trim().to_lowercase()));
         let required = mods[i].requires.iter().filter_map(|r| by.steam_ids.get(&r.steam_id));
         for &d in deps.chain(required) {
             if by.is_enabled.contains(&d) {
@@ -207,7 +234,11 @@ pub fn sort_by_dependencies(mods: &[Mod], enabled: &[usize]) -> Vec<usize> {
         state.insert(i, true);
         placed.push(i);
     }
-    let by = Lookup { names: &names, steam_ids: &steam_ids, is_enabled: &is_enabled };
+    let by = Lookup {
+        names: &names,
+        steam_ids: &steam_ids,
+        is_enabled: &is_enabled,
+    };
     for &i in enabled {
         visit(i, mods, &by, &mut state, &mut placed);
     }
@@ -231,7 +262,12 @@ mod tests {
     fn m(name: &str, deps: &[&str], version: &str) -> Mod {
         Mod {
             id: format!("mod/{name}.mod"),
-            descriptor: Descriptor { name: name.into(), dependencies: deps.iter().map(|s| s.to_string()).collect(), supported_version: version.into(), ..Default::default() },
+            descriptor: Descriptor {
+                name: name.into(),
+                dependencies: deps.iter().map(|s| s.to_string()).collect(),
+                supported_version: version.into(),
+                ..Default::default()
+            },
             content: None,
             source: Source::Local,
             load_position: None,
@@ -253,12 +289,26 @@ mod tests {
 
     #[test]
     fn finds_dependency_problems_and_sorts() {
-        let mods = vec![m("Patch", &["UI Overhaul Dynamic", "Base"], "v4.5.*"), m("ui overhaul dynamic", &[], "v4.3.*"), m("Base", &["Missing Mod"], "*"), m("Off", &[], "v4.5.*"), m("Needs Off", &["off"], "")];
+        let mods = vec![
+            m("Patch", &["UI Overhaul Dynamic", "Base"], "v4.5.*"),
+            m("ui overhaul dynamic", &[], "v4.3.*"),
+            m("Base", &["Missing Mod"], "*"),
+            m("Off", &[], "v4.5.*"),
+            m("Needs Off", &["off"], ""),
+        ];
         let enabled = [0, 1, 2, 4];
         let issues = check(&mods, &enabled, Some("v4.5.3"));
-        let messages = |i: usize| issues.get(&i).map(|v| v.iter().map(|x| x.message.as_str()).collect::<Vec<_>>()).unwrap_or_default();
+        let messages = |i: usize| {
+            issues
+                .get(&i)
+                .map(|v| v.iter().map(|x| x.message.as_str()).collect::<Vec<_>>())
+                .unwrap_or_default()
+        };
         assert_eq!(messages(0), ["Should load after “UI Overhaul Dynamic”", "Should load after “Base”"]);
-        assert_eq!(messages(2), ["Lists “Missing Mod” as a dependency, but it isn't installed (it may be optional)"]);
+        assert_eq!(
+            messages(2),
+            ["Lists “Missing Mod” as a dependency, but it isn't installed (it may be optional)"]
+        );
         assert_eq!(messages(4), ["Lists “off” as a dependency, but it's disabled (it may be optional)"]);
         assert_eq!(issues[&2][0].severity, Severity::Info);
         assert_eq!(issues[&1][0].severity, Severity::Info);
@@ -279,12 +329,19 @@ mod tests {
 
         assert_eq!(dependencies_of(&mods, 2), [0], "the enabled copy, not the frozen twin");
         let issues = check(&mods, &[0, 2], None);
-        assert!(issues.get(&2).is_none_or(Vec::is_empty), "the dependency isn't reported as disabled: {:?}", issues.get(&2));
+        assert!(
+            issues.get(&2).is_none_or(Vec::is_empty),
+            "the dependency isn't reported as disabled: {:?}",
+            issues.get(&2)
+        );
     }
 
     #[test]
     fn checks_workshop_requirements() {
-        let required = |id: u64, name: &str| crate::mods::Required { steam_id: id, name: name.into() };
+        let required = |id: u64, name: &str| crate::mods::Required {
+            steam_id: id,
+            name: name.into(),
+        };
         let mut mods = vec![m("Patch", &["Base"], ""), m("Base", &[], ""), m("Other", &[], ""), m("Off", &[], "")];
         mods[1].descriptor.remote_file_id = Some(1);
         mods[2].descriptor.remote_file_id = Some(2);
@@ -293,16 +350,34 @@ mod tests {
         let enabled = [0, 1, 2];
         let issues = check(&mods, &enabled, None);
         let messages: Vec<&str> = issues[&0].iter().map(|x| x.message.as_str()).collect();
-        assert_eq!(messages, ["Should load after “Base”", "Should load after “Other”", "Requires “Off”, which is disabled", "Requires “Gone” from the Workshop, which isn't installed"]);
+        assert_eq!(
+            messages,
+            [
+                "Should load after “Base”",
+                "Should load after “Other”",
+                "Requires “Off”, which is disabled",
+                "Requires “Gone” from the Workshop, which isn't installed"
+            ]
+        );
         assert!(issues[&0].iter().all(|x| x.severity == Severity::Warning));
         assert_eq!(sort_by_dependencies(&mods, &enabled), [1, 2, 0], "required items load first");
     }
 
     #[test]
     fn sorts_alphabetically_after_dependencies() {
-        let mods = vec![m("zeta", &[], ""), m("Alpha Patch", &["Zeta", "Mid"], ""), m("!First", &[], ""), m("Mid", &[], ""), m("beta", &[], ""), m("Off", &[], "")];
+        let mods = vec![
+            m("zeta", &[], ""),
+            m("Alpha Patch", &["Zeta", "Mid"], ""),
+            m("!First", &[], ""),
+            m("Mid", &[], ""),
+            m("beta", &[], ""),
+            m("Off", &[], ""),
+        ];
         let names = |order: Vec<usize>| order.into_iter().map(|i| mods[i].descriptor.name.as_str()).collect::<Vec<_>>();
-        assert_eq!(names(sort_alphabetically(&mods, &[0, 1, 2, 3, 4])), ["!First", "zeta", "Mid", "Alpha Patch", "beta"]);
+        assert_eq!(
+            names(sort_alphabetically(&mods, &[0, 1, 2, 3, 4])),
+            ["!First", "zeta", "Mid", "Alpha Patch", "beta"]
+        );
     }
 
     #[test]

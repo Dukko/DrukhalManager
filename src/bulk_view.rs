@@ -65,7 +65,12 @@ impl Default for State {
 
 impl State {
     pub fn new() -> Self {
-        Self { selected: Vec::new(), anchor: None, modifiers: keyboard::Modifiers::NONE, menu: false }
+        Self {
+            selected: Vec::new(),
+            anchor: None,
+            modifiers: keyboard::Modifiers::NONE,
+            menu: false,
+        }
     }
 
     /// Tracks Ctrl and Shift from the app's keyboard subscription, since
@@ -162,11 +167,17 @@ impl State {
         match message {
             Message::Row(i) => {
                 self.click(i, shown);
-                Effect { notice: None, focus: self.sole() }
+                Effect {
+                    notice: None,
+                    focus: self.sole(),
+                }
             }
             Message::SelectShown => {
                 self.select_shown(shown);
-                Effect { notice: None, focus: self.sole() }
+                Effect {
+                    notice: None,
+                    focus: self.sole(),
+                }
             }
             Message::Clear => {
                 self.clear();
@@ -183,8 +194,15 @@ impl State {
                     return Effect::none();
                 }
                 let mods = tnf!("{count} mod", "{count} mods", count = changed);
-                let notice = if on { tf!("Enabled {mods}", mods = &mods) } else { tf!("Disabled {mods}", mods = &mods) };
-                Effect { notice: Some((notice, false)), focus: None }
+                let notice = if on {
+                    tf!("Enabled {mods}", mods = &mods)
+                } else {
+                    tf!("Disabled {mods}", mods = &mods)
+                };
+                Effect {
+                    notice: Some((notice, false)),
+                    focus: None,
+                }
             }
             Message::Top(to_top) => {
                 let indices = self.selected.clone();
@@ -194,7 +212,10 @@ impl State {
                 let moved = indices.iter().filter(|&&i| library.state.enabled.contains(&i)).count();
                 let mods = tnf!("{count} mod", "{count} mods", count = moved);
                 let to = if to_top { t!("top") } else { t!("bottom") };
-                Effect { notice: Some((tf!("Moved {mods} to the {to}", mods = &mods, to = &to), false)), focus: None }
+                Effect {
+                    notice: Some((tf!("Moved {mods} to the {to}", mods = &mods, to = &to), false)),
+                    focus: None,
+                }
             }
             Message::Category(key) => {
                 let ids: Vec<String> = self.selected.iter().filter_map(|&i| library.state.mods.get(i)).map(|m| m.id.clone()).collect();
@@ -210,26 +231,38 @@ impl State {
                 let notice = match library.save_settings() {
                     Err(error) => (error, true),
                     Ok(()) => match Category::from_key(&key) {
-                        Some(category) => (tnf!(
-                            "Smart Sort will put {count} mod in {category}",
-                            "Smart Sort will put {count} mods in {category}",
-                            count = ids.len(),
-                            category = category.title()
-                        ), false),
-                        None => (tnf!(
-                            "Smart Sort will choose where {count} mod goes",
-                            "Smart Sort will choose where {count} mods go",
-                            count = ids.len()
-                        ), false),
+                        Some(category) => (
+                            tnf!(
+                                "Smart Sort will put {count} mod in {category}",
+                                "Smart Sort will put {count} mods in {category}",
+                                count = ids.len(),
+                                category = category.title()
+                            ),
+                            false,
+                        ),
+                        None => (
+                            tnf!(
+                                "Smart Sort will choose where {count} mod goes",
+                                "Smart Sort will choose where {count} mods go",
+                                count = ids.len()
+                            ),
+                            false,
+                        ),
                     },
                 };
-                Effect { notice: Some(notice), focus: None }
+                Effect {
+                    notice: Some(notice),
+                    focus: None,
+                }
             }
             Message::AddTo(name) => {
                 let ids: Vec<String> = self.selected.iter().filter_map(|&i| library.state.mods.get(i)).map(|m| m.id.clone()).collect();
                 let added = {
                     let Some(collection) = library.collections.get_mut(&name) else {
-                        return Effect { notice: Some((tf!("The “{name}” collection wasn't found", name = &name), true)), focus: None };
+                        return Effect {
+                            notice: Some((tf!("The “{name}” collection wasn't found", name = &name), true)),
+                            focus: None,
+                        };
                     };
                     let new: Vec<String> = ids.into_iter().filter(|id| !collection.mods.contains(id)).collect();
                     collection.mods.extend(new.iter().cloned());
@@ -240,10 +273,16 @@ impl State {
                 } else {
                     match library.save_collections() {
                         Err(error) => (error, true),
-                        Ok(()) => (tnf!("Added {count} mod to “{name}”", "Added {count} mods to “{name}”", count = added, name = &name), false),
+                        Ok(()) => (
+                            tnf!("Added {count} mod to “{name}”", "Added {count} mods to “{name}”", count = added, name = &name),
+                            false,
+                        ),
                     }
                 };
-                Effect { notice: Some(notice), focus: None }
+                Effect {
+                    notice: Some(notice),
+                    focus: None,
+                }
             }
         }
     }
@@ -259,12 +298,23 @@ impl State {
             button(text(label).size(13).color(c(if primary { p.on_accent } else { p.on_window })))
                 .padding([10, 18])
                 .on_press(message)
-                .style(move |_, s| if primary { pill(p.accent, p.on_accent, s) } else { pill(p.secondary, p.on_window, s) })
+                .style(move |_, s| {
+                    if primary {
+                        pill(p.accent, p.on_accent, s)
+                    } else {
+                        pill(p.secondary, p.on_window, s)
+                    }
+                })
         };
         let icon_button = |glyph: &'static [u8], tip: String, message: Message, on: bool| -> Element<'a, Message> {
             tooltip(
-                button(icon(glyph, 18, p.on_window)).padding([11, 11]).on_press_maybe(on.then_some(message)).style(move |_, s| pill(p.secondary, p.on_window, s)),
-                container(text(tip).size(12)).padding([6, 12]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
+                button(icon(glyph, 18, p.on_window))
+                    .padding([11, 11])
+                    .on_press_maybe(on.then_some(message))
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
+                container(text(tip).size(12))
+                    .padding([6, 12])
+                    .style(move |_| surface(p.container_high, p.on_window, 20.0)),
                 tooltip::Position::Top,
             )
             .into()
@@ -272,13 +322,29 @@ impl State {
         let any_enabled = self.selected.iter().any(|&i| library.state.enabled.contains(&i));
         let more_open = self.menu;
         let more = tooltip(
-            button(text("⋯").size(20).center().width(18)).padding([11, 11]).on_press(Message::Menu(!more_open)).style(move |_, s| if more_open { pill(p.accent, p.on_accent, s) } else { pill(p.secondary, p.on_window, s) }),
-            container(text(t!("Category and Collections")).size(12)).padding([6, 12]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
+            button(text("⋯").size(20).center().width(18))
+                .padding([11, 11])
+                .on_press(Message::Menu(!more_open))
+                .style(move |_, s| {
+                    if more_open {
+                        pill(p.accent, p.on_accent, s)
+                    } else {
+                        pill(p.secondary, p.on_window, s)
+                    }
+                }),
+            container(text(t!("Category and Collections")).size(12))
+                .padding([6, 12])
+                .style(move |_| surface(p.container_high, p.on_window, 20.0)),
             tooltip::Position::Top,
         );
         let clear = tooltip(
-            button(text("✕").size(15).center().width(18)).padding([11, 11]).on_press(Message::Clear).style(move |_, s| ghost(p.on_window, s)),
-            container(text(t!("Clear the Selection")).size(12)).padding([6, 12]).style(move |_| surface(p.container_high, p.on_window, 20.0)),
+            button(text("✕").size(15).center().width(18))
+                .padding([11, 11])
+                .on_press(Message::Clear)
+                .style(move |_, s| ghost(p.on_window, s)),
+            container(text(t!("Clear the Selection")).size(12))
+                .padding([6, 12])
+                .style(move |_| surface(p.container_high, p.on_window, 20.0)),
             tooltip::Position::Top,
         );
         let bar = container(
@@ -312,11 +378,13 @@ impl State {
             button(text(label).size(13).width(Fill))
                 .padding([7, 12])
                 .on_press(message)
-                .style(move |_, s| {
-                    ghost(p.on_window, s)
-                })
+                .style(move |_, s| ghost(p.on_window, s))
         };
-        let mut categories = column![text(t!("Category")).size(12).color(c(p.muted)), item(t!("Let Smart Sort Decide"), Message::Category(String::new()))].spacing(2);
+        let mut categories = column![
+            text(t!("Category")).size(12).color(c(p.muted)),
+            item(t!("Let Smart Sort Decide"), Message::Category(String::new()))
+        ]
+        .spacing(2);
         for category in Category::ALL {
             categories = categories.push(item(category.title(), Message::Category(category.key().to_owned())));
         }
@@ -324,7 +392,11 @@ impl State {
         let others: Vec<&str> = library.collections.list.iter().filter(|c| c.name != active).map(|c| c.name.as_str()).collect();
         let mut collections = column![text(t!("Add to Collection")).size(12).color(c(p.muted))].spacing(2);
         if others.is_empty() {
-            collections = collections.push(button(text(t!("No Other Collections")).size(13).color(c(p.muted))).padding([7, 12]).style(move |_, s| ghost(p.muted, s)));
+            collections = collections.push(
+                button(text(t!("No Other Collections")).size(13).color(c(p.muted)))
+                    .padding([7, 12])
+                    .style(move |_, s| ghost(p.muted, s)),
+            );
         } else {
             for name in others {
                 collections = collections.push(item(name.to_owned(), Message::AddTo(name.to_owned())));

@@ -159,7 +159,11 @@ impl State {
     /// Reads the log and its report again.
     pub fn refresh(&mut self, library: &Library) {
         self.report = library.error_report();
-        self.modified = std::fs::metadata(&self.log).and_then(|m| m.modified()).ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs());
+        self.modified = std::fs::metadata(&self.log)
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+            .map(|d| d.as_secs());
         self.fixable.borrow_mut().clear();
         self.files = Files::default();
         // The first problem group is unfolded already.
@@ -203,10 +207,13 @@ impl State {
             }
             Message::Explained(key, result) => {
                 self.explaining = None;
-                self.answers.insert(key, match result {
-                    Ok(text) => Answer { text, error: false },
-                    Err(e) => Answer { text: e, error: true },
-                });
+                self.answers.insert(
+                    key,
+                    match result {
+                        Ok(text) => Answer { text, error: false },
+                        Err(e) => Answer { text: e, error: true },
+                    },
+                );
                 Task::none()
             }
             Message::FixStart(group, entry) => {
@@ -226,17 +233,30 @@ impl State {
                 let job_cancel = cancel.clone();
                 self.fix_runs += 1;
                 let run = self.fix_runs;
-                self.fix = Some(Fix { target: target.clone(), editor: text_editor::Content::with_text(""), notes: String::new(), rejected: None, working: true, error: None, accepted: false, by_hand: false, run });
+                self.fix = Some(Fix {
+                    target: target.clone(),
+                    editor: text_editor::Content::with_text(""),
+                    notes: String::new(),
+                    rejected: None,
+                    working: true,
+                    error: None,
+                    accepted: false,
+                    by_hand: false,
+                    run,
+                });
                 self.fix_cancel = Some(cancel);
-                Task::perform(async move { tokio::task::spawn_blocking(move || fix_with_ai(&provider, &target, &message, &job_cancel)).await }, move |result| {
-                    Message::FixReady(
-                        run,
-                        Box::new(match result {
-                            Ok(result) => result,
-                            Err(_) => Err(t!("The request failed unexpectedly").to_owned()),
-                        }),
-                    )
-                })
+                Task::perform(
+                    async move { tokio::task::spawn_blocking(move || fix_with_ai(&provider, &target, &message, &job_cancel)).await },
+                    move |result| {
+                        Message::FixReady(
+                            run,
+                            Box::new(match result {
+                                Ok(result) => result,
+                                Err(_) => Err(t!("The request failed unexpectedly").to_owned()),
+                            }),
+                        )
+                    },
+                )
             }
             Message::FixByHand(group, entry) => {
                 let Some(target) = self.target(library, group, entry) else {
@@ -272,7 +292,17 @@ impl State {
                 }
                 match *result {
                     Ok(draft) => {
-                        let mut fix = Fix { target: draft.target, editor: text_editor::Content::with_text(&draft.script), notes: draft.notes, rejected: draft.rejected, working: false, error: None, accepted: false, by_hand: false, run };
+                        let mut fix = Fix {
+                            target: draft.target,
+                            editor: text_editor::Content::with_text(&draft.script),
+                            notes: draft.notes,
+                            rejected: draft.rejected,
+                            working: false,
+                            error: None,
+                            accepted: false,
+                            by_hand: false,
+                            run,
+                        };
                         if fix.rejected.is_some() {
                             // A rejected answer is a draft to correct, not the fix.
                             fix.error = None;
@@ -348,11 +378,21 @@ impl State {
                 Task::none()
             }
             Message::SuggestNote(group, entry) => {
-                self.suggestion = self.report.groups.get(group).and_then(|g| g.entries.get(entry).map(|e| (g, e))).and_then(|(g, e)| note_suggestion(library, g, e));
+                self.suggestion = self
+                    .report
+                    .groups
+                    .get(group)
+                    .and_then(|g| g.entries.get(entry).map(|e| (g, e)))
+                    .and_then(|(g, e)| note_suggestion(library, g, e));
                 Task::none()
             }
             Message::SuggestHarmless(group, entry) => {
-                self.suggestion = self.report.groups.get(group).and_then(|g| g.entries.get(entry).map(|e| (g, e))).map(|(g, e)| harmless_suggestion(library, g, e));
+                self.suggestion = self
+                    .report
+                    .groups
+                    .get(group)
+                    .and_then(|g| g.entries.get(entry).map(|e| (g, e)))
+                    .map(|(g, e)| harmless_suggestion(library, g, e));
                 Task::none()
             }
             Message::SuggestClose => {
@@ -394,13 +434,21 @@ impl State {
     /// The merge (category, key) a problem entry points at, if it points at
     /// an object.
     fn merge_of(&self, library: &Library, group: usize, entry: usize) -> Option<(String, String)> {
-        self.fixable.borrow_mut().entry((group, entry)).or_insert_with(|| self.locate(library, &self.files, group, entry).map(|t| (t.category, t.key))).clone()
+        self.fixable
+            .borrow_mut()
+            .entry((group, entry))
+            .or_insert_with(|| self.locate(library, &self.files, group, entry).map(|t| (t.category, t.key)))
+            .clone()
     }
 
     /// The object a problem points into, with the game's version of it.
     fn target(&self, library: &Library, group: usize, entry: usize) -> Option<Target> {
         let mut target = self.locate(library, &self.files, group, entry)?;
-        target.game = library.game_dir().and_then(|dir| source::vanilla_many(&dir, &target.category, std::slice::from_ref(&target.key)).get(&target.key).cloned());
+        target.game = library.game_dir().and_then(|dir| {
+            source::vanilla_many(&dir, &target.category, std::slice::from_ref(&target.key))
+                .get(&target.key)
+                .cloned()
+        });
         Some(target)
     }
 
@@ -426,7 +474,15 @@ impl State {
         let root = archive::cached(modulus.content.as_deref()?)?;
         let line = error_log::find_line(&entry.message, &file)?;
         let (key, mod_text) = files.object_at(&root, &file, &category, line)?;
-        Some(Target { category, key, mod_id: id, mod_name: group.label.clone(), mod_file: file, mod_text, game: None })
+        Some(Target {
+            category,
+            key,
+            mod_id: id,
+            mod_name: group.label.clone(),
+            mod_file: file,
+            mod_text,
+            game: None,
+        })
     }
 
     /// Asks the AI what an error means, sending the file around it.
@@ -434,7 +490,9 @@ impl State {
         let Some(provider) = library.settings.ready_provider() else {
             return Task::none();
         };
-        let Some(entry) = self.report.groups.get(group).and_then(|g| g.entries.get(entry)) else { return Task::none() };
+        let Some(entry) = self.report.groups.get(group).and_then(|g| g.entries.get(entry)) else {
+            return Task::none();
+        };
         let message = entry.message.clone();
         if self.answers.contains_key(&message) || self.explaining.as_deref() == Some(message.as_str()) {
             return Task::none();
@@ -462,7 +520,12 @@ impl State {
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
-                    let question = ai::ErrorQuestion { message: &message, mod_name: mod_name.as_deref(), game_version: game_version.as_deref(), file: excerpt.as_ref().map(|(f, t)| (f.as_str(), t.as_str())) };
+                    let question = ai::ErrorQuestion {
+                        message: &message,
+                        mod_name: mod_name.as_deref(),
+                        game_version: game_version.as_deref(),
+                        file: excerpt.as_ref().map(|(f, t)| (f.as_str(), t.as_str())),
+                    };
                     ai::explain(&provider, &question, &mut |_| {}).map(|m| m.notes)
                 })
                 .await
@@ -497,21 +560,40 @@ impl State {
             button(row![icon(glyph, 16, fg), text(label).size(13).color(c(fg))].spacing(6).align_y(iced::Center))
                 .padding([8, 14])
                 .on_press(message)
-                .style(move |_, s| if primary { pill(p.accent, p.on_accent, s) } else { pill(p.container_high, p.on_window, s) })
+                .style(move |_, s| {
+                    if primary {
+                        pill(p.accent, p.on_accent, s)
+                    } else {
+                        pill(p.container_high, p.on_window, s)
+                    }
+                })
         };
         let mut body = column![].spacing(10);
         let any_problem = self.report.groups.iter().any(|g| g.entries.iter().any(|e| e.kind == Kind::Problem));
         if any_problem {
             body = body.push(text(t!("Problems")).size(16).color(c(p.error)));
             for (g, group) in self.report.groups.iter().enumerate() {
-                let shown: Vec<usize> = group.entries.iter().enumerate().filter(|(_, e)| e.kind == Kind::Problem).map(|(i, _)| i).collect();
+                let shown: Vec<usize> = group
+                    .entries
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, e)| e.kind == Kind::Problem)
+                    .map(|(i, _)| i)
+                    .collect();
                 if shown.is_empty() {
                     continue;
                 }
                 body = body.push(self.group_card(library, p, g, group, &shown));
             }
         }
-        let mut kinds: Vec<Kind> = self.report.groups.iter().flat_map(|g| &g.entries).map(|e| e.kind).filter(|k| *k != Kind::Problem).collect();
+        let mut kinds: Vec<Kind> = self
+            .report
+            .groups
+            .iter()
+            .flat_map(|g| &g.entries)
+            .map(|e| e.kind)
+            .filter(|k| *k != Kind::Problem)
+            .collect();
         kinds.sort();
         kinds.dedup();
         if !kinds.is_empty() {
@@ -521,12 +603,29 @@ impl State {
             }
         }
         if self.report.groups.is_empty() {
-            let why = if self.log.is_file() { t!("The game didn't log any errors last time.") } else { t!("No error.log yet; the game writes it when it runs.") };
-            body = body.push(container(column![text(t!("No errors")).size(18), text(why).size(13).color(c(p.muted))].spacing(6)).padding(18).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)));
+            let why = if self.log.is_file() {
+                t!("The game didn't log any errors last time.")
+            } else {
+                t!("No error.log yet; the game writes it when it runs.")
+            };
+            body = body.push(
+                container(column![text(t!("No errors")).size(18), text(why).size(13).color(c(p.muted))].spacing(6))
+                    .padding(18)
+                    .width(Fill)
+                    .style(move |_| surface(p.container, p.on_window, 28.0)),
+            );
         }
         container(
             column![
-                row![text(t!("Logs")).size(20), space().width(Fill), action(t!("Find the crashing mod"), icons::WARNING, Message::FindCrash, false), action(t!("Open error.log"), icons::FOLDER, Message::OpenLog, false), action(t!("Refresh"), icons::REFRESH, Message::Refresh, false)].spacing(8).align_y(iced::Center),
+                row![
+                    text(t!("Logs")).size(20),
+                    space().width(Fill),
+                    action(t!("Find the crashing mod"), icons::WARNING, Message::FindCrash, false),
+                    action(t!("Open error.log"), icons::FOLDER, Message::OpenLog, false),
+                    action(t!("Refresh"), icons::REFRESH, Message::Refresh, false)
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
                 text(summary).size(13).color(c(p.muted)),
                 scrollable(body).height(Fill),
             ]
@@ -543,15 +642,31 @@ impl State {
         let total: usize = shown.iter().map(|&i| group.entries[i].count).sum();
         let open = self.open_groups.contains(&g);
         let subtitle = if group.is_patch {
-            tnf!("{count} error · from your merges and fixes", "{count} errors · from your merges and fixes", count = total)
+            tnf!(
+                "{count} error · from your merges and fixes",
+                "{count} errors · from your merges and fixes",
+                count = total
+            )
         } else {
-            tnf!("{count} error · {kinds} kind", "{count} errors · {kinds} kinds", count = total, kinds = shown.len())
+            tnf!(
+                "{count} error · {kinds} kind",
+                "{count} errors · {kinds} kinds",
+                count = total,
+                kinds = shown.len()
+            )
         };
         let arrow = if open { icons::DOWN_ARROW } else { icons::NEXT };
         let header = button(
             row![
-                button(icon(arrow, 14, p.muted)).padding(4).on_press(Message::ToggleGroup(g)).style(move |_, s| ghost(p.muted, s)),
-                if group.is_patch { icon(icons::WARNING, 16, p.warning) } else { icon(icons::WARNING, 16, p.error) },
+                button(icon(arrow, 14, p.muted))
+                    .padding(4)
+                    .on_press(Message::ToggleGroup(g))
+                    .style(move |_, s| ghost(p.muted, s)),
+                if group.is_patch {
+                    icon(icons::WARNING, 16, p.warning)
+                } else {
+                    icon(icons::WARNING, 16, p.error)
+                },
                 text(group.label.as_str()).size(15),
                 space().width(Fill),
                 text(subtitle).size(12).color(c(p.muted)),
@@ -569,18 +684,29 @@ impl State {
                 entries = entries.push(self.entry_card(library, p, g, e, group, true));
             }
         }
-        container(column![header, entries].spacing(6)).width(Fill).style(move |_| surface(p.container_low.mix(p.container, 0.5), p.on_window, 28.0)).into()
+        container(column![header, entries].spacing(6))
+            .width(Fill)
+            .style(move |_| surface(p.container_low.mix(p.container, 0.5), p.on_window, 28.0))
+            .into()
     }
 
     fn kind_card<'a>(&'a self, p: &'a Palette, kind: Kind) -> Element<'a, Message> {
-        let mut rows: Vec<(&Group, &Entry)> = self.report.groups.iter().flat_map(|g| g.entries.iter().filter(move |e| e.kind == kind).map(move |e| (g, e))).collect();
+        let mut rows: Vec<(&Group, &Entry)> = self
+            .report
+            .groups
+            .iter()
+            .flat_map(|g| g.entries.iter().filter(move |e| e.kind == kind).map(move |e| (g, e)))
+            .collect();
         rows.sort_by_key(|(_, e)| std::cmp::Reverse(e.count));
         let count: usize = rows.iter().map(|(_, e)| e.count).sum();
         let open = self.open.contains(&kind);
         let arrow = if open { icons::DOWN_ARROW } else { icons::NEXT };
         let header = button(
             row![
-                button(icon(arrow, 14, p.muted)).padding(4).on_press(Message::ToggleKind(kind)).style(move |_, s| ghost(p.muted, s)),
+                button(icon(arrow, 14, p.muted))
+                    .padding(4)
+                    .on_press(Message::ToggleKind(kind))
+                    .style(move |_, s| ghost(p.muted, s)),
                 column![text(kind.title()).size(14), text(kind.explanation()).size(12).color(c(p.muted))].width(Fill),
                 text(tnf!("{count} line", "{count} lines", count = count)).size(12).color(c(p.muted)),
             ]
@@ -599,7 +725,18 @@ impl State {
                     detail.push(format!("×{}", entry.count));
                 }
                 detail.extend(entry.reason.clone());
-                list = list.push(container(column![text(entry.message.trim()).size(12).font(MONO), text(detail.join(" · ")).size(11).color(c(p.muted))].spacing(2)).padding([6, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 20.0)));
+                list = list.push(
+                    container(
+                        column![
+                            text(entry.message.trim()).size(12).font(MONO),
+                            text(detail.join(" · ")).size(11).color(c(p.muted))
+                        ]
+                        .spacing(2),
+                    )
+                    .padding([6, 12])
+                    .width(Fill)
+                    .style(move |_| surface(p.container_high, p.on_window, 20.0)),
+                );
             }
         }
         container(column![header, list].spacing(4)).width(Fill).into()
@@ -607,7 +744,11 @@ impl State {
 
     fn entry_card<'a>(&'a self, library: &'a Library, p: &'a Palette, g: usize, e: usize, group: &'a Group, can_fix: bool) -> Element<'a, Message> {
         let entry = &group.entries[e];
-        let quantifier = if entry.count > 1 { Some(text(format!("×{}", entry.count)).size(11).color(c(p.muted))) } else { None };
+        let quantifier = if entry.count > 1 {
+            Some(text(format!("×{}", entry.count)).size(11).color(c(p.muted)))
+        } else {
+            None
+        };
         let mut line = row![].spacing(8).align_y(iced::Center);
         if let Some(q) = quantifier {
             line = line.push(q);
@@ -651,25 +792,61 @@ impl State {
             actions = actions.push(quiet(p, t!("Suggest a Game Note"), icons::INFO, Message::SuggestNote(g, e)));
         }
         let answer: Element<'a, Message> = match self.answers.get(&entry.message) {
-            Some(answer) => container(text(answer.text.as_str()).size(12).color(c(if answer.error { p.error } else { p.on_window }))).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 20.0)).into(),
+            Some(answer) => container(text(answer.text.as_str()).size(12).color(c(if answer.error { p.error } else { p.on_window })))
+                .padding([8, 12])
+                .width(Fill)
+                .style(move |_| surface(p.container_low, p.on_window, 20.0))
+                .into(),
             None => space().height(0).into(),
         };
-        container(column![line, under, actions, answer].spacing(6)).padding([8, 12]).width(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0)).into()
+        container(column![line, under, actions, answer].spacing(6))
+            .padding([8, 12])
+            .width(Fill)
+            .style(move |_| surface(p.container_high, p.on_window, 28.0))
+            .into()
     }
 }
 
 fn quiet<'a>(p: &'a Palette, label: String, glyph: &'static [u8], message: Message) -> Element<'a, Message> {
-    button(row![icon(glyph, 14, p.on_window), text(label).size(12)].spacing(4).align_y(iced::Center)).padding([5, 10]).on_press(message).style(move |_, s| pill(p.container_low, p.on_window, s)).into()
+    button(row![icon(glyph, 14, p.on_window), text(label).size(12)].spacing(4).align_y(iced::Center))
+        .padding([5, 10])
+        .on_press(message)
+        .style(move |_, s| pill(p.container_low, p.on_window, s))
+        .into()
 }
 
 /// Asks the AI for a corrected copy of the object; the check is the same one
 /// merged objects go through.
 fn fix_with_ai(provider: &Provider, target: &Target, message: &str, cancel: &CancelToken) -> Result<Draft, String> {
-    let mod_copy = Source { label: target.mod_name.clone(), file: target.mod_file.clone(), text: target.mod_text.clone() };
+    let mod_copy = Source {
+        label: target.mod_name.clone(),
+        file: target.mod_file.clone(),
+        text: target.mod_text.clone(),
+    };
     let check = |text: &str| merge_dialog::validate(&target.category, &target.key, text);
     let checked = match &target.game {
-        Some(game) => ai::repair_checked_cancellable(provider, &target.category, &target.key, game, &mod_copy, message, &check, Some(cancel), &mut |_| {})?,
-        None => ai::repair_own_checked_cancellable(provider, &target.category, &target.key, &mod_copy, message, "", &check, Some(cancel), &mut |_| {})?,
+        Some(game) => ai::repair_checked_cancellable(
+            provider,
+            &target.category,
+            &target.key,
+            game,
+            &mod_copy,
+            message,
+            &check,
+            Some(cancel),
+            &mut |_| {},
+        )?,
+        None => ai::repair_own_checked_cancellable(
+            provider,
+            &target.category,
+            &target.key,
+            &mod_copy,
+            message,
+            "",
+            &check,
+            Some(cancel),
+            &mut |_| {},
+        )?,
     };
     let rejected = match &checked.script {
         Ok(_) => None,
@@ -685,7 +862,12 @@ fn fix_with_ai(provider: &Provider, target: &Target, message: &str, cancel: &Can
         }
     };
     let script = checked.script.clone().unwrap_or_else(|_| checked.merged.script.clone());
-    Ok(Draft { target: target.clone(), script, notes: checked.merged.notes, rejected })
+    Ok(Draft {
+        target: target.clone(),
+        script,
+        notes: checked.merged.notes,
+        rejected,
+    })
 }
 
 fn note_suggestion(library: &Library, group: &Group, entry: &Entry) -> Option<Suggestion> {
@@ -693,23 +875,49 @@ fn note_suggestion(library: &Library, group: &Group, entry: &Entry) -> Option<Su
     let error = suggest::scrub(&entry.message, &drukhal_core::platform::home_dir().to_string_lossy());
     let version = library.game_version().unwrap_or("unknown").to_owned();
     let mod_name = group.mod_id.as_ref().map(|_| group.label.as_str());
-    let suggestion = NoteSuggestion { keyword: &keyword, error: &error, mod_name, game_version: &version, app_version: drukhal_core::update::CURRENT, ai_notes: None };
-    Some(Suggestion { title: suggestion.title(), body: suggestion.body() })
+    let suggestion = NoteSuggestion {
+        keyword: &keyword,
+        error: &error,
+        mod_name,
+        game_version: &version,
+        app_version: drukhal_core::update::CURRENT,
+        ai_notes: None,
+    };
+    Some(Suggestion {
+        title: suggestion.title(),
+        body: suggestion.body(),
+    })
 }
 
 fn harmless_suggestion(library: &Library, group: &Group, entry: &Entry) -> Suggestion {
     let pattern = error_log::pattern(&suggest::scrub(&entry.message, &drukhal_core::platform::home_dir().to_string_lossy()));
     let version = library.game_version().unwrap_or("unknown").to_owned();
     let mod_name = group.mod_id.as_ref().map(|_| group.label.as_str());
-    let suggestion = HarmlessSuggestion { pattern: &pattern, mod_name, game_version: &version, app_version: drukhal_core::update::CURRENT };
-    Suggestion { title: suggestion.title(), body: suggestion.body() }
+    let suggestion = HarmlessSuggestion {
+        pattern: &pattern,
+        mod_name,
+        game_version: &version,
+        app_version: drukhal_core::update::CURRENT,
+    };
+    Suggestion {
+        title: suggestion.title(),
+        body: suggestion.body(),
+    }
 }
 
 fn open_group_file(library: &Library, group: &Group, entry: &Entry) -> (String, bool) {
-    let Some(id) = &group.mod_id else { return (t!("This error isn't tied to a mod"), true) };
-    let Some(m) = library.state.mods.iter().find(|m| m.id == *id) else { return (t!("This mod wasn't found"), true) };
-    let Some(root) = m.content.as_deref().and_then(archive::cached) else { return (t!("This mod's files weren't found"), true) };
-    let Some(file) = &entry.file else { return (t!("This error doesn't name a file"), true) };
+    let Some(id) = &group.mod_id else {
+        return (t!("This error isn't tied to a mod"), true);
+    };
+    let Some(m) = library.state.mods.iter().find(|m| m.id == *id) else {
+        return (t!("This mod wasn't found"), true);
+    };
+    let Some(root) = m.content.as_deref().and_then(archive::cached) else {
+        return (t!("This mod's files weren't found"), true);
+    };
+    let Some(file) = &entry.file else {
+        return (t!("This error doesn't name a file"), true);
+    };
     if !error_log::is_inside(file) {
         return (t!("This error names a file outside the mod"), true);
     }
@@ -738,9 +946,17 @@ fn prepare_save(target: &Target, text: &str) -> Result<(String, Vec<Print>), Str
 /// The fix as the AI left it, to correct and save.
 fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
     let intro = if fix.target.game.is_some() {
-        tf!("{name} replaces {key}, which the game has changed. The fix starts from the game's current version and keeps the mod's changes.", name = &fix.target.mod_name, key = &fix.target.key)
+        tf!(
+            "{name} replaces {key}, which the game has changed. The fix starts from the game's current version and keeps the mod's changes.",
+            name = &fix.target.mod_name,
+            key = &fix.target.key
+        )
     } else {
-        tf!("{name} defines {key} itself, so the game has no version to compare it with. The fix changes only what the error is about.", name = &fix.target.mod_name, key = &fix.target.key)
+        tf!(
+            "{name} defines {key} itself, so the game has no version to compare it with. The fix changes only what the error is about.",
+            name = &fix.target.mod_name,
+            key = &fix.target.key
+        )
     };
     let title = if fix.by_hand {
         t!("Edit by Hand")
@@ -763,9 +979,15 @@ fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
         }
         if let Some(rejected) = &fix.rejected {
             let message = if fix.accepted {
-                tf!("You chose to use a result that failed validation: {problem}. Check it before saving.", problem = rejected)
+                tf!(
+                    "You chose to use a result that failed validation: {problem}. Check it before saving.",
+                    problem = rejected
+                )
             } else {
-                tf!("The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it.", problem = rejected)
+                tf!(
+                    "The model's result failed validation: {problem}. It is shown as a draft only. Fix it by hand, use it anyway, or discard it.",
+                    problem = rejected
+                )
             };
             body = body.push(text(message).size(12).color(c(p.warning)));
         }
@@ -777,28 +999,59 @@ fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
     let buttons: Element<'a, Message> = if fix.working {
         row![
             space().width(Fill),
-            button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::FixStop).style(move |_, s| pill(p.container_high, p.on_window, s)),
-            button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::FixClose).style(move |_, s| ghost(p.on_window, s)),
+            button(text(t!("Stop")).size(14))
+                .padding([10, 18])
+                .on_press(Message::FixStop)
+                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            button(text(t!("Close")).size(14))
+                .padding([10, 18])
+                .on_press(Message::FixClose)
+                .style(move |_, s| ghost(p.on_window, s)),
         ]
         .spacing(8)
         .into()
     } else {
         let mut buttons = row![
             space().width(Fill),
-            button(text(t!("Discard")).size(14)).padding([10, 18]).on_press(Message::FixClose).style(move |_, s| ghost(p.on_window, s)),
+            button(text(t!("Discard")).size(14))
+                .padding([10, 18])
+                .on_press(Message::FixClose)
+                .style(move |_, s| ghost(p.on_window, s)),
         ];
         if fix.rejected.is_some() && !fix.accepted {
-            buttons = buttons.push(button(text(t!("Use It Anyway")).size(14)).padding([10, 18]).on_press(Message::FixUseAnyway).style(move |_, s| pill(p.warning, p.on_window, s)));
+            buttons = buttons.push(
+                button(text(t!("Use It Anyway")).size(14))
+                    .padding([10, 18])
+                    .on_press(Message::FixUseAnyway)
+                    .style(move |_, s| pill(p.warning, p.on_window, s)),
+            );
         }
-        buttons = buttons.push(button(text(t!("Save to Merged Patch")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::FixSave).style(move |_, s| pill(p.accent, p.on_accent, s)));
+        buttons = buttons.push(
+            button(text(t!("Save to Merged Patch")).size(14).color(c(p.on_accent)))
+                .padding([10, 18])
+                .on_press(Message::FixSave)
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+        );
         buttons.spacing(8).into()
     };
     body = body.push(buttons);
-    let card = container(body.spacing(12)).padding(22).width(760).max_height(680).style(move |_| container::Style {
-        shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
-        ..surface(p.container_high, p.on_window, 28.0)
-    });
-    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::FixClose);
+    let card = container(body.spacing(12))
+        .padding(22)
+        .width(760)
+        .max_height(680)
+        .style(move |_| container::Style {
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
+            ..surface(p.container_high, p.on_window, 28.0)
+        });
+    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+        ..Default::default()
+    }))
+    .on_press(Message::FixClose);
     stack![scrim, container(opaque(card)).center(Fill)].into()
 }
 
@@ -824,13 +1077,19 @@ fn suggestion_overlay<'a>(suggestion: &'a Suggestion, p: &'a Palette) -> Element
         shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 },
         ..surface(p.container_high, p.on_window, 28.0)
     });
-    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::SuggestClose);
+    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+        ..Default::default()
+    }))
+    .on_press(Message::SuggestClose);
     stack![scrim, container(opaque(card)).center(Fill)].into()
 }
 
 /// How long ago a time was, by days: "today", "3 days ago", "2 months ago".
 pub fn age(at: u64) -> String {
-    let days = SystemTime::now().duration_since(UNIX_EPOCH + std::time::Duration::from_secs(at)).map_or(0, |d| d.as_secs() / 86_400);
+    let days = SystemTime::now()
+        .duration_since(UNIX_EPOCH + std::time::Duration::from_secs(at))
+        .map_or(0, |d| d.as_secs() / 86_400);
     match days {
         0 => t!("today"),
         1 => t!("yesterday"),
@@ -869,11 +1128,18 @@ mod tests {
 
     #[test]
     fn hand_edit_over_a_game_object_also_fingerprints_the_game() {
-        let game = Source { label: "Vanilla".into(), file: "common/buildings/00_buildings.txt".into(), text: "building_lab = { cost = { a = 0 } }".into() };
+        let game = Source {
+            label: "Vanilla".into(),
+            file: "common/buildings/00_buildings.txt".into(),
+            text: "building_lab = { cost = { a = 0 } }".into(),
+        };
 
         let (_, prints) = prepare_save(&target(Some(game)), "building_lab = { cost = { a = 2 } }").unwrap();
 
-        assert_eq!(prints.iter().map(|p| p.mod_id.as_str()).collect::<Vec<_>>(), vec![patch::VANILLA, "mod/ugc_1.mod"]);
+        assert_eq!(
+            prints.iter().map(|p| p.mod_id.as_str()).collect::<Vec<_>>(),
+            vec![patch::VANILLA, "mod/ugc_1.mod"]
+        );
     }
 
     #[test]

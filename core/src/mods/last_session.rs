@@ -37,13 +37,20 @@ impl LastSession {
     /// The session about to start with `enabled` (Workshop ids), given
     /// Steam's update `times`.
     pub fn starting(at: u64, enabled: &[u64], times: &HashMap<u64, u64>) -> Self {
-        Self { at, updated: enabled.iter().filter_map(|id| Some((*id, *times.get(id)?))).collect() }
+        Self {
+            at,
+            updated: enabled.iter().filter_map(|id| Some((*id, *times.get(id)?))).collect(),
+        }
     }
 
     /// Of `enabled`, the mods Steam updated since this session, with when.
     /// Mods that weren't enabled then weren't played, so they don't count.
     pub fn updated_since(&self, enabled: &[u64], times: &HashMap<u64, u64>) -> Vec<(u64, u64)> {
-        enabled.iter().filter_map(|id| Some((*id, *times.get(id)?))).filter(|(id, now)| self.updated.get(id).is_some_and(|then| now > then)).collect()
+        enabled
+            .iter()
+            .filter_map(|id| Some((*id, *times.get(id)?)))
+            .filter(|(id, now)| self.updated.get(id).is_some_and(|then| now > then))
+            .collect()
     }
 
     /// Treats the mods' current versions as seen, without a launch.
@@ -60,7 +67,11 @@ impl LastSession {
 /// the ones the Workshop has a newer version of (`published`), with when
 /// that came out, oldest first.
 pub fn waiting(installed: &HashMap<u64, u64>, published: &HashMap<u64, u64>) -> Vec<(u64, u64)> {
-    let mut waiting: Vec<(u64, u64)> = published.iter().filter(|(id, now)| installed.get(id).is_some_and(|have| *now > have)).map(|(id, now)| (*id, *now)).collect();
+    let mut waiting: Vec<(u64, u64)> = published
+        .iter()
+        .filter(|(id, now)| installed.get(id).is_some_and(|have| *now > have))
+        .map(|(id, now)| (*id, *now))
+        .collect();
     waiting.sort_by_key(|&(id, at)| (at, id));
     waiting
 }

@@ -91,8 +91,21 @@ impl Rules {
                 let pattern = shown_pattern.to_lowercase();
                 let mods = shown_mods.iter().map(|m| m.to_lowercase()).collect();
                 let winner = shown_winner.as_deref().map(str::to_lowercase);
-                let shown = Shown { line, hides: !negated, pattern: shown_pattern, mods: shown_mods, winner: shown_winner };
-                (!pattern.is_empty()).then_some(Rule { line, negated, pattern, mods, winner, shown })
+                let shown = Shown {
+                    line,
+                    hides: !negated,
+                    pattern: shown_pattern,
+                    mods: shown_mods,
+                    winner: shown_winner,
+                };
+                (!pattern.is_empty()).then_some(Rule {
+                    line,
+                    negated,
+                    pattern,
+                    mods,
+                    winner,
+                    shown,
+                })
             })
             .collect();
         Self { rules }
@@ -130,18 +143,33 @@ impl Rules {
         let name = format!("{}/{}", c.category, c.key);
         let files: Vec<&str> = c.definitions.iter().map(|d| d.file.as_str()).collect();
         let winner = || c.winner().and_then(|(i, _)| names.get(c.definitions[i].mod_position)).map(|n| n.to_lowercase());
-        self.decide(&[name.as_str()], &files, || mods_of(c.definitions.iter().map(|d| d.mod_position), names), winner)
+        self.decide(
+            &[name.as_str()],
+            &files,
+            || mods_of(c.definitions.iter().map(|d| d.mod_position), names),
+            winner,
+        )
     }
 
     /// The last rule matching `names` (any of them) or `files` (all of
     /// them): its line, and whether it hides. `mods` and `winner` are only
     /// worked out if a rule needs them.
-    fn decide(&self, names: &[&str], files: &[&str], mods: impl FnOnce() -> BTreeSet<String>, winner: impl FnOnce() -> Option<String>) -> Option<(usize, bool)> {
+    fn decide(
+        &self,
+        names: &[&str],
+        files: &[&str],
+        mods: impl FnOnce() -> BTreeSet<String>,
+        winner: impl FnOnce() -> Option<String>,
+    ) -> Option<(usize, bool)> {
         // Lowercased once, not once per rule: this runs for every conflict
         // whenever the mod list's counts are worked out.
         let names: Vec<String> = names.iter().map(|n| n.to_lowercase()).collect();
         let files: Vec<String> = files.iter().map(|f| f.to_lowercase()).collect();
-        let mods = if self.rules.iter().any(|r| !r.mods.is_empty()) { mods() } else { BTreeSet::new() };
+        let mods = if self.rules.iter().any(|r| !r.mods.is_empty()) {
+            mods()
+        } else {
+            BTreeSet::new()
+        };
         let winner = if self.rules.iter().any(|r| r.winner.is_some()) { winner() } else { None };
         let last = self.rules.iter().rev().find(|r| {
             (r.mods.is_empty() || r.mods == mods)
@@ -210,18 +238,39 @@ mod tests {
         assert_eq!(rules.hiding_file(&file("gfx/models/x.mesh", vec![0, 1]), &names), Some(1));
         assert_eq!(rules.hiding_file(&file("GFX/portraits/x.dds", vec![0, 1]), &names), None, "shown again");
         assert_eq!(rules.hiding_file(&file("interface/main.gui", vec![0, 1]), &names), Some(4));
-        assert_eq!(rules.hiding_file(&file("interface/main.gui", vec![0, 1, 2]), &names), None, "a different set of mods");
+        assert_eq!(
+            rules.hiding_file(&file("interface/main.gui", vec![0, 1, 2]), &names),
+            None,
+            "a different set of mods"
+        );
         assert_eq!(rules.hiding_file(&file("common/x.txt", vec![0, 1]), &names), None);
 
         let object = |category: &str, key: &str, files: &[&str]| ObjectConflict {
             category: category.into(),
             key: key.into(),
-            definitions: files.iter().enumerate().map(|(i, f)| Definition { mod_position: i, file: (*f).into() }).collect(),
+            definitions: files
+                .iter()
+                .enumerate()
+                .map(|(i, f)| Definition {
+                    mod_position: i,
+                    file: (*f).into(),
+                })
+                .collect(),
         };
         let rules = Rules::parse("localisation/*\ncommon/buildings/building_lab\ncommon/**/zz_compat_*.txt");
-        assert_eq!(rules.hiding_object(&object("localisation", "l_english:x", &["localisation/a_l_english.yml"]), &names), Some(0));
-        assert_eq!(rules.hiding_object(&object("common/buildings", "building_lab", &["common/buildings/a.txt"]), &names), Some(1));
-        let both = object("common/buildings", "farm", &["common/buildings/zz_compat_a.txt", "common/buildings/zz_compat_b.txt"]);
+        assert_eq!(
+            rules.hiding_object(&object("localisation", "l_english:x", &["localisation/a_l_english.yml"]), &names),
+            Some(0)
+        );
+        assert_eq!(
+            rules.hiding_object(&object("common/buildings", "building_lab", &["common/buildings/a.txt"]), &names),
+            Some(1)
+        );
+        let both = object(
+            "common/buildings",
+            "farm",
+            &["common/buildings/zz_compat_a.txt", "common/buildings/zz_compat_b.txt"],
+        );
         assert_eq!(rules.hiding_object(&both, &names), Some(2), "every file matches");
         let one = object("common/buildings", "farm", &["common/buildings/zz_compat_a.txt", "common/buildings/b.txt"]);
         assert_eq!(rules.hiding_object(&one, &names), None, "only one does");
@@ -235,21 +284,51 @@ mod tests {
         assert_eq!(line, "common/ascension_perks | won by Sartek Merger");
         let rules = Rules::parse(&format!("# x\n{}", line.replace("won by", "Won By").replace("Sartek", "sartek")));
         let shown: Vec<_> = rules.shown().collect();
-        assert_eq!((shown[0].line, shown[0].pattern.as_str(), shown[0].winner.as_deref()), (1, "common/ascension_perks", Some("sartek Merger")));
+        assert_eq!(
+            (shown[0].line, shown[0].pattern.as_str(), shown[0].winner.as_deref()),
+            (1, "common/ascension_perks", Some("sartek Merger"))
+        );
         assert!(shown[0].mods.is_empty() && shown[0].hides);
 
         // Objects in a LIOS folder: the later file name wins.
         let object = |files: [&str; 2]| ObjectConflict {
             category: "common/ascension_perks".into(),
             key: "ap_x".into(),
-            definitions: files.iter().enumerate().map(|(i, f)| Definition { mod_position: i, file: (*f).into() }).collect(),
+            definitions: files
+                .iter()
+                .enumerate()
+                .map(|(i, f)| Definition {
+                    mod_position: i,
+                    file: (*f).into(),
+                })
+                .collect(),
         };
-        assert_eq!(rules.hiding_object(&object(["common/ascension_perks/a.txt", "common/ascension_perks/z.txt"]), &names), Some(1));
-        assert_eq!(rules.hiding_object(&object(["common/ascension_perks/z.txt", "common/ascension_perks/a.txt"]), &names), None, "More AP wins");
+        assert_eq!(
+            rules.hiding_object(&object(["common/ascension_perks/a.txt", "common/ascension_perks/z.txt"]), &names),
+            Some(1)
+        );
+        assert_eq!(
+            rules.hiding_object(&object(["common/ascension_perks/z.txt", "common/ascension_perks/a.txt"]), &names),
+            None,
+            "More AP wins"
+        );
         // Files: the last mod in load order wins.
-        let file = |mods: Vec<usize>| FileConflict { path: "common/ascension_perks/00_perks.txt".into(), mods };
+        let file = |mods: Vec<usize>| FileConflict {
+            path: "common/ascension_perks/00_perks.txt".into(),
+            mods,
+        };
         assert_eq!(rules.hiding_file(&file(vec![0, 1]), &names), Some(1));
         assert_eq!(rules.hiding_file(&file(vec![1, 0]), &names), None);
-        assert_eq!(rules.hiding_file(&FileConflict { path: "common/traditions/x.txt".into(), mods: vec![0, 1] }, &names), None, "another folder");
+        assert_eq!(
+            rules.hiding_file(
+                &FileConflict {
+                    path: "common/traditions/x.txt".into(),
+                    mods: vec![0, 1]
+                },
+                &names
+            ),
+            None,
+            "another folder"
+        );
     }
 }

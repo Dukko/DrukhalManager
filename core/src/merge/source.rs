@@ -43,9 +43,7 @@ pub fn define_index(src: &str) -> Result<HashMap<String, String>, script::ParseE
     let vars: Vec<(&str, &str)> = top
         .iter()
         .filter_map(|(entry, range)| match entry {
-            Entry::Assign { key, .. } if key.starts_with('@') => {
-                Some((key.as_str(), &src[range.clone()]))
-            }
+            Entry::Assign { key, .. } if key.starts_with('@') => Some((key.as_str(), &src[range.clone()])),
             _ => None,
         })
         .collect();
@@ -126,31 +124,22 @@ pub fn extract(category: &str, key: &str, src: &str) -> Option<String> {
 
 /// As [`extract`], from `src` already parsed into `entries`, so one parse
 /// can serve many lookups.
-pub fn extract_parsed(
-    category: &str,
-    key: &str,
-    src: &str,
-    entries: &[(Entry, std::ops::Range<usize>)],
-) -> Option<String> {
+pub fn extract_parsed(category: &str, key: &str, src: &str, entries: &[(Entry, std::ops::Range<usize>)]) -> Option<String> {
     if category == "localisation" {
         return localisation_line(key, src);
     }
     if crate::merge::conflicts::is_defines(category) {
         return define_index(src).ok()?.remove(key);
     }
-    let found = entries.iter().find(|(entry, _)| {
-        crate::merge::conflicts::object_key_for_entry(category, entry).as_deref() == Some(key)
-    })?;
+    let found = entries
+        .iter()
+        .find(|(entry, _)| crate::merge::conflicts::object_key_for_entry(category, entry).as_deref() == Some(key))?;
     let text = &src[found.1.clone()];
 
     let mut parts: Vec<&str> = entries
         .iter()
         .filter_map(|(entry, range)| match entry {
-            Entry::Assign { key: var, .. }
-                if var.starts_with('@') && var != key && uses_variable(text, var) =>
-            {
-                Some(&src[range.clone()])
-            }
+            Entry::Assign { key: var, .. } if var.starts_with('@') && var != key && uses_variable(text, var) => Some(&src[range.clone()]),
             _ => None,
         })
         .collect();
@@ -172,27 +161,16 @@ pub fn object_at(category: &str, src: &str, line: usize) -> Option<(String, Stri
 }
 
 /// As [`object_at`], from `src` already parsed into `entries`.
-fn object_at_parsed(
-    category: &str,
-    src: &str,
-    entries: &[(Entry, Range<usize>)],
-    line: usize,
-) -> Option<(String, String)> {
+fn object_at_parsed(category: &str, src: &str, entries: &[(Entry, Range<usize>)], line: usize) -> Option<(String, String)> {
     if category == "localisation" || line == 0 {
         return None;
     }
     if crate::merge::conflicts::is_defines(category) {
         return define_at(src, line);
     }
-    let start = if line == 1 {
-        0
-    } else {
-        src.match_indices('\n').nth(line - 2)?.0 + 1
-    };
+    let start = if line == 1 { 0 } else { src.match_indices('\n').nth(line - 2)?.0 + 1 };
     let end = src[start..].find('\n').map_or(src.len(), |i| start + i);
-    let (entry, _) = entries
-        .iter()
-        .find(|(_, range)| range.start <= end && range.end > start)?;
+    let (entry, _) = entries.iter().find(|(_, range)| range.start <= end && range.end > start)?;
     let key = crate::merge::conflicts::object_key_for_entry(category, entry)?;
     let text = extract_parsed(category, &key, src, entries)?;
     Some((key, text))
@@ -212,9 +190,7 @@ fn define_at(src: &str, line: usize) -> Option<(String, String)> {
         let Some(kids) = &node.kids else {
             continue;
         };
-        let block_end = nodes
-            .get(i + 1)
-            .map_or(usize::MAX, |next| next.line.saturating_sub(1));
+        let block_end = nodes.get(i + 1).map_or(usize::MAX, |next| next.line.saturating_sub(1));
         if line < node.line || line > block_end {
             continue;
         }
@@ -222,9 +198,7 @@ fn define_at(src: &str, line: usize) -> Option<(String, String)> {
             let Some(define) = kid.key.as_deref() else {
                 continue;
             };
-            let end = kids
-                .get(j + 1)
-                .map_or(block_end, |next| next.line.saturating_sub(1));
+            let end = kids.get(j + 1).map_or(block_end, |next| next.line.saturating_sub(1));
             if line >= kid.line && line <= end {
                 let key = format!("{block}.{define}");
                 return index.remove(&key).map(|text| (key, text));
@@ -251,9 +225,7 @@ pub fn index(category: &str, src: &str) -> HashMap<String, String> {
                 continue;
             }
             if let Some((key, _)) = trimmed.split_once(':') {
-                found
-                    .entry(format!("{current}:{key}"))
-                    .or_insert_with(|| trimmed.to_owned());
+                found.entry(format!("{current}:{key}")).or_insert_with(|| trimmed.to_owned());
             }
         }
         return found;
@@ -267,9 +239,7 @@ pub fn index(category: &str, src: &str) -> HashMap<String, String> {
     let variables: Vec<(&str, &str)> = entries
         .iter()
         .filter_map(|(entry, range)| match entry {
-            Entry::Assign { key, .. } if key.starts_with('@') => {
-                Some((key.as_str(), &src[range.clone()]))
-            }
+            Entry::Assign { key, .. } if key.starts_with('@') => Some((key.as_str(), &src[range.clone()])),
             _ => None,
         })
         .collect();
@@ -294,11 +264,7 @@ pub fn index(category: &str, src: &str) -> HashMap<String, String> {
 
 /// Calls `f` with each wanted `language:key` entry in a localisation file
 /// and its line, without allocating for the rest.
-fn localisation_lines(
-    src: &str,
-    wanted: &std::collections::HashSet<&str>,
-    mut f: impl FnMut(String, &str),
-) {
+fn localisation_lines(src: &str, wanted: &std::collections::HashSet<&str>, mut f: impl FnMut(String, &str)) {
     let mut current = "";
     let mut buffer = String::new();
     for line in src.lines() {
@@ -437,9 +403,7 @@ impl Files {
         if let Some(text) = self.texts.borrow().get(&path) {
             return text.clone();
         }
-        let text = std::fs::read(&path)
-            .ok()
-            .map(|b| Rc::new(String::from_utf8_lossy(&b).into_owned()));
+        let text = std::fs::read(&path).ok().map(|b| Rc::new(String::from_utf8_lossy(&b).into_owned()));
         self.texts.borrow_mut().insert(path, text.clone());
         text
     }
@@ -477,13 +441,7 @@ impl Files {
 
     /// The object covering `line` in the file, as [`object_at`] finds it,
     /// but parsing each file only once.
-    pub fn object_at(
-        &self,
-        root: &Path,
-        file: &str,
-        category: &str,
-        line: usize,
-    ) -> Option<(String, String)> {
+    pub fn object_at(&self, root: &Path, file: &str, category: &str, line: usize) -> Option<(String, String)> {
         if category == "localisation" || line == 0 {
             return None;
         }
@@ -494,27 +452,21 @@ impl Files {
 
 /// The base game's definition of the object, if it has one.
 pub fn vanilla(game_dir: &Path, category: &str, key: &str) -> Option<Source> {
-    vanilla_files(game_dir, category)
-        .into_iter()
-        .find_map(|path| {
-            let src = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
-            let text = extract(category, key, &src)?;
-            let file = crate::platform::game_path(path.strip_prefix(game_dir).ok()?);
-            Some(Source {
-                label: "Vanilla".into(),
-                file,
-                text,
-            })
+    vanilla_files(game_dir, category).into_iter().find_map(|path| {
+        let src = String::from_utf8_lossy(&std::fs::read(&path).ok()?).into_owned();
+        let text = extract(category, key, &src)?;
+        let file = crate::platform::game_path(path.strip_prefix(game_dir).ok()?);
+        Some(Source {
+            label: "Vanilla".into(),
+            file,
+            text,
         })
+    })
 }
 
 /// The base game's definitions of several objects in one category, reading
 /// each game file once. Missing ones are left out.
-pub fn vanilla_many(
-    game_dir: &Path,
-    category: &str,
-    keys: &[String],
-) -> std::collections::HashMap<String, Source> {
+pub fn vanilla_many(game_dir: &Path, category: &str, keys: &[String]) -> std::collections::HashMap<String, Source> {
     let (dir, recursive, extension) = match category {
         "localisation" => (game_dir.join("localisation"), true, "yml"),
         _ => (game_dir.join(category), false, "txt"),
@@ -529,11 +481,8 @@ pub fn vanilla_many(
             .filter_map(|k| Some(format!("_{}.yml", k.split_once(':')?.0.to_lowercase())))
             .collect();
         files.retain(|f| {
-            f.file_name().is_some_and(|n| {
-                languages
-                    .iter()
-                    .any(|l| n.to_string_lossy().to_lowercase().ends_with(l.as_str()))
-            })
+            f.file_name()
+                .is_some_and(|n| languages.iter().any(|l| n.to_string_lossy().to_lowercase().ends_with(l.as_str())))
         });
     }
     let wanted: std::collections::HashSet<&str> = keys.iter().map(String::as_str).collect();
@@ -546,11 +495,7 @@ pub fn vanilla_many(
             continue;
         };
         let src = String::from_utf8_lossy(&bytes);
-        let Some(file) = path
-            .strip_prefix(game_dir)
-            .ok()
-            .map(crate::platform::game_path)
-        else {
+        let Some(file) = path.strip_prefix(game_dir).ok().map(crate::platform::game_path) else {
             continue;
         };
         if category == "localisation" {
@@ -595,10 +540,7 @@ fn collect(dir: &Path, recursive: bool, extension: &str, out: &mut Vec<std::path
             if recursive {
                 collect(&path, recursive, extension, out);
             }
-        } else if path
-            .extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case(extension))
-        {
+        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension)) {
             out.push(path);
         }
     }
@@ -635,23 +577,12 @@ mod tests {
             assert_eq!(all.get(key), extract("common/buildings", key, src).as_ref());
         }
         assert_eq!(all.len(), 2);
-        let events =
-            "namespace = ns\ncountry_event = { id = ns.1 }\nship_event = {\n\tid = ns.2\n}";
-        assert_eq!(
-            index("events", events).get("ns.2"),
-            extract("events", "ns.2", events).as_ref()
-        );
-        let loc =
-            "\u{feff}l_english:\n building_lab:0 \"Lab\"\nl_german:\n building_lab:0 \"Labor\"\n";
+        let events = "namespace = ns\ncountry_event = { id = ns.1 }\nship_event = {\n\tid = ns.2\n}";
+        assert_eq!(index("events", events).get("ns.2"), extract("events", "ns.2", events).as_ref());
+        let loc = "\u{feff}l_english:\n building_lab:0 \"Lab\"\nl_german:\n building_lab:0 \"Labor\"\n";
         let all = index("localisation", loc);
-        assert_eq!(
-            all.get("l_german:building_lab"),
-            extract("localisation", "l_german:building_lab", loc).as_ref()
-        );
-        assert_eq!(
-            all.get("l_english:building_lab").map(String::as_str),
-            Some("building_lab:0 \"Lab\"")
-        );
+        assert_eq!(all.get("l_german:building_lab"), extract("localisation", "l_german:building_lab", loc).as_ref());
+        assert_eq!(all.get("l_english:building_lab").map(String::as_str), Some("building_lab:0 \"Lab\""));
     }
 
     #[test]
@@ -664,8 +595,7 @@ mod tests {
         assert_eq!(object_at("common/x", src, 5), None);
         assert_eq!(object_at("common/x", src, 1), None);
         assert_eq!(object_at("common/x", src, 0), None);
-        let events =
-            "namespace = ns\ncountry_event = { id = ns.1 }\nship_event = {\n\tid = ns.2\n}\n";
+        let events = "namespace = ns\ncountry_event = { id = ns.1 }\nship_event = {\n\tid = ns.2\n}\n";
         assert_eq!(object_at("events", events, 4).unwrap().0, "ns.2");
         assert_eq!(object_at("events", events, 1), None);
     }
@@ -673,27 +603,15 @@ mod tests {
     #[test]
     fn extracts_localisation_lines_under_commented_headers() {
         let src = "l_english: # note\n building_lab:0 \"Lab\"\nl_german: # hinweis\n building_lab:0 \"Labor\"\n";
-        assert_eq!(
-            extract("localisation", "l_english:building_lab", src).unwrap(),
-            "building_lab:0 \"Lab\""
-        );
-        assert_eq!(
-            extract("localisation", "l_german:building_lab", src).unwrap(),
-            "building_lab:0 \"Labor\""
-        );
+        assert_eq!(extract("localisation", "l_english:building_lab", src).unwrap(), "building_lab:0 \"Lab\"");
+        assert_eq!(extract("localisation", "l_german:building_lab", src).unwrap(), "building_lab:0 \"Labor\"");
     }
 
     #[test]
     fn extracts_localisation_lines() {
         let src = "\u{feff}l_english:\r\n# Buildings:\r\n building_lab:0 \"Lab\"\r\n building_lab_desc:0 \"A lab\"\nl_german:\n building_lab:0 \"Labor\"\n";
-        assert_eq!(
-            extract("localisation", "l_english:building_lab", src).unwrap(),
-            "building_lab:0 \"Lab\""
-        );
-        assert_eq!(
-            extract("localisation", "l_german:building_lab", src).unwrap(),
-            "building_lab:0 \"Labor\""
-        );
+        assert_eq!(extract("localisation", "l_english:building_lab", src).unwrap(), "building_lab:0 \"Lab\"");
+        assert_eq!(extract("localisation", "l_german:building_lab", src).unwrap(), "building_lab:0 \"Labor\"");
     }
 
     #[test]
@@ -707,10 +625,7 @@ mod tests {
             extract("common/component_sets", "SET_2", sets).as_deref(),
             Some("component_set = { key = \"SET_2\" icon = \"GFX_2\" }")
         );
-        assert_eq!(
-            object_at("common/component_sets", sets, 2).unwrap().0,
-            "SET_2"
-        );
+        assert_eq!(object_at("common/component_sets", sets, 2).unwrap().0, "SET_2");
 
         let tmpls = "@pow = 5\nutility_component_template = { key = \"UTIL_1\" power = @pow }\nweapon_component_template = { key = \"WEAP_1\" }\n";
         assert_eq!(
@@ -741,38 +656,20 @@ mod tests {
         );
 
         let loc = "defined_text = {\n\tname = pf_planet_type\n\ttext = { localization_key = pf_moon_name }\n}\n";
-        assert_eq!(
-            extract("common/scripted_loc", "pf_planet_type", loc).as_deref(),
-            Some(loc.trim_end())
-        );
-        assert_eq!(
-            object_at("common/scripted_loc", loc, 2).unwrap().0,
-            "pf_planet_type"
-        );
+        assert_eq!(extract("common/scripted_loc", "pf_planet_type", loc).as_deref(), Some(loc.trim_end()));
+        assert_eq!(object_at("common/scripted_loc", loc, 2).unwrap().0, "pf_planet_type");
 
         let proj = "special_project = { key = \"SYNTHETIC_EVOLUTION_PROJECT\" cost = 100 }\n";
         assert_eq!(
-            extract(
-                "common/special_projects",
-                "SYNTHETIC_EVOLUTION_PROJECT",
-                proj
-            )
-            .as_deref(),
+            extract("common/special_projects", "SYNTHETIC_EVOLUTION_PROJECT", proj).as_deref(),
             Some("special_project = { key = \"SYNTHETIC_EVOLUTION_PROJECT\" cost = 100 }")
         );
 
-        let rl =
-            "random_list = {\n\tname = \"rl_habitable_normal\"\n\tplanets = { pc_desert }\n}\n";
-        assert_eq!(
-            extract("common/planet_classes", "rl_habitable_normal", rl).as_deref(),
-            Some(rl.trim_end())
-        );
+        let rl = "random_list = {\n\tname = \"rl_habitable_normal\"\n\tplanets = { pc_desert }\n}\n";
+        assert_eq!(extract("common/planet_classes", "rl_habitable_normal", rl).as_deref(), Some(rl.trim_end()));
 
         let tf = "terraform_link = {\n\tfrom = pc_barren\n\tto = pc_desert\n}\n";
-        assert_eq!(
-            extract("common/terraform", "pc_barren → pc_desert", tf).as_deref(),
-            Some(tf.trim_end())
-        );
+        assert_eq!(extract("common/terraform", "pc_barren → pc_desert", tf).as_deref(), Some(tf.trim_end()));
 
         let defines = "@policy = 10\nNGameplay = {\n\tPOLICY_YEARS = @policy\n\tOTHER = 5\n}\nNShips = {\n\tMAX = 3\n}\n";
         assert_eq!(
@@ -783,10 +680,7 @@ mod tests {
             extract("common/defines", "NGameplay.OTHER", defines).as_deref(),
             Some("NGameplay = {\n\tOTHER = 5\n}")
         );
-        assert_eq!(
-            object_at("common/defines", defines, 3).unwrap().0,
-            "NGameplay.POLICY_YEARS"
-        );
+        assert_eq!(object_at("common/defines", defines, 3).unwrap().0, "NGameplay.POLICY_YEARS");
         let indexed = index("common/defines", defines);
         assert_eq!(indexed.len(), 3);
         assert!(indexed.contains_key("NGameplay.POLICY_YEARS"));
@@ -799,12 +693,7 @@ mod tests {
         std::fs::write(root.join("common/terraform/links.txt"), tf).unwrap();
         assert_eq!(
             files
-                .object(
-                    &root,
-                    "common/terraform/links.txt",
-                    "common/terraform",
-                    "pc_barren → pc_desert"
-                )
+                .object(&root, "common/terraform/links.txt", "common/terraform", "pc_barren → pc_desert")
                 .as_deref(),
             Some(tf.trim_end())
         );
@@ -892,11 +781,7 @@ mod tests {
             let index = define_index(&src).unwrap();
             keys += index.len();
             for (key, text) in index {
-                assert!(
-                    script::parse(&text).is_ok(),
-                    "{}: {key}:\n{text}",
-                    file.display()
-                );
+                assert!(script::parse(&text).is_ok(), "{}: {key}:\n{text}", file.display());
             }
         }
         println!("SURVEY defines files={} keys={keys}", std::fs::read_dir(&dir).unwrap().count());

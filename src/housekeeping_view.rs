@@ -57,10 +57,24 @@ struct RequirementRow {
 
 enum Sheet {
     Repair(repair::Findings),
-    Unused { rows: Vec<UnusedRow>, scanning: bool, error: Option<String> },
+    Unused {
+        rows: Vec<UnusedRow>,
+        scanning: bool,
+        error: Option<String>,
+    },
     Backups(Vec<Snapshot>),
-    Dlcs { dlcs: Vec<Dlc>, disabled: BTreeSet<String>, error: Option<String> },
-    Requirements { rows: Vec<RequirementRow>, cache: Cache, key: String, fetching: bool, error: Option<String> },
+    Dlcs {
+        dlcs: Vec<Dlc>,
+        disabled: BTreeSet<String>,
+        error: Option<String>,
+    },
+    Requirements {
+        rows: Vec<RequirementRow>,
+        cache: Cache,
+        key: String,
+        fetching: bool,
+        error: Option<String>,
+    },
 }
 
 pub struct State {
@@ -102,7 +116,11 @@ pub type Notice = Option<(String, bool)>;
 
 impl State {
     pub fn new(library: &Library) -> Self {
-        Self { sheet: None, findings: repair_count(library), busy: None }
+        Self {
+            sheet: None,
+            findings: repair_count(library),
+            busy: None,
+        }
     }
 
     pub fn escape(&mut self) -> bool {
@@ -125,7 +143,11 @@ impl State {
                 }
             }
             Message::OpenUnused => {
-                self.sheet = Some(Sheet::Unused { rows: Vec::new(), scanning: true, error: None });
+                self.sheet = Some(Sheet::Unused {
+                    rows: Vec::new(),
+                    scanning: true,
+                    error: None,
+                });
                 let mods = library.state.mods.clone();
                 let enabled = library.state.enabled.clone();
                 let revision = library.state.revision;
@@ -189,7 +211,13 @@ impl State {
                 let cache = Cache::load(&Cache::path());
                 let rows = requirement_rows(library);
                 let key = library.settings.steam_key.clone();
-                self.sheet = Some(Sheet::Requirements { rows, cache, key, fetching: false, error: None });
+                self.sheet = Some(Sheet::Requirements {
+                    rows,
+                    cache,
+                    key,
+                    fetching: false,
+                    error: None,
+                });
             }
             Message::Close => self.sheet = None,
             Message::RepairFix => {
@@ -323,7 +351,10 @@ impl State {
             Message::FetchRequirements => {
                 let mut key = String::new();
                 let mut ids = Vec::new();
-                if let Some(Sheet::Requirements { cache, key: field, fetching, .. }) = &mut self.sheet {
+                if let Some(Sheet::Requirements {
+                    cache, key: field, fetching, ..
+                }) = &mut self.sheet
+                {
                     let enabled: Vec<drukhal_core::mods::Mod> = library.state.enabled.iter().filter_map(|&i| library.state.mods.get(i).cloned()).collect();
                     ids = cache.stale(&enabled);
                     key = field.trim().to_owned();
@@ -385,7 +416,13 @@ impl State {
                         }
                         library.recheck();
                         let rows = requirement_rows(library);
-                        self.sheet = Some(Sheet::Requirements { rows, cache: Cache::load(&Cache::path()), key, fetching: false, error: None });
+                        self.sheet = Some(Sheet::Requirements {
+                            rows,
+                            cache: Cache::load(&Cache::path()),
+                            key,
+                            fetching: false,
+                            error: None,
+                        });
                         notice = Some((t!("Workshop requirements updated"), false));
                     }
                     Err(e) => {
@@ -445,20 +482,36 @@ impl State {
             Sheet::Repair(findings) => {
                 let mut list = column![].spacing(6);
                 for stale in &findings.stale {
-                    list = list.push(row![
-                        icon(icons::WARNING, 16, p.warning),
-                        column![text(stale.id.as_str()).size(13), text(tf!("points at {old}, but it's at {new}", old = &stale.old, new = stale.new.display())).size(11).color(c(p.muted))].spacing(2).width(Fill),
-                    ]
-                    .spacing(10)
-                    .align_y(iced::Center));
+                    list = list.push(
+                        row![
+                            icon(icons::WARNING, 16, p.warning),
+                            column![
+                                text(stale.id.as_str()).size(13),
+                                text(tf!("points at {old}, but it's at {new}", old = &stale.old, new = stale.new.display()))
+                                    .size(11)
+                                    .color(c(p.muted))
+                            ]
+                            .spacing(2)
+                            .width(Fill),
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Center),
+                    );
                 }
                 for orphan in &findings.orphans {
-                    list = list.push(row![
-                        icon(icons::TRASH, 16, p.error),
-                        column![text(orphan.name.as_str()).size(13), text(orphan.id.as_str()).font(MONO).size(11).color(c(p.muted))].spacing(2).width(Fill),
-                    ]
-                    .spacing(10)
-                    .align_y(iced::Center));
+                    list = list.push(
+                        row![
+                            icon(icons::TRASH, 16, p.error),
+                            column![
+                                text(orphan.name.as_str()).size(13),
+                                text(orphan.id.as_str()).font(MONO).size(11).color(c(p.muted))
+                            ]
+                            .spacing(2)
+                            .width(Fill),
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Center),
+                    );
                 }
                 if findings.is_empty() {
                     list = list.push(text(t!("Every descriptor points where its mod is.")).size(13).color(c(p.muted)));
@@ -467,16 +520,29 @@ impl State {
                 }
                 let mut actions = row![
                     space().width(Fill),
-                    button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Cancel")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::Close)
+                        .style(move |_, s| ghost(p.on_window, s)),
                 ]
                 .spacing(8);
                 if !findings.stale.is_empty() {
                     let label = if findings.orphans.is_empty() { t!("Fix paths") } else { t!("Fix paths only") };
-                    actions = actions.push(button(text(label).size(14)).padding([10, 18]).on_press(Message::RepairFix).style(move |_, s| pill(p.container_high, p.on_window, s)));
+                    actions = actions.push(
+                        button(text(label).size(14))
+                            .padding([10, 18])
+                            .on_press(Message::RepairFix)
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    );
                 }
                 if !findings.orphans.is_empty() {
                     let label = if findings.stale.is_empty() { t!("Remove") } else { t!("Fix and remove") };
-                    actions = actions.push(button(text(label).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::RepairAll).style(move |_, s| pill(p.accent, p.on_accent, s)));
+                    actions = actions.push(
+                        button(text(label).size(14).color(c(p.on_accent)))
+                            .padding([10, 18])
+                            .on_press(Message::RepairAll)
+                            .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    );
                 }
                 (t!("Repair Mod Descriptors?"), list.into(), actions.into())
             }
@@ -491,13 +557,22 @@ impl State {
                 for row in rows {
                     let by: Vec<&str> = row.by.iter().take(NAMED).map(|(name, _)| name.as_str()).collect();
                     let more = row.by.len().saturating_sub(NAMED);
-                    let replacers = if more == 0 { by.join(", ") } else { tnf!("{mods} and {count} more", "{mods} and {count} more", count = more, mods = by.join(", ")) };
+                    let replacers = if more == 0 {
+                        by.join(", ")
+                    } else {
+                        tnf!("{mods} and {count} more", "{mods} and {count} more", count = more, mods = by.join(", "))
+                    };
                     let detail = tf!("Every file it ships ({count}) is replaced by {mods}", count = row.shipped, mods = replacers);
                     list = list.push(
                         container(
                             row![
-                                column![text(row.name.as_str()).size(14), text(detail).size(11).color(c(p.muted))].spacing(2).width(Fill),
-                                button(text(t!("Disable")).size(12)).padding([6, 12]).on_press(Message::DisableUnused(row.id.clone())).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                                column![text(row.name.as_str()).size(14), text(detail).size(11).color(c(p.muted))]
+                                    .spacing(2)
+                                    .width(Fill),
+                                button(text(t!("Disable")).size(12))
+                                    .padding([6, 12])
+                                    .on_press(Message::DisableUnused(row.id.clone()))
+                                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
                             ]
                             .spacing(10)
                             .align_y(iced::Center),
@@ -512,8 +587,14 @@ impl State {
                 }
                 let actions = row![
                     space().width(Fill),
-                    button(text(t!("Disable all")).size(14)).padding([10, 18]).on_press_maybe((!rows.is_empty()).then_some(Message::DisableAllUnused)).style(move |_, s| pill(p.error, p.on_accent, s)),
-                    button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Disable all")).size(14))
+                        .padding([10, 18])
+                        .on_press_maybe((!rows.is_empty()).then_some(Message::DisableAllUnused))
+                        .style(move |_, s| pill(p.error, p.on_accent, s)),
+                    button(text(t!("Close")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::Close)
+                        .style(move |_, s| ghost(p.on_window, s)),
                 ]
                 .spacing(8);
                 (t!("Mods That Change Nothing"), list.into(), actions.into())
@@ -521,14 +602,30 @@ impl State {
             Sheet::Backups(list) => {
                 let mut rows = column![].spacing(6);
                 if list.is_empty() {
-                    rows = rows.push(text(t!("No backups yet. The merged patch is backed up before each Merge All or Update All, and before merges are removed from it.")).size(13).color(c(p.muted)));
+                    rows = rows.push(
+                        text(t!(
+                            "No backups yet. The merged patch is backed up before each Merge All or Update All, and before merges are removed from it."
+                        ))
+                        .size(13)
+                        .color(c(p.muted)),
+                    );
                 }
                 for (i, snapshot) in list.iter().enumerate() {
                     rows = rows.push(
                         container(
                             row![
-                                column![text(snapshot.reason.as_str()).size(13), text(tf!("{when} · {contents}", when = when(snapshot), contents = contents(snapshot))).size(11).color(c(p.muted))].spacing(2).width(Fill),
-                                button(text(t!("Restore…")).size(12)).padding([6, 12]).on_press(Message::Restore(i)).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                                column![
+                                    text(snapshot.reason.as_str()).size(13),
+                                    text(tf!("{when} · {contents}", when = when(snapshot), contents = contents(snapshot)))
+                                        .size(11)
+                                        .color(c(p.muted))
+                                ]
+                                .spacing(2)
+                                .width(Fill),
+                                button(text(t!("Restore…")).size(12))
+                                    .padding([6, 12])
+                                    .on_press(Message::Restore(i))
+                                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
                             ]
                             .spacing(10)
                             .align_y(iced::Center),
@@ -540,8 +637,14 @@ impl State {
                 }
                 let actions = row![
                     space().width(Fill),
-                    button(text(t!("Back up now")).size(14)).padding([10, 18]).on_press(Message::BackupNow).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                    button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Back up now")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::BackupNow)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Close")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::Close)
+                        .style(move |_, s| ghost(p.on_window, s)),
                 ]
                 .spacing(8);
                 (t!("Merged Patch Backups"), rows.into(), actions.into())
@@ -554,37 +657,62 @@ impl State {
                     rows = rows.push(
                         container(
                             row![
-                                column![text(d.name.as_str()).size(14), text(d.category.as_str()).size(11).color(c(p.muted))].spacing(2).width(Fill),
-                                toggler(on).on_toggle({
-                                    let id = d.id.clone();
-                                    move |on| Message::ToggleDlc(id.clone(), on)
-                                }).size(20),
+                                column![text(d.name.as_str()).size(14), text(d.category.as_str()).size(11).color(c(p.muted))]
+                                    .spacing(2)
+                                    .width(Fill),
+                                toggler(on)
+                                    .on_toggle({
+                                        let id = d.id.clone();
+                                        move |on| Message::ToggleDlc(id.clone(), on)
+                                    })
+                                    .size(20),
                             ]
                             .spacing(10)
                             .align_y(iced::Center),
                         )
                         .padding([8, 10])
                         .width(Fill)
-                        .style(move |_| if on { surface(p.container, p.on_window, 20.0) } else { surface(p.container_low, p.muted, 20.0) }),
+                        .style(move |_| {
+                            if on {
+                                surface(p.container, p.on_window, 20.0)
+                            } else {
+                                surface(p.container_low, p.muted, 20.0)
+                            }
+                        }),
                     );
                 }
                 if let Some(error) = error {
                     rows = rows.push(text(error.as_str()).size(12).color(c(p.error)));
                 }
                 let actions = row![
-                    button(text(t!("Turn all on")).size(14)).padding([10, 18]).on_press(Message::AllDlcsOn).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Turn all on")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::AllDlcsOn)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
                     space().width(Fill),
-                    button(text(t!("Cancel")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
-                    button(text(t!("Save")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::SaveDlcs).style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    button(text(t!("Cancel")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::Close)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Save")).size(14).color(c(p.on_accent)))
+                        .padding([10, 18])
+                        .on_press(Message::SaveDlcs)
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
                 ]
                 .spacing(8);
                 (t!("DLC"), rows.into(), actions.into())
             }
-            Sheet::Requirements { rows, key, fetching, error, .. } => {
+            Sheet::Requirements {
+                rows, key, fetching, error, ..
+            } => {
                 let mut content = column![].spacing(8);
                 content = content.push(text(t!("What an enabled Workshop mod's page says it needs, from Steam. Requirements installed but off can be switched on; others open in your browser.")).size(12).color(c(p.muted)));
                 if rows.is_empty() {
-                    content = content.push(text(t!("No enabled mod lists Workshop requirements, or they haven't been read yet.")).size(13).color(c(p.muted)));
+                    content = content.push(
+                        text(t!("No enabled mod lists Workshop requirements, or they haven't been read yet."))
+                            .size(13)
+                            .color(c(p.muted)),
+                    );
                 }
                 for row in rows {
                     let mut needed = column![].spacing(4);
@@ -595,36 +723,59 @@ impl State {
                             None => t!("not installed"),
                         };
                         let action: Element<'a, Message> = match n.installed {
-                            Some((i, false)) => button(text(t!("Turn on")).size(11)).padding([4, 10]).on_press(Message::EnableRequirement(i)).style(move |_, s| pill(p.container_high, p.on_window, s)).into(),
+                            Some((i, false)) => button(text(t!("Turn on")).size(11))
+                                .padding([4, 10])
+                                .on_press(Message::EnableRequirement(i))
+                                .style(move |_, s| pill(p.container_high, p.on_window, s))
+                                .into(),
                             Some((_, true)) => chip(state_text, p.success),
                             None => row![
                                 chip(state_text, p.error),
-                                button(text(t!("Workshop")).size(11)).padding([4, 10]).on_press(Message::OpenRequirement(n.steam_id)).style(move |_, s| pill(p.container_high, p.on_window, s)),
-                                button(text(t!("Ignore")).size(11)).padding([4, 10]).on_press(Message::IgnoreRequirement(row.id.clone(), n.steam_id)).style(move |_, s| ghost(p.muted, s)),
+                                button(text(t!("Workshop")).size(11))
+                                    .padding([4, 10])
+                                    .on_press(Message::OpenRequirement(n.steam_id))
+                                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                                button(text(t!("Ignore")).size(11))
+                                    .padding([4, 10])
+                                    .on_press(Message::IgnoreRequirement(row.id.clone(), n.steam_id))
+                                    .style(move |_, s| ghost(p.muted, s)),
                             ]
                             .spacing(4)
                             .into(),
                         };
-                        needed = needed.push(
-                            row![text(n.name.as_str()).size(12).width(Fill), action].spacing(8).align_y(iced::Center),
-                        );
+                        needed = needed.push(row![text(n.name.as_str()).size(12).width(Fill), action].spacing(8).align_y(iced::Center));
                     }
                     content = content.push(
-                        container(column![text(row.name.as_str()).size(14), needed].spacing(6)).padding([10, 12]).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0)),
+                        container(column![text(row.name.as_str()).size(14), needed].spacing(6))
+                            .padding([10, 12])
+                            .width(Fill)
+                            .style(move |_| surface(p.container, p.on_window, 20.0)),
                     );
                 }
                 if let Some(error) = error {
                     content = content.push(text(error.as_str()).size(12).color(c(p.error)));
                 }
                 let placeholder = t!("Steam Web API key (only needed to read requirements)");
-                content = content.push(text_input(&placeholder, key).on_input(Message::RequirementKey).padding([8, 18]).style(move |_, _| field(p, 999.0, false)).secure(true));
+                content = content.push(
+                    text_input(&placeholder, key)
+                        .on_input(Message::RequirementKey)
+                        .padding([8, 18])
+                        .style(move |_, _| field(p, 999.0, false))
+                        .secure(true),
+                );
                 if *fetching {
                     content = content.push(text(t!("Reading requirements from Steam…")).size(12).color(c(p.warning)));
                 }
                 let actions = row![
-                    button(text(t!("Update from Steam")).size(14)).padding([10, 18]).on_press(Message::FetchRequirements).style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Update from Steam")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::FetchRequirements)
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
                     space().width(Fill),
-                    button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
+                    button(text(t!("Close")).size(14))
+                        .padding([10, 18])
+                        .on_press(Message::Close)
+                        .style(move |_, s| ghost(p.on_window, s)),
                 ]
                 .spacing(8);
                 (t!("Workshop Requirements"), content.into(), actions.into())
@@ -658,7 +809,10 @@ impl State {
             tool(
                 p,
                 t!("Merged patch backups"),
-                tf!("Each collection's patch keeps its last {count}. Restoring one is undoable.", count = snapshot::KEPT),
+                tf!(
+                    "Each collection's patch keeps its last {count}. Restoring one is undoable.",
+                    count = snapshot::KEPT
+                ),
                 icons::SAVE,
                 vec![(t!("Show backups…"), Message::OpenBackups, true)]
             ),
@@ -687,13 +841,21 @@ impl State {
         .spacing(10);
 
         let busy: Element<'a, Message> = match self.busy.as_deref() {
-            Some(what) => container(text(what).size(12).color(c(p.warning))).padding([8, 12]).width(Fill).style(move |_| outlined(p.warning, 20.0)).into(),
+            Some(what) => container(text(what).size(12).color(c(p.warning)))
+                .padding([8, 12])
+                .width(Fill)
+                .style(move |_| outlined(p.warning, 20.0))
+                .into(),
             None => space().height(0).into(),
         };
         container(
             column![
                 text(t!("Housekeeping")).size(20),
-                text(t!("The jobs that keep the mod folder and the merged patch in order. Nothing here changes your mods' files.")).size(12).color(c(p.muted)),
+                text(t!(
+                    "The jobs that keep the mod folder and the merged patch in order. Nothing here changes your mods' files."
+                ))
+                .size(12)
+                .color(c(p.muted)),
                 busy,
                 scrollable(cards).height(Fill),
             ]
@@ -710,12 +872,18 @@ impl State {
 
 fn tool<'a>(p: &'a Palette, title: String, detail: String, glyph: &'static [u8], buttons: Vec<(String, Message, bool)>) -> Element<'a, Message> {
     let actions = row(buttons.into_iter().map(|(label, message, enabled)| {
-        button(text(label).size(12)).padding([7, 14]).on_press_maybe(enabled.then_some(message)).style(move |_, s| pill(p.container_high, p.on_window, s)).into()
+        button(text(label).size(12))
+            .padding([7, 14])
+            .on_press_maybe(enabled.then_some(message))
+            .style(move |_, s| pill(p.container_high, p.on_window, s))
+            .into()
     }))
     .spacing(6);
     container(
         row![
-            container(icon(glyph, 22, p.accent)).padding(12).style(move |_| surface(p.container_high, p.on_window, 999.0)),
+            container(icon(glyph, 22, p.accent))
+                .padding(12)
+                .style(move |_| surface(p.container_high, p.on_window, 999.0)),
             column![text(title).size(15), text(detail).size(12).color(c(p.muted))].spacing(3).width(Fill),
             actions,
         ]
@@ -729,19 +897,23 @@ fn tool<'a>(p: &'a Palette, title: String, detail: String, glyph: &'static [u8],
 }
 
 fn sheet_frame<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, actions: Element<'a, Message>) -> Element<'a, Message> {
-    let card = container(
-        column![
-            text(title).size(21),
-            scrollable(container(body).padding(8.0)).height(430).width(Fill),
-            actions,
-        ]
-        .spacing(16),
-    )
-    .padding(24)
-    .width(680)
-    .max_height(720)
-        .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 28.0) });
-    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Close);
+    let card = container(column![text(title).size(21), scrollable(container(body).padding(8.0)).height(430).width(Fill), actions,].spacing(16))
+        .padding(24)
+        .width(680)
+        .max_height(720)
+        .style(move |_| container::Style {
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
+            ..surface(p.container_high, p.on_window, 28.0)
+        });
+    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+        ..Default::default()
+    }))
+    .on_press(Message::Close);
     stack![scrim, container(opaque(card)).center(Fill)].into()
 }
 
@@ -771,13 +943,21 @@ fn repair_now(library: &mut Library, remove: bool) -> Notice {
                 done.push(tnf!("removed {count} descriptor", "removed {count} descriptors", count = orphans.len()));
             }
             if !applied.skipped.is_empty() {
-                done.push(tnf!("left {count} unreadable descriptor alone", "left {count} unreadable descriptors alone", count = applied.skipped.len()));
+                done.push(tnf!(
+                    "left {count} unreadable descriptor alone",
+                    "left {count} unreadable descriptors alone",
+                    count = applied.skipped.len()
+                ));
             }
             if let Err(e) = summary {
                 return Some((e, true));
             }
             Some((
-                tf!("Repaired descriptors: {done}. Backup in {backup}", done = done.join(", "), backup = applied.backup.display()),
+                tf!(
+                    "Repaired descriptors: {done}. Backup in {backup}",
+                    done = done.join(", "),
+                    backup = applied.backup.display()
+                ),
                 false,
             ))
         }
@@ -803,10 +983,19 @@ fn requirement_rows(library: &Library) -> Vec<RequirementRow> {
             .map(|r| Needed {
                 steam_id: r.steam_id,
                 name: r.name.clone(),
-                installed: library.state.mods.iter().position(|x| x.descriptor.remote_file_id == Some(r.steam_id)).map(|at| (at, library.state.enabled.contains(&at))),
+                installed: library
+                    .state
+                    .mods
+                    .iter()
+                    .position(|x| x.descriptor.remote_file_id == Some(r.steam_id))
+                    .map(|at| (at, library.state.enabled.contains(&at))),
             })
             .collect();
-        rows.push(RequirementRow { id: m.id.clone(), name: drukhal_core::mods::display_name(m).to_owned(), needed });
+        rows.push(RequirementRow {
+            id: m.id.clone(),
+            name: drukhal_core::mods::display_name(m).to_owned(),
+            needed,
+        });
     }
     rows
 }

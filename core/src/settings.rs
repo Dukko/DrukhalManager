@@ -154,7 +154,10 @@ pub fn game_language(user_dir: &Path) -> String {
             src.lines().find_map(|line| {
                 let value = line.trim().strip_prefix("language")?.trim_start().strip_prefix('=')?;
                 let value = value.trim().trim_matches('"').strip_prefix("l_")?;
-                crate::merge::conflicts::LANGUAGES.iter().find(|(id, _)| *id == value).map(|(id, _)| id.to_string())
+                crate::merge::conflicts::LANGUAGES
+                    .iter()
+                    .find(|(id, _)| *id == value)
+                    .map(|(id, _)| id.to_string())
             })
         })
         .unwrap_or_else(|| "english".to_owned())
@@ -175,7 +178,11 @@ pub struct UpdateOptions {
 
 impl Default for UpdateOptions {
     fn default() -> Self {
-        Self { check_at_startup: crate::platform::is_flatpak(), skipped_version: None, prereleases: false }
+        Self {
+            check_at_startup: crate::platform::is_flatpak(),
+            skipped_version: None,
+            prereleases: false,
+        }
     }
 }
 
@@ -205,7 +212,30 @@ fn default_provider() -> Provider {
 
 impl Default for Settings {
     fn default() -> Self {
-        Self { provider: default_provider(), ignored: Default::default(), ignore_rules: String::new(), parallel_merges: None, show_dependency_conflicts: false, game: Default::default(), updates: Default::default(), sort_categories: Default::default(), placed_below: Default::default(), aliases: Default::default(), notes: Default::default(), disabled_order: Default::default(), key_in_keyring: false, new_steam_key: None, steam_key: String::new(), ignored_requirements: Default::default(), dismissed_patches: Default::default(), patch_weeks: default_patch_weeks(), last_game_version: None, merge_tool: String::new(), ai_instructions: default_ai_instructions(), hide_category_headers: false }
+        Self {
+            provider: default_provider(),
+            ignored: Default::default(),
+            ignore_rules: String::new(),
+            parallel_merges: None,
+            show_dependency_conflicts: false,
+            game: Default::default(),
+            updates: Default::default(),
+            sort_categories: Default::default(),
+            placed_below: Default::default(),
+            aliases: Default::default(),
+            notes: Default::default(),
+            disabled_order: Default::default(),
+            key_in_keyring: false,
+            new_steam_key: None,
+            steam_key: String::new(),
+            ignored_requirements: Default::default(),
+            dismissed_patches: Default::default(),
+            patch_weeks: default_patch_weeks(),
+            last_game_version: None,
+            merge_tool: String::new(),
+            ai_instructions: default_ai_instructions(),
+            hide_category_headers: false,
+        }
     }
 }
 
@@ -224,7 +254,10 @@ pub fn path() -> PathBuf {
 
 impl Settings {
     pub fn load(path: &Path) -> Self {
-        std::fs::read_to_string(path).ok().and_then(|src| serde_json::from_str(&src).ok()).unwrap_or_default()
+        std::fs::read_to_string(path)
+            .ok()
+            .and_then(|src| serde_json::from_str(&src).ok())
+            .unwrap_or_default()
     }
 
     /// Like [`Settings::load`], but keeps a file that can't be read instead
@@ -289,7 +322,11 @@ impl Settings {
             moved_steam_key = Some(std::mem::take(&mut self.steam_key));
             moved = true;
         }
-        Keyring { settings: self, moved, moved_steam_key }
+        Keyring {
+            settings: self,
+            moved,
+            moved_steam_key,
+        }
     }
 
     /// The provider to use, with an empty Anthropic key filled in from
@@ -301,18 +338,12 @@ impl Settings {
 
     pub fn ready_provider(&self) -> Option<Provider> {
         match &self.provider {
-            Provider::Anthropic { api_key, model } if api_key.trim().is_empty() => {
-                std::env::var("ANTHROPIC_API_KEY")
-                    .ok()
-                    .map(|key| key.trim().to_owned())
-                    .filter(|key| !key.is_empty())
-                    .map(|api_key| Provider::Anthropic { api_key, model: model.clone() })
-            }
-            Provider::OpenAiCompatible { base_url, model, .. }
-                if base_url.trim().is_empty() || model.trim().is_empty() =>
-            {
-                None
-            }
+            Provider::Anthropic { api_key, model } if api_key.trim().is_empty() => std::env::var("ANTHROPIC_API_KEY")
+                .ok()
+                .map(|key| key.trim().to_owned())
+                .filter(|key| !key.is_empty())
+                .map(|api_key| Provider::Anthropic { api_key, model: model.clone() }),
+            Provider::OpenAiCompatible { base_url, model, .. } if base_url.trim().is_empty() || model.trim().is_empty() => None,
             p => {
                 let mut p = p.clone();
                 *api_key_mut(&mut p) = api_key_mut(&mut p).trim().to_owned();
@@ -357,7 +388,11 @@ pub fn api_key_mut(provider: &mut Provider) -> &mut String {
 
 /// Defaults for a freshly chosen OpenAI-compatible provider.
 pub fn openrouter() -> Provider {
-    Provider::OpenAiCompatible { base_url: OPENROUTER_URL.into(), model: String::new(), api_key: String::new() }
+    Provider::OpenAiCompatible {
+        base_url: OPENROUTER_URL.into(),
+        model: String::new(),
+        api_key: String::new(),
+    }
 }
 
 #[cfg(test)]
@@ -368,7 +403,42 @@ mod tests {
     fn saves_privately_and_loads() {
         let path = std::env::temp_dir().join(format!("drukhal-settings-{}/settings.json", std::process::id()));
         assert_eq!(Settings::load(&path), Settings::default());
-        let s = Settings { provider: Provider::OpenAiCompatible { base_url: "http://localhost:11434/v1".into(), model: "qwen".into(), api_key: String::new() }, ignored: ["file:x".to_owned()].into(), ignore_rules: "gfx/**".into(), parallel_merges: Some(3), show_dependency_conflicts: true, game: GameOptions { launch_args: "-debug".into(), close_after_launch: true, ..Default::default() }, updates: UpdateOptions { check_at_startup: true, skipped_version: Some("0.2.0".into()), prereleases: true }, sort_categories: [("mod/ugc_1.mod".to_owned(), "ui".to_owned())].into(), placed_below: [("mod/ugc_3.mod".to_owned(), "mod/ugc_1.mod".to_owned())].into(), aliases: [("mod/ugc_2.mod".to_owned(), "UIOD".to_owned())].into(), notes: [("mod/ugc_2.mod".to_owned(), "Keep below Giga".to_owned())].into(), disabled_order: DisabledOrder::RecentlyUpdated, key_in_keyring: false, new_steam_key: None, steam_key: String::new(), ignored_requirements: Default::default(), dismissed_patches: Default::default(), patch_weeks: default_patch_weeks(), last_game_version: None, merge_tool: "meld {left} {right}".into(), ai_instructions: "Answer briefly.".into(), hide_category_headers: true };
+        let s = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "http://localhost:11434/v1".into(),
+                model: "qwen".into(),
+                api_key: String::new(),
+            },
+            ignored: ["file:x".to_owned()].into(),
+            ignore_rules: "gfx/**".into(),
+            parallel_merges: Some(3),
+            show_dependency_conflicts: true,
+            game: GameOptions {
+                launch_args: "-debug".into(),
+                close_after_launch: true,
+                ..Default::default()
+            },
+            updates: UpdateOptions {
+                check_at_startup: true,
+                skipped_version: Some("0.2.0".into()),
+                prereleases: true,
+            },
+            sort_categories: [("mod/ugc_1.mod".to_owned(), "ui".to_owned())].into(),
+            placed_below: [("mod/ugc_3.mod".to_owned(), "mod/ugc_1.mod".to_owned())].into(),
+            aliases: [("mod/ugc_2.mod".to_owned(), "UIOD".to_owned())].into(),
+            notes: [("mod/ugc_2.mod".to_owned(), "Keep below Giga".to_owned())].into(),
+            disabled_order: DisabledOrder::RecentlyUpdated,
+            key_in_keyring: false,
+            new_steam_key: None,
+            steam_key: String::new(),
+            ignored_requirements: Default::default(),
+            dismissed_patches: Default::default(),
+            patch_weeks: default_patch_weeks(),
+            last_game_version: None,
+            merge_tool: "meld {left} {right}".into(),
+            ai_instructions: "Answer briefly.".into(),
+            hide_category_headers: true,
+        };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
         assert!(s.ready_provider().is_some());
@@ -377,12 +447,26 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
         }
-        assert!(Settings { provider: openrouter(), ..Default::default() }.ready_provider().is_none(), "needs a model");
+        assert!(
+            Settings {
+                provider: openrouter(),
+                ..Default::default()
+            }
+            .ready_provider()
+            .is_none(),
+            "needs a model"
+        );
 
         // With the key in the keyring, the file leaves it out.
-        let mut with_key = Settings { provider: Provider::claude("sk-secret"), ..Default::default() };
+        let mut with_key = Settings {
+            provider: Provider::claude("sk-secret"),
+            ..Default::default()
+        };
         with_key.save(&path).unwrap();
-        assert!(std::fs::read_to_string(&path).unwrap().contains("sk-secret"), "no keyring: kept in the private file");
+        assert!(
+            std::fs::read_to_string(&path).unwrap().contains("sk-secret"),
+            "no keyring: kept in the private file"
+        );
         with_key.key_in_keyring = true;
         with_key.save(&path).unwrap();
         assert!(!std::fs::read_to_string(&path).unwrap().contains("sk-secret"));
@@ -390,7 +474,10 @@ mod tests {
 
         // The Steam key is in the file only while no keyring holds it.
         assert!(!std::fs::read_to_string(&path).unwrap().contains("steam_key"));
-        let with_steam = Settings { steam_key: "STEAMKEY".into(), ..Default::default() };
+        let with_steam = Settings {
+            steam_key: "STEAMKEY".into(),
+            ..Default::default()
+        };
         with_steam.save(&path).unwrap();
         assert_eq!(Settings::load(&path).steam_key, "STEAMKEY");
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
@@ -402,7 +489,11 @@ mod tests {
         let s: Settings = serde_json::from_str(old).unwrap();
         assert_eq!(s.game, GameOptions::default());
         assert_eq!(s.updates, UpdateOptions::default());
-        assert_eq!(s.ai_instructions, crate::merge::ai::DEFAULT_INSTRUCTIONS, "old settings get the prompt baseline");
+        assert_eq!(
+            s.ai_instructions,
+            crate::merge::ai::DEFAULT_INSTRUCTIONS,
+            "old settings get the prompt baseline"
+        );
     }
 
     #[test]
@@ -418,7 +509,12 @@ mod tests {
         let problem = problem.expect("the problem is reported");
         assert!(problem.contains("unreadable-"), "{problem}");
         assert!(!path.exists(), "the broken file is moved aside, never overwritten");
-        assert!(std::fs::read_dir(&dir).unwrap().flatten().any(|e| e.file_name().to_string_lossy().starts_with("settings.json.unreadable-")));
+        assert!(
+            std::fs::read_dir(&dir)
+                .unwrap()
+                .flatten()
+                .any(|e| e.file_name().to_string_lossy().starts_with("settings.json.unreadable-"))
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -429,10 +525,20 @@ mod tests {
         assert_eq!(game_language(&dir), "english", "no settings.txt");
         std::fs::write(dir.join("settings.txt"), "gui_scale=1.0\nlanguage=\"l_german\"\n").unwrap();
         assert_eq!(game_language(&dir), "german");
-        let options = GameOptions { scan_languages: Some(vec!["french".into(), "polish".into()]), ..Default::default() };
+        let options = GameOptions {
+            scan_languages: Some(vec!["french".into(), "polish".into()]),
+            ..Default::default()
+        };
         assert_eq!(options.languages(&dir), ["french".to_owned(), "polish".to_owned()].into());
         assert_eq!(GameOptions::default().languages(&dir), ["german".to_owned()].into());
-        assert!(GameOptions { skip_localisation: true, ..options }.languages(&dir).is_empty());
+        assert!(
+            GameOptions {
+                skip_localisation: true,
+                ..options
+            }
+            .languages(&dir)
+            .is_empty()
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -9,7 +9,9 @@ use super::base_game::Behind;
 /// list shows them (by mod, then as listed). Objects the update removed
 /// have nothing to update with, and ones the patch already holds are done.
 pub fn included(behind: &[Behind], is_updated: impl Fn(&str, &str) -> bool) -> Vec<usize> {
-    let mut chosen: Vec<usize> = (0..behind.len()).filter(|&i| behind[i].now.is_some() && !is_updated(&behind[i].category, &behind[i].key)).collect();
+    let mut chosen: Vec<usize> = (0..behind.len())
+        .filter(|&i| behind[i].now.is_some() && !is_updated(&behind[i].category, &behind[i].key))
+        .collect();
     // Stable, so objects of one mod keep their order.
     chosen.sort_by_key(|&i| behind[i].mod_position);
     chosen
@@ -41,7 +43,11 @@ pub fn sort<T>(total: usize, results: Vec<(usize, Result<T, String>)>) -> Result
     }
     ready.sort_by_key(|(position, _)| *position);
     failed.sort_by_key(|(position, _)| *position);
-    Results { ready, failed, not_started: (0..total).filter(|p| !done.contains(p)).collect() }
+    Results {
+        ready,
+        failed,
+        not_started: (0..total).filter(|p| !done.contains(p)).collect(),
+    }
 }
 
 #[cfg(test)]
@@ -50,13 +56,29 @@ mod tests {
     use crate::merge::base_game::Saved;
 
     fn behind(key: &str, mod_position: usize, removed: bool) -> Behind {
-        let saved = |text: &str| Saved { file: "common/x/a.txt".into(), text: text.into() };
-        Behind { category: "common/x".into(), key: key.into(), mod_position, file: "common/x/m.txt".into(), was: saved("old"), now: (!removed).then(|| saved("new")) }
+        let saved = |text: &str| Saved {
+            file: "common/x/a.txt".into(),
+            text: text.into(),
+        };
+        Behind {
+            category: "common/x".into(),
+            key: key.into(),
+            mod_position,
+            file: "common/x/m.txt".into(),
+            was: saved("old"),
+            now: (!removed).then(|| saved("new")),
+        }
     }
 
     #[test]
     fn a_batch_skips_updated_and_removed_objects_and_follows_the_list() {
-        let all = [behind("a", 2, false), behind("b", 0, false), behind("c", 0, true), behind("d", 1, false), behind("e", 0, false)];
+        let all = [
+            behind("a", 2, false),
+            behind("b", 0, false),
+            behind("c", 0, true),
+            behind("d", 1, false),
+            behind("e", 0, false),
+        ];
         let updated = |_: &str, key: &str| key == "d";
         // By mod, then as listed; "c" was removed from the game, "d" is done.
         assert_eq!(included(&all, updated), [1, 4, 0]);
@@ -65,7 +87,12 @@ mod tests {
 
     #[test]
     fn failures_are_listed_apart_and_results_come_back_in_queue_order() {
-        let results = vec![(2, Ok("two")), (0, Err("rate limited".to_owned())), (3, Ok("three")), (1, Err("rejected".to_owned()))];
+        let results = vec![
+            (2, Ok("two")),
+            (0, Err("rate limited".to_owned())),
+            (3, Ok("three")),
+            (1, Err("rejected".to_owned())),
+        ];
         let sorted = sort(5, results);
         assert_eq!(sorted.ready, [(2, "two"), (3, "three")]);
         assert_eq!(sorted.failed, [(0, "rate limited".to_owned()), (1, "rejected".to_owned())]);

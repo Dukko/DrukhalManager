@@ -40,8 +40,17 @@ impl Cache {
     /// The same with an explicit corner radius, for thumbnails that aren't list-row avatars.
     pub fn rounded<'a, M: 'a>(&mut self, m: &Mod, size: u16, p: &'a Palette, radius: f32) -> Element<'a, M> {
         match self.handle(m) {
-            Some(handle) => image_widget(handle).width(size as f32).height(size as f32).content_fit(ContentFit::Cover).border_radius(radius).into(),
-            None => container(space()).width(size as f32).height(size as f32).style(move |_| surface(p.container_high, p.muted, radius)).into(),
+            Some(handle) => image_widget(handle)
+                .width(size as f32)
+                .height(size as f32)
+                .content_fit(ContentFit::Cover)
+                .border_radius(radius)
+                .into(),
+            None => container(space())
+                .width(size as f32)
+                .height(size as f32)
+                .style(move |_| surface(p.container_high, p.muted, radius))
+                .into(),
         }
     }
 
@@ -108,7 +117,9 @@ fn previews_dir() -> PathBuf {
 /// missing thumbnail is only a placeholder, never an error to show.
 pub async fn download(ids: Vec<u64>) -> Vec<u64> {
     let dir = previews_dir();
-    tokio::task::spawn_blocking(move || workshop::download_previews(&ids, &dir)).await.unwrap_or_default()
+    tokio::task::spawn_blocking(move || workshop::download_previews(&ids, &dir))
+        .await
+        .unwrap_or_default()
 }
 
 /// Removes half-written previews left by an interrupted download. The cache
@@ -136,8 +147,16 @@ fn picture_path(m: &Mod) -> Option<PathBuf> {
     let dir = archive::cached(m.content.as_deref()?)?;
     // A descriptor is untrusted input: `../…` and absolute paths mustn't
     // reach pictures outside the mod.
-    let named = m.descriptor.picture.as_deref().map(str::trim).filter(|p| !p.is_empty() && drukhal_core::paradox::error_log::is_inside(p));
-    named.into_iter().chain(["thumbnail.png", "thumbnail.jpg", "thumbnail.jpeg"]).find_map(|name| find(&dir, name))
+    let named = m
+        .descriptor
+        .picture
+        .as_deref()
+        .map(str::trim)
+        .filter(|p| !p.is_empty() && drukhal_core::paradox::error_log::is_inside(p));
+    named
+        .into_iter()
+        .chain(["thumbnail.png", "thumbnail.jpg", "thumbnail.jpeg"])
+        .find_map(|name| find(&dir, name))
 }
 
 /// `name` in `dir`, ignoring case: mods made on Windows often name a
@@ -150,7 +169,11 @@ fn find(dir: &Path, name: &str) -> Option<PathBuf> {
     let wanted = Path::new(name);
     let folder = dir.join(wanted.parent().unwrap_or(Path::new("")));
     let file = wanted.file_name()?;
-    std::fs::read_dir(folder).ok()?.flatten().find(|e| e.file_name().eq_ignore_ascii_case(file) && e.path().is_file()).map(|e| e.path())
+    std::fs::read_dir(folder)
+        .ok()?
+        .flatten()
+        .find(|e| e.file_name().eq_ignore_ascii_case(file) && e.path().is_file())
+        .map(|e| e.path())
 }
 
 /// Reads the image as a square of [`STORED`] pixels, cropped from the centre
@@ -178,7 +201,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("gfx")).unwrap();
         std::fs::write(dir.join("Thumbnail.PNG"), b"").unwrap();
         std::fs::write(dir.join("gfx/Cover.png"), b"").unwrap();
-        let found = |name: &str, expected: &str| find(&dir, name).is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&dir.join(expected).to_string_lossy()));
+        let found =
+            |name: &str, expected: &str| find(&dir, name).is_some_and(|p| p.to_string_lossy().eq_ignore_ascii_case(&dir.join(expected).to_string_lossy()));
         assert!(found("thumbnail.png", "Thumbnail.PNG"), "ignores case");
         assert!(found("gfx/cover.png", "gfx/Cover.png"));
         assert_eq!(find(&dir, "missing.png"), None);
@@ -190,7 +214,10 @@ mod tests {
         let id = u64::MAX;
         let m = drukhal_core::mods::Mod {
             id: format!("mod/ugc_{id}.mod"),
-            descriptor: drukhal_core::mods::Descriptor { remote_file_id: Some(id), ..Default::default() },
+            descriptor: drukhal_core::mods::Descriptor {
+                remote_file_id: Some(id),
+                ..Default::default()
+            },
             content: None,
             source: drukhal_core::mods::Source::Workshop,
             load_position: None,
@@ -223,7 +250,13 @@ mod tests {
         let path = std::env::temp_dir().join(format!("drukhal-thumb-{}.png", std::process::id()));
         let mut img: image::RgbaImage = image::ImageBuffer::new(300, 120);
         for (x, _, pixel) in img.enumerate_pixels_mut() {
-            let (r, g, b) = if x < 100 { (230, 80, 40) } else if x < 200 { (250, 250, 250) } else { (40, 160, 60) };
+            let (r, g, b) = if x < 100 {
+                (230, 80, 40)
+            } else if x < 200 {
+                (250, 250, 250)
+            } else {
+                (40, 160, 60)
+            };
             *pixel = image::Rgba([r, g, b, 255]);
         }
         img.save(&path).unwrap();

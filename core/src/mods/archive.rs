@@ -21,7 +21,10 @@ pub const MAX_UNPACKED: u64 = 16 << 30;
 /// Refuses an archive with too many entries to unpack.
 pub fn check_entries(count: usize) -> io::Result<()> {
     if count > MAX_ENTRIES {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("the archive has {count} entries, more than the {MAX_ENTRIES} allowed")));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the archive has {count} entries, more than the {MAX_ENTRIES} allowed"),
+        ));
     }
     Ok(())
 }
@@ -32,7 +35,10 @@ pub fn copy_bounded(entry: &mut impl Read, out: &mut impl Write, total: &mut u64
     let written = io::copy(&mut entry.take(MAX_UNPACKED.saturating_sub(*total) + 1), out)?;
     *total += written;
     if *total > MAX_UNPACKED {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("the archive holds more than {} bytes of files", MAX_UNPACKED)));
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("the archive holds more than {} bytes of files", MAX_UNPACKED),
+        ));
     }
     Ok(())
 }
@@ -58,7 +64,13 @@ fn location(content: &Path, cache: &Path) -> io::Result<(PathBuf, String)> {
     content.hash(&mut hasher);
     let stem: String = content
         .file_stem()
-        .map(|s| s.to_string_lossy().chars().map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' }).take(40).collect())
+        .map(|s| {
+            s.to_string_lossy()
+                .chars()
+                .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
+                .take(40)
+                .collect()
+        })
         .unwrap_or_default();
     let dir = cache.join(format!("{stem}-{:016x}", hasher.finish()));
     Ok((dir, stamp))
@@ -90,7 +102,12 @@ pub fn files_in(content: &Path, cache: &Path) -> io::Result<PathBuf> {
     // Extract beside the final folder, then swap it in, so an interrupted
     // extraction is never mistaken for a complete one. The unique suffix
     // keeps two jobs unpacking the same changed zip apart.
-    let tmp = cache.join(format!(".{}.tmp-{}-{}", dir.file_name().unwrap().to_string_lossy(), std::process::id(), uuid::Uuid::new_v4()));
+    let tmp = cache.join(format!(
+        ".{}.tmp-{}-{}",
+        dir.file_name().unwrap().to_string_lossy(),
+        std::process::id(),
+        uuid::Uuid::new_v4()
+    ));
     let _ = std::fs::remove_dir_all(&tmp);
     std::fs::create_dir_all(&tmp)?;
     let result = extract(content, &tmp).and_then(|()| std::fs::write(tmp.join(STAMP), &stamp));
@@ -155,7 +172,10 @@ mod tests {
         let cache = root.join("cache");
         std::fs::create_dir_all(&root).unwrap();
         let zip = root.join("old mod.zip");
-        write_zip(&zip, &[("common/buildings/a.txt", "a = {}"), ("../escape.txt", "no"), ("descriptor.mod", "name=\"x\"")]);
+        write_zip(
+            &zip,
+            &[("common/buildings/a.txt", "a = {}"), ("../escape.txt", "no"), ("descriptor.mod", "name=\"x\"")],
+        );
 
         let dir = files_in(&zip, &cache).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join("common/buildings/a.txt")).unwrap(), "a = {}");
@@ -175,7 +195,14 @@ mod tests {
         assert_eq!(files_in(&root, &cache).unwrap(), root);
         std::fs::write(root.join("broken.zip"), "not a zip").unwrap();
         assert!(files_in(&root.join("broken.zip"), &cache).is_err());
-        assert_eq!(std::fs::read_dir(&cache).unwrap().filter_map(|e| e.ok()).filter(|e| e.file_name().to_string_lossy().contains(".tmp-")).count(), 0);
+        assert_eq!(
+            std::fs::read_dir(&cache)
+                .unwrap()
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_name().to_string_lossy().contains(".tmp-"))
+                .count(),
+            0
+        );
 
         std::fs::remove_dir_all(root).unwrap();
     }

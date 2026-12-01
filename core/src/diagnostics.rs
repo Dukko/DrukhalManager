@@ -90,7 +90,10 @@ fn timestamp(at: SystemTime) -> String {
 fn scrub(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
-    let secret_end = |s: &str| s.find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ')' | ',')).unwrap_or(s.len());
+    let secret_end = |s: &str| {
+        s.find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ')' | ','))
+            .unwrap_or(s.len())
+    };
     loop {
         let found = ["key=", "Bearer ", "sk-"].iter().filter_map(|p| rest.find(p).map(|i| (i, *p))).min();
         let Some((at, prefix)) = found else { break };
@@ -125,7 +128,11 @@ impl Log {
 
     /// The current file, then the older ones, `.1` the most recent.
     fn path(&self, age: usize) -> PathBuf {
-        if age == 0 { self.dir.join(format!("{NAME}.log")) } else { self.dir.join(format!("{NAME}.{age}.log")) }
+        if age == 0 {
+            self.dir.join(format!("{NAME}.log"))
+        } else {
+            self.dir.join(format!("{NAME}.{age}.log"))
+        }
     }
 
     fn append(&mut self, line: &str) -> io::Result<()> {
@@ -208,7 +215,10 @@ mod tests {
 
     #[test]
     fn hides_secrets() {
-        assert_eq!(scrub("GET https://api.steampowered.com/x?key=ABC123&itemcount=1 failed"), "GET https://api.steampowered.com/x?key=[hidden]&itemcount=1 failed");
+        assert_eq!(
+            scrub("GET https://api.steampowered.com/x?key=ABC123&itemcount=1 failed"),
+            "GET https://api.steampowered.com/x?key=[hidden]&itemcount=1 failed"
+        );
         assert_eq!(scrub("authorization: Bearer sk-or-v1-abc def"), "authorization: Bearer [hidden] def");
         assert_eq!(scrub("bad key sk-ant-api03-xyz"), "bad key sk-[hidden]");
         assert_eq!(scrub("task-1 and disk-2 stay"), "task-1 and disk-2 stay");

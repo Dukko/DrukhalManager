@@ -73,7 +73,13 @@ struct GithubRelease {
 impl From<GithubRelease> for Release {
     fn from(r: GithubRelease) -> Self {
         let version = r.tag_name.trim_start_matches('v').to_owned();
-        Release { prerelease: r.prerelease || version.contains('-'), version, notes: r.body.unwrap_or_default().trim().to_owned(), url: r.html_url, assets: r.assets }
+        Release {
+            prerelease: r.prerelease || version.contains('-'),
+            version,
+            notes: r.body.unwrap_or_default().trim().to_owned(),
+            url: r.html_url,
+            assets: r.assets,
+        }
     }
 }
 
@@ -124,7 +130,9 @@ pub fn is_newer(candidate: &str, current: &str) -> bool {
     fn pre_key(pre: &str) -> Vec<(u8, u64, &str)> {
         pre.split('.').map(|p| p.parse().map_or((1, 0, p), |n| (0, n, ""))).collect()
     }
-    let (Some((a, a_pre)), Some((b, b_pre))) = (parse(candidate), parse(current)) else { return false };
+    let (Some((a, a_pre)), Some((b, b_pre))) = (parse(candidate), parse(current)) else {
+        return false;
+    };
     let len = a.len().max(b.len());
     let pad = |v: Vec<u64>| v.into_iter().chain(std::iter::repeat(0)).take(len).collect::<Vec<_>>();
     match pad(a).cmp(&pad(b)) {
@@ -166,14 +174,29 @@ mod tests {
         let release: Release = serde_json::from_str::<GithubRelease>(json).unwrap().into();
         assert_eq!(release.version, "3.1.0");
         let asset = release.asset(INSTALLER_ASSET).unwrap();
-        assert_eq!((asset.size, asset.url.as_str()), (1234, "https://github.com/Dukko/DrukhalManager/releases/download/v3.1.0/DrukhalManager-setup-x64.exe"));
+        assert_eq!(
+            (asset.size, asset.url.as_str()),
+            (
+                1234,
+                "https://github.com/Dukko/DrukhalManager/releases/download/v3.1.0/DrukhalManager-setup-x64.exe"
+            )
+        );
         assert!(release.asset(PORTABLE_ASSET).is_none());
     }
 
     #[test]
     fn picks_the_newest_release() {
-        let r = |v: &str| Release { version: v.into(), notes: String::new(), url: String::new(), prerelease: v.contains('-'), assets: Vec::new() };
-        assert_eq!(newest(["0.4.0-beta.1", "0.3.10", "0.4.0-beta.2", "0.3.9"].map(r).into_iter()).unwrap().version, "0.4.0-beta.2");
+        let r = |v: &str| Release {
+            version: v.into(),
+            notes: String::new(),
+            url: String::new(),
+            prerelease: v.contains('-'),
+            assets: Vec::new(),
+        };
+        assert_eq!(
+            newest(["0.4.0-beta.1", "0.3.10", "0.4.0-beta.2", "0.3.9"].map(r).into_iter()).unwrap().version,
+            "0.4.0-beta.2"
+        );
         assert_eq!(newest(["0.4.0-beta.2", "0.4.0"].map(r).into_iter()).unwrap().version, "0.4.0");
         assert!(newest(std::iter::empty()).is_none());
     }

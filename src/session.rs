@@ -41,7 +41,11 @@ struct Key {
 /// Watches the session in `watch` until it ends; nothing while there's none.
 pub fn subscription(watch: Option<Watch>, user_dir: &Path) -> Subscription<Message> {
     let Some(watch) = watch else { return Subscription::none() };
-    let key = Key { started: watch.started, hunt: watch.hunt, user_dir: user_dir.to_path_buf() };
+    let key = Key {
+        started: watch.started,
+        hunt: watch.hunt,
+        user_dir: user_dir.to_path_buf(),
+    };
     Subscription::run_with(key, |key| {
         let (started, user_dir) = (key.started, key.user_dir.clone());
         iced::stream::channel(4, async move |mut out: iced::futures::channel::mpsc::Sender<Message>| {
@@ -58,7 +62,9 @@ pub fn subscription(watch: Option<Watch>, user_dir: &Path) -> Subscription<Messa
                     continue;
                 }
                 if let Some(how) = session::ended(&user_dir, started) {
-                    let _ = out.try_send(Message::SessionEnded { crashed: how == Ended::Crashed });
+                    let _ = out.try_send(Message::SessionEnded {
+                        crashed: how == Ended::Crashed,
+                    });
                     return;
                 }
             }

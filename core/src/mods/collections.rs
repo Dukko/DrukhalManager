@@ -49,7 +49,14 @@ pub struct Placeholder {
 
 impl Collection {
     pub fn new(name: &str, mods: Vec<String>) -> Self {
-        Self { name: name.to_owned(), mods, names: BTreeMap::new(), patch: None, patch_dir: None, frozen: BTreeMap::new() }
+        Self {
+            name: name.to_owned(),
+            mods,
+            names: BTreeMap::new(),
+            patch: None,
+            patch_dir: None,
+            frozen: BTreeMap::new(),
+        }
     }
 
     /// Makes `enabled`, the load order being saved, the collection's mods.
@@ -63,12 +70,21 @@ impl Collection {
                 continue;
             }
             // After the nearest earlier mod that's still in the list.
-            let slot = self.mods[..at].iter().rev().find_map(|before| mods.iter().position(|m| m == before)).map_or(0, |p| p + 1);
+            let slot = self.mods[..at]
+                .iter()
+                .rev()
+                .find_map(|before| mods.iter().position(|m| m == before))
+                .map_or(0, |p| p + 1);
             mods.insert(slot, id.clone());
         }
         let mut names: BTreeMap<String, String> = BTreeMap::new();
         for id in &mods {
-            let name = installed.iter().find(|m| &m.id == id).map(|m| m.descriptor.name.trim().to_owned()).filter(|n| !n.is_empty()).or_else(|| self.names.get(id).cloned());
+            let name = installed
+                .iter()
+                .find(|m| &m.id == id)
+                .map(|m| m.descriptor.name.trim().to_owned())
+                .filter(|n| !n.is_empty())
+                .or_else(|| self.names.get(id).cloned());
             if let Some(name) = name {
                 names.insert(id.clone(), name);
             }
@@ -83,12 +99,25 @@ impl Collection {
         let mut found = Vec::new();
         for id in &self.mods {
             if let Some(m) = installed.iter().find(|m| &m.id == id) {
-                after = Some(if m.descriptor.name.trim().is_empty() { id.clone() } else { m.descriptor.name.trim().to_owned() });
+                after = Some(if m.descriptor.name.trim().is_empty() {
+                    id.clone()
+                } else {
+                    m.descriptor.name.trim().to_owned()
+                });
                 continue;
             }
             let steam_id = steam_id_of(id);
-            let name = self.names.get(id).cloned().unwrap_or_else(|| steam_id.map_or_else(|| id.clone(), |sid| format!("Workshop mod {sid}")));
-            found.push(Placeholder { id: id.clone(), name, after: after.clone(), steam_id });
+            let name = self
+                .names
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| steam_id.map_or_else(|| id.clone(), |sid| format!("Workshop mod {sid}")));
+            found.push(Placeholder {
+                id: id.clone(),
+                name,
+                after: after.clone(),
+                steam_id,
+            });
         }
         found
     }
@@ -119,7 +148,10 @@ pub fn path() -> PathBuf {
 impl Collections {
     /// A fresh set with one collection holding the current load order.
     pub fn starting_with(mods: Vec<String>) -> Self {
-        Self { active: DEFAULT.into(), list: vec![Collection::new(DEFAULT, mods)] }
+        Self {
+            active: DEFAULT.into(),
+            list: vec![Collection::new(DEFAULT, mods)],
+        }
     }
 
     pub fn load(path: &Path) -> io::Result<Option<Self>> {
@@ -208,7 +240,13 @@ impl Collections {
             .rev()
             .filter_map(|id| patch::folder_of(id))
             .map(|folder| Target::new(folder, collection).in_dir(c.patch_dir.clone()))
-            .find(|target| on_disk(target) && !self.list.iter().any(|other| other.name != collection && other.patch.as_deref() == Some(&target.folder)))
+            .find(|target| {
+                on_disk(target)
+                    && !self
+                        .list
+                        .iter()
+                        .any(|other| other.name != collection && other.patch.as_deref() == Some(&target.folder))
+            })
     }
 
     /// The active collection's merged patch. A collection without one adopts
@@ -270,7 +308,11 @@ impl Collections {
 /// The launcher playset a collection syncs to. The default collection keeps
 /// the playset name DrukhalManager used before collections existed.
 pub fn playset_name(collection: &str) -> String {
-    if collection == DEFAULT { "DrukhalManager".to_owned() } else { format!("DrukhalManager – {collection}") }
+    if collection == DEFAULT {
+        "DrukhalManager".to_owned()
+    } else {
+        format!("DrukhalManager – {collection}")
+    }
 }
 
 /// A collection as shared in a file.
@@ -300,11 +342,23 @@ pub fn export(name: &str, ids: &[String], mods: &[Mod], names: &BTreeMap<String,
         .iter()
         .map(|id| {
             let m = mods.iter().find(|m| m.id == *id);
-            let name = m.map(|m| m.descriptor.name.clone()).or_else(|| names.get(id).cloned()).unwrap_or_else(|| id.clone());
-            SharedMod { name, steam_id: m.and_then(|m| m.descriptor.remote_file_id).or_else(|| steam_id_of(id)), id: id.clone(), note: None }
+            let name = m
+                .map(|m| m.descriptor.name.clone())
+                .or_else(|| names.get(id).cloned())
+                .unwrap_or_else(|| id.clone());
+            SharedMod {
+                name,
+                steam_id: m.and_then(|m| m.descriptor.remote_file_id).or_else(|| steam_id_of(id)),
+                id: id.clone(),
+                note: None,
+            }
         })
         .collect();
-    Shared { format: 1, name: name.to_owned(), mods: shared }
+    Shared {
+        format: 1,
+        name: name.to_owned(),
+        mods: shared,
+    }
 }
 
 /// A shared collection as a collection: mods matched to installed ones (by
@@ -354,7 +408,9 @@ pub fn attach_notes(shared: &mut Shared, notes: &BTreeMap<String, String>) {
 pub fn imported_notes(shared: &Shared, mods: &[Mod], mine: &BTreeMap<String, String>) -> Vec<(String, String)> {
     let mut notes: Vec<(String, String)> = Vec::new();
     for s in &shared.mods {
-        let Some(note) = s.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) else { continue };
+        let Some(note) = s.note.as_deref().map(str::trim).filter(|n| !n.is_empty()) else {
+            continue;
+        };
         let Some(id) = local_id(s, mods) else { continue };
         if !mine.contains_key(&id) && !notes.iter().any(|(i, _)| *i == id) {
             notes.push((id, note.to_owned()));
@@ -414,15 +470,33 @@ pub fn from_text(text: &str) -> Option<Shared> {
         }
         let rest = rest.trim();
         let mod_ = if let Some((title, url)) = rest.rsplit_once(" — ")
-            && let Some(id) = url.split("id=").nth(1).and_then(|id| id.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
+            && let Some(id) = url
+                .split("id=")
+                .nth(1)
+                .and_then(|id| id.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok())
         {
-            SharedMod { name: title.trim().to_owned(), steam_id: Some(id), id: String::new(), note: None }
+            SharedMod {
+                name: title.trim().to_owned(),
+                steam_id: Some(id),
+                id: String::new(),
+                note: None,
+            }
         } else if let Some(open) = rest.rfind(" (mod/")
             && rest.ends_with(".mod)")
         {
-            SharedMod { name: rest[..open].trim().to_owned(), steam_id: None, id: rest[open + 2..rest.len() - 1].to_owned(), note: None }
+            SharedMod {
+                name: rest[..open].trim().to_owned(),
+                steam_id: None,
+                id: rest[open + 2..rest.len() - 1].to_owned(),
+                note: None,
+            }
         } else {
-            SharedMod { name: rest.to_owned(), steam_id: None, id: String::new(), note: None }
+            SharedMod {
+                name: rest.to_owned(),
+                steam_id: None,
+                id: String::new(),
+                note: None,
+            }
         };
         mods.push(mod_);
     }
@@ -502,10 +576,19 @@ pub fn from_launcher_json(text: &str) -> Option<Shared> {
         .into_iter()
         .filter_map(|(_, m)| {
             let steam_id = m.steam_id.as_deref().and_then(|s| s.trim().parse().ok());
-            (steam_id.is_some() || !m.display_name.is_empty()).then(|| SharedMod { name: m.display_name, steam_id, id: String::new(), note: None })
+            (steam_id.is_some() || !m.display_name.is_empty()).then(|| SharedMod {
+                name: m.display_name,
+                steam_id,
+                id: String::new(),
+                note: None,
+            })
         })
         .collect();
-    let name = if playset.name.trim().is_empty() { "Launcher Playset".to_owned() } else { playset.name.trim().to_owned() };
+    let name = if playset.name.trim().is_empty() {
+        "Launcher Playset".to_owned()
+    } else {
+        playset.name.trim().to_owned()
+    };
     Some(Shared { format: 1, name, mods })
 }
 
@@ -525,8 +608,15 @@ pub fn to_launcher_json(shared: &Shared) -> (String, Vec<String>) {
             pdx_id: None,
         })
         .collect();
-    let playset = LauncherPlayset { game: stellaris(), name: shared.name.clone(), mods };
-    (serde_json::to_string_pretty(&playset).expect("plain data"), local.into_iter().map(|m| m.name.clone()).collect())
+    let playset = LauncherPlayset {
+        game: stellaris(),
+        name: shared.name.clone(),
+        mods,
+    };
+    (
+        serde_json::to_string_pretty(&playset).expect("plain data"),
+        local.into_iter().map(|m| m.name.clone()).collect(),
+    )
 }
 
 /// An alias for [`to_launcher_json`], providing an explicit export format
@@ -545,7 +635,10 @@ mod tests {
             {"displayName":"A","enabled":true,"position":0,"steamId":"111"}]}"#;
         let shared = from_launcher_json(new).unwrap();
         assert_eq!(shared.name, "Main");
-        assert_eq!(shared.mods.iter().map(|m| (m.name.as_str(), m.steam_id)).collect::<Vec<_>>(), [("A", Some(111)), ("B", Some(222))]);
+        assert_eq!(
+            shared.mods.iter().map(|m| (m.name.as_str(), m.steam_id)).collect::<Vec<_>>(),
+            [("A", Some(111)), ("B", Some(222))]
+        );
 
         let old = r#"{"game":"stellaris","name":"Old","mods":[{"displayName":"X","enabled":true,"position":"4098","steamId":444},{"displayName":"Y","position":"4097","steamId":"555"}]}"#;
         let shared = from_launcher_json(old).unwrap();
@@ -554,7 +647,15 @@ mod tests {
         assert!(from_launcher_json(r#"{"format":1,"name":"x","mods":[]}"#).is_none_or(|s| s.mods.is_empty()));
 
         let mut shared = from_launcher_json(new).unwrap();
-        shared.mods.insert(1, SharedMod { name: "Local".into(), steam_id: None, id: "mod/local.mod".into(), note: None });
+        shared.mods.insert(
+            1,
+            SharedMod {
+                name: "Local".into(),
+                steam_id: None,
+                id: "mod/local.mod".into(),
+                note: None,
+            },
+        );
         let (json, skipped) = to_launcher_json(&shared);
         assert_eq!(skipped, ["Local"]);
         assert_eq!(to_irony_json(&shared), (json.clone(), skipped.clone()));
@@ -569,8 +670,18 @@ mod tests {
             format: 1,
             name: "Main".into(),
             mods: vec![
-                SharedMod { name: "UI Overhaul Dynamic".into(), steam_id: Some(1623423360), id: "mod/ugc_1623423360.mod".into(), note: None },
-                SharedMod { name: "My Patch (v2)".into(), steam_id: None, id: "mod/my_patch.mod".into(), note: None },
+                SharedMod {
+                    name: "UI Overhaul Dynamic".into(),
+                    steam_id: Some(1623423360),
+                    id: "mod/ugc_1623423360.mod".into(),
+                    note: None,
+                },
+                SharedMod {
+                    name: "My Patch (v2)".into(),
+                    steam_id: None,
+                    id: "mod/my_patch.mod".into(),
+                    note: None,
+                },
             ],
         };
         let text = to_text(&shared);
@@ -584,7 +695,11 @@ mod tests {
         assert_eq!((back.mods[1].name.as_str(), back.mods[1].id.as_str()), ("My Patch (v2)", "mod/my_patch.mod"));
         assert_eq!(from_text(&serde_json::to_string(&shared).unwrap()), Some(shared), "JSON exports paste too");
         let plain = from_text("1. Gigastructural Engineering\n2. ACOT").unwrap();
-        assert_eq!((plain.name.as_str(), plain.mods[1].name.as_str()), ("Pasted", "ACOT"), "names alone match by name");
+        assert_eq!(
+            (plain.name.as_str(), plain.mods[1].name.as_str()),
+            ("Pasted", "ACOT"),
+            "names alone match by name"
+        );
         assert_eq!(from_text("hello"), None);
     }
 
@@ -635,7 +750,20 @@ mod tests {
     use crate::mods::{Descriptor, Source};
 
     fn m(id: &str, name: &str, steam: Option<u64>) -> Mod {
-        Mod { id: id.into(), descriptor: Descriptor { name: name.into(), remote_file_id: steam, ..Default::default() }, content: None, source: Source::Workshop, load_position: None, error: None, steam: None, requires: Vec::new() }
+        Mod {
+            id: id.into(),
+            descriptor: Descriptor {
+                name: name.into(),
+                remote_file_id: steam,
+                ..Default::default()
+            },
+            content: None,
+            source: Source::Workshop,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        }
     }
 
     #[test]
@@ -662,11 +790,19 @@ mod tests {
     #[test]
     fn shares_between_machines() {
         let here = [m("mod/ugc_1.mod", "One", Some(1)), m("mod/local.mod", "Local Thing", None)];
-        let shared = export("Mine", &["mod/ugc_1.mod".into(), "mod/local.mod".into(), "mod/gone.mod".into()], &here, &BTreeMap::new());
+        let shared = export(
+            "Mine",
+            &["mod/ugc_1.mod".into(), "mod/local.mod".into(), "mod/gone.mod".into()],
+            &here,
+            &BTreeMap::new(),
+        );
         let json = serde_json::to_string(&shared).unwrap();
         // A friend has the workshop mod under another descriptor name, the
         // local mod under another id, and lacks the third.
-        let there = [m("mod/ugc_1_renamed.mod", "One (old name)", Some(1)), m("mod/my_local.mod", "local thing", None)];
+        let there = [
+            m("mod/ugc_1_renamed.mod", "One (old name)", Some(1)),
+            m("mod/my_local.mod", "local thing", None),
+        ];
         let (c, missing) = import(&serde_json::from_str(&json).unwrap(), &there);
         assert_eq!(c.mods, ["mod/ugc_1_renamed.mod", "mod/my_local.mod", "mod/gone.mod"], "kept as a placeholder");
         assert_eq!(missing, ["mod/gone.mod"]);
@@ -675,23 +811,44 @@ mod tests {
     #[test]
     fn shares_notes_when_asked() {
         let here = [m("mod/ugc_1.mod", "One", Some(1)), m("mod/local.mod", "Local Thing", None)];
-        let mut shared = export("Mine", &["mod/ugc_1.mod".into(), "mod/local.mod".into(), "mod/ugc_7.mod".into()], &here, &BTreeMap::new());
+        let mut shared = export(
+            "Mine",
+            &["mod/ugc_1.mod".into(), "mod/local.mod".into(), "mod/ugc_7.mod".into()],
+            &here,
+            &BTreeMap::new(),
+        );
         let json = serde_json::to_string(&shared).unwrap();
         assert!(!json.contains("note"), "left out unless attached");
-        let notes: BTreeMap<String, String> = [("mod/ugc_1.mod", "Keep below Giga"), ("mod/ugc_7.mod", "Breaks after 4.0"), ("mod/other.mod", "Not shared")].map(|(k, v)| (k.to_owned(), v.to_owned())).into();
+        let notes: BTreeMap<String, String> = [
+            ("mod/ugc_1.mod", "Keep below Giga"),
+            ("mod/ugc_7.mod", "Breaks after 4.0"),
+            ("mod/other.mod", "Not shared"),
+        ]
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .into();
         attach_notes(&mut shared, &notes);
-        assert_eq!(shared.mods.iter().map(|m| m.note.as_deref()).collect::<Vec<_>>(), [Some("Keep below Giga"), None, Some("Breaks after 4.0")]);
+        assert_eq!(
+            shared.mods.iter().map(|m| m.note.as_deref()).collect::<Vec<_>>(),
+            [Some("Keep below Giga"), None, Some("Breaks after 4.0")]
+        );
         let shared: Shared = serde_json::from_str(&serde_json::to_string(&shared).unwrap()).unwrap();
 
         // A friend has One under another descriptor, and their own note on it.
         let there = [m("mod/ugc_1_renamed.mod", "One", Some(1))];
         assert_eq!(
             imported_notes(&shared, &there, &BTreeMap::new()),
-            [("mod/ugc_1_renamed.mod".to_owned(), "Keep below Giga".to_owned()), ("mod/ugc_7.mod".to_owned(), "Breaks after 4.0".to_owned())],
+            [
+                ("mod/ugc_1_renamed.mod".to_owned(), "Keep below Giga".to_owned()),
+                ("mod/ugc_7.mod".to_owned(), "Breaks after 4.0".to_owned())
+            ],
             "by the ids here, placeholders included"
         );
         let theirs = [("mod/ugc_1_renamed.mod".to_owned(), "Mine".to_owned())].into();
-        assert_eq!(imported_notes(&shared, &there, &theirs), [("mod/ugc_7.mod".to_owned(), "Breaks after 4.0".to_owned())], "their own note wins");
+        assert_eq!(
+            imported_notes(&shared, &there, &theirs),
+            [("mod/ugc_7.mod".to_owned(), "Breaks after 4.0".to_owned())],
+            "their own note wins"
+        );
     }
 
     #[test]
@@ -702,7 +859,12 @@ mod tests {
         assert_eq!(c.installed(&installed), ["mod/a.mod", "mod/b.mod", "mod/c.mod"]);
         assert_eq!(
             c.placeholders(&installed),
-            [Placeholder { id: "mod/ugc_9.mod".into(), name: "Nine".into(), after: Some("A".into()), steam_id: Some(9) }]
+            [Placeholder {
+                id: "mod/ugc_9.mod".into(),
+                name: "Nine".into(),
+                after: Some("A".into()),
+                steam_id: Some(9)
+            }]
         );
         // A moves below B and C is disabled: Nine stays right after A.
         c.update(["mod/b.mod", "mod/a.mod"].map(String::from).to_vec(), &installed);

@@ -146,7 +146,11 @@ fn color_block(block: &[u8], bc1: bool) -> [[u8; 4]; 16] {
         let ch = |i: usize| ((a[i] as u16 * wa + b[i] as u16 * wb) / d) as u8;
         [ch(0), ch(1), ch(2), 255]
     };
-    let palette = if c0 > c1 || !bc1 { [a, b, mix(2, 1, 3), mix(1, 2, 3)] } else { [a, b, mix(1, 1, 2), [0, 0, 0, 0]] };
+    let palette = if c0 > c1 || !bc1 {
+        [a, b, mix(2, 1, 3), mix(1, 2, 3)]
+    } else {
+        [a, b, mix(1, 1, 2), [0, 0, 0, 0]]
+    };
     let indices = u32::from_le_bytes([block[4], block[5], block[6], block[7]]);
     std::array::from_fn(|j| palette[(indices >> (2 * j) & 3) as usize])
 }
@@ -196,7 +200,14 @@ mod tests {
     fn decodes_uncompressed_bgra() {
         let mut dds = header(2, 1, DDPF_RGB | DDPF_ALPHAPIXELS, &[0; 4], 32, [0xff_0000, 0xff00, 0xff, 0xff00_0000]);
         dds.extend([0x30, 0x20, 0x10, 0x80, 0, 0, 0xff, 0xff]);
-        assert_eq!(decode(&dds).unwrap(), Image { width: 2, height: 1, rgba: vec![0x10, 0x20, 0x30, 0x80, 0xff, 0, 0, 0xff] });
+        assert_eq!(
+            decode(&dds).unwrap(),
+            Image {
+                width: 2,
+                height: 1,
+                rgba: vec![0x10, 0x20, 0x30, 0x80, 0xff, 0, 0, 0xff]
+            }
+        );
     }
 
     #[test]
@@ -244,4 +255,3 @@ mod real_files {
         assert!(failed.is_empty(), "{}", failed.join("\n"));
     }
 }
-

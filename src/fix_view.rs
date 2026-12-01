@@ -8,10 +8,10 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use drukhal_core::diff::{self, Diff};
 use drukhal_core::merge::ai::{self, CancelToken, FixOutcome};
+use drukhal_core::merge::file_merge;
 use drukhal_core::merge::lint::{self, Damage};
 use drukhal_core::merge::patch::Print;
 use drukhal_core::merge::scan::Analysis;
-use drukhal_core::merge::file_merge;
 use drukhal_core::paradox::script;
 use drukhal_core::{merge_dialog, platform};
 use iced::futures::SinkExt;
@@ -220,7 +220,12 @@ enum ApplyError {
 impl State {
     pub fn open(analysis: &Analysis) -> Self {
         let (problems, unscanned) = collect(analysis);
-        Self { problems, unscanned, fix: None, run: 0 }
+        Self {
+            problems,
+            unscanned,
+            fix: None,
+            run: 0,
+        }
     }
 
     pub fn is_empty(&self) -> bool {
@@ -330,7 +335,10 @@ impl State {
             }
             Message::OpenFolder(path) => {
                 if let Err(e) = platform::open(&path.to_string_lossy()) {
-                    notice = Some((tf!("Could not open {path}: {error}", path = path.display().to_string(), error = e.to_string()), true));
+                    notice = Some((
+                        tf!("Could not open {path}: {error}", path = path.display().to_string(), error = e.to_string()),
+                        true,
+                    ));
                 }
                 Task::none()
             }
@@ -339,14 +347,20 @@ impl State {
     }
 
     fn open_fix(&mut self, i: usize) -> Task<Message> {
-        let Some(problem) = self.problems.get(i).filter(|p| p.fixable()) else { return Task::none() };
+        let Some(problem) = self.problems.get(i).filter(|p| p.fixable()) else {
+            return Task::none();
+        };
         let Some(root) = problem.root.clone() else { return Task::none() };
         let file = problem.file.clone();
         self.run = next_run();
         self.fix = Some(Fix::loading(i));
         let run = self.run;
         Task::perform(
-            async move { tokio::task::spawn_blocking(move || load(&root, &file)).await.unwrap_or_else(|_| Err(t!("The fix failed"))) },
+            async move {
+                tokio::task::spawn_blocking(move || load(&root, &file))
+                    .await
+                    .unwrap_or_else(|_| Err(t!("The fix failed")))
+            },
             move |result| Message::Loaded(run, result),
         )
     }
@@ -370,7 +384,14 @@ impl State {
                         fix.description = repair_summary(repair.damaged.len());
                         fix.fixed = code_editor::Content::with_text(&repair.text);
                         fix.fixes = repair.fixes;
-                        fix.objects = repair.damaged.into_iter().map(|damage| Object { damage, status: Status::NotReviewed }).collect();
+                        fix.objects = repair
+                            .damaged
+                            .into_iter()
+                            .map(|damage| Object {
+                                damage,
+                                status: Status::NotReviewed,
+                            })
+                            .collect();
                         fix.stage = Stage::Repaired;
                     }
                 }
@@ -384,7 +405,9 @@ impl State {
     /// the UI thread, streaming its reasoning back.
     fn ai_fix(&mut self, i: usize, library: &Library) -> Task<Message> {
         let Some(fix) = &mut self.fix else { return Task::none() };
-        let Some(mod_name) = self.problems.get(fix.problem).map(|p| p.mod_name.clone()) else { return Task::none() };
+        let Some(mod_name) = self.problems.get(fix.problem).map(|p| p.mod_name.clone()) else {
+            return Task::none();
+        };
         if fix.ai.is_some() || fix.stage != Stage::Repaired {
             return Task::none();
         }
@@ -399,7 +422,12 @@ impl State {
         let current = text[range].to_owned();
         let category = fix.category.clone();
         let cancel = CancelToken::new();
-        fix.ai = Some(AiRun { object: i, cancel: cancel.clone(), thinking: String::new(), stopping: false });
+        fix.ai = Some(AiRun {
+            object: i,
+            cancel: cancel.clone(),
+            thinking: String::new(),
+            stopping: false,
+        });
         fix.error = None;
         self.run = next_run();
         let run = self.run;
@@ -407,38 +435,43 @@ impl State {
         // The blocking job sends each piece of reasoning down a plain
         // channel; the stream drains it onto the UI without blocking a frame.
         let (tx, rx) = std::sync::mpsc::channel::<ai::Progress>();
-        Task::stream(iced::stream::channel(32, move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
-            let job = tokio::task::spawn_blocking(move || {
-                // The key lives in the system keyring; reading it can block.
-                let settings = settings.with_keyring().settings;
-                let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
-                ai::set_instructions(&settings.ai_instructions);
-                let validate = |candidate: &str| merge_dialog::validate(&category, &damage.key, candidate);
-                ai::fix_checked(&provider, &category, &damage, &current, &mod_name, &validate, Some(&cancel), &mut |p| {
-                    let _ = tx.send(p);
-                })
-            });
-            loop {
+        Task::stream(iced::stream::channel(
+            32,
+            move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+                let job = tokio::task::spawn_blocking(move || {
+                    // The key lives in the system keyring; reading it can block.
+                    let settings = settings.with_keyring().settings;
+                    let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
+                    ai::set_instructions(&settings.ai_instructions);
+                    let validate = |candidate: &str| merge_dialog::validate(&category, &damage.key, candidate);
+                    ai::fix_checked(&provider, &category, &damage, &current, &mod_name, &validate, Some(&cancel), &mut |p| {
+                        let _ = tx.send(p);
+                    })
+                });
+                loop {
+                    while let Ok(progress) = rx.try_recv() {
+                        let _ = out.send(Message::AiStream(run, progress)).await;
+                    }
+                    if job.is_finished() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+                }
                 while let Ok(progress) = rx.try_recv() {
                     let _ = out.send(Message::AiStream(run, progress)).await;
                 }
-                if job.is_finished() {
-                    break;
-                }
-                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-            }
-            while let Ok(progress) = rx.try_recv() {
-                let _ = out.send(Message::AiStream(run, progress)).await;
-            }
-            let result = job.await.unwrap_or_else(|_| Err(t!("The fix failed")));
-            let _ = out.send(Message::AiDone(run, result)).await;
-        }))
+                let result = job.await.unwrap_or_else(|_| Err(t!("The fix failed")));
+                let _ = out.send(Message::AiDone(run, result)).await;
+            },
+        ))
     }
 
     /// Starts the next queued object, if any; failures don't stop the batch.
     fn ai_next(&mut self, library: &Library) -> Task<Message> {
         loop {
-            let Some(fix) = self.fix.as_mut().filter(|f| f.ai.is_none()) else { return Task::none() };
+            let Some(fix) = self.fix.as_mut().filter(|f| f.ai.is_none()) else {
+                return Task::none();
+            };
             let Some(next) = fix.queue.pop() else { return Task::none() };
             let task = self.ai_fix(next, library);
             if self.fix.as_ref().is_some_and(|f| f.ai.is_some()) {
@@ -461,7 +494,11 @@ impl State {
             Ok(outcome) => {
                 let object_text = lint::object_span(&fix.category, &object.damage.key, &fix.fixed.text()).map(|r| fix.fixed.text()[r].to_owned());
                 match object_text {
-                    Some(object) => Status::Review(Proposal { chosen: default_choice(&outcome), outcome, object }),
+                    Some(object) => Status::Review(Proposal {
+                        chosen: default_choice(&outcome),
+                        outcome,
+                        object,
+                    }),
                     None => Status::Failed(t!("Not found in the file")),
                 }
             }
@@ -496,19 +533,31 @@ impl State {
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let head = column![
             text(t!("Problems")).size(20),
-            text(t!("Files the game will misread, and mods that couldn't be scanned")).size(12).color(c(p.muted)),
+            text(t!("Files the game will misread, and mods that couldn't be scanned"))
+                .size(12)
+                .color(c(p.muted)),
         ]
         .spacing(2);
         let mut list = column![].spacing(6);
         for unscanned in &self.unscanned {
             let mut line = row![
                 icon(icons::WARNING, 20, p.error),
-                column![text(unscanned.name.as_str()).size(14), text(unscanned.reason.as_str()).size(12).color(c(p.muted))].spacing(3).width(Fill),
+                column![
+                    text(unscanned.name.as_str()).size(14),
+                    text(unscanned.reason.as_str()).size(12).color(c(p.muted))
+                ]
+                .spacing(3)
+                .width(Fill),
             ]
             .spacing(12)
             .align_y(iced::Center);
             if let Some(root) = &unscanned.root {
-                line = line.push(button(text(t!("Open Folder")).size(13)).padding([8, 14]).on_press(Message::OpenFolder(root.clone())).style(move |_, s| ghost(p.accent, s)));
+                line = line.push(
+                    button(text(t!("Open Folder")).size(13))
+                        .padding([8, 14])
+                        .on_press(Message::OpenFolder(root.clone()))
+                        .style(move |_, s| ghost(p.accent, s)),
+                );
             }
             list = list.push(card(p, line.into()));
         }
@@ -517,7 +566,12 @@ impl State {
             let stale = is_stale(library, &problem.file);
             let mut line = row![
                 icon(icons::WARNING, 20, p.warning),
-                column![text(problem.file.as_str()).font(MONO).size(13), text(problem.reason()).size(12).color(c(p.muted))].spacing(3).width(Fill),
+                column![
+                    text(problem.file.as_str()).font(MONO).size(13),
+                    text(problem.reason()).size(12).color(c(p.muted))
+                ]
+                .spacing(3)
+                .width(Fill),
             ]
             .spacing(12)
             .align_y(iced::Center);
@@ -530,7 +584,12 @@ impl State {
                     (false, true) => t!("Edit Fix…"),
                     (false, false) => t!("Fix…"),
                 };
-                line = line.push(button(text(label).size(13)).padding([8, 14]).on_press(Message::Fix(i)).style(move |_, s| pill(p.accent, p.on_accent, s)));
+                line = line.push(
+                    button(text(label).size(13))
+                        .padding([8, 14])
+                        .on_press(Message::Fix(i))
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                );
             }
             list = list.push(card(p, line.into()));
         }
@@ -555,19 +614,38 @@ impl State {
         let problem = self.problems.get(fix.problem)?;
         let file_name = problem.file.rsplit_once('/').map_or(problem.file.as_str(), |(_, f)| f);
         let ready = matches!(fix.stage, Stage::Repaired | Stage::Manual) && fix.ai.is_none();
-        let save = button(text(t!("Save to Patch")).size(14)).padding([10, 18]).on_press_maybe(ready.then_some(Message::Save)).style(move |_, s| pill(p.accent, p.on_accent, s));
-        let close = button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s));
+        let save = button(text(t!("Save to Patch")).size(14))
+            .padding([10, 18])
+            .on_press_maybe(ready.then_some(Message::Save))
+            .style(move |_, s| pill(p.accent, p.on_accent, s));
+        let close = button(text(t!("Close")).size(14))
+            .padding([10, 18])
+            .on_press(Message::Close)
+            .style(move |_, s| ghost(p.on_window, s));
         let waiting = fix.objects.iter().filter(|o| o.needs_ai()).count();
         let ai: Element<'a, Message> = if fix.ai.is_some() {
-            button(text(t!("Stop")).size(14)).padding([10, 18]).on_press(Message::AiStop).style(move |_, s| ghost(p.error, s)).into()
+            button(text(t!("Stop")).size(14))
+                .padding([10, 18])
+                .on_press(Message::AiStop)
+                .style(move |_, s| ghost(p.error, s))
+                .into()
         } else if waiting > 0 && fix.stage == Stage::Repaired {
             let label = tnf!("Fix {count} Object with AI", "Fix {count} Objects with AI", count = waiting);
-            button(text(label).size(14)).padding([10, 18]).on_press(Message::AiAll).style(move |_, s| pill(p.accent, p.on_accent, s)).into()
+            button(text(label).size(14))
+                .padding([10, 18])
+                .on_press(Message::AiAll)
+                .style(move |_, s| pill(p.accent, p.on_accent, s))
+                .into()
         } else {
             space().into()
         };
         let title = row![
-            column![text(tf!("Fix {file}", file = file_name)).size(22), text(problem.mod_name.as_str()).size(12).color(c(p.muted))].spacing(2).width(Fill),
+            column![
+                text(tf!("Fix {file}", file = file_name)).size(22),
+                text(problem.mod_name.as_str()).size(12).color(c(p.muted))
+            ]
+            .spacing(2)
+            .width(Fill),
             close,
             ai,
             save,
@@ -595,7 +673,14 @@ impl State {
 
         let panes = row![
             editor_pane(p, t!("Before"), t!("The mod's copy"), &fix.original, &fix.tints.0, Message::OriginalAction),
-            editor_pane(p, t!("Fixed File"), t!("Review and edit before saving. It replaces the mod's copy through the merged patch."), &fix.fixed, &fix.tints.1, Message::EditorAction),
+            editor_pane(
+                p,
+                t!("Fixed File"),
+                t!("Review and edit before saving. It replaces the mod's copy through the merged patch."),
+                &fix.fixed,
+                &fix.tints.1,
+                Message::EditorAction
+            ),
         ]
         .spacing(12);
         let body = column![scrollable(top).height(Length::FillPortion(2)), container(panes).height(Length::FillPortion(3))].spacing(12);
@@ -606,10 +691,22 @@ impl State {
         let (label, tone) = status_label(&object.status, p);
         let running = fix.ai.as_ref().map(|a| a.object);
         let action: Element<'a, Message> = match &object.status {
-            Status::Fixing if running == Some(i) => button(text(t!("Stop")).size(13)).padding([8, 14]).on_press(Message::AiStop).style(move |_, s| ghost(p.error, s)).into(),
+            Status::Fixing if running == Some(i) => button(text(t!("Stop")).size(13))
+                .padding([8, 14])
+                .on_press(Message::AiStop)
+                .style(move |_, s| ghost(p.error, s))
+                .into(),
             Status::NotReviewed | Status::Failed(_) | Status::Stopped | Status::Kept => {
-                let label = if matches!(object.status, Status::NotReviewed) { t!("Fix with AI") } else { t!("Retry") };
-                button(text(label).size(13)).padding([8, 14]).on_press_maybe(fix.ai.is_none().then_some(Message::AiFix(i))).style(move |_, s| pill(p.accent, p.on_accent, s)).into()
+                let label = if matches!(object.status, Status::NotReviewed) {
+                    t!("Fix with AI")
+                } else {
+                    t!("Retry")
+                };
+                button(text(label).size(13))
+                    .padding([8, 14])
+                    .on_press_maybe(fix.ai.is_none().then_some(Message::AiFix(i)))
+                    .style(move |_, s| pill(p.accent, p.on_accent, s))
+                    .into()
             }
             _ => space().into(),
         };
@@ -621,7 +718,9 @@ impl State {
         let mut body = column![
             row![
                 icon(icons::WARNING, 18, p.warning),
-                column![text(object.damage.key.as_str()).font(MONO).size(13), text(subtitle).size(12).color(c(p.muted))].spacing(3).width(Fill),
+                column![text(object.damage.key.as_str()).font(MONO).size(13), text(subtitle).size(12).color(c(p.muted))]
+                    .spacing(3)
+                    .width(Fill),
                 chip(label, tone),
                 action,
             ]
@@ -672,7 +771,9 @@ impl Fix {
 
     /// Puts the chosen version of object `i` into the editor.
     fn apply(&mut self, i: usize) {
-        let Some(Status::Review(proposal)) = self.objects.get(i).map(|o| o.status.clone()) else { return };
+        let Some(Status::Review(proposal)) = self.objects.get(i).map(|o| o.status.clone()) else {
+            return;
+        };
         let script = choices(&proposal.outcome).into_iter().nth(proposal.chosen).and_then(|c| c.script);
         let key = self.objects[i].damage.key.clone();
         let status = match script {
@@ -705,7 +806,11 @@ fn collect(analysis: &Analysis) -> (Vec<Problem>, Vec<Unscanned>) {
         .report
         .skipped
         .iter()
-        .map(|(position, reason)| Unscanned { name: analysis.name(*position).to_owned(), reason: reason.clone(), root: analysis.roots.get(*position).cloned().flatten() })
+        .map(|(position, reason)| Unscanned {
+            name: analysis.name(*position).to_owned(),
+            reason: reason.clone(),
+            root: analysis.roots.get(*position).cloned().flatten(),
+        })
         .collect();
     let problems = analysis
         .report
@@ -744,9 +849,18 @@ fn outcome_notes(outcome: &FixOutcome) -> String {
 /// What each choice in a review puts in the object, keeping the mechanical
 /// repair first.
 fn choices(outcome: &FixOutcome) -> Vec<Choice> {
-    let mut choices = vec![Choice { title: t!("Keep original"), about: t!("Leave the object as the mechanical repair made it"), script: None }];
+    let mut choices = vec![Choice {
+        title: t!("Keep original"),
+        about: t!("Leave the object as the mechanical repair made it"),
+        script: None,
+    }];
     match outcome {
-        FixOutcome::Fixed { script, notes, removed, shrank } => {
+        FixOutcome::Fixed {
+            script,
+            notes,
+            removed,
+            shrank,
+        } => {
             let mut about = notes.clone();
             if !removed.is_empty() {
                 about = format!("{about}\n{}", tf!("Removes: {lines}", lines = removed.join(" | ")));
@@ -754,11 +868,19 @@ fn choices(outcome: &FixOutcome) -> Vec<Choice> {
             if *shrank {
                 about = format!("{about}\n{}", t!("The result is shorter and the AI didn't say what it dropped"));
             }
-            choices.push(Choice { title: t!("Apply the fix"), about: about.trim().to_owned(), script: Some(script.clone()) });
+            choices.push(Choice {
+                title: t!("Apply the fix"),
+                about: about.trim().to_owned(),
+                script: Some(script.clone()),
+            });
         }
         FixOutcome::Options { options, .. } => {
             for (n, option) in options.iter().enumerate() {
-                choices.push(Choice { title: tf!("Option {number}", number = n + 1), about: option.notes.clone(), script: Some(option.script.clone()) });
+                choices.push(Choice {
+                    title: tf!("Option {number}", number = n + 1),
+                    about: option.notes.clone(),
+                    script: Some(option.script.clone()),
+                });
             }
         }
         FixOutcome::Unchanged { .. } => {}
@@ -848,7 +970,9 @@ fn review_panel<'a>(p: &'a Palette, i: usize, proposal: &'a Proposal, idle: bool
     for (n, choice) in options.iter().enumerate() {
         picks = picks.push(
             column![
-                radio(choice.title.clone(), n, Some(proposal.chosen), move |n| Message::Choose(i, n)).size(16).text_size(13),
+                radio(choice.title.clone(), n, Some(proposal.chosen), move |n| Message::Choose(i, n))
+                    .size(16)
+                    .text_size(13),
                 text(choice.about.clone()).size(12).color(c(p.muted)),
             ]
             .spacing(2),
@@ -859,11 +983,21 @@ fn review_panel<'a>(p: &'a Palette, i: usize, proposal: &'a Proposal, idle: bool
         code_pane(p, t!("After"), String::new(), chosen_script(proposal), Fill),
     ]
     .spacing(12);
-    let apply_label = if options.get(proposal.chosen).is_some_and(|choice| choice.script.is_some()) { t!("Apply") } else { t!("Keep original") };
+    let apply_label = if options.get(proposal.chosen).is_some_and(|choice| choice.script.is_some()) {
+        t!("Apply")
+    } else {
+        t!("Keep original")
+    };
     let buttons = row![
         space().width(Fill),
-        button(text(t!("Retry")).size(13)).padding([8, 14]).on_press_maybe(idle.then_some(Message::AiFix(i))).style(move |_, s| ghost(p.on_window, s)),
-        button(text(apply_label).size(13)).padding([8, 14]).on_press(Message::Apply(i)).style(move |_, s| pill(p.accent, p.on_accent, s)),
+        button(text(t!("Retry")).size(13))
+            .padding([8, 14])
+            .on_press_maybe(idle.then_some(Message::AiFix(i)))
+            .style(move |_, s| ghost(p.on_window, s)),
+        button(text(apply_label).size(13))
+            .padding([8, 14])
+            .on_press(Message::Apply(i))
+            .style(move |_, s| pill(p.accent, p.on_accent, s)),
     ]
     .spacing(8);
     column![picks, container(panes).height(220), buttons].spacing(10).into()
@@ -886,7 +1020,11 @@ fn editor_pane<'a>(
         .height(Fill)
         .style(move |_, _| text_editor::Style {
             background: Background::Color(c(p.window)),
-            border: Border { radius: 20.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
+            border: Border {
+                radius: 20.0.into(),
+                width: 1.0,
+                color: alpha(p.outline, 0.4),
+            },
             placeholder: c(p.muted),
             value: c(p.on_window),
             selection: c(p.secondary),
@@ -904,8 +1042,15 @@ fn editor_pane<'a>(
 /// A sheet over the page that blocks what is under it; closed only by its
 /// own Close button, so unsaved edits aren't lost to a stray click.
 fn sheet<'a>(p: &'a Palette, content: Element<'a, Message>) -> Element<'a, Message> {
-    let card = container(content).padding(22).width(Fill).height(Fill).style(move |_| surface(p.container_high, p.on_window, 28.0));
-    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() }));
+    let card = container(content)
+        .padding(22)
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| surface(p.container_high, p.on_window, 28.0));
+    let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+        background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+        ..Default::default()
+    }));
     stack![opaque(scrim), container(opaque(card)).padding(32).width(Fill).height(Fill)].into()
 }
 

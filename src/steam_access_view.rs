@@ -64,19 +64,42 @@ impl State {
     pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
         let sheet = self.sheet.as_ref()?;
         let paths = sheet.roots.iter().map(|r| r.display().to_string()).collect::<Vec<_>>().join(&t!(" and "));
-        let body = tf!("Steam is installed at {paths}, outside your home folder, so DrukhalManager can't see it from its sandbox and can't find Stellaris. Run this once in a terminal, then restart DrukhalManager:", paths = paths);
-        let command = container(text(sheet.command.as_str()).font(MONO).size(13)).padding(12).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0));
+        let body = tf!(
+            "Steam is installed at {paths}, outside your home folder, so DrukhalManager can't see it from its sandbox and can't find Stellaris. Run this once in a terminal, then restart DrukhalManager:",
+            paths = paths
+        );
+        let command = container(text(sheet.command.as_str()).font(MONO).size(13))
+            .padding(12)
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 20.0));
         let actions = row![
             space().width(Fill),
-            button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)),
-            button(text(t!("Copy Command")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::Copy).style(move |_, s| pill(p.accent, p.on_accent, s)),
+            button(text(t!("Close")).size(14))
+                .padding([10, 18])
+                .on_press(Message::Close)
+                .style(move |_, s| ghost(p.on_window, s)),
+            button(text(t!("Copy Command")).size(14).color(c(p.on_accent)))
+                .padding([10, 18])
+                .on_press(Message::Copy)
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
         ]
         .spacing(8);
         let card = container(column![text(t!("Allow Access to Steam")).size(21), text(body).size(13), command, actions].spacing(14))
             .padding(24)
             .width(620)
-            .style(move |_| container::Style { shadow: Shadow { color: Color::from_rgba(0.0, 0.0, 0.0, 0.45), offset: Vector::new(0.0, 12.0), blur_radius: 40.0 }, ..surface(p.container_high, p.on_window, 28.0) });
-        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style { background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))), ..Default::default() })).on_press(Message::Close);
+            .style(move |_| container::Style {
+                shadow: Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                    offset: Vector::new(0.0, 12.0),
+                    blur_radius: 40.0,
+                },
+                ..surface(p.container_high, p.on_window, 28.0)
+            });
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
+            ..Default::default()
+        }))
+        .on_press(Message::Close);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 }

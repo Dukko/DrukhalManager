@@ -4,20 +4,20 @@ pub mod archive;
 pub mod checks;
 pub mod collections;
 pub mod crash_hunt;
+mod descriptor;
 pub mod extra;
 pub mod filter;
 pub mod freeze;
-mod descriptor;
-pub mod repair;
 pub mod game_update;
 pub mod last_session;
+pub mod load_order;
 pub mod patches;
 pub mod remove;
+pub mod repair;
 pub mod requirements;
 pub mod saves;
 pub mod smart_sort;
 pub mod sync;
-pub mod load_order;
 
 pub use descriptor::Descriptor;
 use load_order::DlcLoad;
@@ -66,7 +66,10 @@ impl Mod {
     /// Steam last updated it.
     pub fn updated(&self) -> Option<std::time::SystemTime> {
         let content = self.content.as_ref()?;
-        [content.clone(), content.join("descriptor.mod")].iter().filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok()).max()
+        [content.clone(), content.join("descriptor.mod")]
+            .iter()
+            .filter_map(|p| std::fs::metadata(p).and_then(|m| m.modified()).ok())
+            .max()
     }
 }
 
@@ -103,7 +106,10 @@ pub fn discover(user_dir: &Path, workshop_dirs: &[PathBuf]) -> io::Result<Vec<Mo
             Err(e) => (Descriptor::default(), Some(tf!("Unreadable descriptor: {error}", error = e))),
         };
         let content = resolve_content(&descriptor, user_dir, workshop_dirs);
-        let steam = descriptor.remote_file_id.zip(states.as_ref()).map(|(id, states)| states.get(&id).copied().unwrap_or(ItemState::Unsubscribed));
+        let steam = descriptor
+            .remote_file_id
+            .zip(states.as_ref())
+            .map(|(id, states)| states.get(&id).copied().unwrap_or(ItemState::Unsubscribed));
         let error = error.or_else(|| {
             content.is_none().then(|| match steam {
                 Some(ItemState::Unsubscribed) => t!("Unsubscribed in Steam, so its files are gone"),
@@ -111,9 +117,22 @@ pub fn discover(user_dir: &Path, workshop_dirs: &[PathBuf]) -> io::Result<Vec<Mo
                 _ => t!("Mod files not found"),
             })
         });
-        let source = if descriptor.remote_file_id.is_some() { Source::Workshop } else { Source::Local };
+        let source = if descriptor.remote_file_id.is_some() {
+            Source::Workshop
+        } else {
+            Source::Local
+        };
         let load_position = positions.get(id.as_str()).copied();
-        mods.push(Mod { id, descriptor, content, source, load_position, error, steam, requires: Vec::new() });
+        mods.push(Mod {
+            id,
+            descriptor,
+            content,
+            source,
+            load_position,
+            error,
+            steam,
+            requires: Vec::new(),
+        });
     }
 
     // Keep enabled entries whose descriptor is gone, so saving doesn't
@@ -121,9 +140,21 @@ pub fn discover(user_dir: &Path, workshop_dirs: &[PathBuf]) -> io::Result<Vec<Mo
     let known: std::collections::HashSet<String> = mods.iter().map(|m| m.id.clone()).collect();
     for (position, id) in load.enabled_mods.iter().enumerate() {
         if !known.contains(id) {
-            let descriptor = Descriptor { name: id.clone(), ..Descriptor::default() };
+            let descriptor = Descriptor {
+                name: id.clone(),
+                ..Descriptor::default()
+            };
             let error = Some(t!("Descriptor file not found"));
-            mods.push(Mod { id: id.clone(), descriptor, content: None, source: Source::Local, load_position: Some(position), error, steam: None, requires: Vec::new() });
+            mods.push(Mod {
+                id: id.clone(),
+                descriptor,
+                content: None,
+                source: Source::Local,
+                load_position: Some(position),
+                error,
+                steam: None,
+                requires: Vec::new(),
+            });
         }
     }
 
@@ -172,7 +203,14 @@ mod tests {
         std::fs::create_dir_all(user.join("mod")).unwrap();
         std::fs::create_dir_all(content.join("1/common")).unwrap();
         for (id, name) in [(1, "Updating"), (2, "Gone"), (3, "Coming")] {
-            std::fs::write(user.join(format!("mod/ugc_{id}.mod")), format!("name=\"{name}\"\npath=\"{}\"\nremote_file_id=\"{id}\"\n", content.join(id.to_string()).display())).unwrap();
+            std::fs::write(
+                user.join(format!("mod/ugc_{id}.mod")),
+                format!(
+                    "name=\"{name}\"\npath=\"{}\"\nremote_file_id=\"{id}\"\n",
+                    content.join(id.to_string()).display()
+                ),
+            )
+            .unwrap();
         }
         std::fs::write(user.join("mod/local.mod"), "name=\"Local\"\npath=\"mod/local\"\n").unwrap();
         let acf = r#""AppWorkshop" { "WorkshopItemsInstalled" { "1" { "manifest" "a" } }
@@ -181,8 +219,14 @@ mod tests {
 
         let mods = discover(&user, std::slice::from_ref(&content)).unwrap();
         let get = |name: &str| mods.iter().find(|m| m.descriptor.name == name).unwrap();
-        assert_eq!((get("Updating").steam, get("Updating").error.as_deref()), (Some(ItemState::UpdatePending), None));
-        assert_eq!((get("Gone").steam, get("Gone").error.as_deref()), (Some(ItemState::Unsubscribed), Some("Unsubscribed in Steam, so its files are gone")));
+        assert_eq!(
+            (get("Updating").steam, get("Updating").error.as_deref()),
+            (Some(ItemState::UpdatePending), None)
+        );
+        assert_eq!(
+            (get("Gone").steam, get("Gone").error.as_deref()),
+            (Some(ItemState::Unsubscribed), Some("Unsubscribed in Steam, so its files are gone"))
+        );
         assert_eq!(get("Coming").error.as_deref(), Some("Steam hasn't downloaded it yet"));
         assert_eq!(get("Local").steam, None);
 
@@ -203,7 +247,11 @@ mod tests {
         std::fs::write(user.join("mod/local.mod"), "name=\"Zed Local\" path=\"mod/local\"").unwrap();
         std::fs::write(user.join("mod/ugc_42.mod"), "name=\"Moved\" path=\"/gone/42\" remote_file_id=\"42\"").unwrap();
         std::fs::write(user.join("mod/broken.mod"), "name=\"Alpha Broken\" path=\"/nowhere\"").unwrap();
-        std::fs::write(user.join("dlc_load.json"), r#"{"enabled_mods":["mod/ugc_42.mod","mod/deleted.mod"],"disabled_dlcs":[]}"#).unwrap();
+        std::fs::write(
+            user.join("dlc_load.json"),
+            r#"{"enabled_mods":["mod/ugc_42.mod","mod/deleted.mod"],"disabled_dlcs":[]}"#,
+        )
+        .unwrap();
 
         let mods = discover(&user, std::slice::from_ref(&workshop)).unwrap();
         let names: Vec<_> = mods.iter().map(|m| m.descriptor.name.as_str()).collect();
@@ -226,13 +274,24 @@ mod tests {
         std::fs::create_dir_all(workshop.join("77")).unwrap();
         std::fs::write(user.join("mod/folder/common/buildings/a.txt"), "building_x = {}").unwrap();
         archive::write_zip(&user.join("mod/local.zip"), &[("common/buildings/b.txt", "building_x = {}\nbuilding_y = {}")]);
-        archive::write_zip(&workshop.join("77/item.zip"), &[("common/buildings/b.txt", "building_y = {}"), ("common/buildings/c.txt", "building_x = {}")]);
+        archive::write_zip(
+            &workshop.join("77/item.zip"),
+            &[("common/buildings/b.txt", "building_y = {}"), ("common/buildings/c.txt", "building_x = {}")],
+        );
 
         std::fs::write(user.join("mod/folder.mod"), "name=\"Folder\" path=\"mod/folder\"").unwrap();
         std::fs::write(user.join("mod/local.mod"), "name=\"Local Zip\" archive=\"mod/local.zip\"").unwrap();
         // Stale archive path: found through the Workshop item folder.
-        std::fs::write(user.join("mod/ugc_77.mod"), "name=\"Workshop Zip\" archive=\"/gone/item.zip\" remote_file_id=\"77\"").unwrap();
-        std::fs::write(user.join("dlc_load.json"), r#"{"enabled_mods":["mod/folder.mod","mod/local.mod","mod/ugc_77.mod"],"disabled_dlcs":[]}"#).unwrap();
+        std::fs::write(
+            user.join("mod/ugc_77.mod"),
+            "name=\"Workshop Zip\" archive=\"/gone/item.zip\" remote_file_id=\"77\"",
+        )
+        .unwrap();
+        std::fs::write(
+            user.join("dlc_load.json"),
+            r#"{"enabled_mods":["mod/folder.mod","mod/local.mod","mod/ugc_77.mod"],"disabled_dlcs":[]}"#,
+        )
+        .unwrap();
 
         let mods = discover(&user, std::slice::from_ref(&workshop)).unwrap();
         assert_eq!(mods[1].content.as_deref(), Some(user.join("mod/local.zip").as_path()));
@@ -241,7 +300,10 @@ mod tests {
         let cache = root.join("cache");
         let inputs: Vec<ModInput> = mods
             .iter()
-            .map(|m| ModInput { root: Some(archive::files_in(m.content.as_ref().unwrap(), &cache).unwrap()), replace_path: vec![] })
+            .map(|m| ModInput {
+                root: Some(archive::files_in(m.content.as_ref().unwrap(), &cache).unwrap()),
+                replace_path: vec![],
+            })
             .collect();
         let report = conflicts::analyze(&inputs, None);
         assert!(report.skipped.is_empty(), "{:?}", report.skipped);

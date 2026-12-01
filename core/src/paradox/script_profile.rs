@@ -60,7 +60,11 @@ fn parse_line(line: &str) -> Option<Entry> {
     let ms = fields.next()?.strip_suffix("ms")?.parse().ok()?;
     let hits = fields.next()?.parse().ok()?;
     let name = line[..NAME_WIDTH].trim();
-    (!name.is_empty() && !name.starts_with('[')).then(|| Entry { name: name.to_owned(), ms, hits })
+    (!name.is_empty() && !name.starts_with('[')).then(|| Entry {
+        name: name.to_owned(),
+        ms,
+        hits,
+    })
 }
 
 /// The longest leading run of `rest`'s dot-separated parts that `known`
@@ -122,7 +126,11 @@ pub fn attribute(entries: &[Entry], report: &Report) -> Profile {
     let (mut total_ms, mut unmatched_ms) = (0.0, 0.0);
     for entry in entries {
         total_ms += entry.ms;
-        let rest = if entry.kind() == "CGameRules" { snake(entry.rest()) } else { entry.rest().to_owned() };
+        let rest = if entry.kind() == "CGameRules" {
+            snake(entry.rest())
+        } else {
+            entry.rest().to_owned()
+        };
         // A kind with a folder of its own must not match a key shorter than
         // the whole name in another folder: `event.base.2.x` isn't a trigger `base`.
         let kind = entry.kind();
@@ -131,7 +139,11 @@ pub fn attribute(entries: &[Entry], report: &Report) -> Profile {
             continue;
         }
         let has_home = *homes.entry(kind).or_insert_with(|| has_folder(&categories, kind));
-        let accepts = |key: &str| by_key.get(key).is_some_and(|ids| key.len() == rest.len() || !has_home || ids.iter().any(|id| prefers(&id.0, kind)));
+        let accepts = |key: &str| {
+            by_key
+                .get(key)
+                .is_some_and(|ids| key.len() == rest.len() || !has_home || ids.iter().any(|id| prefers(&id.0, kind)))
+        };
         let Some(key) = key_of(&rest, accepts) else {
             unmatched_ms += entry.ms;
             continue;
@@ -139,12 +151,23 @@ pub fn attribute(entries: &[Entry], report: &Report) -> Profile {
         let ids = &by_key[key];
         let id = ids.iter().find(|id| prefers(&id.0, kind)).unwrap_or(&ids[0]);
         let definitions = report.defined[*id].clone();
-        let conflict = ObjectConflict { category: id.0.clone(), key: id.1.clone(), definitions };
+        let conflict = ObjectConflict {
+            category: id.0.clone(),
+            key: id.1.clone(),
+            definitions,
+        };
         let winner = conflict.winner().map_or(conflict.definitions.len() - 1, |(i, _)| i);
         let position = conflict.definitions[winner].mod_position;
-        let credited = mods.entry(position).or_insert_with(|| ModTime { position, ms: 0.0, items: Vec::new() });
+        let credited = mods.entry(position).or_insert_with(|| ModTime {
+            position,
+            ms: 0.0,
+            items: Vec::new(),
+        });
         credited.ms += entry.ms;
-        credited.items.push(Item { entry: entry.clone(), category: id.0.clone() });
+        credited.items.push(Item {
+            entry: entry.clone(),
+            category: id.0.clone(),
+        });
     }
     let mut mods: Vec<ModTime> = mods.into_values().collect();
     mods.sort_by(|a, b| b.ms.total_cmp(&a.ms));
@@ -190,7 +213,14 @@ mod tests {
         .join("\n");
         let entries = parse_summary(&text);
         assert_eq!(entries.len(), 3);
-        assert_eq!(entries[0], Entry { name: "CGameRules::ShouldHideResourcesForPlanet".into(), ms: 67.311, hits: 163332 });
+        assert_eq!(
+            entries[0],
+            Entry {
+                name: "CGameRules::ShouldHideResourcesForPlanet".into(),
+                ms: 67.311,
+                hits: 163332
+            }
+        );
         assert_eq!((entries[0].kind(), entries[0].rest()), ("CGameRules", "ShouldHideResourcesForPlanet"));
         assert_eq!((entries[1].kind(), entries[1].rest()), ("event", "ancrel.9999.immediate.effect"));
         assert_eq!(entries[2].name.len(), NAME_WIDTH);
@@ -208,18 +238,43 @@ mod tests {
     type Object<'a> = (&'a str, &'a str, &'a [(usize, &'a str)]);
 
     fn report(objects: &[Object]) -> Report {
-        let defined = objects.iter().map(|&(category, key, defs)| ((category.to_owned(), key.to_owned()), defs.iter().map(|&(mod_position, file)| Definition { mod_position, file: file.to_owned() }).collect())).collect();
+        let defined = objects
+            .iter()
+            .map(|&(category, key, defs)| {
+                (
+                    (category.to_owned(), key.to_owned()),
+                    defs.iter()
+                        .map(|&(mod_position, file)| Definition {
+                            mod_position,
+                            file: file.to_owned(),
+                        })
+                        .collect(),
+                )
+            })
+            .collect();
         Report { defined, ..Default::default() }
     }
 
     fn entry(name: &str, ms: f64) -> Entry {
-        Entry { name: name.to_owned(), ms, hits: 1 }
+        Entry {
+            name: name.to_owned(),
+            ms,
+            hits: 1,
+        }
     }
 
     #[test]
     fn credits_the_winning_mod_and_totals_the_rest_as_unmatched() {
-        let report = report(&[("events", "ancrel.1", &[(0, "events/aa.txt"), (1, "events/zz.txt")]), ("common/game_rules", "should_hide", &[(2, "common/game_rules/a.txt")])]);
-        let entries = [entry("event.ancrel.1.immediate", 5.0), entry("CGameRules::ShouldHide", 3.0), entry("event.ancrel.1.option", 1.0), entry("event.base.2.trigger", 7.0)];
+        let report = report(&[
+            ("events", "ancrel.1", &[(0, "events/aa.txt"), (1, "events/zz.txt")]),
+            ("common/game_rules", "should_hide", &[(2, "common/game_rules/a.txt")]),
+        ]);
+        let entries = [
+            entry("event.ancrel.1.immediate", 5.0),
+            entry("CGameRules::ShouldHide", 3.0),
+            entry("event.ancrel.1.option", 1.0),
+            entry("event.base.2.trigger", 7.0),
+        ];
 
         let profile = attribute(&entries, &report);
 
@@ -232,17 +287,26 @@ mod tests {
 
     #[test]
     fn prefers_the_category_named_for_the_entry_type() {
-        let report = report(&[("common/scripted_triggers", "ship", &[(0, "a.txt")]), ("common/system_types", "ship", &[(1, "b.txt")])]);
+        let report = report(&[
+            ("common/scripted_triggers", "ship", &[(0, "a.txt")]),
+            ("common/system_types", "ship", &[(1, "b.txt")]),
+        ]);
 
         let profile = attribute(&[entry("system_type.ship.potential", 2.0)], &report);
 
         assert_eq!(profile.mods.len(), 1);
-        assert_eq!((profile.mods[0].position, profile.mods[0].items[0].category.as_str()), (1, "common/system_types"));
+        assert_eq!(
+            (profile.mods[0].position, profile.mods[0].items[0].category.as_str()),
+            (1, "common/system_types")
+        );
     }
 
     #[test]
     fn a_shorter_key_counts_only_in_a_folder_named_for_the_entry_type() {
-        let report = report(&[("common/scripted_triggers", "base", &[(0, "a.txt")]), ("events", "base.1", &[(1, "events/b.txt")])]);
+        let report = report(&[
+            ("common/scripted_triggers", "base", &[(0, "a.txt")]),
+            ("events", "base.1", &[(1, "events/b.txt")]),
+        ]);
 
         let profile = attribute(&[entry("event.base.2.trigger", 7.0), entry("event.base.1.trigger", 3.0)], &report);
 
@@ -261,7 +325,10 @@ mod tests {
 
     #[test]
     fn a_kind_ending_in_y_finds_its_ies_folder() {
-        let report = report(&[("common/scripted_triggers", "ancrel", &[(0, "a.txt")]), ("common/pop_categories", "ancrel", &[(1, "b.txt")])]);
+        let report = report(&[
+            ("common/scripted_triggers", "ancrel", &[(0, "a.txt")]),
+            ("common/pop_categories", "ancrel", &[(1, "b.txt")]),
+        ]);
 
         let profile = attribute(&[entry("pop_category.ancrel.visible", 4.0)], &report);
 
@@ -325,7 +392,10 @@ mod tests {
             let Some(path) = descriptor.path.clone() else { continue };
             let root = user.join(path);
             names.push(descriptor.name.clone());
-            inputs.push(ModInput { root: Some(root), replace_path: descriptor.replace_path.clone() });
+            inputs.push(ModInput {
+                root: Some(root),
+                replace_path: descriptor.replace_path.clone(),
+            });
         }
         let report = conflicts::analyze(&inputs, None);
         let profile = attribute(&entries, &report);
@@ -339,7 +409,10 @@ mod tests {
         let mut top: Vec<_> = profile.mods.iter().flat_map(|m| m.items.iter().map(move |i| (i, m.position))).collect();
         top.sort_by(|a, b| b.0.entry.ms.total_cmp(&a.0.entry.ms));
         for (i, position) in top.iter().take(30) {
-            println!("{:8.1} ms {:7} hits  {}  [{}]  {}", i.entry.ms, i.entry.hits, i.entry.name, i.category, names[*position]);
+            println!(
+                "{:8.1} ms {:7} hits  {}  [{}]  {}",
+                i.entry.ms, i.entry.hits, i.entry.name, i.category, names[*position]
+            );
         }
         let categories: BTreeSet<&str> = report.defined.keys().map(|id| id.0.as_str()).collect();
         let mut homes: HashMap<&str, bool> = HashMap::new();

@@ -134,7 +134,11 @@ impl Profile {
                 })
                 .unwrap_or_default()
         };
-        Self { top: list(dir), common: list(&dir.join("common")), gfx: list(&dir.join("gfx")) }
+        Self {
+            top: list(dir),
+            common: list(&dir.join("common")),
+            gfx: list(&dir.join("gfx")),
+        }
     }
 
     fn has(&self, folder: &str) -> bool {
@@ -158,7 +162,15 @@ const COSMETIC: &[&str] = &[
     "solar_system_initializers",
 ];
 /// `common/` folders that shape the galaxy.
-const GALAXY: &[&str] = &["solar_system_initializers", "planet_classes", "star_classes", "planet_modifiers", "asteroid_belts", "fallen_empires", "galaxy_shapes"];
+const GALAXY: &[&str] = &[
+    "solar_system_initializers",
+    "planet_classes",
+    "star_classes",
+    "planet_modifiers",
+    "asteroid_belts",
+    "fallen_empires",
+    "galaxy_shapes",
+];
 /// More `common/` folders than this make a large overhaul.
 const OVERHAUL_FOLDERS: usize = 60;
 
@@ -183,7 +195,15 @@ pub struct Placement {
 /// they ship, see `merge::order_check`. `by_hand` maps a mod's index to the
 /// index of the mod the user put it directly below; that wins over
 /// everything else.
-pub fn plan(mods: &[Mod], enabled: &[usize], profiles: &HashMap<usize, Profile>, overrides: &HashMap<String, Category>, pinned: &dyn Fn(&str) -> bool, below: &HashMap<usize, usize>, by_hand: &HashMap<usize, usize>) -> Vec<Placement> {
+pub fn plan(
+    mods: &[Mod],
+    enabled: &[usize],
+    profiles: &HashMap<usize, Profile>,
+    overrides: &HashMap<String, Category>,
+    pinned: &dyn Fn(&str) -> bool,
+    below: &HashMap<usize, usize>,
+    by_hand: &HashMap<usize, usize>,
+) -> Vec<Placement> {
     let by_name: HashMap<String, usize> = enabled.iter().map(|&i| (mods[i].descriptor.name.trim().to_lowercase(), i)).collect();
     let deps_of = |i: usize| -> Vec<usize> {
         let mut deps: Vec<usize> = Vec::new();
@@ -198,7 +218,10 @@ pub fn plan(mods: &[Mod], enabled: &[usize], profiles: &HashMap<usize, Profile>,
         deps
     };
     let empty = Profile::default();
-    let base: HashMap<usize, (Category, String)> = enabled.iter().map(|&i| (i, base_category(&mods[i], profiles.get(&i).unwrap_or(&empty)))).collect();
+    let base: HashMap<usize, (Category, String)> = enabled
+        .iter()
+        .map(|&i| (i, base_category(&mods[i], profiles.get(&i).unwrap_or(&empty))))
+        .collect();
 
     let mut placed: Vec<Placement> = Vec::new();
     for &i in enabled {
@@ -207,11 +230,23 @@ pub fn plan(mods: &[Mod], enabled: &[usize], profiles: &HashMap<usize, Profile>,
         }
         if let Some(&above) = by_hand.get(&i).filter(|&&a| a != i && enabled.contains(&a) && !pinned(&mods[a].id)) {
             let (category, _) = base[&i].clone();
-            placed.push(Placement { index: i, category, parent: Some(above), reason: tf!("You placed it below {name}", name = format!("“{}”", mods[above].descriptor.name.trim())), chosen: true });
+            placed.push(Placement {
+                index: i,
+                category,
+                parent: Some(above),
+                reason: tf!("You placed it below {name}", name = format!("“{}”", mods[above].descriptor.name.trim())),
+                chosen: true,
+            });
             continue;
         }
         if let Some(&category) = overrides.get(&mods[i].id) {
-            placed.push(Placement { index: i, category, parent: None, reason: t!("Chosen by you"), chosen: true });
+            placed.push(Placement {
+                index: i,
+                category,
+                parent: None,
+                reason: t!("Chosen by you"),
+                chosen: true,
+            });
             continue;
         }
         let (category, reason) = base[&i].clone();
@@ -219,19 +254,59 @@ pub fn plan(mods: &[Mod], enabled: &[usize], profiles: &HashMap<usize, Profile>,
         let name = |d: usize| format!("“{}”", mods[d].descriptor.name.trim());
         let below_target = below.get(&i).copied().filter(|&t| t != i && enabled.contains(&t) && !pinned(&mods[t].id));
         let placement = match (deps.as_slice(), below_target) {
-            ([parent], _) => Placement { index: i, category, parent: Some(*parent), reason: tf!("Needs {name}, so it goes directly below it", name = name(*parent)), chosen: false },
-            ([], Some(target)) => {
-                Placement { index: i, category, parent: Some(target), reason: tf!("{name} replaces most of its files, so it goes directly below it", name = name(target)), chosen: false }
-            }
+            ([parent], _) => Placement {
+                index: i,
+                category,
+                parent: Some(*parent),
+                reason: tf!("Needs {name}, so it goes directly below it", name = name(*parent)),
+                chosen: false,
+            },
+            ([], Some(target)) => Placement {
+                index: i,
+                category,
+                parent: Some(target),
+                reason: tf!("{name} replaces most of its files, so it goes directly below it", name = name(target)),
+                chosen: false,
+            },
             ([], None) => {
                 let lower = mods[i].descriptor.name.to_lowercase();
                 let patch_name = ["patch", "compat", "bridge"].iter().any(|w| lower.contains(w)) || plus_joined(&lower);
                 match category {
-                    Category::Ui if mentions_uiod(&lower) && !is_uiod(&lower) => Placement { index: i, category: Category::UiPatches, parent: None, reason: t!("An add-on or patch for UI Overhaul Dynamic"), chosen: false },
-                    Category::Ui if patch_name => Placement { index: i, category: Category::UiPatches, parent: None, reason: t!("A patch for an interface mod"), chosen: false },
-                    Category::Unofficial | Category::Universal | Category::Ui => Placement { index: i, category, parent: None, reason, chosen: false },
-                    _ if patch_name && lower.contains("patch") => Placement { index: i, category: Category::Patches, parent: None, reason: t!("Its name says it's a patch"), chosen: false },
-                    _ => Placement { index: i, category, parent: None, reason, chosen: false },
+                    Category::Ui if mentions_uiod(&lower) && !is_uiod(&lower) => Placement {
+                        index: i,
+                        category: Category::UiPatches,
+                        parent: None,
+                        reason: t!("An add-on or patch for UI Overhaul Dynamic"),
+                        chosen: false,
+                    },
+                    Category::Ui if patch_name => Placement {
+                        index: i,
+                        category: Category::UiPatches,
+                        parent: None,
+                        reason: t!("A patch for an interface mod"),
+                        chosen: false,
+                    },
+                    Category::Unofficial | Category::Universal | Category::Ui => Placement {
+                        index: i,
+                        category,
+                        parent: None,
+                        reason,
+                        chosen: false,
+                    },
+                    _ if patch_name && lower.contains("patch") => Placement {
+                        index: i,
+                        category: Category::Patches,
+                        parent: None,
+                        reason: t!("Its name says it's a patch"),
+                        chosen: false,
+                    },
+                    _ => Placement {
+                        index: i,
+                        category,
+                        parent: None,
+                        reason,
+                        chosen: false,
+                    },
                 }
             }
             (many, _) => {
@@ -242,7 +317,13 @@ pub fn plan(mods: &[Mod], enabled: &[usize], profiles: &HashMap<usize, Profile>,
                     _ if ui => Category::UiPatches,
                     _ => Category::Patches,
                 };
-                Placement { index: i, category, parent: None, reason: tf!("Patches {names}", names = names), chosen: false }
+                Placement {
+                    index: i,
+                    category,
+                    parent: None,
+                    reason: tf!("Patches {names}", names = names),
+                    chosen: false,
+                }
             }
         };
         placed.push(placement);
@@ -303,7 +384,15 @@ pub fn plan(mods: &[Mod], enabled: &[usize], profiles: &HashMap<usize, Profile>,
     order
         .into_iter()
         .filter_map(|i| {
-            by_index.remove(&i).or_else(|| pinned(&mods[i].id).then(|| Placement { index: i, category: Category::Universal, parent: None, reason: t!("The merged patch always loads last"), chosen: false }))
+            by_index.remove(&i).or_else(|| {
+                pinned(&mods[i].id).then(|| Placement {
+                    index: i,
+                    category: Category::Universal,
+                    parent: None,
+                    reason: t!("The merged patch always loads last"),
+                    chosen: false,
+                })
+            })
         })
         .collect()
 }
@@ -369,7 +458,12 @@ pub fn runs(order: &[usize], placed: &[Placement]) -> Vec<Run> {
                 run.len += 1;
                 run.manual &= !kept[at];
             }
-            _ => runs.push(Run { start: at, len: 1, category, manual: !kept[at] }),
+            _ => runs.push(Run {
+                start: at,
+                len: 1,
+                category,
+                manual: !kept[at],
+            }),
         }
     }
     runs
@@ -426,7 +520,9 @@ fn base_category(m: &Mod, p: &Profile) -> (Category, String) {
     if name.starts_with('!') {
         return (Category::Universal, t!("Its name starts with !, which goes towards the bottom"));
     }
-    if (lower.contains("universal") || lower.contains("global")) && ["patch", "fix", "compat"].iter().any(|w| lower.contains(w)) || lower.contains("merger of rules") {
+    if (lower.contains("universal") || lower.contains("global")) && ["patch", "fix", "compat"].iter().any(|w| lower.contains(w))
+        || lower.contains("merger of rules")
+    {
         return (Category::Universal, t!("A universal patch"));
     }
     if mentions_uiod(&lower) {
@@ -434,7 +530,11 @@ fn base_category(m: &Mod, p: &Profile) -> (Category, String) {
     }
 
     let events = p.has("events");
-    let mechanics: Vec<&String> = p.common.iter().filter(|c| !COSMETIC.contains(&c.as_str()) && !GALAXY.contains(&c.as_str())).collect();
+    let mechanics: Vec<&String> = p
+        .common
+        .iter()
+        .filter(|c| !COSMETIC.contains(&c.as_str()) && !GALAXY.contains(&c.as_str()))
+        .collect();
     let cosmetic_only = !events && mechanics.is_empty();
     let interface = p.has("interface") || p.has("fonts");
     if p.top.is_empty() {
@@ -445,11 +545,27 @@ fn base_category(m: &Mod, p: &Profile) -> (Category, String) {
         return (Category::Ui, t!("Only changes the interface"));
     }
     if p.common.len() >= OVERHAUL_FOLDERS || tagged("Total Conversion") {
-        return (Category::Overhaul, tnf!("Changes {count} kind of game object", "Changes {count} kinds of game objects", count = p.common.len()));
+        return (
+            Category::Overhaul,
+            tnf!(
+                "Changes {count} kind of game object",
+                "Changes {count} kinds of game objects",
+                count = p.common.len()
+            ),
+        );
     }
     if cosmetic_only {
         let galaxy = p.common.iter().any(|c| GALAXY.contains(&c.as_str()) && c != "solar_system_initializers") || p.has("map");
-        let flavor = ["name_lists", "portrait_sets", "species_classes", "prescripted_flags", "species_names", "random_names"].iter().any(|c| p.common.contains(*c))
+        let flavor = [
+            "name_lists",
+            "portrait_sets",
+            "species_classes",
+            "prescripted_flags",
+            "species_names",
+            "random_names",
+        ]
+        .iter()
+        .any(|c| p.common.contains(*c))
             || p.has("prescripted_countries")
             || p.has("flags")
             || p.gfx.contains("portraits") && !p.gfx.contains("models");
@@ -463,18 +579,33 @@ fn base_category(m: &Mod, p: &Profile) -> (Category, String) {
         if flavor || p.gfx.contains("portraits") || (p.top.iter().all(|t| t == "localisation" || t == "localisation_synced")) {
             return (Category::Flavor, t!("Changes portraits, names or text"));
         }
-        return (Category::Graphics, if p.top.iter().all(|t| t == "sound" || t == "music") { t!("Only changes sounds") } else { t!("Only changes graphics") });
+        return (
+            Category::Graphics,
+            if p.top.iter().all(|t| t == "sound" || t == "music") {
+                t!("Only changes sounds")
+            } else {
+                t!("Only changes graphics")
+            },
+        );
     }
     // Species packs ship a few scripts with their portraits.
     if (p.common.contains("portrait_sets") || p.common.contains("species_classes")) && mechanics.len() <= 4 {
         return (Category::Flavor, t!("Adds species: portraits, names and the like"));
     }
-    let galaxy_only = !events && mechanics.iter().all(|c| ["defines", "scripted_effects", "scripted_triggers"].contains(&c.as_str())) && p.common.iter().any(|c| GALAXY.contains(&c.as_str()));
+    let galaxy_only = !events
+        && mechanics
+            .iter()
+            .all(|c| ["defines", "scripted_effects", "scripted_triggers"].contains(&c.as_str()))
+        && p.common.iter().any(|c| GALAXY.contains(&c.as_str()));
     if galaxy_only {
         return (Category::Galaxy, t!("Changes how the galaxy is made"));
     }
     let sample: Vec<&str> = mechanics.iter().take(3).map(|s| s.as_str()).collect();
-    let what = if sample.is_empty() { "events".to_owned() } else { sample.join(", ").replace('_', " ") };
+    let what = if sample.is_empty() {
+        "events".to_owned()
+    } else {
+        sample.join(", ").replace('_', " ")
+    };
     (Category::Gameplay, tf!("Changes game rules ({what}…)", what = what))
 }
 
@@ -486,7 +617,11 @@ mod tests {
     fn m(name: &str, deps: &[&str]) -> Mod {
         Mod {
             id: format!("mod/{}.mod", name.to_lowercase().replace(' ', "_")),
-            descriptor: Descriptor { name: name.into(), dependencies: deps.iter().map(|s| s.to_string()).collect(), ..Default::default() },
+            descriptor: Descriptor {
+                name: name.into(),
+                dependencies: deps.iter().map(|s| s.to_string()).collect(),
+                ..Default::default()
+            },
             content: None,
             source: Source::Local,
             load_position: None,
@@ -505,7 +640,11 @@ mod tests {
         if !gfx.is_empty() {
             top.insert("gfx".into());
         }
-        Profile { top, common: set(common), gfx: set(gfx) }
+        Profile {
+            top,
+            common: set(common),
+            gfx: set(gfx),
+        }
     }
 
     #[test]
@@ -514,19 +653,38 @@ mod tests {
         let many: Vec<String> = (0..70).map(|i| format!("folder_{i}")).collect();
         let many: Vec<&str> = many.iter().map(String::as_str).collect();
         let mods = vec![
-            (m("UI Overhaul Dynamic", &[]), profile(&["interface", "localisation"], &[], &["interface", "ui_overhaul_qhd"])),
+            (
+                m("UI Overhaul Dynamic", &[]),
+                profile(&["interface", "localisation"], &[], &["interface", "ui_overhaul_qhd"]),
+            ),
             (m("Planetary Diversity", &[]), gameplay.clone()),
             (m("!!!Universal Resource Patch", &[]), profile(&["interface"], &[], &[])),
             (m("Planetary Diversity - Exotic Worlds", &["Planetary Diversity"]), gameplay.clone()),
-            (m("Animated Portraits", &[]), profile(&["localisation", "prescripted_countries"], &["name_lists", "portrait_sets", "species_classes"], &["models", "portraits"])),
-            (m("UI Overhaul Dynamic + Planetary Diversity", &["UI Overhaul Dynamic", "Planetary Diversity"]), profile(&["interface"], &[], &["interface"])),
-            (m("MCF Bridge: Planetary Diversity", &["Modular Core Framework", "Planetary Diversity"]), profile(&[], &["inline_scripts"], &[])),
+            (
+                m("Animated Portraits", &[]),
+                profile(
+                    &["localisation", "prescripted_countries"],
+                    &["name_lists", "portrait_sets", "species_classes"],
+                    &["models", "portraits"],
+                ),
+            ),
+            (
+                m("UI Overhaul Dynamic + Planetary Diversity", &["UI Overhaul Dynamic", "Planetary Diversity"]),
+                profile(&["interface"], &[], &["interface"]),
+            ),
+            (
+                m("MCF Bridge: Planetary Diversity", &["Modular Core Framework", "Planetary Diversity"]),
+                profile(&[], &["inline_scripts"], &[]),
+            ),
             (m("Modular Core Framework", &[]), gameplay.clone()),
             (m("~ Unofficial Fixes", &[]), gameplay.clone()),
             (m("Kleom's Colorful Ships", &[]), profile(&[], &[], &["models"])),
             (m("Gigastructural Engineering", &[]), profile(&["events"], &many, &[])),
             (m("Whiter Stars", &[]), profile(&["map"], &[], &[])),
-            (m("UI Overhaul Dynamic - Tiny Options", &["UI Overhaul Dynamic"]), profile(&["interface"], &[], &[])),
+            (
+                m("UI Overhaul Dynamic - Tiny Options", &["UI Overhaul Dynamic"]),
+                profile(&["interface"], &[], &[]),
+            ),
             (m("Epic Explosions", &[]), profile(&[], &[], &["particles"])),
             (m("Kek's Origins - PD Patch", &[]), profile(&["events"], &["scripted_effects"], &[])),
             (m("MECR+UIOD", &[]), profile(&["interface"], &[], &[])),
@@ -538,28 +696,34 @@ mod tests {
         let pinned = &|id: &str| id == "mod/drukhalmanager_merged_patch.mod";
         let names = |placed: &[Placement]| placed.iter().map(|p| mods[p.index].descriptor.name.as_str()).collect::<Vec<_>>();
         let placed = plan(&mods, &enabled, &profiles, &HashMap::new(), pinned, &HashMap::new(), &HashMap::new());
-        assert_eq!(names(&placed), [
-            "~ Unofficial Fixes",
-            "Epic Explosions",
-            "Animated Portraits",
-            "Kleom's Colorful Ships",
-            "Whiter Stars",
-            "Modular Core Framework",
-            "Planetary Diversity",
-            "Planetary Diversity - Exotic Worlds",
-            "Gigastructural Engineering",
-            "Kek's Origins - PD Patch",
-            "MCF Bridge: Planetary Diversity",
-            "UI Overhaul Dynamic",
-            "UI Overhaul Dynamic - Tiny Options",
-            "MECR+UIOD",
-            "UI Overhaul Dynamic + Planetary Diversity",
-            "!!!Universal Resource Patch",
-            "DrukhalManager Merged Patch",
-        ]);
+        assert_eq!(
+            names(&placed),
+            [
+                "~ Unofficial Fixes",
+                "Epic Explosions",
+                "Animated Portraits",
+                "Kleom's Colorful Ships",
+                "Whiter Stars",
+                "Modular Core Framework",
+                "Planetary Diversity",
+                "Planetary Diversity - Exotic Worlds",
+                "Gigastructural Engineering",
+                "Kek's Origins - PD Patch",
+                "MCF Bridge: Planetary Diversity",
+                "UI Overhaul Dynamic",
+                "UI Overhaul Dynamic - Tiny Options",
+                "MECR+UIOD",
+                "UI Overhaul Dynamic + Planetary Diversity",
+                "!!!Universal Resource Patch",
+                "DrukhalManager Merged Patch",
+            ]
+        );
         let of = |name: &str| placed.iter().find(|p| mods[p.index].descriptor.name == name).unwrap();
         assert_eq!(of("Planetary Diversity - Exotic Worlds").parent, Some(1));
-        assert_eq!(of("MCF Bridge: Planetary Diversity").reason, "Patches “Modular Core Framework”, “Planetary Diversity”");
+        assert_eq!(
+            of("MCF Bridge: Planetary Diversity").reason,
+            "Patches “Modular Core Framework”, “Planetary Diversity”"
+        );
 
         // A category the user chose wins, and a sub-mod of it follows along.
         let overrides: HashMap<String, Category> = [(mods[1].id.clone(), Category::Galaxy)].into();
@@ -640,27 +804,39 @@ mod tests {
         let plan: Vec<Placement> = [Unofficial, Graphics, Graphics, Graphics, Gameplay, Gameplay, Ui]
             .into_iter()
             .enumerate()
-            .map(|(index, category)| Placement { index, category, parent: None, reason: String::new(), chosen: false })
+            .map(|(index, category)| Placement {
+                index,
+                category,
+                parent: None,
+                reason: String::new(),
+                chosen: false,
+            })
             .collect();
         let run = |start, len, category, manual| Run { start, len, category, manual };
 
         // As sorted, with the order inside a section changed: nothing manual.
-        assert_eq!(runs(&[0, 3, 1, 2, 5, 4, 6], &plan), [
-            run(0, 1, Unofficial, false),
-            run(1, 3, Graphics, false),
-            run(4, 2, Gameplay, false),
-            run(6, 1, Ui, false),
-        ]);
+        assert_eq!(
+            runs(&[0, 3, 1, 2, 5, 4, 6], &plan),
+            [
+                run(0, 1, Unofficial, false),
+                run(1, 3, Graphics, false),
+                run(4, 2, Gameplay, false),
+                run(6, 1, Ui, false),
+            ]
+        );
         // A gameplay mod dragged into the graphics: only it is marked, and
         // the graphics on either side are runs of their own.
-        assert_eq!(runs(&[0, 1, 4, 2, 3, 5, 6], &plan), [
-            run(0, 1, Unofficial, false),
-            run(1, 1, Graphics, false),
-            run(2, 1, Gameplay, true),
-            run(3, 2, Graphics, false),
-            run(5, 1, Gameplay, false),
-            run(6, 1, Ui, false),
-        ]);
+        assert_eq!(
+            runs(&[0, 1, 4, 2, 3, 5, 6], &plan),
+            [
+                run(0, 1, Unofficial, false),
+                run(1, 1, Graphics, false),
+                run(2, 1, Gameplay, true),
+                run(3, 2, Graphics, false),
+                run(5, 1, Gameplay, false),
+                run(6, 1, Ui, false),
+            ]
+        );
         // A UI mod dragged to the top.
         assert_eq!(runs(&[6, 0, 1, 2, 3, 4, 5], &plan)[0], run(0, 1, Ui, true));
         // Mods the plan doesn't know of: no runs rather than wrong ones.
@@ -681,5 +857,3 @@ mod tests {
         std::fs::remove_dir_all(root).unwrap();
     }
 }
-
-

@@ -198,20 +198,43 @@ impl State {
         if !file_merge::mergeable(&path) {
             return None;
         }
-        let origins: Vec<(String, String, PathBuf)> = conflict.mods.iter().filter_map(|&m| Some((analysis.ids.get(m)?.clone(), analysis.names.get(m)?.clone(), analysis.roots.get(m)?.clone()?))).collect();
+        let origins: Vec<(String, String, PathBuf)> = conflict
+            .mods
+            .iter()
+            .filter_map(|&m| Some((analysis.ids.get(m)?.clone(), analysis.names.get(m)?.clone(), analysis.roots.get(m)?.clone()?)))
+            .collect();
         let folder = path.rsplit_once('/').map_or(String::new(), |(folder, _)| folder.to_owned());
         let shared = Shared {
-            roots: analysis.roots.iter().enumerate().filter_map(|(at, root)| Some(ScriptRoot { id: analysis.ids.get(at)?.clone(), label: analysis.names.get(at)?.clone(), root: root.clone()? })).collect(),
+            roots: analysis
+                .roots
+                .iter()
+                .enumerate()
+                .filter_map(|(at, root)| {
+                    Some(ScriptRoot {
+                        id: analysis.ids.get(at)?.clone(),
+                        label: analysis.names.get(at)?.clone(),
+                        root: root.clone()?,
+                    })
+                })
+                .collect(),
             game_dir: library.game_dir(),
             game_version: library.game_version().map(str::to_owned),
-            replace_path_mods: analysis.report.replace_path_mods(&folder).into_iter().filter_map(|p| analysis.names.get(p).cloned()).collect(),
+            replace_path_mods: analysis
+                .report
+                .replace_path_mods(&folder)
+                .into_iter()
+                .filter_map(|p| analysis.names.get(p).cloned())
+                .collect(),
         };
         let baseline = library.patch.as_ref().map(|patch| patch.get_file(&path).cloned());
         let saved = library.patch.as_ref().and_then(|patch| patch.read_file(&path).ok());
         let state = Self::new(path.clone(), origins.clone(), baseline, patch_context(library));
         let run = state.run;
         let settings = library.settings.clone();
-        let task = Task::perform(async move { tokio::task::spawn_blocking(move || load(&path, &origins, &shared, saved, settings)).await.ok() }, move |loaded| Message::Loaded(run, Box::new(loaded.unwrap_or_else(Loaded::crashed))));
+        let task = Task::perform(
+            async move { tokio::task::spawn_blocking(move || load(&path, &origins, &shared, saved, settings)).await.ok() },
+            move |loaded| Message::Loaded(run, Box::new(loaded.unwrap_or_else(Loaded::crashed))),
+        );
         Some((state, task))
     }
 
@@ -338,11 +361,16 @@ impl State {
             return;
         }
         let Body::Objects(objects) = &mut self.body else { return };
-        let Some(text) = objects.conflicts.get(conflict).and_then(|c| c.sources.get(source)).map(|s| s.text.clone()) else { return };
+        let Some(text) = objects.conflicts.get(conflict).and_then(|c| c.sources.get(source)).map(|s| s.text.clone()) else {
+            return;
+        };
         let item = objects.conflicts[conflict].item;
         objects.plan.items[item].text = text;
         objects.plan.items[item].resolved = true;
-        objects.slots[conflict] = Slot { mark: Mark::Idle, chosen: Some(source) };
+        objects.slots[conflict] = Slot {
+            mark: Mark::Idle,
+            chosen: Some(source),
+        };
         self.staged.unstage(item);
         self.editor = code_editor::Content::with_text(&objects.plan.render());
     }
@@ -357,7 +385,14 @@ impl State {
             None => whole.file.vanilla.as_ref(),
         };
         let Some(source) = source else { return };
-        self.note = Some((if copy.is_some() { tf!("Loaded {name}'s version into the editor.", name = source.label.as_str()) } else { t!("Loaded the base game's version into the editor.") }, false));
+        self.note = Some((
+            if copy.is_some() {
+                tf!("Loaded {name}'s version into the editor.", name = source.label.as_str())
+            } else {
+                t!("Loaded the base game's version into the editor.")
+            },
+            false,
+        ));
         self.editor = code_editor::Content::with_text(&source.text);
     }
 
@@ -371,7 +406,9 @@ impl State {
         };
         match &mut self.body {
             Body::Objects(objects) => {
-                objects.queue = (0..objects.conflicts.len()).filter(|&n| !objects.plan.items[objects.conflicts[n].item].resolved).collect();
+                objects.queue = (0..objects.conflicts.len())
+                    .filter(|&n| !objects.plan.items[objects.conflicts[n].item].resolved)
+                    .collect();
                 objects.failures = 0;
                 if objects.queue.is_empty() {
                     return Task::none();
@@ -390,7 +427,18 @@ impl State {
         match &self.body {
             Body::Whole(whole) => {
                 let (ctx, file, stop) = (whole.ctx.clone(), whole.file.clone(), self.stop.clone());
-                spawn(self.run, move |on| Finished::Whole(ai::merge_file_checked_cancellable(&provider, &ctx, &file.path, file.vanilla.as_ref(), &file.sources, None, Some(&stop), on)))
+                spawn(self.run, move |on| {
+                    Finished::Whole(ai::merge_file_checked_cancellable(
+                        &provider,
+                        &ctx,
+                        &file.path,
+                        file.vanilla.as_ref(),
+                        &file.sources,
+                        None,
+                        Some(&stop),
+                        on,
+                    ))
+                })
             }
             _ => self.next_object(),
         }
@@ -408,7 +456,12 @@ impl State {
             objects.slots[n].mark = Mark::Merging;
             self.thinking.clear();
             let (ctx, vanilla, sources, stop) = (conflict.ctx.clone(), conflict.vanilla.clone(), conflict.sources.clone(), self.stop.clone());
-            return spawn(self.run, move |on| Finished::Object(n, ai::merge_checked_cancellable(&provider, &ctx, vanilla.as_ref(), &sources, None, Some(&stop), on)));
+            return spawn(self.run, move |on| {
+                Finished::Object(
+                    n,
+                    ai::merge_checked_cancellable(&provider, &ctx, vanilla.as_ref(), &sources, None, Some(&stop), on),
+                )
+            });
         }
         self.busy = None;
         self.thinking.clear();
@@ -468,7 +521,10 @@ impl State {
             Ok((text, scripts)) => {
                 objects.plan.items[item].text = text;
                 objects.plan.items[item].resolved = true;
-                objects.slots[n] = Slot { mark: Mark::Merged, chosen: None };
+                objects.slots[n] = Slot {
+                    mark: Mark::Merged,
+                    chosen: None,
+                };
                 self.staged.stage(item, scripts);
                 self.editor = code_editor::Content::with_text(&objects.plan.render());
             }
@@ -514,14 +570,26 @@ impl State {
             self.note = Some((t!("Choose a merge tool in Preferences, on the Merging page, first."), true));
             return Task::none();
         }
-        let Some((_, name, folder)) = self.origins.get(copy) else { return Task::none() };
+        let Some((_, name, folder)) = self.origins.get(copy) else {
+            return Task::none();
+        };
         let Ok(theirs) = std::fs::read(folder.join(&self.path)) else {
             self.note = Some((tf!("Could not read {name}'s copy.", name = name.as_str()), true));
             return Task::none();
         };
-        let base = library.game_dir().and_then(|dir| std::fs::read(dir.join(&self.path)).ok()).map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        let base = library
+            .game_dir()
+            .and_then(|dir| std::fs::read(dir.join(&self.path)).ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
         let tool = crate::external_tool::name(&command);
-        let request = crate::external_tool::Request { command, left_label: t!("Merged file"), left_text: self.editor.text(), right_label: name.clone(), right_text: String::from_utf8_lossy(&theirs).into_owned(), base };
+        let request = crate::external_tool::Request {
+            command,
+            left_label: t!("Merged file"),
+            left_text: self.editor.text(),
+            right_label: name.clone(),
+            right_text: String::from_utf8_lossy(&theirs).into_owned(),
+            base,
+        };
         self.busy = Some(Busy::Tool);
         self.note = None;
         let run = self.run;
@@ -536,7 +604,9 @@ impl State {
             return Err(t!("The collection changed since this merge was opened, so it was not saved"));
         }
         match (&self.baseline, library.patch.as_ref()) {
-            (Some(baseline), Some(patch)) if patch.get_file(&self.path) != baseline.as_ref() => Err(t!("The merge in the patch changed since this merge was opened, so it was not saved")),
+            (Some(baseline), Some(patch)) if patch.get_file(&self.path) != baseline.as_ref() => {
+                Err(t!("The merge in the patch changed since this merge was opened, so it was not saved"))
+            }
             _ => Ok(()),
         }
     }
@@ -589,22 +659,57 @@ impl State {
         let file_name = self.path.rsplit_once('/').map_or(self.path.as_str(), |(_, file)| file);
         let ready = self.can_edit();
         let mut actions = row![].spacing(8).align_y(iced::Center);
-        let tool = button(row![icon(icons::TOOLS, 16, p.on_window), text(t!("Merge Tool…")).size(13)].spacing(6).align_y(iced::Center)).padding([10, 14]).on_press_maybe(ready.then_some(Message::ToggleToolMenu)).style(move |_, s| pill(p.container, p.on_window, s));
-        actions = actions.push(tooltip(tool, text(t!("Merge the file below with a mod's copy in your merge tool; what you save there replaces it")).size(12), tooltip::Position::Bottom));
+        let tool = button(
+            row![icon(icons::TOOLS, 16, p.on_window), text(t!("Merge Tool…")).size(13)]
+                .spacing(6)
+                .align_y(iced::Center),
+        )
+        .padding([10, 14])
+        .on_press_maybe(ready.then_some(Message::ToggleToolMenu))
+        .style(move |_, s| pill(p.container, p.on_window, s));
+        actions = actions.push(tooltip(
+            tool,
+            text(t!("Merge the file below with a mod's copy in your merge tool; what you save there replaces it")).size(12),
+            tooltip::Position::Bottom,
+        ));
         if let Some((label, enabled)) = self.ai_button() {
             let model = self.provider.as_ref().map(|provider| match &self.body {
                 Body::Whole(_) => tf!("Ask {model} to merge this file", model = provider.model_name()),
                 _ => tf!("Ask {model} to merge each conflicting object", model = provider.model_name()),
             });
-            let ai = button(row![icon(icons::AI, 18, p.on_accent), text(label).size(14).color(c(p.on_accent))].spacing(8).align_y(iced::Center)).padding([10, 18]).on_press_maybe(enabled.then_some(Message::MergeAi)).style(move |_, s| pill(p.accent, p.on_accent, s));
+            let ai = button(
+                row![icon(icons::AI, 18, p.on_accent), text(label).size(14).color(c(p.on_accent))]
+                    .spacing(8)
+                    .align_y(iced::Center),
+            )
+            .padding([10, 18])
+            .on_press_maybe(enabled.then_some(Message::MergeAi))
+            .style(move |_, s| pill(p.accent, p.on_accent, s));
             actions = actions.push(match model {
                 Some(model) => Element::from(tooltip(ai, text(model).size(12), tooltip::Position::Bottom)),
                 None => ai.into(),
             });
         }
-        actions = actions.push(button(text(t!("Save to Patch")).size(14)).padding([10, 18]).on_press_maybe(ready.then_some(Message::Save)).style(move |_, s| pill(p.container_high, p.on_window, s)));
-        actions = actions.push(button(text(t!("Close")).size(14)).padding([10, 18]).on_press(Message::Close).style(move |_, s| ghost(p.on_window, s)));
-        let head = row![column![text(file_name).size(20), text(self.path.as_str()).font(MONO).size(12).color(c(p.muted))].spacing(2).width(Fill), actions].spacing(8).align_y(iced::Center);
+        actions = actions.push(
+            button(text(t!("Save to Patch")).size(14))
+                .padding([10, 18])
+                .on_press_maybe(ready.then_some(Message::Save))
+                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+        );
+        actions = actions.push(
+            button(text(t!("Close")).size(14))
+                .padding([10, 18])
+                .on_press(Message::Close)
+                .style(move |_, s| ghost(p.on_window, s)),
+        );
+        let head = row![
+            column![text(file_name).size(20), text(self.path.as_str()).font(MONO).size(12).color(c(p.muted))]
+                .spacing(2)
+                .width(Fill),
+            actions
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
 
         let mut body = column![head].spacing(12);
         if self.tool_menu {
@@ -615,15 +720,31 @@ impl State {
         }
         body = body.push(self.summary_view(p));
         body = body.push(self.result_view(p));
-        container(body).padding(12).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 0.0)).into()
+        container(body)
+            .padding(12)
+            .width(Fill)
+            .height(Fill)
+            .style(move |_| surface(p.window, p.on_window, 0.0))
+            .into()
     }
 
     fn tool_menu_view<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
-        let mut copies = row![text(t!("Merge the file below with")).size(12).color(c(p.muted))].spacing(8).align_y(iced::Center);
+        let mut copies = row![text(t!("Merge the file below with")).size(12).color(c(p.muted))]
+            .spacing(8)
+            .align_y(iced::Center);
         for (n, (_, name, _)) in self.origins.iter().enumerate() {
-            copies = copies.push(button(text(tf!("{name}'s Copy", name = name.as_str())).size(13)).padding([8, 14]).on_press(Message::MergeTool(n)).style(move |_, s| pill(p.container_high, p.on_window, s)));
+            copies = copies.push(
+                button(text(tf!("{name}'s Copy", name = name.as_str())).size(13))
+                    .padding([8, 14])
+                    .on_press(Message::MergeTool(n))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            );
         }
-        container(scrollable(copies).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))).padding([10, 14]).width(Fill).style(move |_| surface(p.container, p.on_window, 28.0)).into()
+        container(scrollable(copies).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())))
+            .padding([10, 14])
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .into()
     }
 
     /// The objects (or copies) the merge is made of, one row each.
@@ -646,18 +767,48 @@ impl State {
                 }
                 let last = whole.file.sources.len().saturating_sub(1);
                 for (n, source) in whole.file.sources.iter().enumerate() {
-                    let subtitle = if n == last { t!("Used in game (loaded last)") } else { t!("Overridden by later mods") };
-                    let lead = if n == last { icon(icons::OK, 18, p.success) } else { icon(icons::WARNING, 18, p.warning) };
+                    let subtitle = if n == last {
+                        t!("Used in game (loaded last)")
+                    } else {
+                        t!("Overridden by later mods")
+                    };
+                    let lead = if n == last {
+                        icon(icons::OK, 18, p.success)
+                    } else {
+                        icon(icons::WARNING, 18, p.warning)
+                    };
                     list = list.push(copy_row(p, source.label.as_str(), subtitle, Some(n), Some(lead)));
                 }
                 let winner = whole.file.sources.last().map(|s| s.label.clone()).unwrap_or_default();
-                let title = if whole.file.path.to_lowercase().starts_with("common/inline_scripts/") { t!("Inline Script") } else { t!("Conflicting File") };
+                let title = if whole.file.path.to_lowercase().starts_with("common/inline_scripts/") {
+                    t!("Inline Script")
+                } else {
+                    t!("Conflicting File")
+                };
                 let count = whole.file.sources.len();
-                (title, tnf!("{count} mod ships this file; {winner} wins in game unless merged.", "{count} mods ship this file; {winner} wins in game unless merged.", count = count, winner = winner.as_str()))
+                (
+                    title,
+                    tnf!(
+                        "{count} mod ships this file; {winner} wins in game unless merged.",
+                        "{count} mods ship this file; {winner} wins in game unless merged.",
+                        count = count,
+                        winner = winner.as_str()
+                    ),
+                )
             }
         };
-        let card = column![text(title).size(14), text(description).size(12).color(c(p.muted)), scrollable(list).height(Fill)].spacing(6);
-        container(card).padding([12, 16]).width(Fill).height(Length::FillPortion(2)).style(move |_| surface(p.container, p.on_window, 28.0)).into()
+        let card = column![
+            text(title).size(14),
+            text(description).size(12).color(c(p.muted)),
+            scrollable(list).height(Fill)
+        ]
+        .spacing(6);
+        container(card)
+            .padding([12, 16])
+            .width(Fill)
+            .height(Length::FillPortion(2))
+            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .into()
     }
 
     fn object_row<'a>(&'a self, p: &'a Palette, objects: &'a Objects, index: usize, item: &'a file_merge::Item) -> Option<Element<'a, Message>> {
@@ -665,11 +816,25 @@ impl State {
             Piece::Same => return None,
             Piece::Recovered(from) => tf!("Recovered from {from}", from = from.join(", ")),
             Piece::OneChange(from) => tf!("Only {from} changes this; using its version", from = from.as_str()),
-            Piece::Conflict { sources, .. } => tf!("Changed differently by {sources}", sources = sources.iter().map(|s| s.label.as_str()).collect::<Vec<_>>().join(", ")),
+            Piece::Conflict { sources, .. } => tf!(
+                "Changed differently by {sources}",
+                sources = sources.iter().map(|s| s.label.as_str()).collect::<Vec<_>>().join(", ")
+            ),
         };
         let conflict = objects.conflicts.iter().position(|c| c.item == index);
-        let lead: Element<'a, Message> = if conflict.is_some() { icon(icons::WARNING, 18, p.warning) } else { space().width(18).into() };
-        let mut line = row![lead, column![text(item.key.as_str()).font(MONO).size(13), text(subtitle).size(12).color(c(p.muted))].spacing(2).width(Fill)].spacing(12).align_y(iced::Center);
+        let lead: Element<'a, Message> = if conflict.is_some() {
+            icon(icons::WARNING, 18, p.warning)
+        } else {
+            space().width(18).into()
+        };
+        let mut line = row![
+            lead,
+            column![text(item.key.as_str()).font(MONO).size(13), text(subtitle).size(12).color(c(p.muted))]
+                .spacing(2)
+                .width(Fill)
+        ]
+        .spacing(12)
+        .align_y(iced::Center);
         if let Some(n) = conflict {
             let slot = &objects.slots[n];
             match &slot.mark {
@@ -677,45 +842,87 @@ impl State {
                 Mark::Merging => line = line.push(text(t!("Merging…")).size(12).color(c(p.muted))),
                 Mark::Merged => line = line.push(text(t!("Merged")).size(12).color(c(p.success))),
                 Mark::Stopped => line = line.push(text(t!("Stopped")).size(12).color(c(p.muted))),
-                Mark::Failed(reason) => line = line.push(tooltip(text(t!("Merge failed")).size(12).color(c(p.error)), text(reason.as_str()).size(12), tooltip::Position::Top)),
+                Mark::Failed(reason) => {
+                    line = line.push(tooltip(
+                        text(t!("Merge failed")).size(12).color(c(p.error)),
+                        text(reason.as_str()).size(12),
+                        tooltip::Position::Top,
+                    ))
+                }
             }
             let editable = self.can_edit();
             let mut chips = row![].spacing(6);
             for (source, version) in objects.conflicts[n].sources.iter().enumerate() {
                 let chosen = slot.chosen == Some(source);
                 chips = chips.push(tooltip(
-                    button(text(version.label.as_str()).size(12)).padding([6, 12]).on_press_maybe(editable.then_some(Message::Pick(n, source))).style(move |_, s| if chosen { pill(p.accent, p.on_accent, s) } else { pill(p.container_high, p.on_window, s) }),
+                    button(text(version.label.as_str()).size(12))
+                        .padding([6, 12])
+                        .on_press_maybe(editable.then_some(Message::Pick(n, source)))
+                        .style(move |_, s| {
+                            if chosen {
+                                pill(p.accent, p.on_accent, s)
+                            } else {
+                                pill(p.container_high, p.on_window, s)
+                            }
+                        }),
                     text(t!("Whose version to keep")).size(12),
                     tooltip::Position::Top,
                 ));
             }
             line = line.push(chips);
         }
-        Some(container(line).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 28.0)).into())
+        Some(
+            container(line)
+                .padding([8, 12])
+                .width(Fill)
+                .style(move |_| surface(p.container_low, p.on_window, 28.0))
+                .into(),
+        )
     }
 
     /// The thinking while the AI works, and the text that will be saved.
     fn result_view<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
         let mut section = column![
             text(t!("Merged File")).size(14),
-            text(t!("Review and edit before saving. Merging conflicts rebuilds this from the objects above, replacing manual edits.")).size(12).color(c(p.muted)),
+            text(t!(
+                "Review and edit before saving. Merging conflicts rebuilds this from the objects above, replacing manual edits."
+            ))
+            .size(12)
+            .color(c(p.muted)),
         ]
         .spacing(4);
         if self.busy == Some(Busy::Ai) {
             let thinking = tail(&self.thinking, 3, 360);
             let label = if self.stopping { t!("Stopping…") } else { t!("Stop") };
-            let stop = button(text(label).size(13)).padding([8, 16]).on_press_maybe((!self.stopping).then_some(Message::Stop)).style(move |_, s| pill(p.container_high, p.on_window, s));
-            let stop: Element<'a, Message> = if matches!(self.body, Body::Objects(_)) { tooltip(stop, text(t!("Stop after the object being merged")).size(12), tooltip::Position::Bottom).into() } else { stop.into() };
+            let stop = button(text(label).size(13))
+                .padding([8, 16])
+                .on_press_maybe((!self.stopping).then_some(Message::Stop))
+                .style(move |_, s| pill(p.container_high, p.on_window, s));
+            let stop: Element<'a, Message> = if matches!(self.body, Body::Objects(_)) {
+                tooltip(stop, text(t!("Stop after the object being merged")).size(12), tooltip::Position::Bottom).into()
+            } else {
+                stop.into()
+            };
             let shown = if thinking.is_empty() { t!("Thinking…") } else { thinking };
             section = section.push(row![text(shown).size(12).color(c(p.muted)).width(Fill), stop].spacing(12).align_y(iced::Center));
         }
-        let editor = code_editor(&self.editor).font(MONO).size(12.5).wrapping(text::Wrapping::None).padding(10).height(Fill).style(move |_, _| text_editor::Style {
-            background: Background::Color(c(p.window)),
-            border: Border { radius: 20.0.into(), width: 1.0, color: alpha(p.outline, 0.4) },
-            placeholder: c(p.muted),
-            value: c(p.on_window),
-            selection: c(p.secondary),
-        });
+        let editor = code_editor(&self.editor)
+            .font(MONO)
+            .size(12.5)
+            .wrapping(text::Wrapping::None)
+            .padding(10)
+            .height(Fill)
+            .style(move |_, _| text_editor::Style {
+                background: Background::Color(c(p.window)),
+                border: Border {
+                    radius: 20.0.into(),
+                    width: 1.0,
+                    color: alpha(p.outline, 0.4),
+                },
+                placeholder: c(p.muted),
+                value: c(p.on_window),
+                selection: c(p.secondary),
+            });
         let editor = if self.can_edit() { editor.on_action(Message::Edit) } else { editor };
         section = section.push(container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)));
         container(section.height(Fill)).width(Fill).height(Length::FillPortion(3)).into()
@@ -728,16 +935,27 @@ fn copy_row<'a>(p: &'a Palette, title: &'a str, subtitle: String, copy: Option<u
     let line = row![
         lead,
         column![text(title).size(13), text(subtitle).size(12).color(c(p.muted))].spacing(2).width(Fill),
-        button(text(t!("Use as Base")).size(13)).padding([6, 14]).on_press(Message::UseAsBase(copy)).style(move |_, s| ghost(p.accent, s)),
+        button(text(t!("Use as Base")).size(13))
+            .padding([6, 14])
+            .on_press(Message::UseAsBase(copy))
+            .style(move |_, s| ghost(p.accent, s)),
     ]
     .spacing(12)
     .align_y(iced::Center);
-    container(line).padding([8, 12]).width(Fill).style(move |_| surface(p.container_low, p.on_window, 28.0)).into()
+    container(line)
+        .padding([8, 12])
+        .width(Fill)
+        .style(move |_| surface(p.container_low, p.on_window, 28.0))
+        .into()
 }
 
 impl Loaded {
     fn crashed() -> Self {
-        Self { body: Body::Failed(t!("Reading the mods' copies failed unexpectedly")), prints: Vec::new(), provider: None }
+        Self {
+            body: Body::Failed(t!("Reading the mods' copies failed unexpectedly")),
+            prints: Vec::new(),
+            provider: None,
+        }
     }
 }
 
@@ -774,20 +992,60 @@ fn read(path: &str, origins: &[(String, String, PathBuf)], shared: &Shared, save
                         is_fios: conflicts::is_fios(&category),
                         replace_path_mods: shared.replace_path_mods.clone(),
                         prints: prints.clone(),
-                        inline: inline_scripts::replacement_groups(vanilla.as_ref().map(|v| v.text.as_str()), &versions, &shared.roots, shared.game_dir.as_deref()),
+                        inline: inline_scripts::replacement_groups(
+                            vanilla.as_ref().map(|v| v.text.as_str()),
+                            &versions,
+                            &shared.roots,
+                            shared.game_dir.as_deref(),
+                        ),
                         ..Default::default()
                     };
                     let vanilla = if shared.replace_path_mods.is_empty() { vanilla.clone() } else { None };
-                    Some(Conflict { item, ctx, vanilla, sources: sources.clone() })
+                    Some(Conflict {
+                        item,
+                        ctx,
+                        vanilla,
+                        sources: sources.clone(),
+                    })
                 })
                 .collect();
-            let slots = conflicts.iter().map(|c| Slot { mark: Mark::Idle, chosen: c.sources.len().checked_sub(1) }).collect();
-            (Body::Objects(Box::new(Objects { plan, conflicts, slots, queue: VecDeque::new(), failures: 0 })), prints)
+            let slots = conflicts
+                .iter()
+                .map(|c| Slot {
+                    mark: Mark::Idle,
+                    chosen: c.sources.len().checked_sub(1),
+                })
+                .collect();
+            (
+                Body::Objects(Box::new(Objects {
+                    plan,
+                    conflicts,
+                    slots,
+                    queue: VecDeque::new(),
+                    failures: 0,
+                })),
+                prints,
+            )
         }
         FileLoad::Whole(file, prints) => {
-            let ctx = MergeContext { category: category.clone(), key: path.to_owned(), game_version: shared.game_version.clone(), is_fios: conflicts::is_fios(&category), prints: prints.clone(), ..Default::default() };
+            let ctx = MergeContext {
+                category: category.clone(),
+                key: path.to_owned(),
+                game_version: shared.game_version.clone(),
+                is_fios: conflicts::is_fios(&category),
+                prints: prints.clone(),
+                ..Default::default()
+            };
             let initial = saved.or_else(|| file.sources.last().map(|s| s.text.clone())).unwrap_or_default();
-            (Body::Whole(Box::new(Whole { file, ctx, initial, merged: false })), prints)
+            (
+                Body::Whole(Box::new(Whole {
+                    file,
+                    ctx,
+                    initial,
+                    merged: false,
+                })),
+                prints,
+            )
         }
     }
 }
@@ -796,28 +1054,31 @@ fn read(path: &str, origins: &[(String, String, PathBuf)], shared: &Shared, save
 /// runs.
 fn spawn(run: u64, work: impl FnOnce(&mut dyn FnMut(Progress)) -> Finished + Send + 'static) -> Task<Message> {
     let (tx, rx) = std::sync::mpsc::channel::<Progress>();
-    Task::stream(iced::stream::channel(32, move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
-        use iced::futures::SinkExt;
-        let job = tokio::task::spawn_blocking(move || {
-            work(&mut |progress| {
-                let _ = tx.send(progress);
-            })
-        });
-        loop {
+    Task::stream(iced::stream::channel(
+        32,
+        move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+            use iced::futures::SinkExt;
+            let job = tokio::task::spawn_blocking(move || {
+                work(&mut |progress| {
+                    let _ = tx.send(progress);
+                })
+            });
+            loop {
+                while let Ok(progress) = rx.try_recv() {
+                    let _ = out.send(Message::Stream(run, progress)).await;
+                }
+                if job.is_finished() {
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+            }
             while let Ok(progress) = rx.try_recv() {
                 let _ = out.send(Message::Stream(run, progress)).await;
             }
-            if job.is_finished() {
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(25)).await;
-        }
-        while let Ok(progress) = rx.try_recv() {
-            let _ = out.send(Message::Stream(run, progress)).await;
-        }
-        let finished = job.await.unwrap_or(Finished::Crashed);
-        let _ = out.send(Message::Done(run, Box::new(finished))).await;
-    }))
+            let finished = job.await.unwrap_or(Finished::Crashed);
+            let _ = out.send(Message::Done(run, Box::new(finished))).await;
+        },
+    ))
 }
 
 #[cfg(test)]
@@ -832,7 +1093,10 @@ mod tests {
     const LAB_AND_FARM_B: &str = "lab = { cost = 2 }\nfarm = { cost = 6 }\n";
 
     fn provider() -> Provider {
-        Provider::Anthropic { api_key: "key".into(), model: "model".into() }
+        Provider::Anthropic {
+            api_key: "key".into(),
+            model: "model".into(),
+        }
     }
 
     /// A library whose merged patch is open and already in the load order,
@@ -896,7 +1160,12 @@ mod tests {
         let origins = write_copies(root, path, a, b);
         let baseline = library.patch.as_ref().map(|patch| patch.get_file(path).cloned());
         let mut state = State::new(path.to_owned(), origins.clone(), baseline, patch_context(library));
-        let shared = Shared { roots: Vec::new(), game_dir: None, game_version: None, replace_path_mods: Vec::new() };
+        let shared = Shared {
+            roots: Vec::new(),
+            game_dir: None,
+            game_version: None,
+            replace_path_mods: Vec::new(),
+        };
         let (body, prints) = read(path, &origins, &shared, None);
         let run = state.run;
         let _ = state.update(library, Message::Loaded(run, Box::new(Loaded { body, prints, provider })));
@@ -904,11 +1173,24 @@ mod tests {
     }
 
     fn checked(script: &str) -> Checked {
-        Checked { merged: ai::Merged { script: script.into(), notes: String::new(), usage: None }, script: Ok(script.into()), problems: Vec::new(), retried: false, scripts: Vec::new() }
+        Checked {
+            merged: ai::Merged {
+                script: script.into(),
+                notes: String::new(),
+                usage: None,
+            },
+            script: Ok(script.into()),
+            problems: Vec::new(),
+            retried: false,
+            scripts: Vec::new(),
+        }
     }
 
     fn rejected(script: &str, why: &str) -> Checked {
-        Checked { script: Err(why.into()), ..checked(script) }
+        Checked {
+            script: Err(why.into()),
+            ..checked(script)
+        }
     }
 
     fn saved_text(library: &Library, path: &str) -> String {
@@ -921,9 +1203,14 @@ mod tests {
 
         let state = opened(&mut library, &root, BUILDINGS, LAB_AND_FARM_A, LAB_AND_FARM_B, None);
 
-        let Body::Objects(objects) = &state.body else { panic!("buildings split into objects") };
+        let Body::Objects(objects) = &state.body else {
+            panic!("buildings split into objects")
+        };
         assert_eq!(objects.conflicts.iter().map(|c| c.ctx.key.as_str()).collect::<Vec<_>>(), ["lab", "farm"]);
-        assert_eq!(objects.plan.items.iter().find(|i| i.key == "only_a").unwrap().status, Piece::Recovered(vec!["Mod A".into()]));
+        assert_eq!(
+            objects.plan.items.iter().find(|i| i.key == "only_a").unwrap().status,
+            Piece::Recovered(vec!["Mod A".into()])
+        );
         assert_eq!(state.ai_button(), Some(("Merge 2 Conflicts with AI".into(), true)));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -939,7 +1226,10 @@ mod tests {
         assert!(matches!(events.as_slice(), [Event::Saved(_)]), "{events:?} {:?}", state.note);
         let saved = saved_text(&library, BUILDINGS);
         assert!(saved.contains("lab = { cost = 1 }"), "{saved}");
-        assert!(saved.contains("farm = { cost = 6 }"), "the unpicked conflict keeps the winner's version: {saved}");
+        assert!(
+            saved.contains("farm = { cost = 6 }"),
+            "the unpicked conflict keeps the winner's version: {saved}"
+        );
         assert!(library.merged_file(BUILDINGS));
         std::fs::remove_dir_all(root).unwrap();
     }
@@ -951,7 +1241,10 @@ mod tests {
         let _ = state.update(&mut library, Message::MergeAi);
         let run = state.run;
 
-        let _ = state.update(&mut library, Message::Done(run, Box::new(Finished::Object(0, Ok(checked("lab = { cost = 3 }"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(run, Box::new(Finished::Object(0, Ok(checked("lab = { cost = 3 }"))))),
+        );
 
         let text = state.editor.text();
         assert!(text.contains("lab = { cost = 3 }") && text.contains("farm = { cost = 6 }"), "{text}");
@@ -967,15 +1260,28 @@ mod tests {
         let mut state = opened(&mut library, &root, BUILDINGS, LAB_AND_FARM_A, LAB_AND_FARM_B, Some(provider()));
         let _ = state.update(&mut library, Message::MergeAi);
         let run = state.run;
-        let _ = state.update(&mut library, Message::Done(run, Box::new(Finished::Object(0, Ok(rejected("lab = { ", "unbalanced braces"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(run, Box::new(Finished::Object(0, Ok(rejected("lab = { ", "unbalanced braces"))))),
+        );
 
-        let _ = state.update(&mut library, Message::Done(run, Box::new(Finished::Object(1, Ok(checked("farm = { cost = 7 }"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(run, Box::new(Finished::Object(1, Ok(checked("farm = { cost = 7 }"))))),
+        );
 
         let Body::Objects(objects) = &state.body else { panic!("objects") };
         assert_eq!(objects.slots[0].mark, Mark::Failed("unbalanced braces".into()));
         assert!(state.editor.text().contains("lab = { cost = 2 }"), "{}", state.editor.text());
         assert_eq!(state.ai_button(), Some(("Retry Failed".into(), true)));
-        assert!(state.note.as_ref().is_some_and(|(message, error)| *error && message.starts_with("1 object couldn't be merged")), "{:?}", state.note);
+        assert!(
+            state
+                .note
+                .as_ref()
+                .is_some_and(|(message, error)| *error && message.starts_with("1 object couldn't be merged")),
+            "{:?}",
+            state.note
+        );
         std::fs::remove_dir_all(root).unwrap();
     }
 
@@ -986,7 +1292,10 @@ mod tests {
         let _ = state.update(&mut library, Message::MergeAi);
         let run = state.run;
 
-        let _ = state.update(&mut library, Message::Done(run, Box::new(Finished::Object(0, Ok(checked("farm = { cost = 7 }"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(run, Box::new(Finished::Object(0, Ok(checked("farm = { cost = 7 }"))))),
+        );
 
         let Body::Objects(objects) = &state.body else { panic!("objects") };
         assert!(matches!(objects.slots[0].mark, Mark::Failed(_)), "{:?}", objects.slots[0].mark);
@@ -1002,7 +1311,10 @@ mod tests {
         let _ = state.update(&mut library, Message::Stop);
         let run = state.run;
 
-        let _ = state.update(&mut library, Message::Done(run, Box::new(Finished::Object(0, Ok(checked("lab = { cost = 3 }"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(run, Box::new(Finished::Object(0, Ok(checked("lab = { cost = 3 }"))))),
+        );
 
         let Body::Objects(objects) = &state.body else { panic!("objects") };
         assert_eq!(objects.slots[0].mark, Mark::Merged, "the object in progress is kept");
@@ -1029,8 +1341,22 @@ mod tests {
     fn only_text_files_that_can_be_merged_open() {
         let (root, library) = library_with_patch("open");
         let origins = write_copies(&root, "gfx/models/ship.mesh", "a", "b");
-        let mut analysis = Analysis { revision: 0, names: vec!["Mod A".into(), "Mod B".into()], ids: vec!["id_a".into(), "id_b".into()], roots: origins.iter().map(|o| Some(o.2.clone())).collect(), report: Default::default(), simple: HashMap::new(), depends_on: Vec::new(), seconds: 0.0 };
-        analysis.report.files = ["gfx/models/ship.mesh", BUILDINGS].map(|path| drukhal_core::merge::conflicts::FileConflict { path: path.into(), mods: vec![0, 1] }).into();
+        let mut analysis = Analysis {
+            revision: 0,
+            names: vec!["Mod A".into(), "Mod B".into()],
+            ids: vec!["id_a".into(), "id_b".into()],
+            roots: origins.iter().map(|o| Some(o.2.clone())).collect(),
+            report: Default::default(),
+            simple: HashMap::new(),
+            depends_on: Vec::new(),
+            seconds: 0.0,
+        };
+        analysis.report.files = ["gfx/models/ship.mesh", BUILDINGS]
+            .map(|path| drukhal_core::merge::conflicts::FileConflict {
+                path: path.into(),
+                mods: vec![0, 1],
+            })
+            .into();
         let analysis = Arc::new(analysis);
 
         assert!(State::open(&analysis, &library, 0).is_none());
@@ -1047,7 +1373,10 @@ mod tests {
         let (_, events) = state.update(&mut library, Message::Close);
         assert_eq!(events, [Event::Closed]);
 
-        let _ = state.update(&mut library, Message::Done(run, Box::new(Finished::Object(0, Ok(checked("lab = { cost = 3 }"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(run, Box::new(Finished::Object(0, Ok(checked("lab = { cost = 3 }"))))),
+        );
 
         assert!(!state.editor.text().contains("cost = 3"));
         std::fs::remove_dir_all(root).unwrap();
@@ -1069,7 +1398,12 @@ mod tests {
         let (root, mut library) = library_with_patch("changed");
         let mut state = opened(&mut library, &root, BUILDINGS, LAB_AND_FARM_A, LAB_AND_FARM_B, None);
         let user_dir = library.user_dir.clone();
-        library.patch.as_mut().unwrap().save_file(&user_dir, None, BUILDINGS, "lab = { cost = 9 }\n", Vec::new()).unwrap();
+        library
+            .patch
+            .as_mut()
+            .unwrap()
+            .save_file(&user_dir, None, BUILDINGS, "lab = { cost = 9 }\n", Vec::new())
+            .unwrap();
 
         let (_, events) = state.update(&mut library, Message::Save);
 
@@ -1111,7 +1445,14 @@ mod tests {
     #[test]
     fn an_inline_script_starts_from_the_last_copy_and_a_copy_can_be_loaded_as_the_base() {
         let (root, mut library) = library_with_patch("whole");
-        let mut state = opened(&mut library, &root, INLINE, "triggered_name = { text = a }\n", "triggered_name = { text = b }\n", None);
+        let mut state = opened(
+            &mut library,
+            &root,
+            INLINE,
+            "triggered_name = { text = a }\n",
+            "triggered_name = { text = b }\n",
+            None,
+        );
         assert_eq!(state.editor.text(), "triggered_name = { text = b }\n");
 
         let _ = state.update(&mut library, Message::UseAsBase(Some(0)));
@@ -1125,11 +1466,21 @@ mod tests {
     #[test]
     fn a_rejected_whole_file_merge_shows_the_answer_for_fixing_and_offers_a_retry() {
         let (root, mut library) = library_with_patch("whole-rejected");
-        let mut state = opened(&mut library, &root, INLINE, "triggered_name = { text = a }\n", "triggered_name = { text = b }\n", Some(provider()));
+        let mut state = opened(
+            &mut library,
+            &root,
+            INLINE,
+            "triggered_name = { text = a }\n",
+            "triggered_name = { text = b }\n",
+            Some(provider()),
+        );
         let _ = state.update(&mut library, Message::MergeAi);
         let run = state.run;
 
-        let _ = state.update(&mut library, Message::Done(run, Box::new(Finished::Whole(Ok(rejected("triggered_name = { text = ", "syntax error"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(run, Box::new(Finished::Whole(Ok(rejected("triggered_name = { text = ", "syntax error"))))),
+        );
 
         assert_eq!(state.editor.text(), "triggered_name = { text = ");
         assert_eq!(state.note, Some(("AI merge was rejected: syntax error".into(), true)));
@@ -1140,11 +1491,21 @@ mod tests {
     #[test]
     fn a_whole_file_merge_that_passes_is_in_the_editor_and_cannot_be_asked_again() {
         let (root, mut library) = library_with_patch("whole-merged");
-        let mut state = opened(&mut library, &root, INLINE, "triggered_name = { text = a }\n", "triggered_name = { text = b }\n", Some(provider()));
+        let mut state = opened(
+            &mut library,
+            &root,
+            INLINE,
+            "triggered_name = { text = a }\n",
+            "triggered_name = { text = b }\n",
+            Some(provider()),
+        );
         let _ = state.update(&mut library, Message::MergeAi);
         let run = state.run;
 
-        let _ = state.update(&mut library, Message::Done(run, Box::new(Finished::Whole(Ok(checked("triggered_name = { text = ab }\n"))))));
+        let _ = state.update(
+            &mut library,
+            Message::Done(run, Box::new(Finished::Whole(Ok(checked("triggered_name = { text = ab }\n"))))),
+        );
 
         assert_eq!(state.editor.text(), "triggered_name = { text = ab }\n");
         assert_eq!(state.ai_button(), Some(("Merged".into(), false)));
@@ -1155,16 +1516,31 @@ mod tests {
     fn a_file_merged_before_says_so_and_starts_the_whole_file_from_what_is_saved() {
         let (root, mut library) = library_with_patch("merged-before");
         let user_dir = library.user_dir.clone();
-        library.patch.as_mut().unwrap().save_file(&user_dir, None, INLINE, "triggered_name = { text = saved }\n", Vec::new()).unwrap();
+        library
+            .patch
+            .as_mut()
+            .unwrap()
+            .save_file(&user_dir, None, INLINE, "triggered_name = { text = saved }\n", Vec::new())
+            .unwrap();
         let origins = write_copies(&root, INLINE, "triggered_name = { text = a }\n", "triggered_name = { text = b }\n");
         let saved = library.patch.as_ref().unwrap().read_file(INLINE).ok();
         let baseline = library.patch.as_ref().map(|patch| patch.get_file(INLINE).cloned());
 
         let state = State::new(INLINE.into(), origins.clone(), baseline, patch_context(&library));
-        let shared = Shared { roots: Vec::new(), game_dir: None, game_version: None, replace_path_mods: Vec::new() };
+        let shared = Shared {
+            roots: Vec::new(),
+            game_dir: None,
+            game_version: None,
+            replace_path_mods: Vec::new(),
+        };
         let (body, _) = read(INLINE, &origins, &shared, saved);
 
-        assert!(state.note.as_ref().is_some_and(|(message, error)| message.starts_with("This file was merged before") && !*error));
+        assert!(
+            state
+                .note
+                .as_ref()
+                .is_some_and(|(message, error)| message.starts_with("This file was merged before") && !*error)
+        );
         let Body::Whole(whole) = body else { panic!("whole") };
         assert_eq!(whole.initial, "triggered_name = { text = saved }\n");
         std::fs::remove_dir_all(root).unwrap();

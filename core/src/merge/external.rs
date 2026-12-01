@@ -26,7 +26,10 @@ pub fn detect() -> Option<&'static str> {
     if crate::platform::is_flatpak() {
         return None;
     }
-    PRESETS.iter().find(|(_, command)| command.split(' ').next().and_then(crate::platform::find_program).is_some()).map(|(_, c)| *c)
+    PRESETS
+        .iter()
+        .find(|(_, command)| command.split(' ').next().and_then(crate::platform::find_program).is_some())
+        .map(|(_, c)| *c)
 }
 
 /// One side of the merge.
@@ -39,7 +42,11 @@ pub struct Side<'a> {
 /// any) and waits for it to exit. Returns the merged text, or `None` if the
 /// tool was closed without saving. Blocks; call off the main thread.
 pub fn run(command: &str, left: Side, right: Side, base: Option<&str>) -> Result<Option<String>, String> {
-    let dir = crate::platform::cache_dir().join("merge-tool").join(format!("{}-{}", std::process::id(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())));
+    let dir = crate::platform::cache_dir().join("merge-tool").join(format!(
+        "{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
+    ));
     let result = run_in(&dir, command, left, right, base);
     let _ = std::fs::remove_dir_all(&dir);
     result
@@ -71,18 +78,28 @@ fn run_in(dir: &Path, command: &str, left: Side, right: Side, base: Option<&str>
         p.args(&args[1..]);
         p
     };
-    let output = process.stdin(std::process::Stdio::null()).output().map_err(|e| format!("Could not start {}: {e}", args[0]))?;
+    let output = process
+        .stdin(std::process::Stdio::null())
+        .output()
+        .map_err(|e| format!("Could not start {}: {e}", args[0]))?;
     let elapsed = started.elapsed();
     let stderr = String::from_utf8_lossy(&output.stderr);
-    if crate::platform::is_flatpak() && !output.status.success() && (stderr.contains("org.freedesktop.Flatpak") || stderr.contains("ServiceUnknown") || stderr.contains("AccessDenied")) {
-        return Err(format!("The Flatpak isn't allowed to start programs outside it. To use a merge tool, run this once, then restart DrukhalManager: {FLATPAK_OVERRIDE}"));
+    if crate::platform::is_flatpak()
+        && !output.status.success()
+        && (stderr.contains("org.freedesktop.Flatpak") || stderr.contains("ServiceUnknown") || stderr.contains("AccessDenied"))
+    {
+        return Err(format!(
+            "The Flatpak isn't allowed to start programs outside it. To use a merge tool, run this once, then restart DrukhalManager: {FLATPAK_OVERRIDE}"
+        ));
     }
     // Exit codes say little: Meld always succeeds, KDiff3 fails when not
     // saved. Whether the output changed says what happened.
     let after = std::fs::metadata(&output_path).and_then(|m| m.modified()).ok();
     // A tool may save in its own encoding (UTF-16, Latin-1): keep the text
     // it wrote rather than lose the merge.
-    let merged = std::fs::read(&output_path).map(|bytes| String::from_utf8_lossy(&bytes).into_owned()).map_err(|e| format!("Could not read the merged version: {e}"))?;
+    let merged = std::fs::read(&output_path)
+        .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+        .map_err(|e| format!("Could not read the merged version: {e}"))?;
     if after == before && merged == left.text {
         if !output.status.success() && !stderr.trim().is_empty() {
             return Err(format!("{} failed: {}", args[0], stderr.trim()));
@@ -120,7 +137,11 @@ fn arguments(command: &str, left: &Path, right: &Path, base: &Path, output: &Pat
 }
 
 fn file_safe(label: &str) -> String {
-    let s: String = label.chars().map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c }).take(60).collect();
+    let s: String = label
+        .chars()
+        .map(|c| if c == '/' || c == '\\' || c.is_control() { '_' } else { c })
+        .take(60)
+        .collect();
     s.trim().to_owned()
 }
 
@@ -147,16 +168,41 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("drukhal-external-{}", std::process::id()));
         let side = |label, text| Side { label, text };
         // A "tool" that writes both versions into the output.
-        let merged = run_in(&dir.join("a"), "sh -c 'cat \"$1\" \"$2\" > \"$3\"' sh {left} {right} {output}", side("A", "a\n"), side("B/x", "b\n"), None).unwrap();
+        let merged = run_in(
+            &dir.join("a"),
+            "sh -c 'cat \"$1\" \"$2\" > \"$3\"' sh {left} {right} {output}",
+            side("A", "a\n"),
+            side("B/x", "b\n"),
+            None,
+        )
+        .unwrap();
         assert_eq!(merged.as_deref(), Some("a\nb\n"));
         // Closed without saving, after being open long enough to be used.
-        assert_eq!(run_in(&dir.join("b"), "sh -c 'sleep 1.1' {output}", side("A", "a\n"), side("B", "b\n"), Some("base")).unwrap(), None);
+        assert_eq!(
+            run_in(&dir.join("b"), "sh -c 'sleep 1.1' {output}", side("A", "a\n"), side("B", "b\n"), Some("base")).unwrap(),
+            None
+        );
         // Returns at once: likely opened the files elsewhere (`code` without `--wait`).
-        assert!(run_in(&dir.join("d"), "true {output}", side("A", "a\n"), side("B", "b\n"), None).unwrap_err().contains("closed at once"));
+        assert!(
+            run_in(&dir.join("d"), "true {output}", side("A", "a\n"), side("B", "b\n"), None)
+                .unwrap_err()
+                .contains("closed at once")
+        );
         // A tool that saves in another encoding keeps its merge.
-        let merged = run_in(&dir.join("e"), "sh -c 'printf \"\\377\" > \"$1\"' sh {output}", side("A", "a\n"), side("B", "b\n"), None).unwrap();
+        let merged = run_in(
+            &dir.join("e"),
+            "sh -c 'printf \"\\377\" > \"$1\"' sh {output}",
+            side("A", "a\n"),
+            side("B", "b\n"),
+            None,
+        )
+        .unwrap();
         assert_eq!(merged.as_deref(), Some("\u{fffd}"));
-        assert!(run_in(&dir.join("c"), "drukhal-no-such-tool {output}", side("A", "a"), side("B", "b"), None).unwrap_err().contains("Could not start"));
+        assert!(
+            run_in(&dir.join("c"), "drukhal-no-such-tool {output}", side("A", "a"), side("B", "b"), None)
+                .unwrap_err()
+                .contains("Could not start")
+        );
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

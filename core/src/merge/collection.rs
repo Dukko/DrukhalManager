@@ -53,7 +53,12 @@ pub fn is_template(template: &str) -> bool {
 /// The merged mod's folder and descriptor name from a collection's slug,
 /// e.g. `drukhal_merged_my_game` for "My Game".
 fn folder(collection: &str) -> String {
-    let slug: String = collection.trim().to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
+    let slug: String = collection
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect();
     let slug = slug.trim_matches('_');
     format!("drukhal_merged_{}", if slug.is_empty() { "collection" } else { slug })
 }
@@ -136,10 +141,16 @@ pub fn write(user_dir: &Path, out_dir: &Path, collection: &str, name: &str, supp
     let target = mod_dir.join(&folder);
     let zip = mod_dir.join(format!("{folder}.zip"));
     if target.exists() && !target.join(MARKER).exists() {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists and isn't a merged collection", target.display())));
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists and isn't a merged collection", target.display()),
+        ));
     }
     if zip.exists() && merged_zip_name(&zip).is_none() {
-        return Err(io::Error::new(io::ErrorKind::AlreadyExists, format!("{} already exists and isn't a merged collection", zip.display())));
+        return Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            format!("{} already exists and isn't a merged collection", zip.display()),
+        ));
     }
     let (files, replace_paths) = plan(mods)?;
     let needed: u64 = files.values().filter_map(|(_, source)| std::fs::metadata(source).ok()).map(|m| m.len()).sum();
@@ -185,7 +196,10 @@ pub fn write(user_dir: &Path, out_dir: &Path, collection: &str, name: &str, supp
     remove_earlier_merges(user_dir, collection, &target, &zip);
     let descriptor = user_dir.join(format!("mod/{folder}.mod"));
     std::fs::write(&descriptor, format!("{inner}{location}\n"))?;
-    Ok(Merged { id: format!("mod/{folder}.mod"), files: files.len() })
+    Ok(Merged {
+        id: format!("mod/{folder}.mod"),
+        files: files.len(),
+    })
 }
 
 /// Removes every merge of `collection` in `user_dir` except `target` and
@@ -274,11 +288,14 @@ fn write_zip(mod_dir: &Path, folder: &str, collection: &str, files: &Files, desc
     let result = (|| {
         std::fs::create_dir_all(mod_dir)?;
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&building)?);
-        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated).large_file(false);
+        let options = SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Deflated)
+            .large_file(false);
         zip.start_file(MARKER, options).map_err(io::Error::other)?;
         io::Write::write_all(&mut zip, collection.as_bytes())?;
         for (path, source) in files.values() {
-            zip.start_file(path.as_str(), options.large_file(std::fs::metadata(source)?.len() >= u32::MAX as u64)).map_err(io::Error::other)?;
+            zip.start_file(path.as_str(), options.large_file(std::fs::metadata(source)?.len() >= u32::MAX as u64))
+                .map_err(io::Error::other)?;
             io::copy(&mut std::fs::File::open(source)?, &mut zip)?;
         }
         zip.start_file("descriptor.mod", options).map_err(io::Error::other)?;
@@ -348,7 +365,10 @@ mod tests {
     }
 
     fn input(root: &Path, replace_path: &[&str]) -> Input {
-        Input { root: root.to_path_buf(), replace_path: replace_path.iter().map(|s| s.to_string()).collect() }
+        Input {
+            root: root.to_path_buf(),
+            replace_path: replace_path.iter().map(|s| s.to_string()).collect(),
+        }
     }
 
     #[test]
@@ -383,17 +403,45 @@ mod tests {
         let root = std::env::temp_dir().join(format!("drukhal-collection-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (a, b, c, user) = (root.join("a"), root.join("b"), root.join("c"), root.join("user"));
-        put(&a, &[("descriptor.mod", "name=\"A\""), ("common/buildings/x.txt", "a"), ("common/ethics/e.txt", "a"), ("flags/colors.txt", "a"), (".git/config", "no")]);
+        put(
+            &a,
+            &[
+                ("descriptor.mod", "name=\"A\""),
+                ("common/buildings/x.txt", "a"),
+                ("common/ethics/e.txt", "a"),
+                ("flags/colors.txt", "a"),
+                (".git/config", "no"),
+            ],
+        );
         put(&b, &[("Common/Buildings/x.txt", "b"), ("events/b.txt", "b")]);
         put(&c, &[("common/ethics/mine.txt", "c"), ("prescripted_countries/p.txt", "c")]);
         std::fs::create_dir_all(user.join("mod")).unwrap();
         let mods = [input(&a, &[]), input(&b, &[]), input(&c, &["common/ethics"])];
 
-        let merged = write(&user, &user.join("mod"), "My Game!", &mod_name("My Game!", None), "v4.5.*", &mods, Output::Folder).unwrap();
-        assert_eq!(merged, Merged { id: "mod/drukhal_merged_my_game.mod".into(), files: 5 });
+        let merged = write(
+            &user,
+            &user.join("mod"),
+            "My Game!",
+            &mod_name("My Game!", None),
+            "v4.5.*",
+            &mods,
+            Output::Folder,
+        )
+        .unwrap();
+        assert_eq!(
+            merged,
+            Merged {
+                id: "mod/drukhal_merged_my_game.mod".into(),
+                files: 5
+            }
+        );
         let out = user.join("mod/drukhal_merged_my_game");
         let read = |p: &str| std::fs::read_to_string(out.join(p)).ok();
-        assert_eq!(read("Common/Buildings/x.txt").as_deref(), Some("b"), "the last copy wins, spelled as it spells it");
+        assert_eq!(
+            read("Common/Buildings/x.txt").as_deref(),
+            Some("b"),
+            "the last copy wins, spelled as it spells it"
+        );
         assert_eq!(read("common/ethics/e.txt"), None, "dropped by a later replace_path");
         assert_eq!(read("common/ethics/mine.txt").as_deref(), Some("c"));
         assert_eq!(read("flags/colors.txt").as_deref(), Some("a"));
@@ -408,7 +456,16 @@ mod tests {
         assert_eq!(parsed.path, Some(crate::platform::descriptor_path(&out)));
 
         // Merging again replaces the earlier merge.
-        let merged = write(&user, &user.join("mod"), "My Game!", &mod_name("My Game!", None), "v4.5.*", &mods[..1], Output::Folder).unwrap();
+        let merged = write(
+            &user,
+            &user.join("mod"),
+            "My Game!",
+            &mod_name("My Game!", None),
+            "v4.5.*",
+            &mods[..1],
+            Output::Folder,
+        )
+        .unwrap();
         assert_eq!(merged.files, 3);
         assert_eq!(read("events/b.txt"), None);
         assert!(!user.join("mod/drukhal_merged_my_game.drukhal-tmp").exists());
@@ -428,9 +485,21 @@ mod tests {
         assert_eq!(descriptor.path, Some(crate::platform::descriptor_path(&zip)));
         let files = crate::mods::archive::files_in(&zip, &root.join("cache")).unwrap();
         assert_eq!(std::fs::read_to_string(files.join("Common/Buildings/x.txt")).unwrap(), "b");
-        assert_eq!(std::fs::read_to_string(files.join("descriptor.mod")).unwrap().lines().next(), Some("name=\"My Game! (Merged)\""));
+        assert_eq!(
+            std::fs::read_to_string(files.join("descriptor.mod")).unwrap().lines().next(),
+            Some("name=\"My Game! (Merged)\"")
+        );
         // And back to a folder, which removes the zip.
-        write(&user, &user.join("mod"), "My Game!", &mod_name("My Game!", None), "v4.5.*", &mods, Output::Folder).unwrap();
+        write(
+            &user,
+            &user.join("mod"),
+            "My Game!",
+            &mod_name("My Game!", None),
+            "v4.5.*",
+            &mods,
+            Output::Folder,
+        )
+        .unwrap();
         assert!(out.exists() && !zip.exists());
 
         // A zip that isn't a merge is never replaced.
@@ -439,7 +508,10 @@ mod tests {
         let merged = write(&user, &elsewhere, "My Game!", &mod_name("My Game!", None), "v4.5.*", &mods, Output::Folder).unwrap();
         assert!(!out.exists() && elsewhere.join("drukhal_merged_my_game/descriptor.mod").exists());
         let descriptor = crate::mods::Descriptor::parse(&std::fs::read_to_string(user.join(&merged.id)).unwrap()).unwrap();
-        assert_eq!(descriptor.path, Some(crate::platform::descriptor_path(&elsewhere.join("drukhal_merged_my_game"))));
+        assert_eq!(
+            descriptor.path,
+            Some(crate::platform::descriptor_path(&elsewhere.join("drukhal_merged_my_game")))
+        );
 
         std::fs::write(user.join("mod/drukhal_merged_other2.zip"), "not ours").unwrap();
         assert!(write(&user, &user.join("mod"), "Other2", "Other2", "*", &mods, Output::Zip).is_err());
