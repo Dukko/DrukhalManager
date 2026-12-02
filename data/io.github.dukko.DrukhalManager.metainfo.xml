@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.5.1" date="2026-12-02">
+      <description>
+        <p>Quick Keep action for out-of-date merges and broader inline script discovery.</p>
+        <ul>
+          <li>Add quick Keep / Keep as is buttons on out-of-date items in the conflict queue and detail toolbar</li>
+          <li>Resolve inline scripts defined in dependency mods and surface shared inline scripts with differing call parameters</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.5.0" date="2026-12-02">
       <description>
         <p>Inline script sub-view for stat-block replacements and unified object conflicts.</p>

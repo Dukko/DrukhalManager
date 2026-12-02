@@ -179,7 +179,9 @@ impl State {
             budget -= shown;
             more += items.len() - shown;
             for &i in items.iter().take(shown) {
-                list = list.push(self.queue_row(p, i, status_of(i)));
+                let st = status_of(i);
+                let stale_at = (st == Status::Stale).then(|| stale_index(library, self.analysis.as_deref(), i)).flatten();
+                list = list.push(self.queue_row(p, i, st, stale_at));
             }
         }
         if more > 0 {
@@ -194,7 +196,7 @@ impl State {
         }
         if !done_items.is_empty() {
             let done_more = done_items.len().saturating_sub(QUEUE_LIMIT);
-            let rows = column(done_items.iter().copied().take(QUEUE_LIMIT).map(|i| self.queue_row(p, i, Status::Done))).spacing(4);
+            let rows = column(done_items.iter().copied().take(QUEUE_LIMIT).map(|i| self.queue_row(p, i, Status::Done, None))).spacing(4);
             // The Done filter asks for these; elsewhere they stay folded away
             // at the bottom until opened.
             if self.filter != Filter::Done {
@@ -439,7 +441,7 @@ impl State {
         .into()
     }
 
-    fn queue_row<'a>(&'a self, p: &'a Palette, item: Item, status: Status) -> Element<'a, Message> {
+    fn queue_row<'a>(&'a self, p: &'a Palette, item: Item, status: Status, stale_at: Option<usize>) -> Element<'a, Message> {
         let selected = self.selected == Some(item);
         let (label, _) = status_look(p, status);
         let edited = selected && self.merged.is_some();
@@ -498,6 +500,21 @@ impl State {
             .into(),
             None => main.into(),
         };
+        if status == Status::Stale
+            && let Some(at) = stale_at
+        {
+            let keep = tooltip(
+                button(text(t!("Keep")).size(12))
+                    .padding([6, 10])
+                    .on_press(Message::KeepMerge(at))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                container(text(t!("Keep the existing merge as is and mark it up to date")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Bottom,
+            );
+            return row![main, keep].spacing(6).align_y(iced::Center).into();
+        }
         if status != Status::Ignored {
             return main;
         }
@@ -1133,6 +1150,15 @@ impl State {
                     .size(12)
                     .color(c(p.muted)),
                 keep,
+                if let Some(at) = stale_index(library, Some(a), item) {
+                    button(centered(text(t!("Keep as is")).size(14), 40.0))
+                        .padding([0, 16])
+                        .on_press(Message::KeepMerge(at))
+                        .style(move |_, s| pill(p.secondary, p.on_window, s))
+                        .into()
+                } else {
+                    Element::from(space())
+                },
                 self.merge_tool_button(p),
                 self.ignore_button(p),
                 rule_button(p),
@@ -2146,4 +2172,21 @@ pub(super) fn warning_banner<'a>(p: &'a Palette, message: String) -> Element<'a,
         ..panel(p)
     })
     .into()
+}
+
+fn stale_index(library: &Library, analysis: Option<&Analysis>, item: Item) -> Option<usize> {
+    let a = analysis?;
+    match item {
+        Item::Object(i) => {
+            let obj = a.report.objects.get(i)?;
+            library
+                .stale
+                .iter()
+                .position(|s| s.object.as_ref().is_some_and(|(cat, key)| cat == &obj.category && key == &obj.key))
+        }
+        Item::File(i) => {
+            let file = a.report.files.get(i)?;
+            library.stale.iter().position(|s| s.object.is_none() && s.path.eq_ignore_ascii_case(&file.path))
+        }
+    }
 }
