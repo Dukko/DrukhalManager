@@ -1390,25 +1390,21 @@ impl State {
         } else {
             space().into()
         };
-        let scripts = v.inline.get(n).map_or(0, Vec::len);
+        let inline_list = v.inline.get(n).map(Vec::as_slice).unwrap_or(&[]);
+        let scripts = inline_list.len();
         let inline: Element<'a, Message> = if scripts == 0 {
             space().into()
         } else {
             let label = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = scripts);
             let open = button(text(label).size(12))
                 .padding([5, 10])
-                .on_press(Message::OpenInline(n))
+                .on_press(Message::OpenInline(n, 0))
                 .style(move |_, s| pill(p.container_high, p.on_window, s));
             tooltip(
                 open,
-                container(
-                    text(t!(
-                        "Compare the inline script files that differ or were replaced between this version and the merge"
-                    ))
-                    .size(12),
-                )
-                .padding([6, 10])
-                .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                container(text(t!("Open or compare the inline script files referenced in this version")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
                 tooltip::Position::Bottom,
             )
             .into()
@@ -1451,7 +1447,30 @@ impl State {
             right: 14.0,
             bottom: 4.0,
             left: 20.0
-        }),];
+        })];
+        if !editable && !inline_list.is_empty() {
+            let script_pills = row(inline_list.iter().enumerate().map(|(i, c)| {
+                let chip_label = if c.replaces_stat_block {
+                    tf!("Open {name}", name = c.right.name.as_str())
+                } else {
+                    c.right.name.clone()
+                };
+                button(text(chip_label).font(MONO).size(11))
+                    .padding([4, 10])
+                    .on_press(Message::OpenInline(n, i))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s))
+                    .into()
+            }))
+            .spacing(6);
+            body = body.push(
+                container(scrollable(script_pills).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::hidden()))).padding(iced::Padding {
+                    top: 0.0,
+                    right: 14.0,
+                    bottom: 4.0,
+                    left: 20.0,
+                }),
+            );
+        }
         let tints = line_tints(&data, base_mode, self.lit_lines(n));
         let tints = match self.foldings.get(n) {
             Some(folding) if !editable && !folding.is_empty() => folding.per_shown(&tints, LineTint::Folded),

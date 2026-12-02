@@ -686,7 +686,7 @@ pub enum Message {
     /// Count lines that differ only in spacing as the same, or as different.
     ToggleIgnoreSpacing,
     /// Open the inline scripts a version differs on from the merge.
-    OpenInline(usize),
+    OpenInline(usize, usize),
     InlineSelect(usize),
     InlineClose,
     /// The name to save the shown inline script under.
@@ -1040,13 +1040,13 @@ impl State {
                 self.refocus();
                 Task::none()
             }
-            Message::OpenInline(n) => {
+            Message::OpenInline(n, at) => {
                 if self
                     .versions
                     .as_ref()
-                    .is_some_and(|v| v.inline.get(n).is_some_and(|scripts| !scripts.is_empty()))
+                    .is_some_and(|v| v.inline.get(n).is_some_and(|scripts| at < scripts.len()))
                 {
-                    self.show_inline(n, 0);
+                    self.show_inline(n, at);
                 }
                 Task::none()
             }
@@ -2455,20 +2455,41 @@ impl State {
         let edit = self.inline_edit.as_ref()?;
         let comparison = scripts.get(at)?;
         let picks = row(scripts.iter().enumerate().map(|(i, s)| {
-            button(text(s.left.name.as_str()).font(MONO).size(12))
+            let label = if s.replaces_stat_block { s.right.name.as_str() } else { s.left.name.as_str() };
+            button(text(label).font(MONO).size(12))
                 .padding([9, 16])
                 .on_press(Message::InlineSelect(i))
                 .style(move |_, st| filter_chip(p, i == at, st))
                 .into()
         }))
         .spacing(6);
-        let left = crate::tool_ui::code_pane(
-            p,
-            comparison.left.source_label.clone(),
-            comparison.left.path.clone(),
-            &comparison.left.text,
-            Fill,
-        );
+        let left_label = if comparison.replaces_stat_block {
+            tf!("{label} · Raw stat block", label = comparison.left.source_label.as_str())
+        } else {
+            comparison.left.source_label.clone()
+        };
+        let left_code = crate::tool_ui::code_pane(p, left_label, comparison.left.path.clone(), &comparison.left.text, Fill);
+        let left: Element<'a, Message> = if comparison.params.is_empty() {
+            left_code
+        } else {
+            let param_lines: Vec<Element<'a, Message>> = comparison
+                .params
+                .iter()
+                .map(|(k, v)| text(format!("{k} = {v}")).font(MONO).size(11.5).into())
+                .collect();
+            let params_box = container(
+                column![
+                    text(t!("Call parameters")).size(12).color(c(p.muted)),
+                    scrollable(column(param_lines).spacing(2)).height(Length::Shrink),
+                ]
+                .spacing(6),
+            )
+            .padding([10, 14])
+            .width(Fill)
+            .max_height(130)
+            .style(move |_| surface(p.container_low, p.on_window, 14.0));
+            column![container(left_code).height(Fill), params_box].spacing(8).height(Fill).into()
+        };
         let running = edit.running.is_some();
         let editor = code_editor(&edit.editor)
             .on_action(Message::InlineAction)
@@ -2551,9 +2572,17 @@ impl State {
             .on_press(Message::InlineClose)
             .style(move |_, s| pill(p.secondary, p.on_window, s));
         let title = tnf!("Inline Script ({count})", "Inline Scripts ({count})", count = scripts.len());
+        let header: Element<'a, Message> = if comparison.replaces_stat_block {
+            row![text(title).size(22), info_chip(t!("Replaces stat block"), p)]
+                .spacing(10)
+                .align_y(iced::Center)
+                .into()
+        } else {
+            text(title).size(22).into()
+        };
         let card = container(
             column![
-                text(title).size(22),
+                header,
                 scrollable(picks).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default())),
                 panes,
                 controls,

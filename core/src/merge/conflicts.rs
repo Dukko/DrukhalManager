@@ -478,56 +478,88 @@ pub fn analyze_cached(mods: &[ModInput], languages: Option<&BTreeSet<String>>, c
     // The files to read are gathered first, so the uncached ones can be
     // parsed in parallel.
     let mut to_read: Vec<(usize, &String, String)> = Vec::new();
+    // Overridden files in object folders: only emitted as `FileConflict` if a
+    // losing copy defines an object missing from the winning copy (or fails to
+    // parse), so normal same-path overrides unify into `report.objects`.
+    let mut object_file_candidates: Vec<(usize, String, Vec<usize>)> = Vec::new();
     for shipped in files.values() {
         let (winner, path) = shipped.last().unwrap();
         for (m, _) in shipped.iter().filter(|(m, _)| m != winner) {
             *report.replaced_by[*m].entry(*winner).or_default() += 1;
         }
-        if shipped.len() > 1 && !MERGED_FOLDERS.iter().any(|m| is_under(path, m)) {
+        let non_merged = shipped.len() > 1 && !MERGED_FOLDERS.iter().any(|m| is_under(path, m));
+        if let Some(category) = object_category(path) {
+            for (m, p) in shipped {
+                to_read.push((*m, p, category.clone()));
+            }
+            if non_merged {
+                object_file_candidates.push((*winner, path.clone(), shipped.iter().map(|(m, _)| *m).collect()));
+            }
+        } else if non_merged {
             report.files.push(FileConflict {
                 path: path.clone(),
                 mods: shipped.iter().map(|(m, _)| *m).collect(),
             });
         }
-        if let Some(category) = object_category(path) {
-            to_read.push((*winner, path, category));
-        }
     }
     let full: Vec<(PathBuf, String)> = to_read
         .iter()
-        .map(|(winner, path, category)| (mods[*winner].root.as_ref().unwrap().join(path), category.clone()))
+        .map(|(mod_pos, path, category)| (mods[*mod_pos].root.as_ref().unwrap().join(path), category.clone()))
         .collect();
     let all_keys = cache.keys_many(&full, object_keys);
     let mut objects: BTreeMap<(String, String), Vec<Definition>> = BTreeMap::new();
-    for ((winner, path, category), keys) in to_read.into_iter().zip(all_keys) {
+    let mut keys_by_file: BTreeMap<(String, usize), Option<BTreeSet<String>>> = BTreeMap::new();
+    for ((mod_pos, path, category), keys) in to_read.into_iter().zip(all_keys) {
         let keys = match keys {
             Ok(keys) => keys,
             Err(e) => {
                 report.errors.push(FileError {
-                    mod_position: winner,
+                    mod_position: mod_pos,
                     file: path.clone(),
                     message: e.message,
                     line: e.line,
                 });
+                keys_by_file.insert((path.to_lowercase(), mod_pos), None);
                 continue;
             }
         };
         // Entries under another language's header, in a file named for one
         // that's read, are left out too.
-        let keys = keys.into_iter().filter(|k| {
-            category != "localisation"
-                || languages.is_none_or(|l| {
-                    k.split_once(':').is_none_or(|(lang, _)| {
-                        lang.strip_prefix("l_")
-                            .is_none_or(|lang| !LANGUAGES.iter().any(|(id, _)| *id == lang) || l.contains(lang))
+        let keys: Vec<String> = keys
+            .into_iter()
+            .filter(|k| {
+                category != "localisation"
+                    || languages.is_none_or(|l| {
+                        k.split_once(':').is_none_or(|(lang, _)| {
+                            lang.strip_prefix("l_")
+                                .is_none_or(|lang| !LANGUAGES.iter().any(|(id, _)| *id == lang) || l.contains(lang))
+                        })
                     })
-                })
-        });
+            })
+            .collect();
+        keys_by_file.insert((path.to_lowercase(), mod_pos), Some(keys.iter().cloned().collect()));
         for key in keys {
             objects.entry((category.clone(), key)).or_default().push(Definition {
-                mod_position: winner,
+                mod_position: mod_pos,
                 file: path.clone(),
             });
+        }
+    }
+
+    for (winner, path, mods_list) in object_file_candidates {
+        let lower = path.to_lowercase();
+        let winner_keys = keys_by_file.get(&(lower.clone(), winner)).and_then(Option::as_ref);
+        let has_trapped_or_unparsed = mods_list.iter().filter(|&&m| m != winner).any(|&m| {
+            let Some(Some(loser_keys)) = keys_by_file.get(&(lower.clone(), m)) else {
+                return true;
+            };
+            let Some(winner_keys) = winner_keys else {
+                return true;
+            };
+            loser_keys.iter().any(|k| !winner_keys.contains(k))
+        });
+        if has_trapped_or_unparsed {
+            report.files.push(FileConflict { path, mods: mods_list });
         }
     }
 
@@ -875,18 +907,13 @@ mod tests {
 
         let report = analyze(&[input(&root, "a", &[]), input(&root, "b", &[])], None);
 
-        assert_eq!(
-            report.files,
-            [FileConflict {
-                path: "common/buildings/Shared.txt".into(),
-                mods: vec![0, 1]
-            }]
-        );
+        assert!(report.files.is_empty(), "{:?}", report.files);
         let objects: Vec<(&str, &str)> = report.objects.iter().map(|c| (c.category.as_str(), c.key.as_str())).collect();
         assert_eq!(
             objects,
             [
                 ("common/buildings", "building_lab"),
+                ("common/buildings", "building_shared"),
                 ("events", "shared.1"),
                 ("localisation", "l_english:building_lab")
             ]
@@ -1320,23 +1347,14 @@ mod tests {
             found.sort();
             found
         };
-        assert_eq!(
-            found(None),
-            [
-                "common/buildings/b.txt",
-                "l_english:key",
-                "l_german:key",
-                "l_german:stray",
-                "localisation/shared_l_german.yml"
-            ]
-        );
+        assert_eq!(found(None), ["b", "l_english:key", "l_german:key", "l_german:shared", "l_german:stray"]);
         let english = BTreeSet::from(["english".to_owned()]);
         assert_eq!(
             found(Some(&english)),
-            ["common/buildings/b.txt", "l_english:key"],
+            ["b", "l_english:key"],
             "German files and the stray German entries are left out"
         );
-        assert_eq!(found(Some(&BTreeSet::new())), ["common/buildings/b.txt"], "no localisation at all");
+        assert_eq!(found(Some(&BTreeSet::new())), ["b"], "no localisation at all");
         std::fs::remove_dir_all(&root).unwrap();
     }
 
@@ -1753,5 +1771,50 @@ mod tests {
             ],
         };
         assert_eq!(c.winner(), Some((1, Reason::LoadOrder)));
+    }
+
+    #[test]
+    fn same_path_and_cross_file_district_conflicts_unify_into_objects() {
+        let root = std::env::temp_dir().join(format!("dm-unified-districts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write(&root.join("a"), &[("common/districts/00_urban_districts.txt", "district_city = { a = 1 }")]);
+        write(&root.join("b"), &[("common/districts/00_urban_districts.txt", "district_city = { b = 1 }")]);
+        write(&root.join("c"), &[("common/districts/pd_districts.txt", "district_city = { c = 1 }")]);
+
+        let report = analyze(&[input(&root, "a", &[]), input(&root, "b", &[]), input(&root, "c", &[])], None);
+
+        assert!(report.files.is_empty(), "same-path object file is unified: {:?}", report.files);
+        assert_eq!(report.objects.len(), 1);
+        assert_eq!(report.objects[0].key, "district_city");
+        assert_eq!(report.objects[0].definitions.len(), 3);
+        assert_eq!(report.objects[0].winner(), Some((2, Reason::LastFile)));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn trapped_unique_object_in_overridden_file_keeps_file_conflict() {
+        let root = std::env::temp_dir().join(format!("dm-trapped-object-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        write(
+            &root.join("a"),
+            &[(
+                "common/districts/00_urban_districts.txt",
+                "district_city = { a = 1 }\ndistrict_unique_to_a = { a = 2 }",
+            )],
+        );
+        write(&root.join("b"), &[("common/districts/00_urban_districts.txt", "district_city = { b = 1 }")]);
+
+        let report = analyze(&[input(&root, "a", &[]), input(&root, "b", &[])], None);
+
+        assert_eq!(
+            report.files,
+            [FileConflict {
+                path: "common/districts/00_urban_districts.txt".into(),
+                mods: vec![0, 1]
+            }]
+        );
+        assert_eq!(report.objects.len(), 1);
+        assert_eq!(report.objects[0].key, "district_city");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

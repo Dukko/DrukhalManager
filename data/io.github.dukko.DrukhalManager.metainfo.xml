@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.5.0" date="2026-12-02">
+      <description>
+        <p>Inline script sub-view for stat-block replacements and unified object conflicts.</p>
+        <ul>
+          <li>Open inline_script calls that replace raw stat blocks in the inline script sub-view, showing the other version's raw block and call-site parameters</li>
+          <li>Add quick-open inline script buttons directly below code pane headers</li>
+          <li>Unify same-path overrides in object folders (such as common/districts) with cross-file object conflicts while keeping file-level warnings for trapped unique objects</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.4.0" date="2026-12-01">
       <description>
         <p>Direct game launch in Flatpak, bypassing the Paradox Launcher.</p>

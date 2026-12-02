@@ -64,6 +64,20 @@ impl InlineGroup {
 pub struct InlineScriptComparison {
     pub left: InlineScriptFile,
     pub right: InlineScriptFile,
+    /// True when `right` calls an `inline_script` where `left` has no
+    /// matching `inline_script` (e.g. a mod replaced a raw stat block).
+    pub replaces_stat_block: bool,
+    /// Parameters passed to `inline_script = { script = ... PARAM = val }`.
+    pub params: Vec<(String, String)>,
+}
+
+/// Context for the other side when one version replaces a raw stat block
+/// with an `inline_script`.
+#[derive(Debug, Clone, Copy)]
+pub struct ObjectContext<'a> {
+    pub source_label: &'a str,
+    pub file_path: &'a str,
+    pub text: &'a str,
 }
 
 /// Normalizes an inline script name (`\` -> `/`, trims quotes, leading `/`,
@@ -78,12 +92,18 @@ fn normalize_name(raw: &str) -> String {
 /// Extracts `inline_script` names referenced anywhere in `text`, in order
 /// of appearance (deduplicated case-insensitively).
 pub fn extract_calls(text: &str) -> Vec<String> {
+    extract_call_details(text).into_iter().map(|(name, _)| name).collect()
+}
+
+/// Extracts `inline_script` names and their call-site `PARAM = value`
+/// arguments, in order of appearance (deduplicated case-insensitively).
+pub fn extract_call_details(text: &str) -> Vec<(String, Vec<(String, String)>)> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
-    let mut push = |raw: &str| {
+    let mut push = |raw: &str, params: Vec<(String, String)>| {
         let name = normalize_name(raw);
         if !name.is_empty() && seen.insert(name.to_ascii_lowercase()) {
-            out.push(name);
+            out.push((name, params));
         }
     };
 
@@ -93,6 +113,8 @@ pub fn extract_calls(text: &str) -> Vec<String> {
         // Fallback for incomplete/edited script fragments.
         let mut in_inline_block = false;
         let mut depth = 0i32;
+        let mut pending_name: Option<String> = None;
+        let mut pending_params: Vec<(String, String)> = Vec::new();
         for line in text.lines() {
             let line = line.split('#').next().unwrap_or("").trim();
             if line.is_empty() {
@@ -105,19 +127,29 @@ pub fn extract_calls(text: &str) -> Vec<String> {
                     if v.starts_with('{') {
                         in_inline_block = true;
                         depth = 1;
+                        pending_name = None;
+                        pending_params.clear();
                     } else {
-                        push(v);
+                        push(v, Vec::new());
                     }
                     continue;
                 }
-                if in_inline_block && k.eq_ignore_ascii_case("script") {
-                    push(v);
+                if in_inline_block {
+                    if k.eq_ignore_ascii_case("script") {
+                        pending_name = Some(v.to_owned());
+                    } else if depth == 1 {
+                        pending_params.push((k.to_owned(), v.to_owned()));
+                    }
                 }
             }
             if in_inline_block {
                 depth += line.bytes().filter(|&b| b == b'{').count() as i32;
                 depth -= line.bytes().filter(|&b| b == b'}').count() as i32;
                 if depth <= 0 {
+                    if let Some(name) = pending_name.take() {
+                        push(&name, std::mem::take(&mut pending_params));
+                    }
+                    pending_params.clear();
                     in_inline_block = false;
                     depth = 0;
                 }
@@ -127,24 +159,45 @@ pub fn extract_calls(text: &str) -> Vec<String> {
     out
 }
 
-fn collect_from_entries(entries: &[Entry], push: &mut impl FnMut(&str)) {
+fn format_value(v: &Value) -> String {
+    match v {
+        Value::Scalar(s) => s.clone(),
+        Value::Block(entries) => {
+            let parts: Vec<String> = entries
+                .iter()
+                .map(|e| match e {
+                    Entry::Assign { key, value, .. } => format!("{key} = {}", format_value(value)),
+                    Entry::Item(v) => format_value(v),
+                })
+                .collect();
+            format!("{{ {} }}", parts.join(" "))
+        }
+    }
+}
+
+fn collect_from_entries(entries: &[Entry], push: &mut impl FnMut(&str, Vec<(String, String)>)) {
     for entry in entries {
         match entry {
             Entry::Assign { key, value, .. } => {
                 if key.eq_ignore_ascii_case("inline_script") {
                     match value {
-                        Value::Scalar(s) => push(s),
+                        Value::Scalar(s) => push(s, Vec::new()),
                         Value::Block(inner) => {
+                            let mut script_name: Option<&str> = None;
+                            let mut params = Vec::new();
                             for sub in inner {
-                                if let Entry::Assign {
-                                    key: k,
-                                    value: Value::Scalar(s),
-                                    ..
-                                } = sub
-                                    && k.eq_ignore_ascii_case("script")
-                                {
-                                    push(s);
+                                if let Entry::Assign { key: k, value: v, .. } = sub {
+                                    if k.eq_ignore_ascii_case("script") {
+                                        if let Value::Scalar(s) = v {
+                                            script_name = Some(s.as_str());
+                                        }
+                                    } else {
+                                        params.push((k.clone(), format_value(v)));
+                                    }
                                 }
+                            }
+                            if let Some(s) = script_name {
+                                push(s, params);
                             }
                             collect_from_entries(inner, push);
                         }
@@ -225,8 +278,15 @@ fn pair_score(left: &str, right: &str, li: usize, ri: usize) -> usize {
 ///    `right_roots` (e.g. an in-place override of a vanilla inline script).
 pub fn find_comparisons(left_text: &str, left_roots: &[(&str, &Path)], right_text: &str, right_roots: &[(&str, &Path)]) -> Vec<InlineScriptComparison> {
     let left_calls = extract_calls(left_text);
-    let right_calls = extract_calls(right_text);
-    let right_set: HashSet<String> = right_calls.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let right_details = extract_call_details(right_text);
+    let right_set: HashSet<String> = right_details.iter().map(|(s, _)| s.to_ascii_lowercase()).collect();
+    let params_for = |name: &str| -> Vec<(String, String)> {
+        right_details
+            .iter()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, p)| p.clone())
+            .unwrap_or_default()
+    };
 
     let mut comparisons = Vec::new();
 
@@ -236,18 +296,65 @@ pub fn find_comparisons(left_text: &str, left_roots: &[(&str, &Path)], right_tex
             && let (Some(l), Some(r)) = (read_inline_script(left_roots, name), read_inline_script(right_roots, name))
             && l.text.trim() != r.text.trim()
         {
-            comparisons.push(InlineScriptComparison { left: l, right: r });
+            comparisons.push(InlineScriptComparison {
+                left: l,
+                right: r,
+                replaces_stat_block: false,
+                params: params_for(name),
+            });
         }
     }
 
     // 2. Replaced scripts.
     for (l_name, r_name) in replaced_call_pairs(left_text, right_text) {
         if let (Some(l), Some(r)) = (read_inline_script(left_roots, &l_name), read_inline_script(right_roots, &r_name)) {
-            comparisons.push(InlineScriptComparison { left: l, right: r });
+            comparisons.push(InlineScriptComparison {
+                left: l,
+                right: r,
+                replaces_stat_block: false,
+                params: params_for(&r_name),
+            });
         }
     }
 
     comparisons
+}
+
+/// Finds inline scripts called in `right_text` that are not paired with any
+/// `inline_script` in `left_ctx.text` (e.g. when a mod replaces a raw stat
+/// block with an `inline_script`).
+pub fn find_unmatched_scripts(
+    left_ctx: ObjectContext<'_>,
+    right_text: &str,
+    right_roots: &[(&str, &Path)],
+    already_paired: &[InlineScriptComparison],
+) -> Vec<InlineScriptComparison> {
+    let left_set: HashSet<String> = extract_calls(left_ctx.text).into_iter().map(|s| s.to_ascii_lowercase()).collect();
+    let paired_set: HashSet<String> = already_paired.iter().map(|c| c.right.name.to_ascii_lowercase()).collect();
+
+    let mut out = Vec::new();
+    for (name, params) in extract_call_details(right_text) {
+        let lower = name.to_ascii_lowercase();
+        if left_set.contains(&lower) || paired_set.contains(&lower) {
+            continue;
+        }
+        let Some(right) = read_inline_script(right_roots, &name) else {
+            continue;
+        };
+        let left = InlineScriptFile {
+            name: right.name.clone(),
+            path: left_ctx.file_path.to_owned(),
+            source_label: left_ctx.source_label.to_owned(),
+            text: left_ctx.text.to_owned(),
+        };
+        out.push(InlineScriptComparison {
+            left,
+            right,
+            replaces_stat_block: true,
+            params,
+        });
+    }
+    out
 }
 
 /// Calls present on only one side, paired by name similarity and position.
@@ -715,5 +822,67 @@ imperialist = {
         let input = "not_inline_script = pop_faction_types/demands/imperialist";
         let result = rewrite_calls(input, &names);
         assert_eq!(result, input);
+    }
+
+    #[test]
+    fn extracts_call_details_with_parameters() {
+        let text = r#"
+building_clone_vats = {
+    inline_script = {
+        script = buildings/nomadic_cost_switch
+        REGULAR_RESOURCE = food
+        COST = 500
+    }
+    inline_script = vanilla/upkeep
+}
+"#;
+        let details = extract_call_details(text);
+        assert_eq!(
+            details,
+            vec![
+                (
+                    "buildings/nomadic_cost_switch".into(),
+                    vec![("REGULAR_RESOURCE".into(), "food".into()), ("COST".into(), "500".into())]
+                ),
+                ("vanilla/upkeep".into(), vec![]),
+            ]
+        );
+    }
+
+    #[test]
+    fn finds_unmatched_inline_scripts_replacing_stat_blocks() {
+        let dir = temp("unmatched");
+        let mod_a = dir.join("mod_a");
+        write(
+            &mod_a,
+            "common/inline_scripts/buildings/nomadic_cost_switch.txt",
+            "cost = { $REGULAR_RESOURCE$ = $COST$ }\n",
+        );
+
+        let raw_text = "building_clone_vats = { cost = { minerals = 500 } }";
+        let mod_text = r#"
+building_clone_vats = {
+    inline_script = {
+        script = buildings/nomadic_cost_switch
+        REGULAR_RESOURCE = food
+        COST = 500
+    }
+}
+"#;
+        let ctx = ObjectContext {
+            source_label: "Other Mod",
+            file_path: "common/buildings/01_buildings.txt",
+            text: raw_text,
+        };
+        let found = find_unmatched_scripts(ctx, mod_text, &[("Expanded", &mod_a)], &[]);
+        assert_eq!(found.len(), 1);
+        assert!(found[0].replaces_stat_block);
+        assert_eq!(found[0].left.source_label, "Other Mod");
+        assert_eq!(found[0].left.path, "common/buildings/01_buildings.txt");
+        assert_eq!(found[0].left.text, raw_text);
+        assert_eq!(found[0].right.name, "buildings/nomadic_cost_switch");
+        assert_eq!(found[0].params, vec![("REGULAR_RESOURCE".into(), "food".into()), ("COST".into(), "500".into())]);
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

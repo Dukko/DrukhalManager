@@ -307,15 +307,18 @@ mod tests {
             .collect();
         let report = conflicts::analyze(&inputs, None);
         assert!(report.skipped.is_empty(), "{:?}", report.skipped);
-        // Both zips ship common/buildings/b.txt; the Workshop one wins.
+        // Both zips ship common/buildings/b.txt, and the local zip defines
+        // `building_x` inside it which the Workshop's copy of b.txt omits.
         assert_eq!(report.files.len(), 1);
         assert_eq!(report.files[0].mods, [1, 2]);
-        // building_x is defined by the folder mod and inside the Workshop
-        // zip (the local zip's copy is in the b.txt that doesn't load).
-        assert_eq!(report.objects.len(), 1);
-        assert_eq!(report.objects[0].key, "building_x");
-        let defined_by: Vec<_> = report.objects[0].definitions.iter().map(|d| (d.mod_position, d.file.as_str())).collect();
-        assert_eq!(defined_by, [(0, "common/buildings/a.txt"), (2, "common/buildings/c.txt")]);
+        let keys: Vec<&str> = report.objects.iter().map(|o| o.key.as_str()).collect();
+        assert_eq!(keys, ["building_x", "building_y"]);
+        let bx = report.objects.iter().find(|o| o.key == "building_x").unwrap();
+        let defined_by: Vec<_> = bx.definitions.iter().map(|d| (d.mod_position, d.file.as_str())).collect();
+        assert_eq!(
+            defined_by,
+            [(0, "common/buildings/a.txt"), (1, "common/buildings/b.txt"), (2, "common/buildings/c.txt")]
+        );
 
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -363,21 +363,41 @@ pub(super) fn inline_differences(
         .filter_map(|(position, root)| Some((a.name(position), root.as_deref()?)))
         .collect();
     left.extend(game_dir.map(|dir| ("Vanilla", dir)));
+    let roots_for = |n: usize| -> Vec<(&str, &std::path::Path)> {
+        let mut r: Vec<(&str, &std::path::Path)> = Vec::new();
+        if let Some(&position) = positions.get(n)
+            && let Some(Some(root)) = a.roots.get(position)
+        {
+            r.push((a.name(position), root.as_path()));
+        }
+        r.extend(game_dir.map(|dir| ("Vanilla", dir)));
+        r
+    };
+    let other_for_winner = sources.iter().enumerate().find(|&(i, _)| Some(i) != winner).map(|(_, s)| s);
     sources
         .iter()
         .enumerate()
         .map(|(n, source)| {
+            let right = roots_for(n);
             if Some(n) == winner {
-                return Vec::new();
+                let Some(other) = other_for_winner else {
+                    return Vec::new();
+                };
+                let ctx = inline_scripts::ObjectContext {
+                    source_label: &other.label,
+                    file_path: &other.file,
+                    text: &other.text,
+                };
+                return inline_scripts::find_unmatched_scripts(ctx, &winning.text, &right, &[]);
             }
-            let mut right: Vec<(&str, &std::path::Path)> = Vec::new();
-            if let Some(&position) = positions.get(n)
-                && let Some(Some(root)) = a.roots.get(position)
-            {
-                right.push((a.name(position), root.as_path()));
-            }
-            right.extend(game_dir.map(|dir| ("Vanilla", dir)));
-            inline_scripts::find_comparisons(&winning.text, &left, &source.text, &right)
+            let mut comparisons = inline_scripts::find_comparisons(&winning.text, &left, &source.text, &right);
+            let ctx = inline_scripts::ObjectContext {
+                source_label: &winning.label,
+                file_path: &winning.file,
+                text: &winning.text,
+            };
+            comparisons.extend(inline_scripts::find_unmatched_scripts(ctx, &source.text, &right, &comparisons));
+            comparisons
         })
         .collect()
 }

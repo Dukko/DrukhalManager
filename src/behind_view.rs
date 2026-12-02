@@ -3185,6 +3185,8 @@ mod tests {
         state.inline = vec![InlineScriptComparison {
             left: file("MECR/cost", "Vanilla", "cost = 1\n"),
             right: file("MECR/cost", "Mod", "cost = 2\n"),
+            replaces_stat_block: false,
+            params: Vec::new(),
         }];
 
         let _ = state.update(&mut library, Message::OpenInline);
