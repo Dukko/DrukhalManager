@@ -381,6 +381,7 @@ enum Message {
     RunCommand(Command),
     CloseCommands,
     DismissNotice,
+    NoticeInput,
     ToggleHistory,
     CloseHistory,
     ClearHistory,
@@ -1047,6 +1048,7 @@ impl App {
             }
             Message::CloseCommands => self.command = None,
             Message::DismissNotice => self.notice = None,
+            Message::NoticeInput => {}
             Message::ToggleHistory if self.history_open => self.close_history(),
             Message::ToggleHistory => {
                 self.history_open = true;
@@ -1362,16 +1364,31 @@ impl App {
             Mode::Conflicts => self.conflicts.view(&self.library, p).map(Message::Conflicts),
         };
         let status: Element<'_, Message> = match &self.notice {
-            Some((message, error)) => row![
-                text(message.as_str()).size(12).color(c(if *error { p.error } else { p.on_window })),
-                button(text(t!("Dismiss")).size(12))
-                    .padding([2, 8])
-                    .on_press(Message::DismissNotice)
-                    .style(move |_, s| ghost(p.muted, s)),
-            ]
-            .spacing(8)
-            .align_y(iced::Center)
-            .into(),
+            Some((message, error)) => {
+                let tone = if *error { p.error } else { p.on_window };
+                row![
+                    text_input("", message.as_str())
+                        .on_input(|_| Message::NoticeInput)
+                        .size(12)
+                        .padding(0)
+                        .width(Fill)
+                        .style(move |_, _| text_input::Style {
+                            background: Background::Color(Color::TRANSPARENT),
+                            border: iced::Border::default(),
+                            icon: c(p.muted),
+                            placeholder: c(p.muted),
+                            value: c(tone),
+                            selection: c(p.secondary),
+                        }),
+                    button(text(t!("Dismiss")).size(12))
+                        .padding([2, 8])
+                        .on_press(Message::DismissNotice)
+                        .style(move |_, s| ghost(p.muted, s)),
+                ]
+                .spacing(8)
+                .align_y(iced::Center)
+                .into()
+            }
             None => text(match self.mode {
                 Mode::Mods => self.mods.status(&self.library),
                 Mode::Conflicts => self.conflicts.status_line(&self.library),
