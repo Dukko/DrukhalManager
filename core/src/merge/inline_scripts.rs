@@ -327,7 +327,9 @@ pub fn find_unmatched_scripts(
     left_ctx: ObjectContext<'_>,
     right_text: &str,
     right_roots: &[(&str, &Path)],
+    fallback_roots: &[(&str, &Path)],
     already_paired: &[InlineScriptComparison],
+    include_shared: bool,
 ) -> Vec<InlineScriptComparison> {
     let left_set: HashSet<String> = extract_calls(left_ctx.text).into_iter().map(|s| s.to_ascii_lowercase()).collect();
     let paired_set: HashSet<String> = already_paired.iter().map(|c| c.right.name.to_ascii_lowercase()).collect();
@@ -335,22 +337,32 @@ pub fn find_unmatched_scripts(
     let mut out = Vec::new();
     for (name, params) in extract_call_details(right_text) {
         let lower = name.to_ascii_lowercase();
-        if left_set.contains(&lower) || paired_set.contains(&lower) {
+        let in_left = left_set.contains(&lower);
+        if paired_set.contains(&lower) || (in_left && !include_shared) {
             continue;
         }
-        let Some(right) = read_inline_script(right_roots, &name) else {
+        let Some(right) = read_inline_script(right_roots, &name).or_else(|| read_inline_script(fallback_roots, &name)) else {
             continue;
         };
-        let left = InlineScriptFile {
-            name: right.name.clone(),
-            path: left_ctx.file_path.to_owned(),
-            source_label: left_ctx.source_label.to_owned(),
-            text: left_ctx.text.to_owned(),
+        let left = if in_left {
+            read_inline_script(fallback_roots, &name).unwrap_or_else(|| InlineScriptFile {
+                name: right.name.clone(),
+                path: left_ctx.file_path.to_owned(),
+                source_label: left_ctx.source_label.to_owned(),
+                text: left_ctx.text.to_owned(),
+            })
+        } else {
+            InlineScriptFile {
+                name: right.name.clone(),
+                path: left_ctx.file_path.to_owned(),
+                source_label: left_ctx.source_label.to_owned(),
+                text: left_ctx.text.to_owned(),
+            }
         };
         out.push(InlineScriptComparison {
             left,
             right,
-            replaces_stat_block: true,
+            replaces_stat_block: !in_left,
             params,
         });
     }
@@ -874,7 +886,7 @@ building_clone_vats = {
             file_path: "common/buildings/01_buildings.txt",
             text: raw_text,
         };
-        let found = find_unmatched_scripts(ctx, mod_text, &[("Expanded", &mod_a)], &[]);
+        let found = find_unmatched_scripts(ctx, mod_text, &[("Expanded", &mod_a)], &[], &[], false);
         assert_eq!(found.len(), 1);
         assert!(found[0].replaces_stat_block);
         assert_eq!(found[0].left.source_label, "Other Mod");

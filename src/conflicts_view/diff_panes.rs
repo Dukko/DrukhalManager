@@ -388,7 +388,7 @@ pub(super) fn inline_differences(
                     file_path: &other.file,
                     text: &other.text,
                 };
-                return inline_scripts::find_unmatched_scripts(ctx, &winning.text, &right, &[]);
+                return inline_scripts::find_unmatched_scripts(ctx, &winning.text, &right, &left, &[], false);
             }
             let mut comparisons = inline_scripts::find_comparisons(&winning.text, &left, &source.text, &right);
             let ctx = inline_scripts::ObjectContext {
@@ -396,7 +396,7 @@ pub(super) fn inline_differences(
                 file_path: &winning.file,
                 text: &winning.text,
             };
-            comparisons.extend(inline_scripts::find_unmatched_scripts(ctx, &source.text, &right, &comparisons));
+            comparisons.extend(inline_scripts::find_unmatched_scripts(ctx, &source.text, &right, &left, &comparisons, true));
             comparisons
         })
         .collect()
