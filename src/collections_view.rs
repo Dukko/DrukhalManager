@@ -533,19 +533,15 @@ impl State {
                             }
                             NameAction::Rename => {
                                 let from = library.collections.active.clone();
-                                match library.collections.rename(&from, &name) {
-                                    Some(to) if to != from => match library.save_collections() {
-                                        Ok(()) => {
-                                            match launcher_db::rename(&library.user_dir, &collections::playset_name(&from), &collections::playset_name(&to)) {
-                                                Ok(()) => Some((tf!("Renamed “{from}” to “{to}”", from = from, to = to), false)),
-                                                Err(e) => {
-                                                    Some((tf!("Renamed, but the Paradox Launcher's playset kept its old name: {error}", error = e), true))
-                                                }
-                                            }
+                                match library.rename_collection(&name) {
+                                    Ok(Some(to)) => {
+                                        match launcher_db::rename(&library.user_dir, &collections::playset_name(&from), &collections::playset_name(&to)) {
+                                            Ok(()) => Some((tf!("Renamed “{from}” to “{to}”", from = from, to = to), false)),
+                                            Err(e) => Some((tf!("Renamed, but the Paradox Launcher's playset kept its old name: {error}", error = e), true)),
                                         }
-                                        Err(e) => Some((e, true)),
-                                    },
-                                    _ => None,
+                                    }
+                                    Ok(None) => None,
+                                    Err(e) => Some((e, true)),
                                 }
                             }
                         };

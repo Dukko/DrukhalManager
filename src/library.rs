@@ -1010,6 +1010,31 @@ impl Library {
         Ok(name)
     }
 
+    /// Renames the active collection to `to` (disambiguating if needed) and
+    /// updates its patch mod's descriptors and in-memory name. Returns the
+    /// new name when it actually changed.
+    pub fn rename_collection(&mut self, to: &str) -> Result<Option<String>, String> {
+        let from = self.collections.active.clone();
+        let Some(to) = self.collections.rename(&from, to) else {
+            return Ok(None);
+        };
+        if to == from {
+            return Ok(None);
+        }
+        self.save_collections()?;
+        let target = self.patch_target();
+        if let Err(e) = patch::link(&self.user_dir, &target) {
+            diagnostics::log!("patch", "Could not rename the merged patch descriptor: {e}");
+        }
+        let patch_id = target.id();
+        if let Some(m) = self.state.mods.iter_mut().find(|m| m.id == patch_id) {
+            m.descriptor.name = target.name.clone();
+        }
+        self.recheck();
+        self.open_patch();
+        Ok(Some(to))
+    }
+
     /// Makes `name` active and its mods the load order, saving what was
     /// there first. Unlike `switch_collection`, it doesn't return early
     /// when `name` is already active: the collection itself just changed.
@@ -1561,5 +1586,37 @@ mod tests {
 
         assert_eq!(library.collections.get(&other).unwrap().patch_dir, Some(PathBuf::from("/extra")));
         assert_eq!(library.collections.get(&active).unwrap().patch_dir, None);
+    }
+
+    #[test]
+    fn renaming_a_collection_renames_its_patch_mod_immediately() {
+        let (root, mut library) = with_patch("rename-patch");
+        let active = library.collections.active.clone();
+        library.collections.get_mut(&active).unwrap().patch = Some("drukhal_patch_test".to_owned());
+        let target = library.patch_target();
+        library.state = State::new(vec![Mod {
+            id: target.id(),
+            descriptor: mods::Descriptor {
+                name: target.name.clone(),
+                ..Default::default()
+            },
+            content: Some(target.root(&library.user_dir)),
+            source: mods::Source::Local,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        }]);
+
+        let renamed = library.rename_collection("Ironman").unwrap();
+
+        assert_eq!(renamed.as_deref(), Some("Ironman"));
+        assert_eq!(library.patch.as_ref().unwrap().target().name, "Ironman (Patch)");
+        assert_eq!(library.state.mods[0].descriptor.name, "Ironman (Patch)");
+        let inner = std::fs::read_to_string(target.root(&library.user_dir).join("descriptor.mod")).unwrap();
+        let outer = std::fs::read_to_string(library.user_dir.join(target.id())).unwrap();
+        assert!(inner.contains("name=\"Ironman (Patch)\""), "inner descriptor: {inner}");
+        assert!(outer.contains("name=\"Ironman (Patch)\""), "outer descriptor: {outer}");
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }
