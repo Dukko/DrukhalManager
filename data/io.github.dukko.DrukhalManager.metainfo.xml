@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.4.0" date="2026-12-01">
+      <description>
+        <p>Direct game launch in Flatpak, bypassing the Paradox Launcher.</p>
+        <ul>
+          <li>Launch Stellaris directly on the host via flatpak-spawn in Flatpak builds instead of opening the Paradox Launcher through Steam</li>
+          <li>Fall back to Steam if host spawning is unavailable</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.3.0" date="2026-12-01">
       <description>
         <p>Direct in-app update button in Preferences and selectable status notice text.</p>

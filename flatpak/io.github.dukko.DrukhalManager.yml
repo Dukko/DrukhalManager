@@ -18,6 +18,9 @@ finish-args:
   - --device=dri
   # AI merging talks to the provider chosen in Preferences.
   - --share=network
+  # Launch Stellaris directly on the host via flatpak-spawn, bypassing the
+  # Paradox launcher.
+  - --talk-name=org.freedesktop.Flatpak
   # Stellaris' data (~/.local/share/Paradox Interactive), Steam and its
   # libraries (often elsewhere in the home folder), and mod folders.
   - --filesystem=home

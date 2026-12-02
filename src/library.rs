@@ -249,9 +249,9 @@ impl Library {
         Ok(tf!("Started the collection “{name}” from this load order", name = name))
     }
 
-    /// Saves if needed and starts the game: through Steam in the Flatpak
-    /// (which can't start it itself), else directly with the launch
-    /// options from Preferences.
+    /// Saves if needed and starts the game directly with the launch options
+    /// from Preferences (via `flatpak-spawn --host` in the Flatpak, falling
+    /// back to Steam if host spawning is unavailable).
     pub fn launch(&mut self, resume: bool) -> Result<String, String> {
         let Some(game) = self.game.clone() else {
             return Err(t!("Stellaris wasn't found. Set where it is in Preferences."));
@@ -265,25 +265,30 @@ impl Library {
             self.state.enabled.len(),
             if resume { ", continuing the last save" } else { "" }
         );
-        if platform::is_flatpak() {
-            let id = steam::STELLARIS_APP_ID;
-            let uri = if resume {
-                format!("steam://run/{id}//{}/", game::CONTINUE)
-            } else {
-                format!("steam://rungameid/{id}")
-            };
-            platform::open(&uri).map_err(|e| tf!("Could not start Stellaris: {error}", error = e))?;
-            return Ok(t!("Starting Stellaris through Steam…"));
-        }
         let mut extra = game::parse_launch_args(&self.settings.game.launch_args)
             .map_err(|error| tf!("Check the game launch options in Preferences: {error}", error = error))?;
         if resume {
             extra.push(game::CONTINUE.to_owned());
         }
-        let mut child = game.launch(&extra).map_err(|e| tf!("Could not start Stellaris: {error}", error = e))?;
-        // Reaped when the game exits.
-        std::thread::spawn(move || drop(child.wait()));
-        Ok(t!("Starting Stellaris…"))
+        match game.launch(&extra) {
+            Ok(mut child) => {
+                // Reaped when the game exits.
+                std::thread::spawn(move || drop(child.wait()));
+                Ok(t!("Starting Stellaris…"))
+            }
+            Err(e) if platform::is_flatpak() => {
+                diagnostics::log!("game", "Host launch failed ({e}), falling back to Steam");
+                let id = steam::STELLARIS_APP_ID;
+                let uri = if resume {
+                    format!("steam://run/{id}//{}/", game::CONTINUE)
+                } else {
+                    format!("steam://rungameid/{id}")
+                };
+                platform::open(&uri).map_err(|err| tf!("Could not start Stellaris: {error}", error = err))?;
+                Ok(t!("Starting Stellaris through Steam…"))
+            }
+            Err(e) => Err(tf!("Could not start Stellaris: {error}", error = e)),
+        }
     }
 
     pub fn mod_at(&self, i: usize) -> &Mod {

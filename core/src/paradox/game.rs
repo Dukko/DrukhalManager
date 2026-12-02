@@ -5,6 +5,7 @@
 //! as Irony Mod Manager's `GameService` does
 //! (MIT, © 2020 Mario, https://github.com/bcssov/IronyModManager).
 
+use std::ffi::OsString;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -79,13 +80,30 @@ impl GameInstall {
     /// running.
     /// `extra` arguments follow the launcher's.
     pub fn launch(&self, extra: &[String]) -> io::Result<std::process::Child> {
-        Command::new(&self.exe)
-            .args(&self.args)
+        self.launch_command(extra, crate::platform::is_flatpak()).spawn()
+    }
+
+    fn launch_command(&self, extra: &[String], flatpak: bool) -> Command {
+        if flatpak {
+            let mut dir_arg = OsString::from("--directory=");
+            dir_arg.push(&self.dir);
+            let mut cmd = Command::new("flatpak-spawn");
+            cmd.arg("--host")
+                .arg(dir_arg)
+                .arg(format!("--env=SteamAppId={STELLARIS_APP_ID}"))
+                .arg(format!("--env=SteamGameId={STELLARIS_APP_ID}"))
+                .arg(&self.exe)
+                .args(&self.args)
+                .args(extra);
+            return cmd;
+        }
+        let mut cmd = Command::new(&self.exe);
+        cmd.args(&self.args)
             .args(extra)
             .current_dir(&self.dir)
             .env("SteamAppId", STELLARIS_APP_ID.to_string())
-            .env("SteamGameId", STELLARIS_APP_ID.to_string())
-            .spawn()
+            .env("SteamGameId", STELLARIS_APP_ID.to_string());
+        cmd
     }
 }
 
@@ -201,5 +219,38 @@ mod tests {
         assert!(from_executable(&dir.join("missing")).is_err());
 
         std::fs::remove_dir_all(lib).unwrap();
+    }
+
+    #[test]
+    fn launch_command_builds_native_and_flatpak() {
+        let game = GameInstall {
+            dir: PathBuf::from("/games/Stellaris"),
+            exe: PathBuf::from("/games/Stellaris/stellaris"),
+            args: vec!["-gdpr-compliant".to_owned()],
+            version: None,
+        };
+        let extra = vec!["--continuelastsave".to_owned()];
+
+        let native = game.launch_command(&extra, false);
+        assert_eq!(native.get_program(), "/games/Stellaris/stellaris");
+        assert_eq!(native.get_current_dir(), Some(Path::new("/games/Stellaris")));
+        let native_args: Vec<_> = native.get_args().collect();
+        assert_eq!(native_args, ["-gdpr-compliant", "--continuelastsave"]);
+
+        let flatpak = game.launch_command(&extra, true);
+        assert_eq!(flatpak.get_program(), "flatpak-spawn");
+        let flatpak_args: Vec<_> = flatpak.get_args().collect();
+        assert_eq!(
+            flatpak_args,
+            [
+                "--host",
+                "--directory=/games/Stellaris",
+                "--env=SteamAppId=281990",
+                "--env=SteamGameId=281990",
+                "/games/Stellaris/stellaris",
+                "-gdpr-compliant",
+                "--continuelastsave",
+            ]
+        );
     }
 }
