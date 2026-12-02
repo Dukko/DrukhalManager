@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.3.0" date="2026-12-01">
+      <description>
+        <p>Direct in-app update button in Preferences and selectable status notice text.</p>
+        <ul>
+          <li>Add an Update button directly in Preferences > Updates</li>
+          <li>Make the bottom status notice text selectable so commands and messages can be copied</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.2.0" date="2026-12-01">
       <description>
         <p>Internal module cleanup for the AI merger and conflict resolver, with no user-facing changes.</p>
