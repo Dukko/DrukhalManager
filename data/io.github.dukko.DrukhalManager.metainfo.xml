@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.5.2" date="2026-12-03">
+      <description>
+        <p>Responsive card grid and Delete all action in the merged patch view, plus progress feedback when merging a collection.</p>
+        <ul>
+          <li>Reflow merged patch entries into a responsive card grid that fills the window width</li>
+          <li>Add a Delete all button with confirmation to clear the merged patch after taking a backup</li>
+          <li>Show a progress bar when merging a collection into a single mod</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.5.1" date="2026-12-02">
       <description>
         <p>Quick Keep action for out-of-date merges and broader inline script discovery.</p>

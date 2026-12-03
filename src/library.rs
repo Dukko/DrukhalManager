@@ -545,6 +545,20 @@ impl Library {
         self.remove_entries(&entries)
     }
 
+    /// Takes every merge (objects and files) out of the patch with one backup.
+    pub fn remove_all_merges(&mut self) -> Result<String, String> {
+        let Some(patch) = &self.patch else {
+            return Err(t!("No merged patch yet"));
+        };
+        let mut entries: Vec<(Option<(String, String)>, String)> = patch
+            .merges()
+            .iter()
+            .map(|m| (Some((m.category.clone(), m.key.clone())), m.file.clone()))
+            .collect();
+        entries.extend(patch.files().iter().map(|f| (None, f.path.clone())));
+        self.remove_entries(&entries)
+    }
+
     fn remove_entries(&mut self, entries: &[(Option<(String, String)>, String)]) -> Result<String, String> {
         self.writable_patch()?;
         if entries.is_empty() {
@@ -1427,6 +1441,27 @@ mod tests {
         assert_eq!(message, "Removed 2 merges from the patch");
         assert_eq!(snapshot::list(&library.backup_dir, &target).len(), 1);
         assert!(!library.merged("common/buildings", "lab") && !library.merged("common/buildings", "farm"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn removing_all_merges_clears_objects_and_files_with_one_backup() {
+        let (root, mut library) = with_patch("remove-all");
+        let target = library.patch.as_ref().unwrap().target().clone();
+        let user_dir = library.user_dir.clone();
+        library
+            .patch
+            .as_mut()
+            .unwrap()
+            .save_file(&user_dir, None, "gfx/test.dds", b"dds", vec![])
+            .unwrap();
+
+        let message = library.remove_all_merges().unwrap();
+
+        assert_eq!(message, "Removed 2 merges from the patch");
+        assert_eq!(snapshot::list(&library.backup_dir, &target).len(), 1);
+        let patch = library.patch.as_ref().unwrap();
+        assert!(patch.merges().is_empty() && patch.files().is_empty());
         std::fs::remove_dir_all(root).unwrap();
     }
 

@@ -646,6 +646,8 @@ pub struct State {
     /// A Merge All with AI is open or running; only one at a time.
     merge_all_busy: bool,
     lookup: String,
+    /// Awaiting confirmation to delete every merge from the patch.
+    confirm_clear_patch: bool,
     ignore_rules: crate::ignore_rules_view::State,
     pub(crate) behind: crate::behind_view::State,
     order: crate::order_check_view::State,
@@ -788,6 +790,9 @@ pub enum Message {
     /// Patches view actions, by index into the library's stale list or,
     /// for removal, the merge itself.
     RemoveMerge(Option<(String, String)>, String),
+    AskClearPatch,
+    ConfirmClearPatch,
+    CancelClearPatch,
     KeepMerge(usize),
     UpdatePick(usize),
     /// Open a merge from the patch in the queue.
@@ -873,6 +878,7 @@ impl State {
             merging_simple: false,
             merge_all_busy: false,
             lookup: String::new(),
+            confirm_clear_patch: false,
             ignore_rules: crate::ignore_rules_view::State::new(),
             behind: crate::behind_view::State::new(),
             order: crate::order_check_view::State::new(),
@@ -924,6 +930,7 @@ impl State {
         let task = match message {
             Message::View(v) => {
                 self.view = v;
+                self.confirm_clear_patch = false;
                 self.load_tool(library)
             }
             Message::Filter(f) => {
@@ -1732,7 +1739,24 @@ impl State {
                 Task::none()
             }
             Message::RemoveMerge(object, path) => {
+                self.confirm_clear_patch = false;
                 notice = Some(match library.remove_merge(object.as_ref(), &path) {
+                    Ok(m) => (m, false),
+                    Err(e) => (e, true),
+                });
+                Task::none()
+            }
+            Message::AskClearPatch => {
+                self.confirm_clear_patch = true;
+                Task::none()
+            }
+            Message::CancelClearPatch => {
+                self.confirm_clear_patch = false;
+                Task::none()
+            }
+            Message::ConfirmClearPatch => {
+                self.confirm_clear_patch = false;
+                notice = Some(match library.remove_all_merges() {
                     Ok(m) => (m, false),
                     Err(e) => (e, true),
                 });

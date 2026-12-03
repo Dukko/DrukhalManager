@@ -1871,13 +1871,11 @@ impl State {
                 .iter()
                 .position(|s| s.object.as_ref() == object && (object.is_some() || s.path.eq_ignore_ascii_case(path)))
         };
-        let entry = |title: String, subtitle: String, object: Option<(String, String)>, path: String| -> Element<'a, Message> {
+        let entry = move |title: String, subtitle: String, object: Option<(String, String)>, path: String| -> Element<'a, Message> {
             let stale = stale_of(object.as_ref(), &path);
             let mut actions = row![].spacing(6).align_y(iced::Center);
-            let mut reasons: Element<'a, Message> = space().into();
             if let Some(at) = stale {
                 let s = &library.stale[at];
-                reasons = text(s.reasons.join(" ")).size(12).color(c(p.warning)).into();
                 if s.pick.is_some() {
                     actions = actions.push(
                         button(text(t!("Take the new version")).size(12))
@@ -1910,51 +1908,115 @@ impl State {
             } else {
                 chip(t!("up to date"), p.success)
             };
-            container(
-                column![
-                    row![
-                        column![text(title).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))]
-                            .spacing(3)
-                            .width(Fill),
-                        mark,
-                        actions
-                    ]
-                    .spacing(12)
+            let mut body = column![
+                row![text(title).font(MONO).size(13).wrapping(text::Wrapping::Glyph).width(Fill), mark,]
+                    .spacing(8)
                     .align_y(iced::Center),
-                    reasons
-                ]
-                .spacing(6),
-            )
-            .padding([12, 16])
-            .style(move |_| panel(p))
+                text(subtitle).size(11).color(c(p.muted)).wrapping(text::Wrapping::WordOrGlyph),
+            ]
+            .spacing(4);
+            if let Some(at) = stale {
+                let reasons = library.stale[at].reasons.join(" ");
+                if !reasons.is_empty() {
+                    body = body.push(text(reasons).size(12).color(c(p.warning)));
+                }
+            }
+            body = body.push(container(actions.wrap()).width(Fill).align_x(iced::alignment::Horizontal::Right));
+            container(body).padding([12, 14]).width(Fill).style(move |_| panel(p)).into()
+        };
+        let total = patch.merges().len() + patch.files().len();
+        let stale_count = library.stale.iter().filter(|s| !s.untracked).count();
+        let grid: Element<'a, Message> = if total == 0 {
+            text(t!("Nothing merged yet.")).size(13).color(c(p.muted)).into()
+        } else {
+            iced::widget::responsive(move |size| {
+                let min_card = 360.0;
+                let gap = 10.0;
+                let avail = (size.width - 14.0).max(min_card);
+                let cols = ((avail + gap) / (min_card + gap)).floor().max(1.0) as usize;
+                let mut cards: Vec<Element<'a, Message>> = Vec::with_capacity(total);
+                for m in patch.merges() {
+                    cards.push(entry(
+                        m.key.clone(),
+                        format!("{} · {}", m.category, m.sources.join(", ")),
+                        Some((m.category.clone(), m.key.clone())),
+                        m.file.clone(),
+                    ));
+                }
+                for f in patch.files() {
+                    cards.push(entry(f.path.clone(), f.sources.join(", "), None, f.path.clone()));
+                }
+                let mut rows = column![].spacing(gap).padding(iced::Padding {
+                    right: 12.0,
+                    ..Default::default()
+                });
+                let mut iter = cards.into_iter();
+                loop {
+                    let mut r = row![].spacing(gap).align_y(iced::alignment::Vertical::Top);
+                    let mut count = 0;
+                    for _ in 0..cols {
+                        if let Some(card_el) = iter.next() {
+                            r = r.push(card_el);
+                            count += 1;
+                        } else if count > 0 {
+                            r = r.push(space().width(Fill));
+                        }
+                    }
+                    if count == 0 {
+                        break;
+                    }
+                    rows = rows.push(r);
+                }
+                scrollable(rows).height(Fill).into()
+            })
+            .height(Fill)
             .into()
         };
-        let mut list = column![].spacing(8);
-        let stale_count = library.stale.iter().filter(|s| !s.untracked).count();
-        for m in patch.merges() {
-            list = list.push(entry(
-                m.key.clone(),
-                format!("{} · {}", m.category, m.sources.join(", ")),
-                Some((m.category.clone(), m.key.clone())),
-                m.file.clone(),
-            ));
-        }
-        for f in patch.files() {
-            list = list.push(entry(f.path.clone(), f.sources.join(", "), None, f.path.clone()));
-        }
-        if patch.merges().is_empty() && patch.files().is_empty() {
-            list = list.push(text(t!("Nothing merged yet.")).size(13).color(c(p.muted)));
-        }
         let target = patch.target();
+        let mut header = row![
+            text(target.name.as_str()).size(20),
+            space().width(Fill),
+            text(tnf!("{count} changed since merged", "{count} changed since merged", count = stale_count))
+                .size(12)
+                .color(c(if stale_count > 0 { p.warning } else { p.muted })),
+        ]
+        .spacing(12)
+        .align_y(iced::Center);
+        if total > 0 {
+            if self.confirm_clear_patch {
+                header = header.push(
+                    button(
+                        text(tnf!("Delete {count} merge?", "Delete all {count} merges?", count = total))
+                            .size(12)
+                            .color(c(p.on_accent)),
+                    )
+                    .padding([6, 12])
+                    .on_press(Message::ConfirmClearPatch)
+                    .style(move |_, st| pill(p.error, p.on_accent, st)),
+                );
+                header = header.push(
+                    button(text(t!("Cancel")).size(12))
+                        .padding([6, 12])
+                        .on_press(Message::CancelClearPatch)
+                        .style(move |_, st| ghost(p.on_window, st)),
+                );
+            } else {
+                header = header.push(
+                    button(text(t!("Delete all")).size(12).color(c(p.error)))
+                        .padding([6, 12])
+                        .on_press(Message::AskClearPatch)
+                        .style(move |_, st| ghost(p.error, st)),
+                );
+            }
+        }
         container(
             column![
-                row![text(target.name.as_str()).size(20), space().width(Fill), text(tnf!("{count} changed since merged", "{count} changed since merged", count = stale_count)).size(12).color(c(if stale_count > 0 { p.warning } else { p.muted }))].align_y(iced::Center),
+                header,
                 text(t!("The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again.")).size(13).color(c(p.muted)),
                 self.bulk_bar(library, p),
-                scrollable(list).height(Fill),
+                grid,
             ]
-            .spacing(12)
-            .max_width(900),
+            .spacing(12),
         )
         .padding(20)
         .width(Fill)
