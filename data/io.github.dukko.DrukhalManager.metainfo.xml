@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.0" date="2026-12-03">
+      <description>
+        <p>Add `dmctl` headless CLI and stdio MCP server for automated patch management and crash bisecting.</p>
+        <ul>
+          <li>Add `dmctl` CLI with `status`, `scan`, `freshness`, `validate`, `rebuild`, `stash`, `restore`, and `crash` subcommands</li>
+          <li>Add `dmctl mcp` stdio JSON-RPC server with read-only vs confirmed mutating tools</li>
+          <li>Add collection locking, running-process guard, and atomic timestamped `.tar.gz` backups</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.6.1" date="2026-12-03">
       <description>
         <p>Unify override sort prefixes, prevent intra-patch full-file conflicts, and add a patch validate command with freshness checks.</p>

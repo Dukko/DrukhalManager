@@ -1047,25 +1047,76 @@ impl Library {
     }
 
     /// Renames the active collection to `to` (disambiguating if needed) and
-    /// updates its patch mod's descriptors and in-memory name. Returns the
-    /// new name when it actually changed.
+    /// updates its patch folder, descriptors, backups, and in-memory state.
+    /// Returns the new name when it actually changed.
     pub fn rename_collection(&mut self, to: &str) -> Result<Option<String>, String> {
         let from = self.collections.active.clone();
+        let old_patch = self.collections.get(&from).and_then(|c| c.patch.clone().map(|f| (f, c.patch_dir.clone())));
         let Some(to) = self.collections.rename(&from, to) else {
             return Ok(None);
         };
         if to == from {
             return Ok(None);
         }
+        self.state.rename_collection(&from, &to);
+        if let Some((old_folder, patch_dir)) = old_patch {
+            let old_target = Target::new(&old_folder, &from).in_dir(patch_dir.clone());
+            let new_folder = patch::folder_for(&to, |f| {
+                if f == old_folder {
+                    return false;
+                }
+                let candidate = Target::new(f, &to).in_dir(patch_dir.clone());
+                candidate.root(&self.user_dir).exists()
+                    || self.user_dir.join(candidate.id()).exists()
+                    || self.collections.list.iter().any(|c| c.name != to && c.patch.as_deref() == Some(f))
+            });
+            let new_target = Target::new(&new_folder, &to).in_dir(patch_dir);
+            if let Err(e) = patch::rename(&self.user_dir, &old_target, &new_target) {
+                diagnostics::log!("patch", "Could not rename the merged patch: {e}");
+                let fallback = Target::new(&old_folder, &to).in_dir(new_target.dir.clone());
+                if let Err(e) = patch::link(&self.user_dir, &fallback) {
+                    diagnostics::log!("patch", "Could not rename the merged patch descriptor: {e}");
+                }
+                self.state.rename_mod(&old_target.id(), &old_target.id(), &fallback.name, None);
+            } else {
+                let (old_id, new_id) = (old_target.id(), new_target.id());
+                if let Some(c) = self.collections.get_mut(&to) {
+                    c.patch = Some(new_folder);
+                    if old_id != new_id {
+                        for id in &mut c.mods {
+                            if *id == old_id {
+                                *id = new_id.clone();
+                            }
+                        }
+                        if c.names.remove(&old_id).is_some() {
+                            c.names.insert(new_id.clone(), new_target.name.clone());
+                        }
+                    } else if c.names.contains_key(&new_id) {
+                        c.names.insert(new_id.clone(), new_target.name.clone());
+                    }
+                }
+                let content = new_target.root(&self.user_dir).is_dir().then(|| new_target.root(&self.user_dir));
+                self.state.rename_mod(&old_id, &new_id, &new_target.name, content);
+                if old_id != new_id {
+                    if let Err(e) = snapshot::rename(&self.backup_dir, &old_target, &new_target) {
+                        diagnostics::log!("patch", "Could not rename the merged patch backups: {e}");
+                    }
+                    if let Ok(mut dlc) = mods::load_order::DlcLoad::read(&self.user_dir)
+                        && dlc.enabled_mods.iter().any(|id| id == &old_id)
+                    {
+                        for id in &mut dlc.enabled_mods {
+                            if *id == old_id {
+                                *id = new_id.clone();
+                            }
+                        }
+                        if let Err(e) = mods::load_order::save(&self.user_dir, &self.backup_dir, &dlc.enabled_mods) {
+                            diagnostics::log!("patch", "Could not update load order for renamed patch: {e}");
+                        }
+                    }
+                }
+            }
+        }
         self.save_collections()?;
-        let target = self.patch_target();
-        if let Err(e) = patch::link(&self.user_dir, &target) {
-            diagnostics::log!("patch", "Could not rename the merged patch descriptor: {e}");
-        }
-        let patch_id = target.id();
-        if let Some(m) = self.state.mods.iter_mut().find(|m| m.id == patch_id) {
-            m.descriptor.name = target.name.clone();
-        }
         self.recheck();
         self.open_patch();
         Ok(Some(to))
@@ -1663,16 +1714,19 @@ mod tests {
         let (root, mut library) = with_patch("rename-patch");
         let active = library.collections.active.clone();
         library.collections.get_mut(&active).unwrap().patch = Some("drukhal_patch_test".to_owned());
-        let target = library.patch_target();
+        let old_target = library.patch_target();
+        library.collections.get_mut(&active).unwrap().mods.push(old_target.id());
+        mods::load_order::save(&library.user_dir, &library.backup_dir, &[old_target.id()]).unwrap();
+        snapshot::take(&library.user_dir, &old_target, &library.backup_dir, "test").unwrap();
         library.state = State::new(vec![Mod {
-            id: target.id(),
+            id: old_target.id(),
             descriptor: mods::Descriptor {
-                name: target.name.clone(),
+                name: old_target.name.clone(),
                 ..Default::default()
             },
-            content: Some(target.root(&library.user_dir)),
+            content: Some(old_target.root(&library.user_dir)),
             source: mods::Source::Local,
-            load_position: None,
+            load_position: Some(0),
             error: None,
             steam: None,
             requires: Vec::new(),
@@ -1680,13 +1734,27 @@ mod tests {
 
         let renamed = library.rename_collection("Ironman").unwrap();
 
+        let new_target = library.patch_target();
         assert_eq!(renamed.as_deref(), Some("Ironman"));
+        assert_eq!(new_target.folder, "drukhal_patch_ironman");
+        assert_eq!(library.collections.active().patch.as_deref(), Some("drukhal_patch_ironman"));
+        assert_eq!(library.collections.active().mods, [new_target.id()]);
         assert_eq!(library.patch.as_ref().unwrap().target().name, "Ironman (Patch)");
+        assert_eq!(library.patch.as_ref().unwrap().target().folder, "drukhal_patch_ironman");
+        assert_eq!(library.state.mods[0].id, new_target.id());
         assert_eq!(library.state.mods[0].descriptor.name, "Ironman (Patch)");
-        let inner = std::fs::read_to_string(target.root(&library.user_dir).join("descriptor.mod")).unwrap();
-        let outer = std::fs::read_to_string(library.user_dir.join(target.id())).unwrap();
+        assert_eq!(library.state.mods[0].content.as_deref(), Some(new_target.root(&library.user_dir).as_path()));
+        assert!(!old_target.root(&library.user_dir).exists());
+        assert!(!library.user_dir.join(old_target.id()).exists());
+        let inner = std::fs::read_to_string(new_target.root(&library.user_dir).join("descriptor.mod")).unwrap();
+        let outer = std::fs::read_to_string(library.user_dir.join(new_target.id())).unwrap();
         assert!(inner.contains("name=\"Ironman (Patch)\""), "inner descriptor: {inner}");
         assert!(outer.contains("name=\"Ironman (Patch)\""), "outer descriptor: {outer}");
+        assert!(outer.contains("drukhal_patch_ironman"), "outer path: {outer}");
+        let dlc = mods::load_order::DlcLoad::read(&library.user_dir).unwrap();
+        assert_eq!(dlc.enabled_mods, [new_target.id()]);
+        assert_eq!(snapshot::list(&library.backup_dir, &new_target).len(), 1);
+        assert!(snapshot::list(&library.backup_dir, &old_target).is_empty());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

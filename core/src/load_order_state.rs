@@ -108,6 +108,46 @@ impl State {
         }
     }
 
+    /// Moves any saved undo/redo history from `from` to `to` when a
+    /// collection is renamed.
+    pub fn rename_collection(&mut self, from: &str, to: &str) {
+        if from == to {
+            return;
+        }
+        if let Some(history) = self.histories.remove(from) {
+            self.histories.insert(to.to_owned(), history);
+        }
+    }
+
+    /// Updates a mod's id, display name, and content path across the mod list
+    /// and undo/redo history (used when a collection's patch is renamed).
+    pub fn rename_mod(&mut self, old_id: &str, new_id: &str, new_name: &str, new_content: Option<std::path::PathBuf>) {
+        if let Some(m) = self.mods.iter_mut().find(|m| m.id == old_id) {
+            m.id = new_id.to_owned();
+            m.descriptor.name = new_name.to_owned();
+            if let Some(dir) = new_content {
+                m.content = Some(dir);
+            }
+        }
+        if old_id != new_id {
+            let replace = |snapshots: &mut [Snapshot]| {
+                for (ids, _) in snapshots {
+                    for id in ids {
+                        if id == old_id {
+                            *id = new_id.to_owned();
+                        }
+                    }
+                }
+            };
+            replace(&mut self.undo);
+            replace(&mut self.redo);
+            for (u, r) in self.histories.values_mut() {
+                replace(u);
+                replace(r);
+            }
+        }
+    }
+
     /// Keeps the merged patch at the very end of the load order: its merged
     /// files and fixes only win when it loads after every mod. Every change
     /// to the order goes through here. Returns whether it had to move.

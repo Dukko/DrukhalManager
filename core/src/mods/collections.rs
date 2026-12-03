@@ -455,6 +455,9 @@ pub fn from_text(text: &str) -> Option<Shared> {
     if let Some(shared) = from_launcher_json(text) {
         return Some(shared);
     }
+    if let Some(shared) = from_irony_json(text) {
+        return Some(shared);
+    }
     let mut name = "Pasted".to_owned();
     let mut mods = Vec::new();
     for line in text.lines().map(str::trim) {
@@ -620,9 +623,162 @@ pub fn to_launcher_json(shared: &Shared) -> (String, Vec<String>) {
 }
 
 /// An alias for [`to_launcher_json`], providing an explicit export format
-/// for Irony Mod Manager.
+/// for Irony Mod Manager's Paradox Launcher JSON import.
 pub fn to_irony_json(shared: &Shared) -> (String, Vec<String>) {
     to_launcher_json(shared)
+}
+
+/// Irony Mod Manager's native collection metadata (`exported.json` inside an
+/// exported collection `.zip`), matching `IronyModManager.Models.ModCollection`.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct IronyCollection {
+    #[serde(default, deserialize_with = "null_as_default")]
+    game: String,
+    #[serde(default)]
+    is_selected: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    merged_folder_name: Option<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    mod_ids: Vec<IronyModId>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    mod_names: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    mod_paths: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    mods: Vec<String>,
+    #[serde(default, deserialize_with = "null_as_default")]
+    name: String,
+    #[serde(default)]
+    patch_mod_enabled: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(rename_all = "PascalCase")]
+struct IronyModId {
+    #[serde(default)]
+    paradox_id: Option<u64>,
+    #[serde(default)]
+    steam_id: Option<u64>,
+}
+
+fn null_as_default<'de, D, T>(d: D) -> Result<T, D::Error>
+where
+    T: Default + serde::Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Ok(Option::<T>::deserialize(d)?.unwrap_or_default())
+}
+
+/// Serializes `shared` as Irony Mod Manager's `exported.json` metadata.
+/// Unlike Paradox Launcher JSON, this preserves local mods as well as
+/// Workshop mods.
+pub fn to_irony_collection_json(shared: &Shared, patch_mod_enabled: bool) -> String {
+    let mut mods = Vec::with_capacity(shared.mods.len());
+    let mut mod_names = Vec::with_capacity(shared.mods.len());
+    let mut mod_ids = Vec::with_capacity(shared.mods.len());
+    for m in &shared.mods {
+        let id = if !m.id.is_empty() {
+            m.id.clone()
+        } else if let Some(sid) = m.steam_id {
+            format!("mod/ugc_{sid}.mod")
+        } else {
+            continue;
+        };
+        mods.push(id);
+        mod_names.push(m.name.trim().to_owned());
+        mod_ids.push(IronyModId {
+            paradox_id: None,
+            steam_id: m.steam_id,
+        });
+    }
+    let collection = IronyCollection {
+        game: "Stellaris".into(),
+        is_selected: false,
+        merged_folder_name: None,
+        mod_ids,
+        mod_names,
+        mod_paths: Vec::new(),
+        mods,
+        name: shared.name.clone(),
+        patch_mod_enabled,
+    };
+    serde_json::to_string(&collection).expect("plain data")
+}
+
+/// Reads Irony Mod Manager's `exported.json` collection metadata into a
+/// [`Shared`] collection.
+pub fn from_irony_json(text: &str) -> Option<Shared> {
+    let trimmed = text.trim();
+    // Avoid matching Drukhal's own `Shared` format or empty JSON objects.
+    let raw: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+    let obj = raw.as_object()?;
+    if obj.contains_key("format") || (!obj.contains_key("Mods") && !obj.contains_key("ModIds")) {
+        return None;
+    }
+    let collection: IronyCollection = serde_json::from_value(raw).ok()?;
+    if !collection.game.trim().is_empty() && !collection.game.trim().eq_ignore_ascii_case("stellaris") {
+        return None;
+    }
+    let mods_len = collection.mods.len();
+    let mods: Vec<SharedMod> = if mods_len > 0 {
+        collection
+            .mods
+            .into_iter()
+            .enumerate()
+            .filter(|(_, id)| !id.trim().is_empty())
+            .map(|(i, id)| {
+                let id = id.replace('\\', "/");
+                let steam_id = steam_id_of(&id).or_else(|| {
+                    (collection.mod_ids.len() == mods_len)
+                        .then(|| collection.mod_ids.get(i).and_then(|x| x.steam_id))
+                        .flatten()
+                });
+                let name = collection
+                    .mod_names
+                    .get(i)
+                    .map(|n| n.trim().to_owned())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| id.clone());
+                SharedMod {
+                    name,
+                    steam_id,
+                    id,
+                    note: None,
+                }
+            })
+            .collect()
+    } else {
+        collection
+            .mod_ids
+            .into_iter()
+            .enumerate()
+            .filter_map(|(i, mid)| {
+                let sid = mid.steam_id?;
+                let name = collection
+                    .mod_names
+                    .get(i)
+                    .map(|n| n.trim().to_owned())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| format!("Workshop mod {sid}"));
+                Some(SharedMod {
+                    name,
+                    steam_id: Some(sid),
+                    id: format!("mod/ugc_{sid}.mod"),
+                    note: None,
+                })
+            })
+            .collect()
+    };
+    if mods.is_empty() && collection.name.trim().is_empty() {
+        return None;
+    }
+    let name = if collection.name.trim().is_empty() {
+        "Irony Collection".to_owned()
+    } else {
+        collection.name.trim().to_owned()
+    };
+    Some(Shared { format: 1, name, mods })
 }
 
 #[cfg(test)]
@@ -878,5 +1034,52 @@ mod tests {
         c.update(vec!["mod/a.mod".into()], &installed);
         assert_eq!(c.mods, ["mod/ugc_9.mod", "mod/a.mod"]);
         assert_eq!(c.placeholders(&installed)[0].name, "Workshop mod 9");
+    }
+
+    #[test]
+    fn reads_and_writes_irony_collections() {
+        let shared = Shared {
+            format: 1,
+            name: "Main".into(),
+            mods: vec![
+                SharedMod {
+                    name: "Workshop Mod".into(),
+                    steam_id: Some(111),
+                    id: "mod/ugc_111.mod".into(),
+                    note: None,
+                },
+                SharedMod {
+                    name: "Local Mod".into(),
+                    steam_id: None,
+                    id: "mod/local.mod".into(),
+                    note: None,
+                },
+            ],
+        };
+        let json = to_irony_collection_json(&shared, false);
+        assert!(json.contains("\"Game\":\"Stellaris\""));
+        assert!(json.contains("\"SteamId\":111"));
+        assert!(json.contains("\"PatchModEnabled\":false"));
+
+        let back = from_irony_json(&json).unwrap();
+        assert_eq!(back, shared);
+        assert_eq!(from_text(&json), Some(shared));
+
+        // Null fields and Windows separators from Irony on Windows.
+        let from_windows = r#"{"Game":"Stellaris","IsSelected":true,"MergedFolderName":null,"ModIds":[{"ParadoxId":null,"SteamId":222}],"ModNames":["A"],"ModPaths":null,"Mods":["mod\\ugc_222.mod"],"Name":"Win","PatchModEnabled":true}"#;
+        let parsed = from_irony_json(from_windows).unwrap();
+        assert_eq!(parsed.name, "Win");
+        assert_eq!(parsed.mods[0].id, "mod/ugc_222.mod");
+        assert_eq!(parsed.mods[0].steam_id, Some(222));
+
+        // Fallback when only ModIds is populated.
+        let ids_only = r#"{"Game":"stellaris","Name":"Ids","ModIds":[{"SteamId":333}],"ModNames":["Three"]}"#;
+        let parsed = from_irony_json(ids_only).unwrap();
+        assert_eq!(parsed.mods[0].id, "mod/ugc_333.mod");
+        assert_eq!(parsed.mods[0].name, "Three");
+
+        // Rejects other games and Drukhal's own Shared format.
+        assert!(from_irony_json(r#"{"Game":"HeartsOfIronIV","Name":"HOI","Mods":["mod/a.mod"]}"#).is_none());
+        assert!(from_irony_json(r#"{"format":1,"name":"Drukhal","mods":[]}"#).is_none());
     }
 }

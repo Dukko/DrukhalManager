@@ -87,8 +87,8 @@ impl ExportFormat {
 
     fn extension(self) -> &'static str {
         match self {
-            ExportFormat::Bundle => "zip",
-            _ => "json",
+            ExportFormat::Bundle | ExportFormat::Irony => "zip",
+            ExportFormat::Drukhal | ExportFormat::Launcher => "json",
         }
     }
 }
@@ -537,9 +537,19 @@ impl State {
                             }
                             NameAction::Rename => {
                                 let from = library.collections.active.clone();
+                                let old_patch_id = library.collections.active().patch.as_ref().map(|f| patch::Target::new(f, &from).id());
                                 match library.rename_collection(&name) {
                                     Ok(Some(to)) => {
-                                        match launcher_db::rename(&library.user_dir, &collections::playset_name(&from), &collections::playset_name(&to)) {
+                                        let playset_res =
+                                            launcher_db::rename(&library.user_dir, &collections::playset_name(&from), &collections::playset_name(&to));
+                                        let mod_res = match old_patch_id {
+                                            Some(old_id) => {
+                                                let target = library.patch_target();
+                                                launcher_db::rename_mod(&library.user_dir, &old_id, &target.id(), &target.name, &target.root(&library.user_dir))
+                                            }
+                                            None => Ok(()),
+                                        };
+                                        match playset_res.and(mod_res) {
                                             Ok(()) => Some((tf!("Renamed “{from}” to “{to}”", from = from, to = to), false)),
                                             Err(e) => Some((tf!("Renamed, but the Paradox Launcher's playset kept its old name: {error}", error = e), true)),
                                         }
@@ -1202,7 +1212,7 @@ fn import_file(library: &mut Library, path: &Path) -> Notice {
     };
     let shared = match serde_json::from_str::<Shared>(&text) {
         Ok(shared) => shared,
-        Err(e) => match collections::from_launcher_json(&text) {
+        Err(e) => match collections::from_launcher_json(&text).or_else(|| collections::from_irony_json(&text)) {
             Some(shared) => shared,
             None => return Some((tf!("Not a collection or playset file: {error}", error = e), true)),
         },
@@ -1316,12 +1326,12 @@ fn export_collection(library: &mut Library, name: &str, path: &Path, format: Exp
                 Err(e) => Some((tf!("Could not export: {error}", error = e), true)),
             }
         }
-        ExportFormat::Irony | ExportFormat::Launcher => {
-            let (json, skipped) = if format == ExportFormat::Irony {
-                collections::to_irony_json(&shared)
-            } else {
-                collections::to_launcher_json(&shared)
-            };
+        ExportFormat::Irony => match bundle::export_irony(path, &shared) {
+            Ok(()) => Some((exported, false)),
+            Err(e) => Some((tf!("Could not export: {error}", error = e), true)),
+        },
+        ExportFormat::Launcher => {
+            let (json, skipped) = collections::to_launcher_json(&shared);
             match std::fs::write(path, json) {
                 Ok(()) if skipped.is_empty() => Some((exported, false)),
                 Ok(()) => Some((

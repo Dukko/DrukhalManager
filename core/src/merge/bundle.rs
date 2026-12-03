@@ -9,10 +9,12 @@ use zip::write::SimpleFileOptions;
 
 use super::patch::{self, Target};
 use super::snapshot;
-use crate::mods::collections::Shared;
+use crate::mods::collections::{self, Shared};
 
 const COLLECTION: &str = "collection.json";
 const PATCH: &str = "patch/";
+const IRONY_COLLECTION: &str = "exported.json";
+const IRONY_MODS: &str = "irony_exported_mods";
 
 /// Writes `shared` and, if there is one, its patch `target` in `user_dir`
 /// to a zip at `path`. Returns how many patch files went in.
@@ -78,32 +80,97 @@ fn list(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
     Ok(())
 }
 
-/// A shared bundle, as read.
+/// Writes `shared` as an Irony Mod Manager collection `.zip` (`exported.json`),
+/// importable via Irony's main Import button.
+pub fn export_irony(path: &Path, shared: &Shared) -> io::Result<()> {
+    let tmp = path.with_extension("zip.drukhal-tmp");
+    let result = (|| {
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
+        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
+        zip.start_file(IRONY_COLLECTION, options).map_err(io::Error::other)?;
+        let json = collections::to_irony_collection_json(shared, false);
+        zip.write_all(json.as_bytes())?;
+        zip.finish().map_err(io::Error::other)?.sync_all()?;
+        crate::platform::rename(&tmp, path)
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    result
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum BundleKind {
+    Drukhal,
+    Irony,
+}
+
+/// A shared bundle, as read (either a DrukhalManager bundle or an Irony Mod
+/// Manager collection `.zip`).
 pub struct Bundle {
     pub path: PathBuf,
     pub collection: Shared,
     /// How many files its patch has; 0 if it has none.
     pub patch_files: usize,
+    kind: BundleKind,
 }
 
-/// Reads the load order from the zip at `path`, if it is a bundle.
+fn read_zip_text<R: io::Read + io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> io::Result<Option<String>> {
+    let mut entry = match zip.by_name(name) {
+        Ok(entry) => entry,
+        Err(zip::result::ZipError::FileNotFound) => return Ok(None),
+        Err(e) => return Err(io::Error::other(e)),
+    };
+    let mut json = String::new();
+    entry.read_to_string(&mut json)?;
+    Ok(Some(json))
+}
+
+/// Reads the load order from the zip at `path`, if it is a DrukhalManager
+/// bundle or an Irony Mod Manager collection archive.
 pub fn read(path: &Path) -> io::Result<Bundle> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path)?).map_err(io::Error::other)?;
-    let mut json = String::new();
-    zip.by_name(COLLECTION)
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "not a collection shared with its merged patch"))?
-        .read_to_string(&mut json)?;
-    let collection = serde_json::from_str(&json).map_err(io::Error::other)?;
-    let patch_files = zip
-        .file_names()
-        .filter_map(Result::ok)
-        .filter(|n| n.starts_with(PATCH) && !n.ends_with('/'))
-        .count();
-    Ok(Bundle {
-        path: path.to_owned(),
-        collection,
-        patch_files,
-    })
+    if let Some(json) = read_zip_text(&mut zip, COLLECTION)? {
+        let collection = serde_json::from_str(&json).map_err(io::Error::other)?;
+        let patch_files = zip
+            .file_names()
+            .filter_map(Result::ok)
+            .filter(|n| n.starts_with(PATCH) && !n.ends_with('/'))
+            .count();
+        return Ok(Bundle {
+            path: path.to_owned(),
+            collection,
+            patch_files,
+            kind: BundleKind::Drukhal,
+        });
+    }
+    if let Some(json) = read_zip_text(&mut zip, IRONY_COLLECTION)? {
+        let collection = collections::from_irony_json(&json).ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "not a Stellaris Irony collection"))?;
+        let has_descriptor = zip.file_names().filter_map(Result::ok).any(|n| n.eq_ignore_ascii_case("descriptor.mod"));
+        let patch_files = if has_descriptor {
+            zip.file_names()
+                .filter_map(Result::ok)
+                .filter(|n| !n.ends_with('/') && !is_irony_metadata(Path::new(n.as_ref())))
+                .count()
+        } else {
+            0
+        };
+        return Ok(Bundle {
+            path: path.to_owned(),
+            collection,
+            patch_files,
+            kind: BundleKind::Irony,
+        });
+    }
+    Err(io::Error::new(io::ErrorKind::InvalidData, "not a collection shared with its merged patch"))
+}
+
+fn is_irony_metadata(name: &Path) -> bool {
+    let Some(first) = name.components().next() else {
+        return true;
+    };
+    let s = first.as_os_str().to_string_lossy();
+    s.eq_ignore_ascii_case(IRONY_COLLECTION) || s.eq_ignore_ascii_case(IRONY_MODS)
 }
 
 /// Makes the bundle's patch the patch `target` in `user_dir`, after backing
@@ -117,12 +184,26 @@ pub fn install_patch(bundle: &Bundle, user_dir: &Path, target: &Target, backup_d
         let mut total = 0;
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i).map_err(io::Error::other)?;
+            if entry.is_dir() {
+                continue;
+            }
             // Entries with `..` or absolute paths would land outside it.
             let Some(name) = entry.enclosed_name() else { continue };
-            let Ok(relative) = name.strip_prefix(PATCH.trim_end_matches('/')) else {
-                continue;
+            let relative = match bundle.kind {
+                BundleKind::Drukhal => {
+                    let Ok(rel) = name.strip_prefix(PATCH.trim_end_matches('/')) else {
+                        continue;
+                    };
+                    rel.to_path_buf()
+                }
+                BundleKind::Irony => {
+                    if is_irony_metadata(&name) {
+                        continue;
+                    }
+                    name
+                }
             };
-            if entry.is_dir() || relative.as_os_str().is_empty() {
+            if relative.as_os_str().is_empty() {
                 continue;
             }
             let target = staging.join(relative);
@@ -215,6 +296,66 @@ mod tests {
             "name=\"old\"\n",
             "their patch is untouched"
         );
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn exports_and_imports_irony_collections() {
+        let root = std::env::temp_dir().join(format!("drukhal-irony-bundle-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let shared = Shared {
+            format: 1,
+            name: "Irony Main".into(),
+            mods: vec![
+                SharedMod {
+                    name: "Workshop".into(),
+                    steam_id: Some(111),
+                    id: "mod/ugc_111.mod".into(),
+                    note: None,
+                },
+                SharedMod {
+                    name: "Local".into(),
+                    steam_id: None,
+                    id: "mod/local.mod".into(),
+                    note: None,
+                },
+            ],
+        };
+        let path = root.join("IronyMain.zip");
+        export_irony(&path, &shared).unwrap();
+
+        let bundle = read(&path).unwrap();
+        assert_eq!(bundle.collection, shared);
+        assert_eq!(bundle.patch_files, 0);
+
+        // An Irony zip that also carries a patch mod at its root.
+        let with_patch = root.join("IronyWithPatch.zip");
+        let mut zip = zip::ZipWriter::new(std::fs::File::create(&with_patch).unwrap());
+        let options = SimpleFileOptions::default();
+        zip.start_file(IRONY_COLLECTION, options).unwrap();
+        zip.write_all(collections::to_irony_collection_json(&shared, true).as_bytes()).unwrap();
+        zip.start_file("descriptor.mod", options).unwrap();
+        zip.write_all(b"name=\"Irony Patch\"\n").unwrap();
+        zip.start_file("common/buildings/irony.txt", options).unwrap();
+        zip.write_all(b"b = {}").unwrap();
+        zip.start_file("irony_exported_mods/extra/ignored.txt", options).unwrap();
+        zip.write_all(b"ignored").unwrap();
+        zip.finish().unwrap();
+
+        let bundle = read(&with_patch).unwrap();
+        assert_eq!(bundle.patch_files, 2);
+        let user = root.join("user");
+        let target = patch::test_target();
+        install_patch(&bundle, &user, &target, &root.join("backups")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(target.root(&user).join("common/buildings/irony.txt")).unwrap(),
+            "b = {}"
+        );
+        assert!(!target.root(&user).join(IRONY_COLLECTION).exists());
+        assert!(!target.root(&user).join(IRONY_MODS).exists());
+
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

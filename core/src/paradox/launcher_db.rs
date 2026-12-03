@@ -97,6 +97,23 @@ pub fn rename(user_dir: &Path, from: &str, to: &str) -> Result<(), String> {
     .map_err(busy_message)
 }
 
+/// Updates a local mod's registry id, display name, and folder in the
+/// launcher's database, if it is registered there.
+pub fn rename_mod(user_dir: &Path, old_registry_id: &str, new_registry_id: &str, new_name: &str, new_dir: &Path) -> Result<(), String> {
+    let path = user_dir.join(FILE_NAME);
+    if !path.is_file() {
+        return Ok(());
+    }
+    let db = Connection::open(&path).map_err(|e| e.to_string())?;
+    db.busy_timeout(std::time::Duration::from_secs(3)).map_err(|e| e.to_string())?;
+    db.execute(
+        "UPDATE mods SET gameRegistryId = ?2, displayName = ?3, dirPath = ?4 WHERE gameRegistryId = ?1 AND source = 'local'",
+        params![old_registry_id, new_registry_id, new_name, new_dir.to_string_lossy()],
+    )
+    .map(|_| ())
+    .map_err(busy_message)
+}
+
 fn now_ms() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis() as i64
 }
@@ -139,6 +156,15 @@ fn write(db: &mut Connection, playset_name: &str, mods: &[PlaysetMod]) -> rusqli
                     r.get(0)
                 })
                 .optional()?;
+        }
+        if let Some(existing) = &id
+            && m.steam_id.is_none()
+            && let Some(dir) = &m.dir
+        {
+            tx.execute(
+                "UPDATE mods SET displayName = ?2, dirPath = ?3 WHERE id = ?1 AND source = 'local'",
+                params![existing, m.name, dir.to_string_lossy()],
+            )?;
         }
         if id.is_none()
             && m.steam_id.is_none()
@@ -277,6 +303,26 @@ mod tests {
         );
         rename(&dir, "DrukhalManager", "DrukhalManager – Renamed").unwrap();
         assert_eq!(playsets(&dir).unwrap()[0].0, "DrukhalManager – Renamed");
+
+        rename_mod(
+            &dir,
+            "mod/patch.mod",
+            "mod/patch_renamed.mod",
+            "Renamed (Patch)",
+            Path::new("/mods/patch_renamed"),
+        )
+        .unwrap();
+        let db = Connection::open(dir.join(FILE_NAME)).unwrap();
+        let (reg, name, path): (String, String, String) = db
+            .query_row("SELECT gameRegistryId, displayName, dirPath FROM mods WHERE source = 'local'", [], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+            })
+            .unwrap();
+        assert_eq!(
+            (reg.as_str(), name.as_str(), path.as_str()),
+            ("mod/patch_renamed.mod", "Renamed (Patch)", "/mods/patch_renamed")
+        );
+        drop(db);
 
         std::fs::remove_dir_all(dir).unwrap();
     }

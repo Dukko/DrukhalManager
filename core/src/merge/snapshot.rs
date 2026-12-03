@@ -128,6 +128,23 @@ pub fn list(backup_dir: &Path, target: &Target) -> Vec<Snapshot> {
     found.into_iter().map(|(_, s)| s).collect()
 }
 
+/// Renames existing snapshots of `from` so they belong to `to`.
+pub fn rename(backup_dir: &Path, from: &Target, to: &Target) -> io::Result<()> {
+    let (old_prefix, new_prefix) = (prefix(from), prefix(to));
+    if old_prefix == new_prefix {
+        return Ok(());
+    }
+    for s in list(backup_dir, from) {
+        if let Some(stamp) = stamp_of(&s.dir, from) {
+            let dest = backup_dir.join(format!("{new_prefix}{stamp}"));
+            if !dest.exists() {
+                crate::platform::rename(&s.dir, &dest)?;
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Puts `snapshot` back as the patch, first taking a snapshot of the patch
 /// as it is, so restoring can be undone too.
 pub fn restore(user_dir: &Path, target: &Target, backup_dir: &Path, snapshot: &Snapshot) -> io::Result<()> {

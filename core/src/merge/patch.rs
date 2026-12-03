@@ -355,6 +355,23 @@ pub fn check_manifest(root: &Path) -> io::Result<()> {
     }
 }
 
+/// Reads the patch manifest without modifying files on disk.
+pub fn read_manifest(root: &Path) -> io::Result<(Vec<Merge>, Vec<FileMerge>)> {
+    match std::fs::read_to_string(root.join(MANIFEST)) {
+        Ok(src) => {
+            let m = Manifest::parse(&src)?;
+            Ok((m.merges, m.files))
+        }
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok((Vec::new(), Vec::new())),
+        Err(e) => Err(e),
+    }
+}
+
+/// Renders one merged object script as written to its patch file.
+pub fn render_merge(category: &str, key: &str, script: &str) -> String {
+    render(category, key, script)
+}
+
 /// Result of validating a patch directory for brace balance, intra-patch
 /// duplicate keys, redundant single-source merges, and stale source prints.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -1399,6 +1416,26 @@ pub fn relocate(user_dir: &Path, from: &Target, to: &Target) -> io::Result<()> {
     crate::diagnostics::outcome("patch", || format!("Moved {} to {}", from.name, to.root(user_dir).display()), result)
 }
 
+/// Renames the patch `from` to `to` (updating its folder, descriptors, and
+/// removing the old outer `.mod` file when its folder changes).
+pub fn rename(user_dir: &Path, from: &Target, to: &Target) -> io::Result<()> {
+    let result = rename_unlogged(user_dir, from, to);
+    crate::diagnostics::outcome("patch", || format!("Renamed {} to {}", from.name, to.name), result)
+}
+
+fn rename_unlogged(user_dir: &Path, from: &Target, to: &Target) -> io::Result<()> {
+    if from.root(user_dir) == to.root(user_dir) {
+        return link(user_dir, to);
+    }
+    if from.root(user_dir).exists() {
+        relocate_unlogged(user_dir, from, to)?;
+    }
+    if from.id() != to.id() {
+        remove_if_present(&user_dir.join(from.id()))?;
+    }
+    Ok(())
+}
+
 fn relocate_unlogged(user_dir: &Path, from: &Target, to: &Target) -> io::Result<()> {
     let (old, new) = (from.root(user_dir), to.root(user_dir));
     if new.exists() {
@@ -2369,6 +2406,30 @@ mod tests {
         relocate(&user, &away, &home).unwrap();
         assert!(home.root(&user).join(MANIFEST).is_file() && !away.root(&user).exists());
         assert!(holds_patch(&home.root(&user)) && !holds_patch(&away.root(&user)));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn renames_patch_folder_and_descriptors() {
+        let root = std::env::temp_dir().join(format!("drukhal-patch-rename-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        let from = Target::new("drukhal_patch_old", "Old");
+        let to = Target::new("drukhal_patch_new", "New");
+        let mut patch = Patch::open(&user, &from).unwrap();
+        patch.save(&user, None, "common/buildings", "lab", "lab = {}", vec![]).unwrap();
+
+        rename(&user, &from, &to).unwrap();
+
+        assert!(!from.root(&user).exists());
+        assert!(!user.join(from.id()).exists());
+        assert!(to.root(&user).join(MANIFEST).is_file());
+        let inner = std::fs::read_to_string(to.root(&user).join("descriptor.mod")).unwrap();
+        let outer = std::fs::read_to_string(user.join(to.id())).unwrap();
+        assert!(inner.contains("name=\"New (Patch)\""), "{inner}");
+        assert!(outer.contains("name=\"New (Patch)\""), "{outer}");
+        assert!(outer.contains("drukhal_patch_new"), "{outer}");
         std::fs::remove_dir_all(root).unwrap();
     }
 

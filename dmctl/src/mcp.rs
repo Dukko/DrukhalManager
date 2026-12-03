@@ -1,0 +1,324 @@
+//! Stdio MCP (Model Context Protocol) JSON-RPC 2.0 server for `dmctl`.
+
+use std::io::{self, BufRead, Write};
+use std::path::Path;
+
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::ops;
+
+#[derive(Deserialize)]
+struct RpcRequest {
+    #[allow(dead_code)]
+    jsonrpc: Option<String>,
+    id: Option<Value>,
+    method: String,
+    #[serde(default)]
+    params: Value,
+}
+
+/// Runs the MCP server over stdin/stdout until EOF.
+pub fn run_stdio() -> i32 {
+    let stdin = io::stdin();
+    let stdout = io::stdout();
+    let mut out = io::BufWriter::new(stdout.lock());
+
+    for line in stdin.lock().lines() {
+        let line = match line {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("dmctl mcp: read error: {e}");
+                return 1;
+            }
+        };
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        let req: RpcRequest = match serde_json::from_str(trimmed) {
+            Ok(r) => r,
+            Err(e) => {
+                let err = json!({
+                    "jsonrpc": "2.0",
+                    "id": Value::Null,
+                    "error": { "code": -32700, "message": format!("Parse error: {e}") }
+                });
+                let _ = write_json_line(&mut out, &err);
+                continue;
+            }
+        };
+
+        // Notifications have no `id` and must not receive a response.
+        let Some(id) = req.id else {
+            continue;
+        };
+
+        let response = handle_request(id, &req.method, &req.params);
+        if let Err(e) = write_json_line(&mut out, &response) {
+            eprintln!("dmctl mcp: write error: {e}");
+            return 1;
+        }
+    }
+    0
+}
+
+fn write_json_line(out: &mut impl Write, val: &Value) -> io::Result<()> {
+    serde_json::to_writer(&mut *out, val)?;
+    out.write_all(b"\n")?;
+    out.flush()
+}
+
+fn handle_request(id: Value, method: &str, params: &Value) -> Value {
+    match method {
+        "initialize" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": { "tools": {} },
+                "serverInfo": {
+                    "name": "dmctl",
+                    "version": env!("CARGO_PKG_VERSION")
+                }
+            }
+        }),
+        "ping" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": {}
+        }),
+        "tools/list" => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "result": { "tools": tool_definitions() }
+        }),
+        "tools/call" => {
+            let name = params.get("name").and_then(Value::as_str).unwrap_or("");
+            let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
+            let (text, is_error) = match call_tool(name, &args) {
+                Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string()), false),
+                Err(msg) => (msg, true),
+            };
+            json!({
+                "jsonrpc": "2.0",
+                "id": id,
+                "result": {
+                    "content": [{ "type": "text", "text": text }],
+                    "isError": is_error
+                }
+            })
+        }
+        other => json!({
+            "jsonrpc": "2.0",
+            "id": id,
+            "error": { "code": -32601, "message": format!("Method not found: {other}") }
+        }),
+    }
+}
+
+fn tool_definitions() -> Vec<Value> {
+    vec![
+        json!({
+            "name": "status",
+            "description": "Read-only: active collection, patch folder, pinned-last state, and mod counts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "collection": { "type": "string", "description": "Optional collection name (defaults to active)." }
+                }
+            },
+            "annotations": { "readOnlyHint": true, "destructiveHint": false }
+        }),
+        json!({
+            "name": "scan",
+            "description": "Read-only: run conflict scan on enabled mods (same as GUI scan).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {}
+            },
+            "annotations": { "readOnlyHint": true, "destructiveHint": false }
+        }),
+        json!({
+            "name": "freshness",
+            "description": "Read-only: recompute drukhal_merges.json source prints[] hashes vs current provider files.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "collection": { "type": "string", "description": "Optional collection name (defaults to active)." }
+                }
+            },
+            "annotations": { "readOnlyHint": true, "destructiveHint": false }
+        }),
+        json!({
+            "name": "validate",
+            "description": "Read-only: validate patch for brace-balance, duplicate keys, redundant merges, and cross-file conflicts.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "patch_dir": { "type": "string", "description": "Optional patch directory (defaults to active collection patch)." },
+                    "check_freshness": { "type": "boolean", "description": "Also check source print freshness (default true)." }
+                }
+            },
+            "annotations": { "readOnlyHint": true, "destructiveHint": false }
+        }),
+        json!({
+            "name": "crash_parse",
+            "description": "Read-only: parse a Stellaris crashes/stellaris_* directory into JSON (stack signature, session length, mod diff, error.log patch files).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "crash_dir": { "type": "string", "description": "Path to the crashes/stellaris_* directory." }
+                },
+                "required": ["crash_dir"]
+            },
+            "annotations": { "readOnlyHint": true, "destructiveHint": false }
+        }),
+        json!({
+            "name": "rebuild",
+            "description": "Mutating: backup patch to timestamped tarball, regenerate, validate, and re-pin last. Requires confirm: true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "collection": { "type": "string", "description": "Optional collection name (defaults to active)." },
+                    "backup_dir": { "type": "string", "description": "Optional backup directory (defaults to ~/stellaris-patch-backups)." },
+                    "dry_run": { "type": "boolean", "description": "Print planned writes without modifying disk." },
+                    "confirm": { "type": "boolean", "description": "Must be true to execute mutating rebuild." }
+                },
+                "required": ["confirm"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true }
+        }),
+        json!({
+            "name": "stash",
+            "description": "Mutating: move patch files to a staging set for bisecting and record manifest. Requires confirm: true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "set": { "type": "string", "description": "Staging set name." },
+                    "files": { "type": "array", "items": { "type": "string" }, "description": "Relative patch file paths to stash." },
+                    "collection": { "type": "string", "description": "Optional collection name." },
+                    "confirm": { "type": "boolean", "description": "Must be true to execute mutating stash." }
+                },
+                "required": ["set", "files", "confirm"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true }
+        }),
+        json!({
+            "name": "restore",
+            "description": "Mutating: restore stashed patch files from a staging set. Requires confirm: true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "set": { "type": "string", "description": "Staging set name to restore." },
+                    "collection": { "type": "string", "description": "Optional collection name." },
+                    "confirm": { "type": "boolean", "description": "Must be true to execute mutating restore." }
+                },
+                "required": ["set", "confirm"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true }
+        }),
+    ]
+}
+
+fn require_confirm(args: &Value, tool: &str) -> Result<(), String> {
+    if args.get("confirm").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err(format!("Refusing mutating tool `{tool}` without explicit `confirm: true`"))
+    }
+}
+
+fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
+    match name {
+        "status" => {
+            let collection = args.get("collection").and_then(Value::as_str);
+            serde_json::to_value(ops::status(collection)?).map_err(|e| e.to_string())
+        }
+        "scan" => serde_json::to_value(ops::run_scan()?).map_err(|e| e.to_string()),
+        "freshness" => {
+            let collection = args.get("collection").and_then(Value::as_str);
+            serde_json::to_value(ops::freshness(collection)?).map_err(|e| e.to_string())
+        }
+        "validate" => {
+            let patch_dir = args.get("patch_dir").and_then(Value::as_str).map(Path::new);
+            let check_freshness = args.get("check_freshness").and_then(Value::as_bool).unwrap_or(true);
+            serde_json::to_value(ops::validate_patch(patch_dir, check_freshness)?).map_err(|e| e.to_string())
+        }
+        "crash_parse" => {
+            let crash_dir = args
+                .get("crash_dir")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "Missing required argument `crash_dir`".to_owned())?;
+            serde_json::to_value(ops::crash_parse(Path::new(crash_dir))?).map_err(|e| e.to_string())
+        }
+        "rebuild" => {
+            let dry_run = args.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
+            if !dry_run {
+                require_confirm(args, "rebuild")?;
+            }
+            let collection = args.get("collection").and_then(Value::as_str);
+            let backup_dir = args.get("backup_dir").and_then(Value::as_str).map(Path::new);
+            serde_json::to_value(ops::rebuild(collection, backup_dir, dry_run)?).map_err(|e| e.to_string())
+        }
+        "stash" => {
+            require_confirm(args, "stash")?;
+            let set = args
+                .get("set")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "Missing required argument `set`".to_owned())?;
+            let files: Vec<String> = args
+                .get("files")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "Missing required argument `files`".to_owned())?
+                .iter()
+                .filter_map(|v| v.as_str().map(str::to_owned))
+                .collect();
+            let collection = args.get("collection").and_then(Value::as_str);
+            serde_json::to_value(ops::stash_files(set, &files, collection)?).map_err(|e| e.to_string())
+        }
+        "restore" => {
+            require_confirm(args, "restore")?;
+            let set = args
+                .get("set")
+                .and_then(Value::as_str)
+                .ok_or_else(|| "Missing required argument `set`".to_owned())?;
+            let collection = args.get("collection").and_then(Value::as_str);
+            serde_json::to_value(ops::restore_files(set, collection)?).map_err(|e| e.to_string())
+        }
+        other => Err(format!("Unknown tool `{other}`")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lists_read_only_and_mutating_tools() {
+        let resp = handle_request(json!(1), "tools/list", &json!({}));
+        let tools = resp["result"]["tools"].as_array().unwrap();
+        assert_eq!(tools.len(), 8);
+        let mutating: Vec<_> = tools
+            .iter()
+            .filter(|t| t["annotations"]["readOnlyHint"] == false)
+            .map(|t| t["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(mutating, vec!["rebuild", "stash", "restore"]);
+    }
+
+    #[test]
+    fn mutating_tools_refuse_without_confirm() {
+        let resp = handle_request(json!(2), "tools/call", &json!({ "name": "rebuild", "arguments": {} }));
+        assert_eq!(resp["result"]["isError"], true);
+        let msg = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(msg.contains("confirm: true"));
+
+        let resp2 = handle_request(
+            json!(3),
+            "tools/call",
+            &json!({ "name": "stash", "arguments": { "set": "s1", "files": ["a.txt"] } }),
+        );
+        assert_eq!(resp2["result"]["isError"], true);
+    }
+}

@@ -1,12 +1,12 @@
 [workspace]
-members = ["core"]
-# `cargo build`, `test` and `clippy` at the root cover both.
-default-members = [".", "core"]
+members = ["core", "dmctl"]
+# `cargo build`, `test` and `clippy` at the root cover all members.
+default-members = [".", "core", "dmctl"]
 # Mockups, each its own crate.
 exclude = ["prototypes"]
 
 [workspace.package]
-version = "3.6.1"
+version = "3.7.0"
 edition = "2024"
 license = "MIT"
 
