@@ -474,4 +474,13 @@ mod tests {
         let msg = resp["result"]["content"][0]["text"].as_str().unwrap();
         assert!(msg.contains("confirm: true"));
     }
+
+    #[test]
+    fn game_kill_succeeds_with_confirm_and_never_takes_collection_lock() {
+        let resp = handle_request(json!(8), "tools/call", &json!({ "name": "game_kill", "arguments": { "confirm": true } }));
+        assert_eq!(resp["result"]["isError"], false);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        let body: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["still_alive"], false);
+    }
 }

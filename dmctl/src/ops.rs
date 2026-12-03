@@ -545,7 +545,7 @@ pub fn rebuild(collection: Option<&str>, backup_dir: Option<&Path>, dry_run: boo
     let col = env.resolve_collection(collection)?.clone();
     let target = env.patch_target_for(&col);
     let patch_root = target.root(&env.user_dir);
-    let _lock = backup::acquire_collection_lock(&target.folder).map_err(|e| format!("{e}"))?;
+    let _lock = backup::maybe_acquire_collection_lock(&target.folder, !dry_run).map_err(|e| format!("{e}"))?;
 
     let backup_dir = backup_dir.map(Path::to_path_buf).unwrap_or_else(backup::default_backup_dir);
     let roots = env.stale_roots();

@@ -49,13 +49,8 @@ pub fn execute_run(opts: &RunOptions) -> Result<RunResult, String> {
     let col = env.resolve_collection(None)?;
     let target = env.patch_target_for(col);
 
-    // 1. Assert single-instance guard (same lock as rebuild + refuses if stellaris/dowser/GUI alive).
-    let _lock = if opts.dry_run {
-        backup::assert_no_conflicting_process().map_err(|e| format!("{e}"))?;
-        None
-    } else {
-        Some(backup::acquire_collection_lock(&target.folder).map_err(|e| format!("{e}"))?)
-    };
+    // 1. Lock ONLY on real mutation (never on dry_run, so sensing works while the GUI is open).
+    let _lock = backup::maybe_acquire_collection_lock(&target.folder, !opts.dry_run).map_err(|e| format!("{e}"))?;
 
     let (program, args, cwd) = resolve_launch_command(opts.mode, env.game.as_ref().map(|g| g.dir.as_path()))?;
     let mut argv = Vec::with_capacity(1 + args.len());

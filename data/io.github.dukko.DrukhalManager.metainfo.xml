@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.6" date="2026-12-03">
+      <description>
+        <p>Split `dmctl` collection locking so read-only and `--dry-run` paths do not block while the GUI is open.</p>
+        <ul>
+          <li>Acquire the exclusive collection lock only on mutating operations (`rebuild`, `stash`, `restore`, and non-dry-run `game_boot` / `dmctl run`)</li>
+          <li>Keep `game_kill`, `status`, `scan`, `freshness`, `validate`, `crash_parse`, and `--dry-run` paths lock-free</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.5" date="2026-12-03">
       <description>
         <p>Harden `dmctl kill` / `game_kill` with PID-tree reaping, leftover cleanup, and post-kill verification.</p>

@@ -32,13 +32,25 @@ pub fn assert_no_conflicting_process() -> io::Result<()> {
     Ok(())
 }
 
+/// Acquires an exclusive lock for `collection_folder` only when `needs_lock` is true.
+/// Read-only and dry-run paths pass `false` so they never block while the GUI is open.
+pub fn maybe_acquire_collection_lock(collection_folder: &str, needs_lock: bool) -> io::Result<Option<CollectionLock>> {
+    if !needs_lock {
+        return Ok(None);
+    }
+    acquire_collection_lock(collection_folder).map(Some)
+}
+
 /// Acquires an exclusive lock for `collection_folder` and refuses if Stellaris,
 /// Dowser, or the DrukhalManager GUI is currently running.
 pub fn acquire_collection_lock(collection_folder: &str) -> io::Result<CollectionLock> {
     assert_no_conflicting_process()?;
-
     let lock_dir = platform::data_dir().join("locks");
-    std::fs::create_dir_all(&lock_dir)?;
+    acquire_lock_in_dir(&lock_dir, collection_folder)
+}
+
+fn acquire_lock_in_dir(lock_dir: &Path, collection_folder: &str) -> io::Result<CollectionLock> {
+    std::fs::create_dir_all(lock_dir)?;
     let safe_name: String = collection_folder
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() || c == '-' || c == '_' { c } else { '_' })
@@ -311,5 +323,25 @@ mod tests {
         assert_eq!(&raw_tar[257..262], b"ustar");
 
         let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn maybe_lock_skips_when_not_needed_and_blocks_when_held() {
+        let lock_dir = std::env::temp_dir().join(format!("dmctl-lock-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&lock_dir);
+
+        // Non-mutating path never locks, even if a folder name is passed.
+        assert!(maybe_acquire_collection_lock("test_col", false).unwrap().is_none());
+
+        // Exclusive lock blocks a second mutating holder.
+        let held = acquire_lock_in_dir(&lock_dir, "test_col").unwrap();
+        let err = acquire_lock_in_dir(&lock_dir, "test_col").err().unwrap();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        drop(held);
+
+        // Once released, acquiring succeeds again.
+        let reacquired = acquire_lock_in_dir(&lock_dir, "test_col").unwrap();
+        drop(reacquired);
+        let _ = std::fs::remove_dir_all(&lock_dir);
     }
 }
