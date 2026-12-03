@@ -1419,10 +1419,19 @@ impl State {
                 let saved = match item {
                     Item::Object(i) => {
                         let c = &analysis.report.objects[i];
-                        drukhal_core::merge_dialog::validate(&c.category, &c.key, &text).and_then(|script| match &self.ai_scripts {
-                            Some(scripts) => library.save_merge_with_scripts(&c.category, &c.key, &script, versions.prints.clone(), scripts),
-                            None => library.save_merge(&c.category, &c.key, &script, versions.prints.clone()),
-                        })
+                        match drukhal_core::merge_dialog::validate_with_sources(&c.category, &c.key, &text, versions.vanilla.as_ref(), &versions.sources) {
+                            Err(e) => Err(e),
+                            Ok(script) => {
+                                if let Some(winner) = drukhal_core::merge::validate::redundant_winner_label(&c.category, &script, &versions.sources) {
+                                    Ok(tf!("Skipped: {name} already wins with this definition", name = winner))
+                                } else {
+                                    match &self.ai_scripts {
+                                        Some(scripts) => library.save_merge_with_scripts(&c.category, &c.key, &script, versions.prints.clone(), scripts),
+                                        None => library.save_merge(&c.category, &c.key, &script, versions.prints.clone()),
+                                    }
+                                }
+                            }
+                        }
                     }
                     Item::File(i) => {
                         let path = &analysis.report.files[i].path;
@@ -1468,6 +1477,10 @@ impl State {
                 let Some(analysis) = self.analysis.clone() else { return (Task::none(), None) };
                 let c = &analysis.report.objects[i];
                 let Some(source) = versions.sources.get(n) else { return (Task::none(), None) };
+                if let Some(winner) = drukhal_core::merge::validate::redundant_winner_label(&c.category, &source.text, &versions.sources) {
+                    notice = Some((tf!("Skipped: {name} already wins with this definition", name = winner), false));
+                    return (self.next_open(library), notice);
+                }
                 match library.save_merge(&c.category, &c.key, &source.text, versions.prints.clone()) {
                     Ok(message) => {
                         notice = Some((message, false));
@@ -1810,11 +1823,15 @@ impl State {
                 }
                 if notice.is_none() {
                     notice = Some((
-                        tnf!(
-                            "Merged {count} simple conflict into the patch",
-                            "Merged {count} simple conflicts into the patch",
-                            count = saved
-                        ),
+                        if saved == 0 {
+                            t!("Skipped: the winning mods already match")
+                        } else {
+                            tnf!(
+                                "Merged {count} simple conflict into the patch",
+                                "Merged {count} simple conflicts into the patch",
+                                count = saved
+                            )
+                        },
                         false,
                     ));
                 }
@@ -3445,7 +3462,11 @@ impl State {
                             let v = load_versions(&a, i, game_dir.clone());
                             let resolved = drukhal_core::merge::trivial::resolve(v.vanilla.as_ref(), &v.sources)?;
                             let c = &a.report.objects[i];
-                            Some((c.category.clone(), c.key.clone(), v.sources[resolved.index].text.clone(), v.prints))
+                            let text = &v.sources[resolved.index].text;
+                            if drukhal_core::merge::validate::redundant_winner_label(&c.category, text, &v.sources).is_some() {
+                                return None;
+                            }
+                            Some((c.category.clone(), c.key.clone(), text.clone(), v.prints))
                         })
                         .collect::<Vec<_>>()
                 })

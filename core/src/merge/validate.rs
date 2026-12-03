@@ -24,6 +24,8 @@ pub enum ProblemKind {
     DuplicateNamedBlock,
     DroppedAddition,
     UnknownScriptName,
+    ManyDefinitions,
+    DanglingReference,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -184,6 +186,11 @@ pub fn validate_object_gated(
     check_duplicate_named_blocks(&entries, &mut problems);
     if !sources.is_empty() && objects == 1 {
         check_source_coverage(&entries, vanilla, previous, sources, modern, &mut problems);
+        check_dangling_references(&entries, vanilla, sources, &mut problems);
+        let patch_file = super::patch::file_for(category, key);
+        if let Some(warning) = check_many_definitions(key, sources, Some(&patch_file)) {
+            problems.push(warning);
+        }
     }
     if let Some((ctx, known)) = script_ctx {
         check_unknown_script_names(ctx, known, category, text, vanilla, sources, &mut problems);
@@ -319,6 +326,7 @@ fn check_script_text(
             check_duplicate_named_blocks(&entries, problems);
             if !sources.is_empty() {
                 check_source_coverage(&entries, vanilla, &[], sources, modern, problems);
+                check_dangling_references(&entries, vanilla, sources, problems);
             }
             if let Some((ctx, known)) = script_ctx {
                 check_unknown_script_names(ctx, known, category, text, vanilla, sources, problems);
@@ -873,6 +881,236 @@ fn check_unknown_script_names(
     }
 }
 
+/// Whether two Paradox scripts are byte-identical (trimmed) or AST-identical
+/// (ignoring whitespace and comments).
+pub fn scripts_equivalent(a: &str, b: &str) -> bool {
+    if a.trim() == b.trim() {
+        return true;
+    }
+    match (script::parse(a), script::parse(b)) {
+        (Ok(ea), Ok(eb)) => ea == eb,
+        _ => false,
+    }
+}
+
+/// Returns the winning source index in `sources` (in load order) according to
+/// the folder's LIOS/FIOS and file-name-stem precedence rules.
+pub fn winner_index(category: &str, sources: &[Source]) -> Option<usize> {
+    if sources.is_empty() {
+        return None;
+    }
+    let fios = super::conflicts::is_fios(category);
+    let stem = |file: &str| {
+        let name = file.rsplit('/').next().unwrap_or(file);
+        name.rsplit_once('.').map_or(name, |(s, _)| s).to_ascii_lowercase()
+    };
+    let mut candidates: Vec<usize> = (0..sources.len()).collect();
+    if category == "localisation" {
+        let in_replace = |file: &str| file.split('/').rev().skip(1).any(|part| part.eq_ignore_ascii_case("replace"));
+        let replacing: Vec<usize> = candidates.iter().copied().filter(|&i| in_replace(&sources[i].file)).collect();
+        if !replacing.is_empty() && replacing.len() < candidates.len() {
+            candidates = replacing;
+        }
+    }
+    if fios {
+        candidates
+            .into_iter()
+            .min_by(|&a, &b| (stem(&sources[a].file), a).cmp(&(stem(&sources[b].file), b)))
+    } else {
+        candidates
+            .into_iter()
+            .max_by(|&a, &b| (stem(&sources[a].file), a).cmp(&(stem(&sources[b].file), b)))
+    }
+}
+
+/// If `merged` is byte- or AST-identical to the natural winning source in
+/// `sources` (so emitting it to the patch adds zero behavior over what already
+/// wins in load order), returns that winning source's label.
+pub fn redundant_winner_label<'a>(category: &str, merged: &str, sources: &'a [Source]) -> Option<&'a str> {
+    if sources.len() < 2 {
+        return None;
+    }
+    let idx = winner_index(category, sources)?;
+    scripts_equivalent(merged, &sources[idx].text).then_some(sources[idx].label.as_str())
+}
+
+/// If `merged` is byte- or AST-identical to the last source file in `sources`
+/// (which already wins in load order), returns that source's label.
+pub fn redundant_file_winner_label<'a>(merged: &str, sources: &'a [Source]) -> Option<&'a str> {
+    if sources.len() < 2 {
+        return None;
+    }
+    let last = sources.last()?;
+    scripts_equivalent(merged, &last.text).then_some(last.label.as_str())
+}
+
+fn is_empty_object_stub(text: &str) -> bool {
+    let Ok(entries) = script::parse(text) else {
+        return false;
+    };
+    matches!(
+        entries.as_slice(),
+        [Entry::Assign { value: Value::Block(inner), .. }] if inner.is_empty()
+    )
+}
+
+/// Warns when `sources` plus an emitted patch (`patch_file`) would produce 3 or
+/// more definitions of `key` across the load order, listing each provider file
+/// and suggesting stub-suppression or an explicit `overwrite` marker.
+pub fn check_many_definitions(key: &str, sources: &[Source], patch_file: Option<&str>) -> Option<Problem> {
+    let total = sources.len() + usize::from(patch_file.is_some());
+    if total < 3 {
+        return None;
+    }
+    let mut providers: Vec<String> = sources
+        .iter()
+        .map(|s| {
+            if is_empty_object_stub(&s.text) {
+                format!("{} ({} [stub])", s.label, s.file)
+            } else {
+                format!("{} ({})", s.label, s.file)
+            }
+        })
+        .collect();
+    if let Some(file) = patch_file {
+        providers.push(format!("Patch ({file})"));
+    }
+    let has_stub = sources.iter().any(|s| is_empty_object_stub(&s.text));
+    let suggestion = if has_stub {
+        t!("Consider suppressing the empty stub or adding an explicit overwrite marker.")
+    } else {
+        t!("Consider suppressing redundant definitions or adding an explicit overwrite marker.")
+    };
+    Some(Problem::warning(
+        ProblemKind::ManyDefinitions,
+        tf!(
+            "{count} definitions of `{key}` across load order ({providers}). {suggestion}",
+            count = total,
+            key = key,
+            providers = providers.join(", "),
+            suggestion = suggestion.as_str()
+        ),
+    ))
+}
+
+fn is_ref_domain_key(key: &str) -> bool {
+    let k = key.to_ascii_lowercase();
+    k.contains("covenant") || k.contains("patron") || k.contains("event_chain")
+}
+
+fn is_plain_identifier(raw: &str) -> bool {
+    let s = raw.trim().trim_matches('"');
+    if s.is_empty() || matches!(s, "yes" | "no" | "prev" | "this" | "root" | "from") {
+        return false;
+    }
+    if s.starts_with('@') || s.contains([':', '.']) {
+        return false;
+    }
+    let numeric = s.trim_start_matches('-').starts_with(|d: char| d.is_ascii_digit() || d == '.');
+    !numeric
+}
+
+fn collect_source_tokens(entries: &[Entry], out: &mut HashSet<String>) {
+    for entry in entries {
+        match entry {
+            Entry::Assign { key, value, .. } => {
+                out.insert(key.clone());
+                match value {
+                    Value::Scalar(s) => {
+                        let clean = s.trim().trim_matches('"');
+                        if !clean.is_empty() {
+                            out.insert(clean.to_owned());
+                        }
+                    }
+                    Value::Block(inner) => collect_source_tokens(inner, out),
+                }
+            }
+            Entry::Item(Value::Scalar(s)) => {
+                let clean = s.trim().trim_matches('"');
+                if !clean.is_empty() {
+                    out.insert(clean.to_owned());
+                }
+            }
+            Entry::Item(Value::Block(inner)) => collect_source_tokens(inner, out),
+        }
+    }
+}
+
+fn collect_domain_refs(entries: &[Entry], in_domain_block: bool, out: &mut Vec<String>) {
+    for entry in entries {
+        match entry {
+            Entry::Assign { key, value, .. } => {
+                let domain_key = is_ref_domain_key(key);
+                if domain_key && !out.contains(key) {
+                    out.push(key.clone());
+                }
+                match value {
+                    Value::Scalar(s) => {
+                        if (domain_key || in_domain_block) && is_plain_identifier(s) {
+                            let clean = s.trim().trim_matches('"').to_owned();
+                            if !out.contains(&clean) {
+                                out.push(clean);
+                            }
+                        }
+                    }
+                    Value::Block(inner) => collect_domain_refs(inner, domain_key || in_domain_block, out),
+                }
+            }
+            Entry::Item(Value::Scalar(s)) => {
+                if in_domain_block && is_plain_identifier(s) {
+                    let clean = s.trim().trim_matches('"').to_owned();
+                    if !out.contains(&clean) {
+                        out.push(clean);
+                    }
+                }
+            }
+            Entry::Item(Value::Block(inner)) => collect_domain_refs(inner, in_domain_block, out),
+        }
+    }
+}
+
+/// Validates that every covenant, patron, and event-chain key or identifier
+/// referenced in `entries` exists in the merged source set (`vanilla` +
+/// `sources`), failing loudly on dangling references.
+fn check_dangling_references(entries: &[Entry], vanilla: Option<&Source>, sources: &[Source], problems: &mut Vec<Problem>) {
+    let mut known: HashSet<String> = HashSet::new();
+    for src in sources.iter().chain(vanilla) {
+        if let Ok(parsed) = script::parse(&src.text) {
+            collect_source_tokens(&parsed, &mut known);
+        }
+    }
+    let mut refs = Vec::new();
+    collect_domain_refs(entries, false, &mut refs);
+    let missing: Vec<String> = refs.into_iter().filter(|r| !known.contains(r)).collect();
+    if !missing.is_empty() {
+        problems.push(Problem::error(
+            ProblemKind::DanglingReference,
+            tf!(
+                "Dangling covenant/patron/event-chain reference(s) not in the merged source set: {names}",
+                names = missing.join(", ")
+            ),
+        ));
+    }
+}
+
+/// Checks `text` for dangling covenant, patron, or event-chain references
+/// against `vanilla` and `sources`, returning an error message if any are
+/// missing from the merged source set.
+pub fn check_dangling_references_text(text: &str, vanilla: Option<&Source>, sources: &[Source]) -> Result<(), String> {
+    if sources.is_empty() {
+        return Ok(());
+    }
+    let Ok(entries) = script::parse(text) else {
+        return Ok(());
+    };
+    let mut problems = Vec::new();
+    check_dangling_references(&entries, vanilla, sources, &mut problems);
+    match problems.first() {
+        Some(p) => Err(p.message.clone()),
+        None => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1137,5 +1375,86 @@ mod tests {
         let bad = "country_event = { id = x.1 option = { name = a } }";
         let res = validate_object("events", "x.1", bad, Some(&v), &[m], None);
         assert!(res.problems.iter().any(|p| p.kind == ProblemKind::DroppedAddition), "{:?}", res.problems);
+    }
+
+    #[test]
+    fn detects_redundant_merge_identical_to_winning_source() {
+        let stub = Source {
+            label: "PD Cryo".into(),
+            file: "common/scripted_effects/!_pd_exotic_compat.txt".into(),
+            text: "pd_add_ammonia_atmosphere_effect = {}".into(),
+        };
+        let real = Source {
+            label: "PD Exotic".into(),
+            file: "common/scripted_effects/pd_exotic_compat_effects.txt".into(),
+            text: "pd_add_ammonia_atmosphere_effect = {\n\tadd_modifier = {\n\t\tmodifier = pd_ammonia_atmosphere\n\t\tdays = -1\n\t}\n}".into(),
+        };
+        let merged = "pd_add_ammonia_atmosphere_effect = { add_modifier = { modifier = pd_ammonia_atmosphere days = -1 } } # merged";
+        assert_eq!(
+            redundant_winner_label("common/scripted_effects", merged, &[stub.clone(), real.clone()]),
+            Some("PD Exotic")
+        );
+        // If a non-winning source is chosen over a differing winner, it is not redundant.
+        let other = Source {
+            label: "PD Other".into(),
+            file: "common/scripted_effects/zzz_pd_other.txt".into(),
+            text: "pd_add_ammonia_atmosphere_effect = { add_modifier = { modifier = other_mod days = -1 } }".into(),
+        };
+        assert_eq!(redundant_winner_label("common/scripted_effects", merged, &[real, other]), None);
+    }
+
+    #[test]
+    fn warns_on_three_or_more_same_key_definitions() {
+        let stub = Source {
+            label: "PD Cryo".into(),
+            file: "common/scripted_effects/!_pd_exotic_compat.txt".into(),
+            text: "pd_add_ammonia_atmosphere_effect = {}".into(),
+        };
+        let real = Source {
+            label: "PD Exotic".into(),
+            file: "common/scripted_effects/pd_exotic_compat_effects.txt".into(),
+            text: "pd_add_ammonia_atmosphere_effect = { add_modifier = { modifier = pd_ammonia_atmosphere days = -1 } }".into(),
+        };
+        let merged = "pd_add_ammonia_atmosphere_effect = { add_modifier = { modifier = pd_ammonia_atmosphere days = -1 } }";
+        let res = validate_object("common/scripted_effects", "pd_add_ammonia_atmosphere_effect", merged, None, &[stub, real], None);
+        assert!(res.is_ok(), "warning must not fail is_ok: {:?}", res.problems);
+        let warn = res
+            .problems
+            .iter()
+            .find(|p| p.kind == ProblemKind::ManyDefinitions)
+            .expect("expected ManyDefinitions warning");
+        assert_eq!(warn.severity, Severity::Warning);
+        assert!(warn.message.contains("!_pd_exotic_compat.txt"), "{}", warn.message);
+        assert!(warn.message.contains("pd_exotic_compat_effects.txt"), "{}", warn.message);
+        assert!(warn.message.contains("stub"), "{}", warn.message);
+    }
+
+    #[test]
+    fn fails_loudly_on_dangling_covenant_patron_or_event_chain_refs() {
+        let v = src("Vanilla", "disable_shroud_patrons = { end_event_chain = shroud_chain }");
+        let bts = src("BTS", "disable_shroud_patrons = { if = { limit = { has_covenant_with_bts_patron = yes } } }");
+        let mmp = src("MMP", "disable_shroud_patrons = { end_event_chain = robot_shroud_chain }");
+
+        let valid = "disable_shroud_patrons = {\n\tend_event_chain = shroud_chain\n\tend_event_chain = robot_shroud_chain\n\tif = { limit = { has_covenant_with_bts_patron = yes } }\n}";
+        let ok = validate_object(
+            "common/scripted_effects",
+            "disable_shroud_patrons",
+            valid,
+            Some(&v),
+            &[bts.clone(), mmp.clone()],
+            None,
+        );
+        assert!(ok.is_ok(), "{:?}", ok.problems);
+
+        let dangling = "disable_shroud_patrons = {\n\tend_event_chain = shroud_chain\n\tend_event_chain = robot_shroud_chain\n\tif = { limit = { has_covenant_with_bts_patron = yes has_covenant = mmp_stale_patron } }\n}";
+        let err = validate_object("common/scripted_effects", "disable_shroud_patrons", dangling, Some(&v), &[bts, mmp], None);
+        assert!(!err.is_ok());
+        assert!(
+            err.problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::DanglingReference && p.message.contains("mmp_stale_patron")),
+            "{:?}",
+            err.problems
+        );
     }
 }

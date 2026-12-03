@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.6.0" date="2026-12-03">
+      <description>
+        <p>Safer merge emission and validation: skip redundant overrides, warn on duplicate definitions across load order, and fail on dangling references.</p>
+        <ul>
+          <li>Skip emitting merge outputs that are byte- or AST-identical to the winning source file in load order</li>
+          <li>Warn when 3 or more same-key definitions exist across load order, listing each provider file and suggesting stub-suppression or an overwrite marker</li>
+          <li>Validate referenced covenant, patron, and event-chain keys against the merged source set before writing</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.5.3" date="2026-12-03">
       <description>
         <p>Sectioned Patch view with search, filters, quick peek, batch AI re-merge, keyboard triage, and one-click undo.</p>

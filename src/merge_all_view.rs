@@ -229,6 +229,10 @@ enum RowState {
         note: String,
         tooltip: String,
     },
+    Skipped {
+        note: String,
+        tooltip: String,
+    },
     /// A file saved with some objects left unmerged, and why.
     Partial(String),
     Failed(String),
@@ -677,12 +681,28 @@ impl State {
     fn save_without_ai(&mut self, library: &mut Library, i: usize, job: &ObjectJob) {
         let Some(resolved) = &job.resolved else { return };
         let text = job.sources[resolved.index].text.clone();
-        let outcome = merge_dialog::validate(&job.category, &job.key, &text).and_then(|script| {
-            self.unchanged(library, i)?;
-            self.ensure_backup(library)?;
-            library.save_merge(&job.category, &job.key, &script, job.prints.clone())
-        });
-        self.rows[i].result = Some(text);
+        self.rows[i].result = Some(text.clone());
+        let script = match merge_dialog::validate_with_sources(&job.category, &job.key, &text, job.vanilla.as_ref(), &job.sources) {
+            Ok(s) => s,
+            Err(e) => {
+                self.settle(i, RowState::Failed(e));
+                return;
+            }
+        };
+        if let Some(winner) = drukhal_core::merge::validate::redundant_winner_label(&job.category, &script, &job.sources) {
+            self.settle(
+                i,
+                RowState::Skipped {
+                    note: tf!("Skipped: {name} already wins with this definition", name = winner),
+                    tooltip: t!("Not written to the patch because it is identical to the winning mod"),
+                },
+            );
+            return;
+        }
+        let outcome = self
+            .unchanged(library, i)
+            .and_then(|()| self.ensure_backup(library))
+            .and_then(|()| library.save_merge(&job.category, &job.key, &script, job.prints.clone()));
         if outcome.is_ok() {
             self.totals.without_ai += 1;
         }
@@ -749,11 +769,21 @@ impl State {
         self.count(1 + usize::from(checked.retried) + checked.scripts.len(), checked.merged.usage);
         // Shown even when rejected, to see what went wrong.
         self.rows[i].result = Some(checked.merged.script.clone());
+        let script = match checked
+            .script
+            .clone()
+            .map_err(|e| tf!("The model's result was rejected, even after a correction: {error}", error = e.as_str()))
+        {
+            Ok(s) => s,
+            Err(e) => return RowState::Failed(e),
+        };
+        if let Some(winner) = drukhal_core::merge::validate::redundant_winner_label(&job.category, &script, &job.sources) {
+            return RowState::Skipped {
+                note: tf!("Skipped: {name} already wins with this definition", name = winner),
+                tooltip: t!("Not written to the patch because it is identical to the winning mod"),
+            };
+        }
         let saved = (|| {
-            let script = checked
-                .script
-                .clone()
-                .map_err(|e| tf!("The model's result was rejected, even after a correction: {error}", error = e.as_str()))?;
             self.unchanged(library, i)?;
             self.ensure_backup(library)?;
             library
@@ -819,7 +849,7 @@ impl State {
                 self.totals.partial += 1;
             }
             RowState::Failed(_) => self.totals.failed += 1,
-            RowState::Idle | RowState::Merging => {}
+            RowState::Idle | RowState::Merging | RowState::Skipped { .. } => {}
         }
         let row = &mut self.rows[i];
         row.state = state;
@@ -1046,11 +1076,12 @@ impl State {
                 .into(),
             (_, RowState::Merging) => text("…").size(16).color(c(p.accent)).into(),
             (_, RowState::Saved { .. }) => icon(icons::OK, 18, p.success),
+            (_, RowState::Skipped { .. }) => icon(icons::OK, 18, p.muted),
             (_, RowState::Partial(_) | RowState::Failed(_)) => icon(icons::WARNING, 18, p.warning),
             (_, RowState::Idle) => space().width(18).into(),
         };
         let subtitle = match &row.state {
-            RowState::Saved { note, .. } if !note.is_empty() => note.clone(),
+            RowState::Saved { note, .. } | RowState::Skipped { note, .. } if !note.is_empty() => note.clone(),
             RowState::Partial(note) | RowState::Failed(note) => note.clone(),
             _ => row.prepared.subtitle.clone(),
         };

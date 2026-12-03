@@ -140,6 +140,14 @@ pub fn validate(category: &str, key: &str, text: &str) -> Result<String, String>
     }
 }
 
+/// Like [`validate`], also failing loudly if any covenant, patron, or
+/// event-chain reference in `text` is missing from `vanilla` + `sources`.
+pub fn validate_with_sources(category: &str, key: &str, text: &str, vanilla: Option<&Source>, sources: &[Source]) -> Result<String, String> {
+    let normalized = validate(category, key, text)?;
+    crate::merge::validate::check_dangling_references_text(&normalized, vanilla, sources)?;
+    Ok(normalized)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

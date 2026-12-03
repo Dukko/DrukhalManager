@@ -1335,7 +1335,7 @@ fn safe_name(key: &str) -> String {
         .collect()
 }
 
-fn file_for(category: &str, key: &str) -> String {
+pub(crate) fn file_for(category: &str, key: &str) -> String {
     let safe = safe_name(key);
     if category == "localisation" {
         // `l_english:key` goes to `localisation/replace/english/…_l_english.yml`;
