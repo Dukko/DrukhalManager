@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.4" date="2026-12-03">
+      <description>
+        <p>Add `dmctl kill` and the `game_kill` MCP tool to stop Stellaris after a successful boot.</p>
+        <ul>
+          <li>Add `dmctl kill [--json]` CLI subcommand to terminate running `stellaris` and `dowser` processes</li>
+          <li>Add mutating `game_kill` MCP tool gated behind `confirm: true`</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.3" date="2026-12-03">
       <description>
         <p>Expose `dmctl run` as the `game_boot` MCP tool in `dmctl mcp`.</p>
