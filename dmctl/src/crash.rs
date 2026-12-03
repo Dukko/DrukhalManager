@@ -83,11 +83,14 @@ pub fn parse_crash_dir(crash_dir: &Path, user_dir: Option<&Path>) -> io::Result<
         .into_iter()
         .find(|p| p.is_file());
 
-    let (error_log_lines, using_patch_files) = error_log_path
+    let (error_log_lines, using_patch_files, log_session_secs, log_session_raw) = error_log_path
         .as_deref()
         .and_then(|p| std::fs::read_to_string(p).ok())
         .map(|s| parse_error_log(&s))
         .unwrap_or_default();
+
+    let session_length_seconds = session_length_seconds.or(log_session_secs);
+    let session_length_raw = session_length_raw.or(log_session_raw);
 
     Ok(CrashReport {
         crash_dir: crash_dir.to_path_buf(),
@@ -165,15 +168,18 @@ fn parse_meta_yml(src: &str) -> MetaParsed {
                         session_seconds = Some(secs);
                     }
                 }
-                "date" | "timestamp" if date.is_none() && !val.is_empty() => {
+                "DateTime" | "date" | "timestamp" if date.is_none() && !val.is_empty() => {
                     date = Some(val);
                 }
-                "version" | "app_version" if version.is_none() && !val.is_empty() => {
+                "AppVersion" | "version" | "app_version" if version.is_none() && !val.is_empty() => {
                     version = Some(val);
                 }
                 "enabled_mods" | "mods" if val.is_empty() => {
                     in_mods_list = true;
                     mods_indent = indent;
+                }
+                other if is_numbered_mod_key(other) && !val.is_empty() => {
+                    mods.push(val);
                 }
                 _ => {}
             }
@@ -181,6 +187,11 @@ fn parse_meta_yml(src: &str) -> MetaParsed {
     }
 
     (session_seconds, session_raw, date, version, mods)
+}
+
+fn is_numbered_mod_key(key: &str) -> bool {
+    key.strip_prefix("Mod_")
+        .is_some_and(|rest| !rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit()))
 }
 
 fn parse_exception_txt(src: &str) -> (Option<String>, Vec<String>, Vec<String>) {
@@ -236,13 +247,21 @@ fn extract_stack_offset(line: &str) -> Option<String> {
     None
 }
 
-fn parse_error_log(src: &str) -> (usize, Vec<UsingPatchFile>) {
+fn parse_error_log(src: &str) -> (usize, Vec<UsingPatchFile>, Option<f64>, Option<String>) {
     let mut total_lines = 0;
     let mut using = Vec::new();
+    let mut first_ts: Option<(u32, &str)> = None;
+    let mut last_ts: Option<(u32, &str)> = None;
     const NEEDLE: &str = "using the one at file:";
 
     for (idx, line) in src.lines().enumerate() {
         total_lines += 1;
+        if let Some((secs, label)) = parse_hms_prefix(line) {
+            if first_ts.is_none() {
+                first_ts = Some((secs, label));
+            }
+            last_ts = Some((secs, label));
+        }
         let lower = line.to_ascii_lowercase();
         if let Some(pos) = lower.find(NEEDLE) {
             let after = line[pos + NEEDLE.len()..].trim();
@@ -263,7 +282,30 @@ fn parse_error_log(src: &str) -> (usize, Vec<UsingPatchFile>) {
         }
     }
 
-    (total_lines, using)
+    let (session_secs, session_raw) = match (first_ts, last_ts) {
+        (Some((start, start_lbl)), Some((end, end_lbl))) => {
+            let diff = if end >= start { end - start } else { end + 86_400 - start };
+            (Some(diff as f64), Some(format!("{start_lbl}..{end_lbl} (error.log)")))
+        }
+        _ => (None, None),
+    };
+
+    (total_lines, using, session_secs, session_raw)
+}
+
+/// Parses a leading `[HH:MM:SS]` timestamp from a Clausewitz `error.log` line.
+fn parse_hms_prefix(line: &str) -> Option<(u32, &str)> {
+    let rest = line.strip_prefix('[')?;
+    let end = rest.find(']')?;
+    let ts = &rest[..end];
+    let mut parts = ts.split(':');
+    let h: u32 = parts.next()?.parse().ok()?;
+    let m: u32 = parts.next()?.parse().ok()?;
+    let s: u32 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() || h >= 24 || m >= 60 || s >= 60 {
+        return None;
+    }
+    Some((h * 3600 + m * 60 + s, ts))
 }
 
 #[cfg(test)]
@@ -300,6 +342,32 @@ mod tests {
         assert_eq!(report.using_patch_files.len(), 1);
         assert!(report.using_patch_files[0].is_patch_file);
         assert_eq!(report.error_log_lines, 2);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn parses_real_stellaris_meta_yml_and_derives_session_length_from_error_log() {
+        let dir = std::env::temp_dir().join(format!("dmctl-real-crash-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("logs")).unwrap();
+        std::fs::write(
+            dir.join("meta.yml"),
+            "DateTime: \"2026-12-03 08:38:52 -0600\"\nAppVersion: 4.6.1\nMod_1: \"mod/ugc_1.mod\"\nMod_2: mod/ugc_2.mod\nMod_10: mod/drukhal_patch.mod\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("logs/error.log"),
+            "[08:38:10][parser.cpp:1]: Startup\n[08:38:52][crash.cpp:2]: Crash\n",
+        )
+        .unwrap();
+
+        let report = parse_crash_dir(&dir, None).unwrap();
+        assert_eq!(report.meta_date.as_deref(), Some("2026-12-03 08:38:52 -0600"));
+        assert_eq!(report.app_version.as_deref(), Some("4.6.1"));
+        assert_eq!(report.mods_meta_yml, vec!["mod/ugc_1.mod", "mod/ugc_2.mod", "mod/drukhal_patch.mod"]);
+        assert_eq!(report.session_length_seconds, Some(42.0));
+        assert_eq!(report.session_length_raw.as_deref(), Some("08:38:10..08:38:52 (error.log)"));
 
         let _ = std::fs::remove_dir_all(&dir);
     }
