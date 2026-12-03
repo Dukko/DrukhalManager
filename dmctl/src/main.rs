@@ -565,9 +565,15 @@ fn cmd_kill(args: &[String]) -> i32 {
             return code;
         }
     } else if res.was_running {
-        println!("kill: terminated {:?} (still_alive={})", res.killed_pids, res.still_alive);
+        let reaped_str: Vec<String> = res.reaped.iter().map(|p| format!("{}({})", p.name, p.pid)).collect();
+        println!(
+            "kill: reaped [{}], survivors={}, still_alive={}",
+            reaped_str.join(", "),
+            res.survivors.len(),
+            res.still_alive
+        );
     } else {
-        println!("kill: stellaris/dowser not running");
+        println!("kill: no game/launcher/reaper/crashreporter processes running");
     }
     if res.still_alive { 1 } else { 0 }
 }

@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.5" date="2026-12-03">
+      <description>
+        <p>Harden `dmctl kill` / `game_kill` with PID-tree reaping, leftover cleanup, and post-kill verification.</p>
+        <ul>
+          <li>Record spawned/discovered game PIDs and walk `/proc` PPID descendant trees without `pkill` pattern matching</li>
+          <li>Clean up `stellaris`, `dowser`, `CrashReporter`, and Stellaris-scoped `reaper` leftovers</li>
+          <li>Verify via `/proc` scan and report `reaped` and `survivors` in JSON output</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.4" date="2026-12-03">
       <description>
         <p>Add `dmctl kill` and the `game_kill` MCP tool to stop Stellaris after a successful boot.</p>

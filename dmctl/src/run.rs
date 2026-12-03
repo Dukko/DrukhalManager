@@ -117,6 +117,7 @@ pub fn execute_run(opts: &RunOptions) -> Result<RunResult, String> {
             timed_out = true;
         }
     }
+    clear_recorded_game_pids();
 
     let wall_seconds = started.elapsed().as_secs_f64();
 
@@ -212,6 +213,7 @@ fn spawn_and_wait_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<(
     }
     let mut child = cmd.spawn().map_err(|e| format!("Failed to spawn process: {e}"))?;
     let pid = child.id();
+    record_game_pids(&[pid]);
     let deadline = Instant::now() + timeout;
 
     loop {
@@ -264,79 +266,232 @@ fn wait_for_steam_game_exit(remaining: Duration) -> bool {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProcessInfo {
+    pub pid: u32,
+    pub name: String,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct KillResult {
     pub was_running: bool,
-    pub killed_pids: Vec<u32>,
+    pub targeted: Vec<ProcessInfo>,
+    pub reaped: Vec<ProcessInfo>,
+    pub survivors: Vec<ProcessInfo>,
     pub still_alive: bool,
 }
 
-/// Terminates any running `stellaris` or `dowser` processes (SIGTERM, then SIGKILL if needed).
+fn game_pids_file() -> PathBuf {
+    drukhal_core::platform::data_dir().join("locks").join("game.pids")
+}
+
+fn record_game_pids(pids: &[u32]) {
+    let path = game_pids_file();
+    if let Some(parent) = path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let body: String = pids.iter().map(|p| format!("{p}\n")).collect();
+    let _ = std::fs::write(path, body);
+}
+
+fn read_recorded_game_pids() -> Vec<u32> {
+    let Ok(raw) = std::fs::read_to_string(game_pids_file()) else {
+        return Vec::new();
+    };
+    raw.lines().filter_map(|l| l.trim().parse::<u32>().ok()).collect()
+}
+
+fn clear_recorded_game_pids() {
+    let _ = std::fs::remove_file(game_pids_file());
+}
+
+/// Terminates the recorded game PID tree plus any leftover `stellaris`, `dowser`,
+/// `reaper`, or `CrashReporter` processes, then verifies via `/proc` scan.
 pub fn kill_game() -> KillResult {
-    let pids = find_game_pids();
-    if pids.is_empty() {
+    let recorded = read_recorded_game_pids();
+    let res = kill_pid_tree_and_leftovers(&recorded, true);
+    if !res.still_alive {
+        clear_recorded_game_pids();
+    }
+    res
+}
+
+fn kill_pid_tree_and_leftovers(recorded_roots: &[u32], include_leftovers: bool) -> KillResult {
+    let targets = collect_targets(recorded_roots, include_leftovers);
+    if targets.is_empty() {
         return KillResult {
             was_running: false,
-            killed_pids: Vec::new(),
+            targeted: Vec::new(),
+            reaped: Vec::new(),
+            survivors: Vec::new(),
             still_alive: false,
         };
     }
 
     #[cfg(unix)]
     {
-        for &pid in &pids {
-            let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+        for p in &targets {
+            let _ = Command::new("kill").args(["-TERM", &p.pid.to_string()]).status();
         }
         let deadline = Instant::now() + Duration::from_secs(2);
-        while Instant::now() < deadline && is_stellaris_or_dowser_alive() {
+        while Instant::now() < deadline {
+            if !any_pid_alive(&targets) {
+                break;
+            }
             std::thread::sleep(Duration::from_millis(100));
         }
-        if is_stellaris_or_dowser_alive() {
-            for pid in find_game_pids() {
-                let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+        let remaining_alive: Vec<&ProcessInfo> = targets.iter().filter(|p| is_pid_alive(p.pid)).collect();
+        if !remaining_alive.is_empty() {
+            for p in remaining_alive {
+                let _ = Command::new("kill").args(["-KILL", &p.pid.to_string()]).status();
             }
             std::thread::sleep(Duration::from_millis(200));
         }
     }
 
+    // Verify with a fresh process scan and report what was actually reaped.
+    let mut reaped = Vec::new();
+    let mut survivors = Vec::new();
+    for p in &targets {
+        if is_pid_alive(p.pid) {
+            survivors.push(p.clone());
+        } else {
+            reaped.push(p.clone());
+        }
+    }
+    if include_leftovers {
+        for leftover in find_leftover_game_processes() {
+            if !survivors.iter().any(|s| s.pid == leftover.pid) {
+                survivors.push(leftover);
+            }
+        }
+    }
+
+    let still_alive = !survivors.is_empty();
     KillResult {
         was_running: true,
-        killed_pids: pids,
-        still_alive: is_stellaris_or_dowser_alive(),
+        targeted: targets,
+        reaped,
+        survivors,
+        still_alive,
     }
 }
 
-fn find_game_pids() -> Vec<u32> {
+fn collect_targets(recorded_roots: &[u32], include_leftovers: bool) -> Vec<ProcessInfo> {
+    let mut by_pid: BTreeMap<u32, ProcessInfo> = BTreeMap::new();
+    for info in collect_descendant_tree(recorded_roots) {
+        by_pid.insert(info.pid, info);
+    }
+    if include_leftovers {
+        for info in find_leftover_game_processes() {
+            by_pid.entry(info.pid).or_insert(info);
+        }
+    }
+    // Kill children/newer PIDs before parents.
+    let mut list: Vec<ProcessInfo> = by_pid.into_values().collect();
+    list.sort_by_key(|a| std::cmp::Reverse(a.pid));
+    list
+}
+
+#[cfg(target_os = "linux")]
+fn read_proc_ppid_and_comm(proc_dir: &Path) -> Option<(u32, String)> {
+    let stat = std::fs::read_to_string(proc_dir.join("stat")).ok()?;
+    let open = stat.find('(')?;
+    let close = stat.rfind(')')?;
+    let comm = stat[open + 1..close].to_owned();
+    let after = stat.get(close + 2..)?;
+    let mut fields = after.split_whitespace();
+    let _state = fields.next()?;
+    let ppid = fields.next()?.parse::<u32>().ok()?;
+    Some((ppid, comm))
+}
+
+fn collect_descendant_tree(roots: &[u32]) -> Vec<ProcessInfo> {
+    #[cfg(target_os = "linux")]
+    {
+        if roots.is_empty() {
+            return Vec::new();
+        }
+        let my_pid = std::process::id();
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        let mut procs: Vec<(u32, u32, String)> = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            if pid <= 1 || pid == my_pid {
+                continue;
+            }
+            if let Some((ppid, comm)) = read_proc_ppid_and_comm(&entry.path()) {
+                procs.push((pid, ppid, comm));
+            }
+        }
+
+        let mut selected: BTreeMap<u32, String> = BTreeMap::new();
+        let mut queue: Vec<u32> = Vec::new();
+        for &root in roots {
+            if let Some((pid, _, comm)) = procs.iter().find(|(p, _, _)| *p == root) {
+                selected.insert(*pid, comm.clone());
+                queue.push(*pid);
+            }
+        }
+        while let Some(parent) = queue.pop() {
+            for (pid, ppid, comm) in &procs {
+                if *ppid == parent && !selected.contains_key(pid) {
+                    selected.insert(*pid, comm.clone());
+                    queue.push(*pid);
+                }
+            }
+        }
+
+        selected.into_iter().map(|(pid, name)| ProcessInfo { pid, name }).collect()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = roots;
+        Vec::new()
+    }
+}
+
+fn find_leftover_game_processes() -> Vec<ProcessInfo> {
     #[cfg(target_os = "linux")]
     {
         let my_pid = std::process::id();
         let Ok(entries) = std::fs::read_dir("/proc") else {
             return Vec::new();
         };
-        let mut pids = Vec::new();
+        let mut found = Vec::new();
         for entry in entries.flatten() {
             let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
                 continue;
             };
-            if pid == my_pid {
+            if pid <= 1 || pid == my_pid {
                 continue;
             }
             let proc_dir = entry.path();
-            let comm = std::fs::read_to_string(proc_dir.join("comm")).unwrap_or_default();
-            let c = comm.trim().to_ascii_lowercase();
-            let matched = c == "stellaris" || c == "dowser" || {
-                std::fs::read(proc_dir.join("cmdline")).ok().is_some_and(|cmd| {
-                    let first = cmd.split(|&b| b == 0).next().unwrap_or_default();
-                    let exe = String::from_utf8_lossy(first).to_ascii_lowercase();
-                    exe.ends_with("/stellaris") || exe.ends_with("/dowser")
-                })
+            let comm = std::fs::read_to_string(proc_dir.join("comm")).unwrap_or_default().trim().to_owned();
+            let comm_lower = comm.to_ascii_lowercase();
+            let cmdline = std::fs::read(proc_dir.join("cmdline")).unwrap_or_default();
+            let first_arg = cmdline.split(|&b| b == 0).next().unwrap_or_default();
+            let exe_lower = String::from_utf8_lossy(first_arg).to_ascii_lowercase();
+            let exe_base = exe_lower.rsplit('/').next().unwrap_or(&exe_lower);
+
+            let is_exact_target =
+                matches!(comm_lower.as_str(), "stellaris" | "dowser" | "crashreporter") || matches!(exe_base, "stellaris" | "dowser" | "crashreporter");
+
+            let is_stellaris_reaper = (comm_lower == "reaper" || exe_base == "reaper") && {
+                let full_cmd = String::from_utf8_lossy(&cmdline).to_ascii_lowercase();
+                full_cmd.contains("281990") || full_cmd.contains("stellaris")
             };
-            if matched {
-                pids.push(pid);
+
+            if is_exact_target || is_stellaris_reaper {
+                found.push(ProcessInfo { pid, name: comm });
             }
         }
-        pids.sort_unstable();
-        pids
+        found.sort_by_key(|p| p.pid);
+        found
     }
     #[cfg(not(target_os = "linux"))]
     {
@@ -344,8 +499,41 @@ fn find_game_pids() -> Vec<u32> {
     }
 }
 
+fn is_pid_alive(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let stat_path = Path::new("/proc").join(pid.to_string()).join("stat");
+        let Ok(stat) = std::fs::read_to_string(stat_path) else {
+            return false;
+        };
+        // Treat zombies ('Z') as already reaped/dead for exit verification.
+        if let Some(close) = stat.rfind(')')
+            && let Some(state) = stat.get(close + 2..).and_then(|s| s.split_whitespace().next())
+            && state == "Z"
+        {
+            return false;
+        }
+        true
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = pid;
+        false
+    }
+}
+
+fn any_pid_alive(list: &[ProcessInfo]) -> bool {
+    list.iter().any(|p| is_pid_alive(p.pid))
+}
+
 fn is_stellaris_or_dowser_alive() -> bool {
-    !find_game_pids().is_empty()
+    let leftovers = find_leftover_game_processes();
+    if !leftovers.is_empty() {
+        let pids: Vec<u32> = leftovers.iter().map(|p| p.pid).collect();
+        record_game_pids(&pids);
+        return true;
+    }
+    false
 }
 
 fn kill_named_game_processes() {
@@ -424,5 +612,26 @@ mod tests {
         let (code, timed_out) = spawn_and_wait_with_timeout(&mut cmd, Duration::from_secs(5)).unwrap();
         assert!(!timed_out);
         assert_eq!(code, Some(7));
+    }
+
+    #[test]
+    fn kill_pid_tree_reaps_parent_and_child_and_verifies() {
+        let mut child = Command::new("sh")
+            .args(["-c", "sleep 30 & wait"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap();
+        let root_pid = child.id();
+        std::thread::sleep(Duration::from_millis(150));
+
+        let res = kill_pid_tree_and_leftovers(&[root_pid], false);
+        let _ = child.wait();
+        assert!(res.was_running);
+        assert!(res.reaped.len() >= 2, "expected parent and child reaped, got {:?}", res.reaped);
+        assert!(res.reaped.iter().any(|p| p.pid == root_pid));
+        assert!(res.survivors.is_empty(), "unexpected survivors: {:?}", res.survivors);
+        assert!(!res.still_alive);
     }
 }
