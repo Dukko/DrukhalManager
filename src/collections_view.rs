@@ -1302,7 +1302,8 @@ fn export_collection(library: &mut Library, name: &str, path: &Path, format: Exp
         },
         ExportFormat::Bundle => {
             let target = library.patch_target();
-            match bundle::export(path, &shared, &library.user_dir, &target) {
+            let roots = library.stale_roots();
+            match bundle::export_validated(path, &shared, &library.user_dir, &target, Some(&roots)) {
                 Ok(0) => Some((tf!("{exported}; there's no merged patch yet", exported = exported), false)),
                 Ok(files) => Some((
                     tf!(

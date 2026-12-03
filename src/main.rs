@@ -65,6 +65,9 @@ fn main() -> iced::Result {
     if let Some(result) = update::portable::finish_from_args(&args) {
         std::process::exit(i32::from(result.is_err()));
     }
+    if args.first().map(String::as_str) == Some("validate") {
+        std::process::exit(run_validate_cli(&args[1..]));
+    }
     diagnostics::log!("app", "DrukhalManager {} started ({})", update::CURRENT, platform::install_kind().name());
     update::download::clean(&platform::cache_dir().join("updates"));
     iced::application(App::boot, App::update, App::view)
@@ -129,6 +132,63 @@ fn args() -> Args {
         }
     }
     args
+}
+
+fn run_validate_cli(args: &[String]) -> i32 {
+    let mut patch_dir: Option<PathBuf> = None;
+    let mut check_freshness = true;
+    let mut it = args.iter();
+    while let Some(arg) = it.next() {
+        match arg.as_str() {
+            "--patch" => patch_dir = it.next().map(PathBuf::from),
+            "--no-freshness" => check_freshness = false,
+            other if !other.starts_with('-') && patch_dir.is_none() => patch_dir = Some(PathBuf::from(other)),
+            other => {
+                eprintln!("unknown validate argument: {other}");
+                return 2;
+            }
+        }
+    }
+
+    let (mut library, _) = Library::load();
+    let root = patch_dir.unwrap_or_else(|| library.patch_target().root(&library.user_dir));
+    let roots = check_freshness.then(|| library.stale_roots());
+    let report = match drukhal_core::merge::patch::validate_dir(&root, roots.as_ref()) {
+        Ok(r) => r,
+        Err(e) => {
+            eprintln!("validate: failed to inspect {}: {e}", root.display());
+            return 1;
+        }
+    };
+
+    println!(
+        "validate {}: {} script file(s), {} manifest merge(s)",
+        root.display(),
+        report.files_checked,
+        report.merges_checked
+    );
+    for (heading, items) in [
+        ("Brace/syntax errors", &report.brace_errors),
+        ("Cross-file duplicate keys", &report.cross_file_duplicates),
+        ("Redundant single-source merges", &report.redundant_merges),
+        ("Stale/drifted prints", &report.stale_prints),
+        ("Intra-file duplicate keys (info)", &report.intra_file_duplicates),
+    ] {
+        if !items.is_empty() {
+            println!("{heading} ({}):", items.len());
+            for item in items {
+                println!("  - {item}");
+            }
+        }
+    }
+
+    if report.is_ok() {
+        println!("validate: PASS");
+        0
+    } else {
+        eprintln!("validate: FAIL ({})", report.error_summary().unwrap_or_else(|| "errors found".into()));
+        1
+    }
 }
 
 /// The command palette's field, focused when it opens.

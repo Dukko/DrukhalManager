@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.6.1" date="2026-12-03">
+      <description>
+        <p>Unify override sort prefixes, prevent intra-patch full-file conflicts, and add a patch validate command with freshness checks.</p>
+        <ul>
+          <li>Retire the `!!!!!!_drukhal_` prefix so targeted overrides always sort last (`伞伞伞_drukhal_`)</li>
+          <li>Prevent emitting full-file copies alongside targeted overrides of the same keys</li>
+          <li>Add `drukhal-manager validate` for brace-balance, intra-patch duplicate keys, redundant single-source merges, and stale source prints, and gate bundle packaging on it</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.6.0" date="2026-12-03">
       <description>
         <p>Safer merge emission and validation: skip redundant overrides, warn on duplicate definitions across load order, and fail on dangling references.</p>

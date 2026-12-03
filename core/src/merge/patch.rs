@@ -2,10 +2,9 @@
 //! its definitions win over the mods it merges.
 //!
 //! Within a folder the game reads files from all mods in file-name order.
-//! For most `common/` folders the last definition read wins, so merged
-//! objects go in files that sort after everything else; for the folders
-//! where the first one wins (see [`conflicts::is_fios`]) they sort first.
-//! The folder list and the idea of non-ASCII prefixes that sort after `zzz_` come from
+//! Targeted overrides always sort after regular mod files (`伞伞伞_drukhal_`)
+//! so they win over full-file copies and earlier definitions.
+//! The idea of non-ASCII prefixes that sort after `zzz_` comes from
 //! the patches Irony Mod Manager writes
 //! (MIT, © 2020 Mario, https://github.com/bcssov/IronyModManager).
 
@@ -107,7 +106,6 @@ pub fn folder_for(collection: &str, taken: impl Fn(&str) -> bool) -> String {
 /// UTF-8 sorts after every ASCII name, including `zzz_` and `~` prefixes
 /// and Irony's own `伞伞zzz_` patches.
 const SORT_LAST: &str = "伞伞伞_drukhal_";
-const SORT_FIRST: &str = "!!!!!!_drukhal_";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merge {
@@ -357,6 +355,177 @@ pub fn check_manifest(root: &Path) -> io::Result<()> {
     }
 }
 
+/// Result of validating a patch directory for brace balance, intra-patch
+/// duplicate keys, redundant single-source merges, and stale source prints.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PatchReport {
+    pub files_checked: usize,
+    pub merges_checked: usize,
+    pub brace_errors: Vec<String>,
+    pub cross_file_duplicates: Vec<String>,
+    pub intra_file_duplicates: Vec<String>,
+    pub redundant_merges: Vec<String>,
+    pub stale_prints: Vec<String>,
+}
+
+impl PatchReport {
+    /// Whether all blocking checks passed (no brace errors, cross-file
+    /// duplicate keys, redundant single-source merges, or stale prints).
+    pub fn is_ok(&self) -> bool {
+        self.brace_errors.is_empty() && self.cross_file_duplicates.is_empty() && self.redundant_merges.is_empty() && self.stale_prints.is_empty()
+    }
+
+    pub fn error_summary(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if !self.brace_errors.is_empty() {
+            parts.push(format!("{} brace/syntax error(s)", self.brace_errors.len()));
+        }
+        if !self.cross_file_duplicates.is_empty() {
+            parts.push(format!("{} cross-file duplicate key(s)", self.cross_file_duplicates.len()));
+        }
+        if !self.redundant_merges.is_empty() {
+            parts.push(format!("{} redundant single-source merge(s)", self.redundant_merges.len()));
+        }
+        if !self.stale_prints.is_empty() {
+            parts.push(format!("{} stale/drifted print(s)", self.stale_prints.len()));
+        }
+        (!parts.is_empty()).then(|| parts.join(", "))
+    }
+}
+
+fn collect_txt_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
+    for entry in std::fs::read_dir(dir)? {
+        let path = entry?.path();
+        if path.is_dir() {
+            collect_txt_files(root, &path, out)?;
+        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+            && let Ok(rel) = path.strip_prefix(root)
+        {
+            out.push(crate::platform::game_path(rel));
+        }
+    }
+    out.sort();
+    Ok(())
+}
+
+/// Validates a patch folder on disk: brace balance, intra-patch duplicate keys
+/// (both cross-file top-level collisions and intra-file sub-block duplicates),
+/// redundant single-source merges, and (when `roots` is provided) source-print
+/// freshness.
+pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io::Result<PatchReport> {
+    let mut report = PatchReport::default();
+    if !root.is_dir() {
+        return Ok(report);
+    }
+    let manifest = match std::fs::read_to_string(root.join(MANIFEST)) {
+        Ok(src) => Manifest::parse(&src)?,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Manifest::default(),
+        Err(e) => return Err(e),
+    };
+
+    let mut txt_files = Vec::new();
+    collect_txt_files(root, root, &mut txt_files)?;
+    report.files_checked = txt_files.len();
+
+    let mut by_key: HashMap<(String, String), Vec<String>> = HashMap::new();
+    for rel in &txt_files {
+        let category = super::file_merge::category(rel);
+        let text = match std::fs::read_to_string(root.join(rel)) {
+            Ok(t) => t,
+            Err(e) => {
+                report.brace_errors.push(format!("{rel}: {e}"));
+                continue;
+            }
+        };
+        for p in super::validate::script_file_problems(&category, &text) {
+            match p.kind {
+                super::validate::ProblemKind::Syntax | super::validate::ProblemKind::ScriptedEffectBlock => {
+                    report.brace_errors.push(format!("{rel}: {}", p.message));
+                }
+                super::validate::ProblemKind::DuplicateScalarKey | super::validate::ProblemKind::DuplicateNamedBlock => {
+                    report.intra_file_duplicates.push(format!("{rel}: {}", p.message));
+                }
+                _ => {}
+            }
+        }
+        for key in super::source::index(&category, &text).into_keys() {
+            by_key.entry((category.clone(), key)).or_default().push(rel.clone());
+        }
+    }
+
+    let mut dup_keys: Vec<_> = by_key.into_iter().filter(|(_, files)| files.len() >= 2).collect();
+    dup_keys.sort_by(|a, b| a.0.cmp(&b.0));
+    for ((category, key), files) in dup_keys {
+        report
+            .cross_file_duplicates
+            .push(format!("{category}/{key} defined in multiple patch files: {}", files.join(", ")));
+    }
+
+    report.merges_checked = manifest.merges.len() + manifest.files.len();
+    for m in &manifest.merges {
+        let hash = fingerprint(&m.script);
+        let mod_prints: Vec<&Print> = m.prints.iter().filter(|p| p.mod_id != VANILLA).collect();
+        let matching = mod_prints.iter().filter(|p| p.hash == hash).count();
+        if (mod_prints.len() >= 2 && matching == 1) || (mod_prints.len() == 1 && matching == 1) {
+            let matched = mod_prints.iter().find(|p| p.hash == hash).unwrap();
+            report.redundant_merges.push(format!(
+                "{} ({}/{}): output hash matches single input print `{}` ({})",
+                m.file, m.category, m.key, matched.name, matched.file
+            ));
+        }
+        if let Some(roots) = roots {
+            if m.prints.is_empty() {
+                report.stale_prints.push(format!("{}: untracked (no source prints)", m.file));
+            } else {
+                for p in &m.prints {
+                    let Some(mod_root) = roots.get(&p.mod_id) else {
+                        report
+                            .stale_prints
+                            .push(format!("{}: source `{}` ({}) is not available", m.file, p.name, p.mod_id));
+                        continue;
+                    };
+                    let now = std::fs::read_to_string(mod_root.join(&p.file))
+                        .ok()
+                        .and_then(|t| super::source::extract(&m.category, &m.key, &t));
+                    match now {
+                        None => report
+                            .stale_prints
+                            .push(format!("{}: `{}` no longer defines {} in {}", m.file, p.name, m.key, p.file)),
+                        Some(text) if fingerprint(&text) != p.hash => {
+                            report.stale_prints.push(format!("{}: `{}` ({}) drifted since merge", m.file, p.name, p.file))
+                        }
+                        Some(_) => {}
+                    }
+                }
+            }
+        }
+    }
+
+    if let Some(roots) = roots {
+        for f in &manifest.files {
+            if f.prints.is_empty() {
+                report.stale_prints.push(format!("{}: untracked (no source prints)", f.path));
+                continue;
+            }
+            for p in &f.prints {
+                let Some(mod_root) = roots.get(&p.mod_id) else {
+                    report
+                        .stale_prints
+                        .push(format!("{}: source `{}` ({}) is not available", f.path, p.name, p.mod_id));
+                    continue;
+                };
+                match std::fs::read_to_string(mod_root.join(&p.file)) {
+                    Err(_) => report.stale_prints.push(format!("{}: `{}` no longer ships {}", f.path, p.name, p.file)),
+                    Ok(text) if fingerprint(&text) != p.hash => report.stale_prints.push(format!("{}: `{}` ({}) drifted since merge", f.path, p.name, p.file)),
+                    Ok(_) => {}
+                }
+            }
+        }
+    }
+
+    Ok(report)
+}
+
 #[derive(Debug, Clone)]
 pub struct Patch {
     root: PathBuf,
@@ -475,6 +644,32 @@ impl Patch {
     ) -> io::Result<()> {
         if !is_inside(path) {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{path} is outside the patch folder")));
+        }
+        let category = super::file_merge::category(path);
+        if path.to_ascii_lowercase().ends_with(".txt") {
+            let text = String::from_utf8_lossy(contents.as_ref());
+            let file_keys = super::source::index(&category, &text);
+            let mut redundant_keys = Vec::new();
+            for m in &self.manifest.merges {
+                if m.category == category
+                    && let Some(in_file) = file_keys.get(&m.key)
+                {
+                    if super::validate::scripts_equivalent(&m.script, in_file) {
+                        redundant_keys.push((m.category.clone(), m.key.clone()));
+                    } else {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "Cannot write full-file copy `{path}`: targeted override `{}` already defines `{}` with different content",
+                                m.file, m.key
+                            ),
+                        ));
+                    }
+                }
+            }
+            for (cat, k) in redundant_keys {
+                self.remove_unlogged(&cat, &k)?;
+            }
         }
         let sources = prints.iter().filter(|p| p.mod_id != VANILLA).map(|p| p.name.clone()).collect();
         self.write_descriptors(user_dir, game_version)?;
@@ -1092,6 +1287,21 @@ impl Patch {
         script: &str,
         prints: Vec<Print>,
     ) -> io::Result<()> {
+        for f in &self.manifest.files {
+            if super::file_merge::category(&f.path) == category
+                && f.path.to_ascii_lowercase().ends_with(".txt")
+                && let Ok(text) = std::fs::read_to_string(self.root.join(&f.path))
+                && let Some(in_file) = super::source::extract(category, key, &text)
+            {
+                if super::validate::scripts_equivalent(script, &in_file) {
+                    return Ok(());
+                }
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    format!("Full-file copy `{}` in this patch already defines `{key}`", f.path),
+                ));
+            }
+        }
         let sources = prints.iter().filter(|p| p.mod_id != VANILLA).map(|p| p.name.clone()).collect();
         self.write_descriptors(user_dir, game_version)?;
         let file = file.to_owned();
@@ -1352,7 +1562,7 @@ pub(crate) fn file_for(category: &str, key: &str) -> String {
         };
         return format!("localisation/replace/{folder}/drukhal_{name}{tag}_{language}.yml");
     }
-    let prefix = if conflicts::is_fios(category) { SORT_FIRST } else { SORT_LAST };
+    let prefix = SORT_LAST;
     let tag = if safe == key { String::new() } else { key_hash(key) };
     format!("{category}/{prefix}{safe}{tag}.txt")
 }
@@ -1654,8 +1864,8 @@ mod tests {
         std::fs::create_dir_all(user.join("mod")).unwrap();
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         patch.save(&user, None, "common/component_templates", "c", "c = {}", vec![]).unwrap();
-        // As an older version saved it: sorting last, where the first wins.
-        let old = "common/component_templates/伞伞伞_drukhal_c.txt";
+        // As an older version saved it: sorting first with `!!!!!!_drukhal_`.
+        let old = "common/component_templates/!!!!!!_drukhal_c.txt";
         let root = test_target().root(&user);
         std::fs::rename(root.join(file_for("common/component_templates", "c")), root.join(old)).unwrap();
         patch.manifest.merges[0].file = old.into();
@@ -2422,9 +2632,9 @@ mod tests {
     #[test]
     fn names_files_to_win() {
         assert_eq!(file_for("common/buildings", "building_lab"), "common/buildings/伞伞伞_drukhal_building_lab.txt");
-        assert_eq!(file_for("common/traits", "trait_x"), "common/traits/!!!!!!_drukhal_trait_x.txt");
-        assert_eq!(file_for("events", "ns.12"), "events/!!!!!!_drukhal_ns.12.txt");
-        assert_eq!(file_for("common/component_templates", "c"), "common/component_templates/!!!!!!_drukhal_c.txt");
+        assert_eq!(file_for("common/traits", "trait_x"), "common/traits/伞伞伞_drukhal_trait_x.txt");
+        assert_eq!(file_for("events", "ns.12"), "events/伞伞伞_drukhal_ns.12.txt");
+        assert_eq!(file_for("common/component_templates", "c"), "common/component_templates/伞伞伞_drukhal_c.txt");
         assert_eq!(file_for("localisation", "l_german:lab"), "localisation/replace/german/drukhal_lab_l_german.yml");
         assert_eq!(
             file_for("localisation", "l_braz_por:lab"),
@@ -2436,7 +2646,6 @@ mod tests {
             "a crafted language stays in the folder"
         );
         assert!(SORT_LAST > "zzzz_" && SORT_LAST > "~ste" && SORT_LAST > "伞伞zzz_");
-        assert!(SORT_FIRST < "!_pd" && SORT_FIRST < "00_");
     }
 
     #[test]
@@ -2473,7 +2682,7 @@ mod tests {
 
         let patch = Patch::open(&user, &test_target()).unwrap();
         assert_eq!(patch.get("events", "ns.1").unwrap().sources, ["A"]);
-        let event = std::fs::read_to_string(test_target().root(&user).join("events/!!!!!!_drukhal_ns.1.txt")).unwrap();
+        let event = std::fs::read_to_string(test_target().root(&user).join("events/伞伞伞_drukhal_ns.1.txt")).unwrap();
         assert!(event.contains("namespace = ns\n\ncountry_event = { id = ns.1 hide_window = yes }"));
         let loc = std::fs::read_to_string(test_target().root(&user).join("localisation/replace/english/drukhal_lab_l_english.yml")).unwrap();
         assert_eq!(loc, "\u{feff}l_english:\n lab:0 \"Lab\"\n");
@@ -3045,6 +3254,108 @@ mod tests {
         let text = sources.text(&roots["mod/a.mod"], "common/buildings/a.txt");
 
         assert_eq!(text.as_deref().map(String::as_str), Some("lab = { cost = 1 }\n"));
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn prevents_full_file_and_targeted_override_conflicts() {
+        let root = std::env::temp_dir().join(format!("drukhal-full-vs-targeted-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+
+        let mut patch = Patch::open(&user, &test_target()).unwrap();
+        patch
+            .save(
+                &user,
+                None,
+                "common/traits",
+                "trait_perfected_genes",
+                "trait_perfected_genes = { cost = 2 }",
+                vec![],
+            )
+            .unwrap();
+        // Conflicting full-file copy with different content for the same key is rejected.
+        let err = patch
+            .save_file(
+                &user,
+                None,
+                "common/traits/02_species_traits_basic_characteristics.txt",
+                "trait_perfected_genes = { cost = 1 }\n",
+                vec![],
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+
+        // Equivalent full-file copy drops the redundant targeted override cleanly.
+        patch
+            .save_file(
+                &user,
+                None,
+                "common/traits/02_species_traits_basic_characteristics.txt",
+                "trait_perfected_genes = { cost = 2 }\n",
+                vec![],
+            )
+            .unwrap();
+        assert!(patch.get("common/traits", "trait_perfected_genes").is_none());
+
+        // Saving a differing targeted override when the full-file copy already defines the key is rejected.
+        let err = patch
+            .save(
+                &user,
+                None,
+                "common/traits",
+                "trait_perfected_genes",
+                "trait_perfected_genes = { cost = 3 }",
+                vec![],
+            )
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn validate_dir_catches_braces_duplicates_redundancy_and_drift() {
+        let root = std::env::temp_dir().join(format!("drukhal-validate-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, mod_a, mod_b) = (root.join("user"), root.join("mod_a"), root.join("mod_b"));
+        std::fs::create_dir_all(mod_a.join("common/scripted_effects")).unwrap();
+        std::fs::create_dir_all(mod_b.join("common/scripted_effects")).unwrap();
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+
+        let eff_a = "pd_eff = {}";
+        let eff_b = "pd_eff = { add_modifier = { modifier = m days = -1 } }";
+        std::fs::write(mod_a.join("common/scripted_effects/a.txt"), eff_a).unwrap();
+        std::fs::write(mod_b.join("common/scripted_effects/b.txt"), eff_b).unwrap();
+
+        let mut patch = Patch::open(&user, &test_target()).unwrap();
+        let prints = vec![
+            Print::new("mod/a.mod", "Mod A", "common/scripted_effects/a.txt", eff_a),
+            Print::new("mod/b.mod", "Mod B", "common/scripted_effects/b.txt", eff_b),
+        ];
+        // Emitting a merge identical to a single input print (eff_b).
+        patch.save(&user, None, "common/scripted_effects", "pd_eff", eff_b, prints).unwrap();
+
+        let patch_root = test_target().root(&user);
+        // Inject a broken-brace file and a cross-file duplicate key.
+        std::fs::write(patch_root.join("common/scripted_effects/broken.txt"), "bad = { a = 1\n").unwrap();
+        std::fs::write(patch_root.join("common/scripted_effects/dup.txt"), "pd_eff = { other = 1 }\n").unwrap();
+        // Drift Mod B on disk.
+        std::fs::write(
+            mod_b.join("common/scripted_effects/b.txt"),
+            "pd_eff = { add_modifier = { modifier = m2 days = -1 } }",
+        )
+        .unwrap();
+
+        let roots: HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), mod_a), ("mod/b.mod".to_owned(), mod_b)].into();
+        let report = validate_dir(&patch_root, Some(&roots)).unwrap();
+        assert!(!report.is_ok());
+        assert!(!report.brace_errors.is_empty(), "{report:?}");
+        assert!(!report.cross_file_duplicates.is_empty(), "{report:?}");
+        assert!(!report.redundant_merges.is_empty(), "{report:?}");
+        assert!(!report.stale_prints.is_empty(), "{report:?}");
+
         std::fs::remove_dir_all(root).unwrap();
     }
 }

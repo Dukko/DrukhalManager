@@ -465,7 +465,7 @@ impl Library {
 
     /// Each enabled mod's folder by id, and the game's, for checking the
     /// patch's merges against what their sources hold now.
-    fn stale_roots(&self) -> HashMap<String, PathBuf> {
+    pub(crate) fn stale_roots(&self) -> HashMap<String, PathBuf> {
         let mut roots: HashMap<String, PathBuf> = self
             .state
             .enabled

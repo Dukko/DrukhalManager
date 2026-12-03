@@ -17,6 +17,28 @@ const PATCH: &str = "patch/";
 /// Writes `shared` and, if there is one, its patch `target` in `user_dir`
 /// to a zip at `path`. Returns how many patch files went in.
 pub fn export(path: &Path, shared: &Shared, user_dir: &Path, target: &Target) -> io::Result<usize> {
+    export_validated(path, shared, user_dir, target, None)
+}
+
+/// Like [`export`], also running the patch validation gate (and freshness
+/// check when `roots` is `Some`) before packaging. Blocks export on any error.
+pub fn export_validated(
+    path: &Path,
+    shared: &Shared,
+    user_dir: &Path,
+    target: &Target,
+    roots: Option<&std::collections::HashMap<String, PathBuf>>,
+) -> io::Result<usize> {
+    let root = target.root(user_dir);
+    if root.is_dir() {
+        let report = patch::validate_dir(&root, roots)?;
+        if let Some(summary) = report.error_summary() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("Patch validation failed before packaging: {summary}"),
+            ));
+        }
+    }
     let tmp = path.with_extension("zip.drukhal-tmp");
     let result = (|| {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
