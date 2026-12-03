@@ -264,40 +264,92 @@ fn wait_for_steam_game_exit(remaining: Duration) -> bool {
     }
 }
 
-fn is_stellaris_or_dowser_alive() -> bool {
-    #[cfg(target_os = "linux")]
-    {
-        let Ok(entries) = std::fs::read_dir("/proc") else {
-            return false;
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KillResult {
+    pub was_running: bool,
+    pub killed_pids: Vec<u32>,
+    pub still_alive: bool,
+}
+
+/// Terminates any running `stellaris` or `dowser` processes (SIGTERM, then SIGKILL if needed).
+pub fn kill_game() -> KillResult {
+    let pids = find_game_pids();
+    if pids.is_empty() {
+        return KillResult {
+            was_running: false,
+            killed_pids: Vec::new(),
+            still_alive: false,
         };
-        for entry in entries.flatten() {
-            let pid = entry.file_name();
-            if !pid.to_string_lossy().bytes().all(|b| b.is_ascii_digit()) {
-                continue;
-            }
-            let comm = std::fs::read_to_string(entry.path().join("comm")).unwrap_or_default();
-            let c = comm.trim().to_ascii_lowercase();
-            if c == "stellaris" || c == "dowser" {
-                return true;
-            }
-        }
-        false
     }
-    #[cfg(not(target_os = "linux"))]
+
+    #[cfg(unix)]
     {
-        false
+        for &pid in &pids {
+            let _ = Command::new("kill").args(["-TERM", &pid.to_string()]).status();
+        }
+        let deadline = Instant::now() + Duration::from_secs(2);
+        while Instant::now() < deadline && is_stellaris_or_dowser_alive() {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        if is_stellaris_or_dowser_alive() {
+            for pid in find_game_pids() {
+                let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+            }
+            std::thread::sleep(Duration::from_millis(200));
+        }
+    }
+
+    KillResult {
+        was_running: true,
+        killed_pids: pids,
+        still_alive: is_stellaris_or_dowser_alive(),
     }
 }
 
-fn kill_named_game_processes() {
-    #[cfg(unix)]
+fn find_game_pids() -> Vec<u32> {
+    #[cfg(target_os = "linux")]
     {
-        let _ = Command::new("pkill").args(["-TERM", "-x", "stellaris"]).status();
-        let _ = Command::new("pkill").args(["-TERM", "-x", "dowser"]).status();
-        std::thread::sleep(Duration::from_millis(500));
-        let _ = Command::new("pkill").args(["-KILL", "-x", "stellaris"]).status();
-        let _ = Command::new("pkill").args(["-KILL", "-x", "dowser"]).status();
+        let my_pid = std::process::id();
+        let Ok(entries) = std::fs::read_dir("/proc") else {
+            return Vec::new();
+        };
+        let mut pids = Vec::new();
+        for entry in entries.flatten() {
+            let Ok(pid) = entry.file_name().to_string_lossy().parse::<u32>() else {
+                continue;
+            };
+            if pid == my_pid {
+                continue;
+            }
+            let proc_dir = entry.path();
+            let comm = std::fs::read_to_string(proc_dir.join("comm")).unwrap_or_default();
+            let c = comm.trim().to_ascii_lowercase();
+            let matched = c == "stellaris" || c == "dowser" || {
+                std::fs::read(proc_dir.join("cmdline")).ok().is_some_and(|cmd| {
+                    let first = cmd.split(|&b| b == 0).next().unwrap_or_default();
+                    let exe = String::from_utf8_lossy(first).to_ascii_lowercase();
+                    exe.ends_with("/stellaris") || exe.ends_with("/dowser")
+                })
+            };
+            if matched {
+                pids.push(pid);
+            }
+        }
+        pids.sort_unstable();
+        pids
     }
+    #[cfg(not(target_os = "linux"))]
+    {
+        Vec::new()
+    }
+}
+
+fn is_stellaris_or_dowser_alive() -> bool {
+    !find_game_pids().is_empty()
+}
+
+fn kill_named_game_processes() {
+    let _ = kill_game();
 }
 
 fn snapshot_crashes(crashes_dir: &Path) -> BTreeMap<PathBuf, Option<SystemTime>> {

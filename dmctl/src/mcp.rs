@@ -240,6 +240,18 @@ fn tool_definitions() -> Vec<Value> {
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": true }
         }),
+        json!({
+            "name": "game_kill",
+            "description": "Mutating: terminate running stellaris/dowser processes after a successful boot. Requires confirm: true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "confirm": { "type": "boolean", "description": "Must be true to execute mutating game_kill." }
+                },
+                "required": ["confirm"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true }
+        }),
     ]
 }
 
@@ -371,6 +383,10 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
                 "crash": res.crash_report,
             }))
         }
+        "game_kill" => {
+            require_confirm(args, "game_kill")?;
+            serde_json::to_value(run::kill_game()).map_err(|e| e.to_string())
+        }
         other => Err(format!("Unknown tool `{other}`")),
     }
 }
@@ -383,13 +399,13 @@ mod tests {
     fn lists_read_only_and_mutating_tools() {
         let resp = handle_request(json!(1), "tools/list", &json!({}));
         let tools = resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 9);
+        assert_eq!(tools.len(), 10);
         let mutating: Vec<_> = tools
             .iter()
             .filter(|t| t["annotations"]["readOnlyHint"] == false)
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(mutating, vec!["rebuild", "stash", "restore", "game_boot"]);
+        assert_eq!(mutating, vec!["rebuild", "stash", "restore", "game_boot", "game_kill"]);
     }
 
     #[test]
@@ -449,5 +465,13 @@ mod tests {
         assert_eq!(body["argv"], json!(["steam", "-applaunch", "281990"]));
         assert_eq!(body["env"], json!({ "MESA_SHADER_CACHE_DISABLE": "1" }));
         assert!(body.get("renderer").is_some());
+    }
+
+    #[test]
+    fn game_kill_refuses_without_confirm() {
+        let resp = handle_request(json!(7), "tools/call", &json!({ "name": "game_kill", "arguments": {} }));
+        assert_eq!(resp["result"]["isError"], true);
+        let msg = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(msg.contains("confirm: true"));
     }
 }

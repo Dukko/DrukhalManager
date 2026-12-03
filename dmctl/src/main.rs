@@ -27,6 +27,7 @@ fn print_usage() {
            dmctl restore <set> [--collection NAME] [--json]\n  \
            dmctl crash <crash-dir>\n  \
            dmctl run [--mode steam|direct] [--timeout SECS] [--env KEY=VAL ...] [--dry-run] [--json]\n  \
+           dmctl kill [--json]\n  \
            dmctl mcp\n",
         env!("CARGO_PKG_VERSION")
     );
@@ -54,6 +55,7 @@ fn run(args: &[String]) -> i32 {
         "restore" => cmd_restore(rest),
         "crash" => cmd_crash(rest),
         "run" => cmd_run(rest),
+        "kill" => cmd_kill(rest),
         other => {
             eprintln!("unknown subcommand: {other}");
             print_usage();
@@ -543,4 +545,29 @@ fn cmd_run(args: &[String]) -> i32 {
             1
         }
     }
+}
+
+fn cmd_kill(args: &[String]) -> i32 {
+    let mut json = false;
+    for a in args {
+        match a.as_str() {
+            "--json" => json = true,
+            other => {
+                eprintln!("unknown kill argument: {other}");
+                return 2;
+            }
+        }
+    }
+    let res = run::kill_game();
+    if json {
+        let code = print_json(&res);
+        if code != 0 {
+            return code;
+        }
+    } else if res.was_running {
+        println!("kill: terminated {:?} (still_alive={})", res.killed_pids, res.still_alive);
+    } else {
+        println!("kill: stellaris/dowser not running");
+    }
+    if res.still_alive { 1 } else { 0 }
 }
