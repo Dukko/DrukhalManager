@@ -1158,7 +1158,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -2876,7 +2876,7 @@ msgstr ""
 msgid "building_research_lab_1, tech_lasers, l_english:…"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/library.rs
 msgid "No merged patch yet"
 msgstr ""
 
@@ -2905,6 +2905,16 @@ msgid "{count} changed since merged"
 msgid_plural "{count} changed since merged"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "Delete {count} merge?"
+msgid_plural "Delete all {count} merges?"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "Delete all"
+msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again."
