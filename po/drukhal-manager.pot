@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 3.5.1\n"
+"Project-Id-Version: DrukhalManager 3.5.3\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-02 23:56+0000\n"
+"POT-Creation-Date: 2026-12-03 15:23+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1188,7 +1188,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -1322,7 +1322,7 @@ msgid_plural "Added {count} mods to “{name}”"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/bulk_view.rs
+#: src/bulk_view.rs src/conflicts_view/views.rs
 msgid "{count} selected"
 msgid_plural "{count} selected"
 msgstr[0] ""
@@ -2238,7 +2238,7 @@ msgid_plural "{count} patches for your enabled mods have not been updated within
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/compat_patch_view.rs src/conflicts_view/views.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
+#: src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
 msgid "Undo"
 msgstr ""
 
@@ -2885,6 +2885,14 @@ msgid "Saving a merge or keeping a version creates the collection's merged patch
 msgstr ""
 
 #: src/conflicts_view/views.rs
+msgid "Peeking"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Peek"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
 msgid "Take the new version"
 msgstr ""
 
@@ -2899,6 +2907,30 @@ msgstr ""
 #: src/conflicts_view/views.rs
 msgid "Nothing merged yet."
 msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "inline"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "file"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "No merges match the current filter."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Needs attention ({count})"
+msgid_plural "Needs attention ({count})"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Up to date ({count})"
+msgid_plural "Up to date ({count})"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/conflicts_view/views.rs
 msgid "{count} changed since merged"
@@ -2917,7 +2949,71 @@ msgid "Delete all"
 msgstr ""
 
 #: src/conflicts_view/views.rs
-msgid "The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again."
+msgid "Filter merges by key, folder, or mod…"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/mod_details.rs
+msgid "Clear"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "All ({count})"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Changed ({count})"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Files ({count})"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Mod: {name} ×"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again. Use ↑/↓, Enter, and Delete to triage."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Updated mods affecting merges:"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Re-merge with AI"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Selected merges"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Keep selected"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Remove selected"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Clear selection"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "This merge is no longer in the patch."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Could not read file: {error}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Inline scripts: {list}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Open in Queue"
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -2925,6 +3021,14 @@ msgid "Use {count} new version"
 msgid_plural "Use {count} new versions"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "Re-merge outdated with AI"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Outdated merges"
+msgstr ""
 
 #: src/conflicts_view/views.rs src/conflicts_view/views.rs
 msgid "Keep all as they are"
@@ -3112,6 +3216,12 @@ msgstr ""
 msgid "Replaces stat block"
 msgstr ""
 
+#: src/conflicts_view.rs src/conflicts_view.rs
+msgid "Kept {count} merge as it is"
+msgid_plural "Kept {count} merges as they are"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/conflicts_view.rs
 msgid "There is no second version to merge here"
 msgstr ""
@@ -3139,12 +3249,6 @@ msgstr ""
 #: src/conflicts_view.rs
 msgid "Its mods don't conflict over these any more. Remove them from the patch, or enable the mods and rescan."
 msgstr ""
-
-#: src/conflicts_view.rs
-msgid "Kept {count} merge as it is"
-msgid_plural "Kept {count} merges as they are"
-msgstr[0] ""
-msgstr[1] ""
 
 #: src/conflicts_view.rs
 msgid "{kept}; {left} left because their mods aren't in the scan"
@@ -3853,7 +3957,7 @@ msgstr ""
 msgid "Restored the merged patch from {when}"
 msgstr ""
 
-#: src/housekeeping_view.rs
+#: src/housekeeping_view.rs src/library.rs
 msgid "Could not restore the backup: {error}"
 msgstr ""
 
@@ -4325,7 +4429,7 @@ msgid_plural "shows {count} conflicts again"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/library.rs src/library.rs
+#: src/library.rs src/library.rs src/library.rs
 msgid "The merged patch is moving…"
 msgstr ""
 
@@ -4383,6 +4487,14 @@ msgstr ""
 
 #: src/library.rs
 msgid "Could not back up the merged patch first, so nothing was changed: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "No backup to restore"
+msgstr ""
+
+#: src/library.rs
+msgid "Restored the merged patch from the last backup"
 msgstr ""
 
 #: src/library.rs
@@ -5123,10 +5235,6 @@ msgstr ""
 
 #: src/mod_details.rs
 msgid "Your name for it"
-msgstr ""
-
-#: src/mod_details.rs
-msgid "Clear"
 msgstr ""
 
 #: src/mod_details.rs

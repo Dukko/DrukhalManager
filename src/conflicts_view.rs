@@ -319,6 +319,49 @@ fn search_id() -> iced::widget::Id {
     iced::widget::Id::new("conflicts-search")
 }
 
+fn patch_search_id() -> iced::widget::Id {
+    iced::widget::Id::new("patch-search")
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum PatchEntryId {
+    Object(String, String, String),
+    File(String),
+}
+
+impl PatchEntryId {
+    fn as_entry(&self) -> (Option<(String, String)>, String) {
+        match self {
+            Self::Object(category, key, file) => (Some((category.clone(), key.clone())), file.clone()),
+            Self::File(path) => (None, path.clone()),
+        }
+    }
+
+    fn object(&self) -> Option<(String, String)> {
+        match self {
+            Self::Object(category, key, _) => Some((category.clone(), key.clone())),
+            Self::File(_) => None,
+        }
+    }
+
+    fn path(&self) -> &str {
+        match self {
+            Self::Object(_, _, file) => file,
+            Self::File(path) => path,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum PatchFilter {
+    #[default]
+    All,
+    Outdated,
+    UpToDate,
+    Files,
+    Mod(String),
+}
+
 /// The name an inline script comparison is saved under by default: the
 /// version's own, unless the left side is the base game's.
 fn inline_default_name(c: &InlineScriptComparison) -> String {
@@ -543,6 +586,10 @@ pub fn plain_key(key: keyboard::Key<&str>) -> Option<Message> {
         keyboard::Key::Character("t") => Some(Message::TakeChange),
         keyboard::Key::Character("j") => Some(Message::Step(1)),
         keyboard::Key::Character("k") => Some(Message::Step(-1)),
+        keyboard::Key::Named(keyboard::key::Named::ArrowDown) => Some(Message::PatchStep(1)),
+        keyboard::Key::Named(keyboard::key::Named::ArrowUp) => Some(Message::PatchStep(-1)),
+        keyboard::Key::Named(keyboard::key::Named::Enter) => Some(Message::PatchOpenFocused),
+        keyboard::Key::Named(keyboard::key::Named::Delete) => Some(Message::PatchRemoveFocused),
         _ => None,
     }
 }
@@ -648,6 +695,13 @@ pub struct State {
     lookup: String,
     /// Awaiting confirmation to delete every merge from the patch.
     confirm_clear_patch: bool,
+    patch_search: String,
+    patch_filter: PatchFilter,
+    patch_selected: HashSet<PatchEntryId>,
+    patch_peek: Option<PatchEntryId>,
+    patch_focus: Option<PatchEntryId>,
+    patch_undo_available: bool,
+    patch_up_to_date_open: bool,
     ignore_rules: crate::ignore_rules_view::State,
     pub(crate) behind: crate::behind_view::State,
     order: crate::order_check_view::State,
@@ -793,6 +847,19 @@ pub enum Message {
     AskClearPatch,
     ConfirmClearPatch,
     CancelClearPatch,
+    PatchSearch(String),
+    PatchFilter(PatchFilter),
+    PatchToggleSelect(PatchEntryId),
+    PatchClearSelection,
+    PatchRemoveSelected,
+    PatchKeepSelected,
+    PatchPeek(PatchEntryId),
+    PatchClosePeek,
+    PatchUndo,
+    PatchToggleUpToDate,
+    PatchStep(i32),
+    PatchOpenFocused,
+    PatchRemoveFocused,
     KeepMerge(usize),
     UpdatePick(usize),
     /// Open a merge from the patch in the queue.
@@ -879,6 +946,13 @@ impl State {
             merge_all_busy: false,
             lookup: String::new(),
             confirm_clear_patch: false,
+            patch_search: String::new(),
+            patch_filter: PatchFilter::All,
+            patch_selected: HashSet::new(),
+            patch_peek: None,
+            patch_focus: None,
+            patch_undo_available: false,
+            patch_up_to_date_open: true,
             ignore_rules: crate::ignore_rules_view::State::new(),
             behind: crate::behind_view::State::new(),
             order: crate::order_check_view::State::new(),
@@ -892,7 +966,7 @@ impl State {
     }
 
     pub fn has_sheet(&self) -> bool {
-        self.ignore.is_some() || self.inline_open.is_some() || self.ignore_rules.has_sheet() || self.behind.has_sheet()
+        self.ignore.is_some() || self.inline_open.is_some() || self.patch_peek.is_some() || self.ignore_rules.has_sheet() || self.behind.has_sheet()
     }
 
     /// Whether the current view has a field the keyboard is typing in, so
@@ -909,6 +983,7 @@ impl State {
         let free = !typing || self.editing;
         match message {
             Message::Scan | Message::View(_) => free,
+            Message::PatchStep(_) | Message::PatchOpenFocused | Message::PatchRemoveFocused => free && self.view == View::Patches,
             _ => free && self.view == View::Queue,
         }
     }
@@ -1604,7 +1679,10 @@ impl State {
             }
             Message::UpdateAllPicks => {
                 notice = Some(match library.update_picks(None) {
-                    Ok(done) => (done, false),
+                    Ok(done) => {
+                        self.patch_undo_available = true;
+                        (done, false)
+                    }
                     Err(e) => (e, true),
                 });
                 Task::none()
@@ -1616,7 +1694,11 @@ impl State {
             Message::RemoveAll(untracked) => {
                 let merges = library.still_outdated(untracked);
                 notice = Some(match library.remove_merges(&merges) {
-                    Ok(done) => (done, false),
+                    Ok(done) => {
+                        self.patch_undo_available = true;
+                        self.patch_selected.clear();
+                        (done, false)
+                    }
                     Err(e) => (e, true),
                 });
                 Task::none()
@@ -1708,6 +1790,7 @@ impl State {
                 task.map(Message::Script)
             }
             Message::CloseSheet => {
+                self.patch_peek = None;
                 self.close_inline();
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();
@@ -1740,8 +1823,22 @@ impl State {
             }
             Message::RemoveMerge(object, path) => {
                 self.confirm_clear_patch = false;
+                let id = match &object {
+                    Some((c, k)) => PatchEntryId::Object(c.clone(), k.clone(), path.clone()),
+                    None => PatchEntryId::File(path.clone()),
+                };
+                self.patch_selected.remove(&id);
+                if self.patch_peek.as_ref() == Some(&id) {
+                    self.patch_peek = None;
+                }
+                if self.patch_focus.as_ref() == Some(&id) {
+                    self.patch_focus = None;
+                }
                 notice = Some(match library.remove_merge(object.as_ref(), &path) {
-                    Ok(m) => (m, false),
+                    Ok(m) => {
+                        self.patch_undo_available = true;
+                        (m, false)
+                    }
                     Err(e) => (e, true),
                 });
                 Task::none()
@@ -1757,9 +1854,103 @@ impl State {
             Message::ConfirmClearPatch => {
                 self.confirm_clear_patch = false;
                 notice = Some(match library.remove_all_merges() {
-                    Ok(m) => (m, false),
+                    Ok(m) => {
+                        self.patch_undo_available = true;
+                        self.patch_selected.clear();
+                        self.patch_peek = None;
+                        self.patch_focus = None;
+                        (m, false)
+                    }
                     Err(e) => (e, true),
                 });
+                Task::none()
+            }
+            Message::PatchSearch(s) => {
+                self.patch_search = s;
+                Task::none()
+            }
+            Message::PatchFilter(f) => {
+                self.patch_filter = f;
+                Task::none()
+            }
+            Message::PatchToggleSelect(id) => {
+                if !self.patch_selected.remove(&id) {
+                    self.patch_selected.insert(id);
+                }
+                Task::none()
+            }
+            Message::PatchClearSelection => {
+                self.patch_selected.clear();
+                Task::none()
+            }
+            Message::PatchRemoveSelected => {
+                let entries: Vec<(Option<(String, String)>, String)> = self.patch_selected.iter().map(PatchEntryId::as_entry).collect();
+                if !entries.is_empty() {
+                    notice = Some(match library.remove_entries(&entries) {
+                        Ok(m) => {
+                            self.patch_undo_available = true;
+                            self.patch_selected.clear();
+                            self.patch_peek = None;
+                            self.patch_focus = None;
+                            (m, false)
+                        }
+                        Err(e) => (e, true),
+                    });
+                }
+                Task::none()
+            }
+            Message::PatchKeepSelected => {
+                notice = self.keep_selected_patch_merges(library);
+                Task::none()
+            }
+            Message::PatchPeek(id) => {
+                self.patch_peek = Some(id);
+                Task::none()
+            }
+            Message::PatchClosePeek => {
+                self.patch_peek = None;
+                Task::none()
+            }
+            Message::PatchUndo => {
+                notice = Some(match library.restore_latest_backup() {
+                    Ok(m) => {
+                        self.patch_undo_available = false;
+                        self.patch_selected.clear();
+                        self.patch_peek = None;
+                        self.patch_focus = None;
+                        (m, false)
+                    }
+                    Err(e) => (e, true),
+                });
+                Task::none()
+            }
+            Message::PatchToggleUpToDate => {
+                self.patch_up_to_date_open = !self.patch_up_to_date_open;
+                Task::none()
+            }
+            Message::PatchStep(delta) => {
+                let ids = self.patch_visible_ids(library);
+                if !ids.is_empty() {
+                    let current = self.patch_focus.as_ref().and_then(|f| ids.iter().position(|id| id == f));
+                    let next = match current {
+                        Some(i) => (i as i32 + delta).clamp(0, ids.len() as i32 - 1) as usize,
+                        None if delta < 0 => ids.len() - 1,
+                        None => 0,
+                    };
+                    self.patch_focus = Some(ids[next].clone());
+                }
+                Task::none()
+            }
+            Message::PatchOpenFocused => {
+                if let Some(id) = self.patch_focus.clone() {
+                    return (Task::done(Message::OpenMerge(id.object(), id.path().to_owned())), notice);
+                }
+                Task::none()
+            }
+            Message::PatchRemoveFocused => {
+                if let Some(id) = self.patch_focus.clone() {
+                    return (Task::done(Message::RemoveMerge(id.object(), id.path().to_owned())), notice);
+                }
                 Task::none()
             }
             Message::KeepMerge(at) => {
@@ -1775,7 +1966,10 @@ impl State {
             Message::UpdatePick(at) => {
                 if let Some(stale) = library.stale.get(at).cloned() {
                     notice = Some(match library.update_pick(&stale) {
-                        Ok(m) => (m, false),
+                        Ok(m) => {
+                            self.patch_undo_available = true;
+                            (m, false)
+                        }
                         Err(e) => (e, true),
                     });
                 }
@@ -2633,9 +2827,92 @@ impl State {
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 
-    /// Focuses the search field of the queue, with its text selected.
+    /// Focuses the search field of the queue or patch view, with its text selected.
     pub fn focus_search(&self) -> Task<Message> {
-        iced::widget::operation::focus(search_id()).chain(iced::widget::operation::select_all(search_id()))
+        let id = if self.view == View::Patches { patch_search_id() } else { search_id() };
+        iced::widget::operation::focus(id.clone()).chain(iced::widget::operation::select_all(id))
+    }
+
+    fn patch_stale_index(library: &Library, id: &PatchEntryId) -> Option<usize> {
+        let object = id.object();
+        let path = id.path();
+        library
+            .stale
+            .iter()
+            .position(|s| s.object.as_ref() == object.as_ref() && (object.is_some() || s.path.eq_ignore_ascii_case(path)))
+    }
+
+    fn patch_rank(library: &Library, id: &PatchEntryId) -> u8 {
+        match Self::patch_stale_index(library, id) {
+            Some(at) if !library.stale[at].untracked => 0,
+            Some(_) => 1,
+            None => 2,
+        }
+    }
+
+    fn patch_entry_matches(&self, library: &Library, id: &PatchEntryId, title: &str, category: &str, sources: &[String]) -> bool {
+        let filter_ok = match &self.patch_filter {
+            PatchFilter::All => true,
+            PatchFilter::Outdated => Self::patch_rank(library, id) < 2,
+            PatchFilter::UpToDate => Self::patch_rank(library, id) == 2,
+            PatchFilter::Files => matches!(id, PatchEntryId::File(_)),
+            PatchFilter::Mod(mod_name) => sources.iter().any(|s| s == mod_name),
+        };
+        if !filter_ok {
+            return false;
+        }
+        let q = self.patch_search.trim().to_ascii_lowercase();
+        if q.is_empty() {
+            return true;
+        }
+        title.to_ascii_lowercase().contains(&q) || category.to_ascii_lowercase().contains(&q) || sources.iter().any(|s| s.to_ascii_lowercase().contains(&q))
+    }
+
+    fn patch_visible_ids(&self, library: &Library) -> Vec<PatchEntryId> {
+        let Some(patch) = &library.patch else {
+            return Vec::new();
+        };
+        let mut items: Vec<(u8, PatchEntryId)> = Vec::new();
+        for m in patch.merges() {
+            let id = PatchEntryId::Object(m.category.clone(), m.key.clone(), m.file.clone());
+            if self.patch_entry_matches(library, &id, &m.key, &m.category, &m.sources) {
+                items.push((Self::patch_rank(library, &id), id));
+            }
+        }
+        for f in patch.files() {
+            let id = PatchEntryId::File(f.path.clone());
+            if self.patch_entry_matches(library, &id, &f.path, "", &f.sources) {
+                items.push((Self::patch_rank(library, &id), id));
+            }
+        }
+        items.sort_by_key(|(rank, _)| *rank);
+        items.into_iter().map(|(_, id)| id).collect()
+    }
+
+    fn keep_selected_patch_merges(&mut self, library: &mut Library) -> Notice {
+        let stale: Vec<patch::Stale> = self
+            .patch_selected
+            .iter()
+            .filter_map(|id| Self::patch_stale_index(library, id).and_then(|at| library.stale.get(at).cloned()))
+            .collect();
+        if stale.is_empty() {
+            self.patch_selected.clear();
+            return None;
+        }
+        let mut pairs = Vec::with_capacity(stale.len());
+        for s in stale {
+            match self.current_prints(library, &s) {
+                Ok(p) => pairs.push((s, p)),
+                Err(e) => return Some((e, true)),
+            }
+        }
+        match library.keep_merges(&pairs) {
+            Ok(count) => {
+                self.patch_selected.clear();
+                Some((tnf!("Kept {count} merge as it is", "Kept {count} merges as they are", count = count), false))
+            }
+            Err(e) => Some((e, true)),
+        }
     }
 
     /// The dedicated merge pane, after every read-only source pane.

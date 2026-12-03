@@ -1865,15 +1865,65 @@ impl State {
                 t!("Saving a merge or keeping a version creates the collection's merged patch, a mod that loads last."),
             );
         };
-        let stale_of = |object: Option<&(String, String)>, path: &str| {
+        let stale_of = move |object: Option<&(String, String)>, path: &str| {
             library
                 .stale
                 .iter()
                 .position(|s| s.object.as_ref() == object && (object.is_some() || s.path.eq_ignore_ascii_case(path)))
         };
-        let entry = move |title: String, subtitle: String, object: Option<(String, String)>, path: String| -> Element<'a, Message> {
+        let rank_of = move |object: Option<&(String, String)>, path: &str| -> u8 {
+            match stale_of(object, path) {
+                Some(at) if !library.stale[at].untracked => 0,
+                Some(_) => 1,
+                None => 2,
+            }
+        };
+        let total = patch.merges().len() + patch.files().len();
+        let stale_count = library.stale.iter().filter(|s| !s.untracked).count();
+        let file_count = patch.files().len();
+        let up_to_date_total = total.saturating_sub(library.stale.len());
+
+        // Distinct mods referenced by outdated merges for the quick-impact banner.
+        let mut impact_mods: Vec<String> = Vec::new();
+        for s in library.stale.iter().filter(|s| !s.untracked) {
+            if let Some(sources) = patch.sources(s.object.as_ref(), &s.path) {
+                for src in sources {
+                    if !impact_mods.contains(src) {
+                        impact_mods.push(src.clone());
+                    }
+                }
+            }
+        }
+
+        let entry = move |id: PatchEntryId,
+                          title: String,
+                          category: Option<String>,
+                          sources: Vec<String>,
+                          provenance: Option<String>,
+                          object: Option<(String, String)>,
+                          path: String|
+              -> Element<'a, Message> {
             let stale = stale_of(object.as_ref(), &path);
+            let is_selected = self.patch_selected.contains(&id);
+            let is_focused = self.patch_focus.as_ref() == Some(&id);
+            let is_peeking = self.patch_peek.as_ref() == Some(&id);
             let mut actions = row![].spacing(6).align_y(iced::Center);
+            actions = actions.push(
+                button(text(if is_peeking { t!("Peeking") } else { t!("Peek") }).size(12))
+                    .padding([6, 10])
+                    .on_press(if is_peeking {
+                        Message::PatchClosePeek
+                    } else {
+                        Message::PatchPeek(id.clone())
+                    })
+                    .style(move |_, st| {
+                        if is_peeking {
+                            pill(p.secondary, p.on_window, st)
+                        } else {
+                            ghost(p.on_window, st)
+                        }
+                    }),
+            );
             if let Some(at) = stale {
                 let s = &library.stale[at];
                 if s.pick.is_some() {
@@ -1899,7 +1949,7 @@ impl State {
             );
             actions = actions.push(
                 button(text(t!("Remove")).size(12).color(c(p.error)))
-                    .padding([6, 12])
+                    .padding([6, 10])
                     .on_press(Message::RemoveMerge(object, path))
                     .style(move |_, st| ghost(p.error, st)),
             );
@@ -1908,13 +1958,42 @@ impl State {
             } else {
                 chip(t!("up to date"), p.success)
             };
-            let mut body = column![
-                row![text(title).font(MONO).size(13).wrapping(text::Wrapping::Glyph).width(Fill), mark,]
-                    .spacing(8)
-                    .align_y(iced::Center),
-                text(subtitle).size(11).color(c(p.muted)).wrapping(text::Wrapping::WordOrGlyph),
+            let select_btn = button(icon(
+                if is_selected { icons::OK } else { icons::ADD },
+                12,
+                if is_selected { p.on_accent } else { p.muted },
+            ))
+            .padding([4, 6])
+            .on_press(Message::PatchToggleSelect(id))
+            .style(move |_, st| if is_selected { pill(p.accent, p.on_accent, st) } else { ghost(p.muted, st) });
+            let mut top = row![
+                select_btn,
+                icon(patch_category_icon(category.as_deref()), 14, p.muted),
+                text(title).font(MONO).size(13).wrapping(text::Wrapping::Glyph).width(Fill),
             ]
-            .spacing(4);
+            .spacing(6)
+            .align_y(iced::Center);
+            if let Some(prov) = provenance {
+                top = top.push(info_chip(prov, p));
+            }
+            top = top.push(mark);
+
+            let mut mod_pills = row![].spacing(4).align_y(iced::Center);
+            if let Some(cat) = category {
+                mod_pills = mod_pills.push(text(cat).size(11).color(c(p.muted)));
+            }
+            for src in sources {
+                let active_mod = matches!(&self.patch_filter, PatchFilter::Mod(m) if m == &src);
+                let next_filter = if active_mod { PatchFilter::All } else { PatchFilter::Mod(src.clone()) };
+                mod_pills = mod_pills.push(
+                    button(text(src).size(11).color(c(if active_mod { p.on_accent } else { p.muted })))
+                        .padding([2, 7])
+                        .on_press(Message::PatchFilter(next_filter))
+                        .style(move |_, st| filter_chip(p, active_mod, st)),
+                );
+            }
+
+            let mut body = column![top, mod_pills.wrap()].spacing(6);
             if let Some(at) = stale {
                 let reasons = library.stale[at].reasons.join(" ");
                 if !reasons.is_empty() {
@@ -1922,10 +2001,23 @@ impl State {
                 }
             }
             body = body.push(container(actions.wrap()).width(Fill).align_x(iced::alignment::Horizontal::Right));
-            container(body).padding([12, 14]).width(Fill).style(move |_| panel(p)).into()
+            container(body)
+                .padding([12, 14])
+                .width(Fill)
+                .style(move |_| {
+                    let mut st = panel(p);
+                    if is_focused || is_selected {
+                        st.border = iced::Border {
+                            color: c(p.accent),
+                            width: 1.5,
+                            radius: 14.0.into(),
+                        };
+                    }
+                    st
+                })
+                .into()
         };
-        let total = patch.merges().len() + patch.files().len();
-        let stale_count = library.stale.iter().filter(|s| !s.untracked).count();
+
         let grid: Element<'a, Message> = if total == 0 {
             text(t!("Nothing merged yet.")).size(13).color(c(p.muted)).into()
         } else {
@@ -1934,44 +2026,119 @@ impl State {
                 let gap = 10.0;
                 let avail = (size.width - 14.0).max(min_card);
                 let cols = ((avail + gap) / (min_card + gap)).floor().max(1.0) as usize;
-                let mut cards: Vec<Element<'a, Message>> = Vec::with_capacity(total);
+                let mut attention_cards: Vec<(u8, Element<'a, Message>)> = Vec::new();
+                let mut clean_cards: Vec<Element<'a, Message>> = Vec::new();
+
                 for m in patch.merges() {
-                    cards.push(entry(
+                    let id = PatchEntryId::Object(m.category.clone(), m.key.clone(), m.file.clone());
+                    if !self.patch_entry_matches(library, &id, &m.key, &m.category, &m.sources) {
+                        continue;
+                    }
+                    let rank = rank_of(Some(&(m.category.clone(), m.key.clone())), &m.file);
+                    let prov = (!m.scripts.is_empty()).then(|| t!("inline"));
+                    let card_el = entry(
+                        id,
                         m.key.clone(),
-                        format!("{} · {}", m.category, m.sources.join(", ")),
+                        Some(m.category.clone()),
+                        m.sources.clone(),
+                        prov,
                         Some((m.category.clone(), m.key.clone())),
                         m.file.clone(),
-                    ));
+                    );
+                    if rank < 2 {
+                        attention_cards.push((rank, card_el));
+                    } else {
+                        clean_cards.push(card_el);
+                    }
                 }
                 for f in patch.files() {
-                    cards.push(entry(f.path.clone(), f.sources.join(", "), None, f.path.clone()));
+                    let id = PatchEntryId::File(f.path.clone());
+                    if !self.patch_entry_matches(library, &id, &f.path, "", &f.sources) {
+                        continue;
+                    }
+                    let rank = rank_of(None, &f.path);
+                    let card_el = entry(id, f.path.clone(), None, f.sources.clone(), Some(t!("file")), None, f.path.clone());
+                    if rank < 2 {
+                        attention_cards.push((rank, card_el));
+                    } else {
+                        clean_cards.push(card_el);
+                    }
                 }
-                let mut rows = column![].spacing(gap).padding(iced::Padding {
+                attention_cards.sort_by_key(|(rank, _)| *rank);
+
+                let push_grid = |mut out: iced::widget::Column<'a, Message>, cards: Vec<Element<'a, Message>>| {
+                    let mut iter = cards.into_iter();
+                    loop {
+                        let mut r = row![].spacing(gap).align_y(iced::alignment::Vertical::Top);
+                        let mut count = 0;
+                        for _ in 0..cols {
+                            if let Some(card_el) = iter.next() {
+                                r = r.push(card_el);
+                                count += 1;
+                            } else if count > 0 {
+                                r = r.push(space().width(Fill));
+                            }
+                        }
+                        if count == 0 {
+                            break;
+                        }
+                        out = out.push(r);
+                    }
+                    out
+                };
+
+                let mut rows = column![].spacing(12).padding(iced::Padding {
                     right: 12.0,
                     ..Default::default()
                 });
-                let mut iter = cards.into_iter();
-                loop {
-                    let mut r = row![].spacing(gap).align_y(iced::alignment::Vertical::Top);
-                    let mut count = 0;
-                    for _ in 0..cols {
-                        if let Some(card_el) = iter.next() {
-                            r = r.push(card_el);
-                            count += 1;
-                        } else if count > 0 {
-                            r = r.push(space().width(Fill));
+                let has_attention = !attention_cards.is_empty();
+                if attention_cards.is_empty() && clean_cards.is_empty() {
+                    rows = rows.push(text(t!("No merges match the current filter.")).size(13).color(c(p.muted)));
+                } else {
+                    if has_attention {
+                        let att_count = attention_cards.len();
+                        rows = rows.push(
+                            row![
+                                icon(icons::WARNING, 15, p.warning),
+                                text(tnf!("Needs attention ({count})", "Needs attention ({count})", count = att_count))
+                                    .size(13)
+                                    .color(c(p.warning)),
+                            ]
+                            .spacing(6)
+                            .align_y(iced::Center),
+                        );
+                        rows = push_grid(rows, attention_cards.into_iter().map(|(_, el)| el).collect());
+                    }
+                    if !clean_cards.is_empty() {
+                        let clean_count = clean_cards.len();
+                        if has_attention {
+                            rows = rows.push(
+                                button(
+                                    row![
+                                        icon(if self.patch_up_to_date_open { icons::DOWN_ARROW } else { icons::NEXT }, 14, p.muted),
+                                        text(tnf!("Up to date ({count})", "Up to date ({count})", count = clean_count))
+                                            .size(13)
+                                            .color(c(p.muted)),
+                                    ]
+                                    .spacing(6)
+                                    .align_y(iced::Center),
+                                )
+                                .padding([4, 8])
+                                .on_press(Message::PatchToggleUpToDate)
+                                .style(move |_, st| ghost(p.on_window, st)),
+                            );
+                        }
+                        if !has_attention || self.patch_up_to_date_open {
+                            rows = push_grid(rows, clean_cards);
                         }
                     }
-                    if count == 0 {
-                        break;
-                    }
-                    rows = rows.push(r);
                 }
                 scrollable(rows).height(Fill).into()
             })
             .height(Fill)
             .into()
         };
+
         let target = patch.target();
         let mut header = row![
             text(target.name.as_str()).size(20),
@@ -1982,6 +2149,18 @@ impl State {
         ]
         .spacing(12)
         .align_y(iced::Center);
+        if self.patch_undo_available {
+            header = header.push(
+                button(
+                    row![icon(icons::REFRESH, 14, p.on_window), text(t!("Undo")).size(12)]
+                        .spacing(5)
+                        .align_y(iced::Center),
+                )
+                .padding([6, 12])
+                .on_press(Message::PatchUndo)
+                .style(move |_, st| pill(p.container_high, p.on_window, st)),
+            );
+        }
         if total > 0 {
             if self.confirm_clear_patch {
                 header = header.push(
@@ -2009,20 +2188,227 @@ impl State {
                 );
             }
         }
-        container(
-            column![
-                header,
-                text(t!("The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again.")).size(13).color(c(p.muted)),
-                self.bulk_bar(library, p),
-                grid,
+
+        let mut toolbar = row![
+            text_input(&t!("Filter merges by key, folder, or mod…"), &self.patch_search)
+                .id(patch_search_id())
+                .on_input(Message::PatchSearch)
+                .size(13)
+                .padding([8, 12])
+                .width(Length::FillPortion(2))
+                .style(move |_, st| search_field(p, st)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        if !self.patch_search.is_empty() {
+            toolbar = toolbar.push(
+                button(text(t!("Clear")).size(12))
+                    .padding([6, 10])
+                    .on_press(Message::PatchSearch(String::new()))
+                    .style(move |_, st| ghost(p.muted, st)),
+            );
+        }
+        let chip_btn = |label: String, target_filter: PatchFilter| -> Element<'a, Message> {
+            let active = self.patch_filter == target_filter;
+            button(text(label).size(12).color(c(if active { p.on_accent } else { p.on_window })))
+                .padding([6, 12])
+                .on_press(Message::PatchFilter(target_filter))
+                .style(move |_, st| filter_chip(p, active, st))
+                .into()
+        };
+        let mut filter_row = row![
+            chip_btn(tf!("All ({count})", count = total), PatchFilter::All),
+            chip_btn(tf!("Changed ({count})", count = library.stale.len()), PatchFilter::Outdated),
+            chip_btn(tf!("Up to date ({count})", count = up_to_date_total), PatchFilter::UpToDate),
+        ]
+        .spacing(6)
+        .align_y(iced::Center);
+        if file_count > 0 {
+            filter_row = filter_row.push(chip_btn(tf!("Files ({count})", count = file_count), PatchFilter::Files));
+        }
+        if let PatchFilter::Mod(mod_name) = &self.patch_filter {
+            filter_row = filter_row.push(
+                button(text(tf!("Mod: {name} ×", name = mod_name)).size(12).color(c(p.on_accent)))
+                    .padding([6, 12])
+                    .on_press(Message::PatchFilter(PatchFilter::All))
+                    .style(move |_, st| pill(p.accent, p.on_accent, st)),
+            );
+        }
+        toolbar = toolbar.push(filter_row.wrap());
+
+        let mut col = column![
+            header,
+            text(t!("The mod that holds your merges, loading last. A merge goes stale when a mod it came from, or the game, changes it; keep it, take the new version, or open it to merge again. Use ↑/↓, Enter, and Delete to triage."))
+                .size(13)
+                .color(c(p.muted)),
+        ]
+        .spacing(10);
+
+        if total > 0 {
+            col = col.push(toolbar);
+        }
+
+        if !impact_mods.is_empty() {
+            let mut impact_row = row![text(t!("Updated mods affecting merges:")).size(12).color(c(p.warning))]
+                .spacing(6)
+                .align_y(iced::Center);
+            for mod_name in impact_mods.into_iter().take(6) {
+                let active = matches!(&self.patch_filter, PatchFilter::Mod(m) if m == &mod_name);
+                let next_filter = if active { PatchFilter::All } else { PatchFilter::Mod(mod_name.clone()) };
+                impact_row = impact_row.push(
+                    button(text(mod_name).size(11).color(c(if active { p.on_accent } else { p.on_window })))
+                        .padding([4, 9])
+                        .on_press(Message::PatchFilter(next_filter))
+                        .style(move |_, st| filter_chip(p, active, st)),
+                );
+            }
+            col = col.push(impact_row.wrap());
+        }
+
+        if !self.patch_selected.is_empty() {
+            let sel_count = self.patch_selected.len();
+            let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
+            let sel_items: Vec<Item> = self
+                .analysis
+                .as_ref()
+                .map(|a| {
+                    self.patch_selected
+                        .iter()
+                        .filter_map(PatchEntryId::object)
+                        .filter_map(|(cat, key)| a.report.objects.iter().position(|o| o.category == cat && o.key == key).map(Item::Object))
+                        .collect()
+                })
+                .unwrap_or_default();
+            let mut sel_bar = row![
+                text(tnf!("{count} selected", "{count} selected", count = sel_count))
+                    .size(12)
+                    .color(c(p.accent))
+                    .width(Fill),
             ]
-            .spacing(12),
-        )
-        .padding(20)
-        .width(Fill)
-        .height(Fill)
-        .style(move |_| card(p))
-        .into()
+            .spacing(6)
+            .align_y(iced::Center);
+            if ai_ready && !sel_items.is_empty() && !self.merge_all_busy {
+                sel_bar = sel_bar.push(
+                    button(text(t!("Re-merge with AI")).size(12).color(c(p.on_accent)))
+                        .padding([6, 12])
+                        .on_press(Message::MergeAll {
+                            title: t!("Selected merges"),
+                            items: sel_items,
+                        })
+                        .style(move |_, st| pill(p.accent, p.on_accent, st)),
+                );
+            }
+            if self.patch_selected.iter().any(|id| Self::patch_stale_index(library, id).is_some()) {
+                sel_bar = sel_bar.push(
+                    button(text(t!("Keep selected")).size(12))
+                        .padding([6, 12])
+                        .on_press(Message::PatchKeepSelected)
+                        .style(move |_, st| pill(p.container_high, p.on_window, st)),
+                );
+            }
+            sel_bar = sel_bar.push(
+                button(text(t!("Remove selected")).size(12).color(c(p.on_accent)))
+                    .padding([6, 12])
+                    .on_press(Message::PatchRemoveSelected)
+                    .style(move |_, st| pill(p.error, p.on_accent, st)),
+            );
+            sel_bar = sel_bar.push(
+                button(text(t!("Clear selection")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::PatchClearSelection)
+                    .style(move |_, st| ghost(p.on_window, st)),
+            );
+            col = col.push(container(sel_bar).padding([8, 12]).style(move |_| panel(p)));
+        }
+
+        col = col.push(self.bulk_bar(library, p));
+
+        let body: Element<'a, Message> = if let Some(peek_id) = &self.patch_peek {
+            row![col.push(grid).width(Fill), self.patch_peek_pane(library, p, peek_id)]
+                .spacing(14)
+                .height(Fill)
+                .into()
+        } else {
+            col.push(grid).height(Fill).into()
+        };
+
+        container(body).padding(20).width(Fill).height(Fill).style(move |_| card(p)).into()
+    }
+
+    fn patch_peek_pane<'a>(&self, library: &'a Library, p: &'a Palette, id: &'a PatchEntryId) -> Element<'a, Message> {
+        let Some(patch) = &library.patch else {
+            return space().into();
+        };
+        let (title, subtitle, body_text, scripts): (String, String, String, Vec<String>) = match id {
+            PatchEntryId::Object(category, key, file) => match patch.get(category, key) {
+                Some(m) => (
+                    m.key.clone(),
+                    format!("{} · {}", m.category, m.sources.join(", ")),
+                    m.script.clone(),
+                    m.scripts.clone(),
+                ),
+                None => (key.clone(), file.clone(), t!("This merge is no longer in the patch."), Vec::new()),
+            },
+            PatchEntryId::File(path) => {
+                let sources = patch.get_file(path).map(|f| f.sources.join(", ")).unwrap_or_default();
+                let content = patch.read_file(path).unwrap_or_else(|e| tf!("Could not read file: {error}", error = e));
+                (path.clone(), sources, content, Vec::new())
+            }
+        };
+        let stale = Self::patch_stale_index(library, id);
+        let mut header = row![
+            text(title).font(MONO).size(14).wrapping(text::Wrapping::Glyph).width(Fill),
+            button(text(t!("Close")).size(12))
+                .padding([5, 10])
+                .on_press(Message::PatchClosePeek)
+                .style(move |_, st| ghost(p.muted, st)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+        if let Some(at) = stale {
+            let s = &library.stale[at];
+            if s.pick.is_some() {
+                header = header.push(
+                    button(text(t!("Take the new version")).size(12))
+                        .padding([5, 10])
+                        .on_press(Message::UpdatePick(at))
+                        .style(move |_, st| pill(p.accent, p.on_accent, st)),
+                );
+            }
+        }
+        let mut pane = column![header, text(subtitle).size(11).color(c(p.muted)).wrapping(text::Wrapping::WordOrGlyph),].spacing(8);
+        if !scripts.is_empty() {
+            pane = pane.push(text(tf!("Inline scripts: {list}", list = scripts.join(", "))).size(11).color(c(p.muted)));
+        }
+        if let Some(at) = stale {
+            let reasons = library.stale[at].reasons.join(" ");
+            if !reasons.is_empty() {
+                pane = pane.push(text(reasons).size(12).color(c(p.warning)));
+            }
+        }
+        pane = pane.push(
+            container(scrollable(text(body_text).font(MONO).size(12).wrapping(text::Wrapping::WordOrGlyph)).height(Fill))
+                .padding(10)
+                .width(Fill)
+                .height(Fill)
+                .style(move |_| surface(p.window, p.on_window, 10.0)),
+        );
+        pane = pane.push(
+            row![
+                space().width(Fill),
+                button(text(t!("Open in Queue")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::OpenMerge(id.object(), id.path().to_owned()))
+                    .style(move |_, st| pill(p.container_high, p.on_window, st)),
+            ]
+            .spacing(8),
+        );
+        container(pane)
+            .padding(16)
+            .width(Length::Fixed(420.0))
+            .height(Fill)
+            .style(move |_| panel(p))
+            .into()
     }
 
     /// Actions on all the outdated merges at once, and on all those saved by
@@ -2052,6 +2438,30 @@ impl State {
                 line = line.push(action(
                     tnf!("Use {count} new version", "Use {count} new versions", count = picks),
                     Message::UpdateAllPicks,
+                    p.accent,
+                ));
+            }
+            let ai_ready = library.settings.ready_provider().is_some() || library.settings.key_in_keyring;
+            let outdated_items: Vec<Item> = self
+                .analysis
+                .as_ref()
+                .map(|a| {
+                    library
+                        .stale
+                        .iter()
+                        .filter(|s| !s.untracked)
+                        .filter_map(|s| s.object.as_ref())
+                        .filter_map(|(cat, key)| a.report.objects.iter().position(|o| &o.category == cat && &o.key == key).map(Item::Object))
+                        .collect()
+                })
+                .unwrap_or_default();
+            if ai_ready && !self.merge_all_busy && !outdated_items.is_empty() {
+                line = line.push(action(
+                    t!("Re-merge outdated with AI"),
+                    Message::MergeAll {
+                        title: t!("Outdated merges"),
+                        items: outdated_items,
+                    },
                     p.accent,
                 ));
             }
@@ -2250,5 +2660,24 @@ fn stale_index(library: &Library, analysis: Option<&Analysis>, item: Item) -> Op
             let file = a.report.files.get(i)?;
             library.stale.iter().position(|s| s.object.is_none() && s.path.eq_ignore_ascii_case(&file.path))
         }
+    }
+}
+
+fn patch_category_icon(category: Option<&str>) -> &'static [u8] {
+    let Some(cat) = category else {
+        return icons::FOLDER;
+    };
+    if cat.contains("events") {
+        icons::PLAY
+    } else if cat.contains("localisation") {
+        icons::LIST
+    } else if cat.contains("scripted_") {
+        icons::TOOLS
+    } else if cat.contains("buildings") || cat.contains("districts") {
+        icons::COLLECTIONS
+    } else if cat.contains("policies") || cat.contains("edicts") {
+        icons::SETTINGS
+    } else {
+        icons::SWAP
     }
 }

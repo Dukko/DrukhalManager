@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.5.3" date="2026-12-03">
+      <description>
+        <p>Sectioned Patch view with search, filters, quick peek, batch AI re-merge, keyboard triage, and one-click undo.</p>
+        <ul>
+          <li>Surface outdated merges first in a Needs attention section above a collapsible Up to date section</li>
+          <li>Add search, filter chips, clickable mod pills, and an updated-mods impact banner</li>
+          <li>Add a Quick Peek side pane to inspect merged scripts and files without leaving the Patch view</li>
+          <li>Add multi-select batch actions, Re-merge outdated with AI, keyboard navigation, and one-click Undo</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.5.2" date="2026-12-03">
       <description>
         <p>Responsive card grid and Delete all action in the merged patch view, plus progress feedback when merging a collection.</p>

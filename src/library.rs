@@ -559,7 +559,29 @@ impl Library {
         self.remove_entries(&entries)
     }
 
-    fn remove_entries(&mut self, entries: &[(Option<(String, String)>, String)]) -> Result<String, String> {
+    /// Restores the most recent patch backup snapshot.
+    pub fn restore_latest_backup(&mut self) -> Result<String, String> {
+        if self.moving_patch() {
+            return Err(t!("The merged patch is moving…"));
+        }
+        let target = match &self.patch {
+            Some(patch) => patch.target().clone(),
+            None => self.patch_target(),
+        };
+        let Some(snapshot) = snapshot::list(&self.backup_dir, &target).into_iter().next() else {
+            return Err(t!("No backup to restore"));
+        };
+        // Dropped first: it would otherwise write its old records back.
+        self.patch = None;
+        snapshot::restore(&self.user_dir, &target, &self.backup_dir, &snapshot).map_err(|e| tf!("Could not restore the backup: {error}", error = e))?;
+        self.patch = patch::Patch::open(&self.user_dir, &target).ok();
+        self.check_stale();
+        Ok(t!("Restored the merged patch from the last backup"))
+    }
+
+    /// Takes any chosen set of merges (objects and files) out of the patch
+    /// with one backup.
+    pub fn remove_entries(&mut self, entries: &[(Option<(String, String)>, String)]) -> Result<String, String> {
         self.writable_patch()?;
         if entries.is_empty() {
             return Err(t!("Nothing to remove: the merges changed since the last check"));
@@ -1462,6 +1484,19 @@ mod tests {
         assert_eq!(snapshot::list(&library.backup_dir, &target).len(), 1);
         let patch = library.patch.as_ref().unwrap();
         assert!(patch.merges().is_empty() && patch.files().is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn restoring_latest_backup_brings_back_removed_merges() {
+        let (root, mut library) = with_patch("restore-latest");
+        library.remove_all_merges().unwrap();
+        assert!(library.patch.as_ref().unwrap().merges().is_empty());
+
+        let message = library.restore_latest_backup().unwrap();
+
+        assert_eq!(message, "Restored the merged patch from the last backup");
+        assert!(library.merged("common/buildings", "lab"));
         std::fs::remove_dir_all(root).unwrap();
     }
 
