@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.1" date="2026-12-03">
+      <description>
+        <p>Fix `dmctl crash` parsing for real Stellaris `meta.yml` files and derive session length from `error.log` timestamps.</p>
+        <ul>
+          <li>Parse `DateTime`, `AppVersion`, and numbered `Mod_N` keys in Stellaris `meta.yml`</li>
+          <li>Derive `session_length_seconds` from first/last `[HH:MM:SS]` timestamps in `error.log` when omitted from `meta.yml`</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.0" date="2026-12-03">
       <description>
         <p>Add `dmctl` headless CLI and stdio MCP server for automated patch management and crash bisecting.</p>
