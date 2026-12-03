@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 3.5.3\n"
+"Project-Id-Version: DrukhalManager 3.7.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-03 15:23+0000\n"
+"POT-Creation-Date: 2026-12-03 17:40+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -258,6 +258,22 @@ msgstr ""
 
 #: core/src/merge/validate.rs
 msgid "Unknown or misplaced script names introduced: {names}"
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "Consider suppressing the empty stub or adding an explicit overwrite marker."
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "Consider suppressing redundant definitions or adding an explicit overwrite marker."
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "{count} definitions of `{key}` across load order ({providers}). {suggestion}"
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "Dangling covenant/patron/event-chain reference(s) not in the merged source set: {names}"
 msgstr ""
 
 #: core/src/merge_dialog.rs
@@ -1710,7 +1726,7 @@ msgid_plural "Exported “{name}” with {count} mods"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/collections_view.rs src/collections_view.rs src/collections_view.rs
+#: src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs
 msgid "Could not export: {error}"
 msgstr ""
 
@@ -3170,12 +3186,20 @@ msgstr ""
 msgid "The merge tool's result is ready to review; save it to keep it"
 msgstr ""
 
+#: src/conflicts_view.rs src/conflicts_view.rs src/merge_all_view.rs src/merge_all_view.rs
+msgid "Skipped: {name} already wins with this definition"
+msgstr ""
+
 #: src/conflicts_view.rs src/conflicts_view.rs
 msgid "AI merge stopped"
 msgstr ""
 
 #: src/conflicts_view.rs
 msgid "The rejected draft is in the editor. Fix it, then save it."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Skipped: the winning mods already match"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -4897,6 +4921,10 @@ msgstr ""
 
 #: src/merge_all_view.rs
 msgid "The merge in the patch changed since Merge All started, so this result was not saved"
+msgstr ""
+
+#: src/merge_all_view.rs src/merge_all_view.rs
+msgid "Not written to the patch because it is identical to the winning mod"
 msgstr ""
 
 #: src/merge_all_view.rs
