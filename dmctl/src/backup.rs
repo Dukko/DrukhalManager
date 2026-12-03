@@ -21,15 +21,21 @@ impl Drop for CollectionLock {
     }
 }
 
-/// Acquires an exclusive lock for `collection_folder` and refuses if Stellaris
-/// or the DrukhalManager GUI is currently running.
-pub fn acquire_collection_lock(collection_folder: &str) -> io::Result<CollectionLock> {
+/// Refuses if Stellaris, Dowser (Paradox Launcher), or the DrukhalManager GUI is running.
+pub fn assert_no_conflicting_process() -> io::Result<()> {
     if let Some(proc_name) = running_conflicting_process() {
         return Err(io::Error::new(
             io::ErrorKind::WouldBlock,
-            format!("Refusing to mutate collection while `{proc_name}` is running"),
+            format!("Refusing to run while `{proc_name}` is running"),
         ));
     }
+    Ok(())
+}
+
+/// Acquires an exclusive lock for `collection_folder` and refuses if Stellaris,
+/// Dowser, or the DrukhalManager GUI is currently running.
+pub fn acquire_collection_lock(collection_folder: &str) -> io::Result<CollectionLock> {
+    assert_no_conflicting_process()?;
 
     let lock_dir = platform::data_dir().join("locks");
     std::fs::create_dir_all(&lock_dir)?;
@@ -65,13 +71,13 @@ fn running_conflicting_process() -> Option<String> {
             let proc_dir = entry.path();
             let comm = std::fs::read_to_string(proc_dir.join("comm")).unwrap_or_default();
             let comm_trim = comm.trim().to_ascii_lowercase();
-            if comm_trim == "stellaris" || comm_trim == "drukhal-manager" || comm_trim == "drukhalmanager" {
+            if comm_trim == "stellaris" || comm_trim == "dowser" || comm_trim == "drukhal-manager" || comm_trim == "drukhalmanager" {
                 return Some(comm.trim().to_owned());
             }
             if let Ok(cmdline) = std::fs::read(proc_dir.join("cmdline")) {
                 let first_arg = cmdline.split(|&b| b == 0).next().unwrap_or_default();
                 let exe = String::from_utf8_lossy(first_arg).to_ascii_lowercase();
-                if exe.ends_with("/stellaris") || exe.ends_with("/drukhal-manager") || exe.ends_with("/drukhalmanager") {
+                if exe.ends_with("/stellaris") || exe.ends_with("/dowser") || exe.ends_with("/drukhal-manager") || exe.ends_with("/drukhalmanager") {
                     return Some(exe);
                 }
             }

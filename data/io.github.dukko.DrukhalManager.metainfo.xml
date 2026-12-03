@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.2" date="2026-12-03">
+      <description>
+        <p>Add `dmctl run` for supervised game launches in the automated bisect loop.</p>
+        <ul>
+          <li>Support `--mode steam|direct`, `--timeout`, `--env KEY=VAL`, `--dry-run`, and `--json`</li>
+          <li>Guard against running `stellaris`/`dowser` instances, snapshot `crashes/` mtimes, kill process tree on timeout, and pipe new crashes through `dmctl crash`</li>
+          <li>Report display and GL renderer string (`glxinfo -B`) in JSON output</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.1" date="2026-12-03">
       <description>
         <p>Fix `dmctl crash` parsing for real Stellaris `meta.yml` files and derive session length from `error.log` timestamps.</p>

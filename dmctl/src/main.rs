@@ -4,6 +4,7 @@ mod backup;
 mod crash;
 mod mcp;
 mod ops;
+mod run;
 
 use std::path::PathBuf;
 
@@ -25,6 +26,7 @@ fn print_usage() {
            dmctl stash <set> <files...> [--collection NAME] [--json]\n  \
            dmctl restore <set> [--collection NAME] [--json]\n  \
            dmctl crash <crash-dir>\n  \
+           dmctl run [--mode steam|direct] [--timeout SECS] [--env KEY=VAL ...] [--dry-run] [--json]\n  \
            dmctl mcp\n",
         env!("CARGO_PKG_VERSION")
     );
@@ -51,6 +53,7 @@ fn run(args: &[String]) -> i32 {
         "stash" => cmd_stash(rest),
         "restore" => cmd_restore(rest),
         "crash" => cmd_crash(rest),
+        "run" => cmd_run(rest),
         other => {
             eprintln!("unknown subcommand: {other}");
             print_usage();
@@ -431,6 +434,112 @@ fn cmd_crash(args: &[String]) -> i32 {
         Ok(res) => print_json(&res),
         Err(e) => {
             eprintln!("crash: {e}");
+            1
+        }
+    }
+}
+
+fn cmd_run(args: &[String]) -> i32 {
+    let mut mode = run::RunMode::Steam;
+    let mut timeout_secs = 300u64;
+    let mut env = std::collections::BTreeMap::new();
+    let mut dry_run = false;
+    let mut json = false;
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        match a.as_str() {
+            "--mode" => {
+                let Some(m) = it.next() else {
+                    eprintln!("--mode requires steam or direct");
+                    return 2;
+                };
+                mode = match m.as_str() {
+                    "steam" => run::RunMode::Steam,
+                    "direct" => run::RunMode::Direct,
+                    other => {
+                        eprintln!("unknown --mode value: {other} (expected steam or direct)");
+                        return 2;
+                    }
+                };
+            }
+            "--timeout" => {
+                let Some(t) = it.next() else {
+                    eprintln!("--timeout requires seconds");
+                    return 2;
+                };
+                timeout_secs = match t.parse() {
+                    Ok(v) => v,
+                    Err(_) => {
+                        eprintln!("invalid --timeout value: {t}");
+                        return 2;
+                    }
+                };
+            }
+            "--env" => {
+                let Some(kv) = it.next() else {
+                    eprintln!("--env requires KEY=VAL");
+                    return 2;
+                };
+                let Some((k, v)) = kv.split_once('=') else {
+                    eprintln!("--env must be KEY=VAL: {kv}");
+                    return 2;
+                };
+                env.insert(k.to_owned(), v.to_owned());
+            }
+            "--dry-run" => dry_run = true,
+            "--json" => json = true,
+            other => {
+                eprintln!("unknown run argument: {other}");
+                return 2;
+            }
+        }
+    }
+
+    let opts = run::RunOptions {
+        mode,
+        timeout_secs,
+        env,
+        dry_run,
+    };
+    match run::execute_run(&opts) {
+        Ok(res) if json => print_json(&res),
+        Ok(res) => {
+            if res.dry_run {
+                println!("run (dry-run, {:?}): {}", res.mode, res.argv.join(" "));
+                if let Some(cwd) = &res.cwd {
+                    println!("  cwd: {}", cwd.display());
+                }
+                for (k, v) in &res.env {
+                    println!("  env: {k}={v}");
+                }
+                println!(
+                    "  display: {} | gl_renderer: {} (software={})",
+                    res.display.as_deref().unwrap_or("none"),
+                    res.gl_renderer.as_deref().unwrap_or("unknown"),
+                    res.is_software_gl
+                );
+            } else {
+                println!(
+                    "run ({:?}): exit={:?}, timed_out={}, wall={:.1}s, new_crashes={}",
+                    res.mode,
+                    res.exit_code,
+                    res.timed_out,
+                    res.wall_seconds,
+                    res.new_crash_dirs.len()
+                );
+                if let Some(c) = &res.crash_report {
+                    println!(
+                        "  crash: {} (sig: {:?}, session: {:?}s)",
+                        c.crash_dir.display(),
+                        c.stack_signature,
+                        c.session_length_seconds
+                    );
+                }
+            }
+            if res.timed_out || !res.new_crash_dirs.is_empty() { 1 } else { 0 }
+        }
+        Err(e) => {
+            eprintln!("run: {e}");
             1
         }
     }
