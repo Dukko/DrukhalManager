@@ -1,12 +1,13 @@
 //! Stdio MCP (Model Context Protocol) JSON-RPC 2.0 server for `dmctl`.
 
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::path::Path;
 
 use serde::Deserialize;
 use serde_json::{Value, json};
 
-use crate::ops;
+use crate::{ops, run};
 
 #[derive(Deserialize)]
 struct RpcRequest {
@@ -218,6 +219,27 @@ fn tool_definitions() -> Vec<Value> {
             },
             "annotations": { "readOnlyHint": false, "destructiveHint": true }
         }),
+        json!({
+            "name": "game_boot",
+            "description": "Mutating: supervised Stellaris launch (exit/timeout/crash sensing only). Requires confirm: true and allow_display_disruption: true.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "mode": { "type": "string", "enum": ["steam", "direct"], "description": "Launch mode (default \"steam\")." },
+                    "timeout_secs": { "type": "integer", "minimum": 1, "maximum": 1200, "description": "Timeout in seconds (default 300, max 1200)." },
+                    "env": {
+                        "type": "object",
+                        "additionalProperties": { "type": "string" },
+                        "description": "Extra environment variables for the game process."
+                    },
+                    "dry_run": { "type": "boolean", "description": "Return planned argv, env, and GL renderer without spawning." },
+                    "confirm": { "type": "boolean", "description": "Must be true to execute mutating game_boot." },
+                    "allow_display_disruption": { "type": "boolean", "description": "Must be true (fullscreen game hijacks the display)." }
+                },
+                "required": ["confirm", "allow_display_disruption"]
+            },
+            "annotations": { "readOnlyHint": false, "destructiveHint": true }
+        }),
     ]
 }
 
@@ -227,6 +249,23 @@ fn require_confirm(args: &Value, tool: &str) -> Result<(), String> {
     } else {
         Err(format!("Refusing mutating tool `{tool}` without explicit `confirm: true`"))
     }
+}
+
+fn require_display_disruption(args: &Value, tool: &str) -> Result<(), String> {
+    if args.get("allow_display_disruption").and_then(Value::as_bool) == Some(true) {
+        Ok(())
+    } else {
+        Err(format!(
+            "Refusing mutating tool `{tool}`: requires both `confirm: true` and `allow_display_disruption: true` (fullscreen game hijacks the display)"
+        ))
+    }
+}
+
+fn read_meta_yml_head(crash_dir: Option<&Path>) -> Option<String> {
+    let dir = crash_dir?;
+    let raw = std::fs::read_to_string(dir.join("meta.yml")).ok()?;
+    let head: String = raw.lines().take(20).collect::<Vec<_>>().join("\n");
+    (!head.is_empty()).then_some(head)
 }
 
 fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
@@ -286,6 +325,52 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
             let collection = args.get("collection").and_then(Value::as_str);
             serde_json::to_value(ops::restore_files(set, collection)?).map_err(|e| e.to_string())
         }
+        "game_boot" => {
+            let dry_run = args.get("dry_run").and_then(Value::as_bool).unwrap_or(false);
+            if !dry_run {
+                require_confirm(args, "game_boot")?;
+                require_display_disruption(args, "game_boot")?;
+            }
+            let mode = match args.get("mode").and_then(Value::as_str).unwrap_or("steam") {
+                "steam" => run::RunMode::Steam,
+                "direct" => run::RunMode::Direct,
+                other => return Err(format!("Invalid `mode`: `{other}` (expected \"steam\" or \"direct\")")),
+            };
+            let timeout_secs = args.get("timeout_secs").and_then(Value::as_u64).unwrap_or(300);
+            if timeout_secs == 0 || timeout_secs > 1200 {
+                return Err(format!("`timeout_secs` must be between 1 and 1200 (got {timeout_secs})"));
+            }
+            let mut env = BTreeMap::new();
+            if let Some(obj) = args.get("env").and_then(Value::as_object) {
+                for (k, v) in obj {
+                    let val = v.as_str().ok_or_else(|| format!("`env.{k}` must be a string"))?;
+                    env.insert(k.clone(), val.to_owned());
+                }
+            }
+            let res = run::execute_run(&run::RunOptions {
+                mode,
+                timeout_secs,
+                env,
+                dry_run,
+            })?;
+            let new_crash_dir = res.new_crash_dirs.first().cloned();
+            let meta_yml_head = read_meta_yml_head(new_crash_dir.as_deref());
+            Ok(json!({
+                "exit_code": res.exit_code,
+                "wall_seconds": res.wall_seconds,
+                "timed_out": res.timed_out,
+                "renderer": res.gl_renderer,
+                "is_software_gl": res.is_software_gl,
+                "display": res.display,
+                "dry_run": res.dry_run,
+                "argv": res.argv,
+                "cwd": res.cwd,
+                "env": res.env,
+                "new_crash_dir": new_crash_dir,
+                "meta_yml_head": meta_yml_head,
+                "crash": res.crash_report,
+            }))
+        }
         other => Err(format!("Unknown tool `{other}`")),
     }
 }
@@ -298,13 +383,13 @@ mod tests {
     fn lists_read_only_and_mutating_tools() {
         let resp = handle_request(json!(1), "tools/list", &json!({}));
         let tools = resp["result"]["tools"].as_array().unwrap();
-        assert_eq!(tools.len(), 8);
+        assert_eq!(tools.len(), 9);
         let mutating: Vec<_> = tools
             .iter()
             .filter(|t| t["annotations"]["readOnlyHint"] == false)
             .map(|t| t["name"].as_str().unwrap())
             .collect();
-        assert_eq!(mutating, vec!["rebuild", "stash", "restore"]);
+        assert_eq!(mutating, vec!["rebuild", "stash", "restore", "game_boot"]);
     }
 
     #[test]
@@ -320,5 +405,49 @@ mod tests {
             &json!({ "name": "stash", "arguments": { "set": "s1", "files": ["a.txt"] } }),
         );
         assert_eq!(resp2["result"]["isError"], true);
+    }
+
+    #[test]
+    fn game_boot_refuses_without_confirm() {
+        let resp = handle_request(
+            json!(4),
+            "tools/call",
+            &json!({ "name": "game_boot", "arguments": { "allow_display_disruption": true } }),
+        );
+        assert_eq!(resp["result"]["isError"], true);
+        let msg = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(msg.contains("confirm: true"));
+    }
+
+    #[test]
+    fn game_boot_refuses_without_allow_display_disruption() {
+        let resp = handle_request(json!(5), "tools/call", &json!({ "name": "game_boot", "arguments": { "confirm": true } }));
+        assert_eq!(resp["result"]["isError"], true);
+        let msg = resp["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(msg.contains("confirm: true"));
+        assert!(msg.contains("allow_display_disruption: true"));
+    }
+
+    #[test]
+    fn game_boot_dry_run_returns_argv_env_without_spawning() {
+        let resp = handle_request(
+            json!(6),
+            "tools/call",
+            &json!({
+                "name": "game_boot",
+                "arguments": {
+                    "mode": "steam",
+                    "env": { "MESA_SHADER_CACHE_DISABLE": "1" },
+                    "dry_run": true
+                }
+            }),
+        );
+        assert_eq!(resp["result"]["isError"], false);
+        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+        let body: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(body["dry_run"], true);
+        assert_eq!(body["argv"], json!(["steam", "-applaunch", "281990"]));
+        assert_eq!(body["env"], json!({ "MESA_SHADER_CACHE_DISABLE": "1" }));
+        assert!(body.get("renderer").is_some());
     }
 }

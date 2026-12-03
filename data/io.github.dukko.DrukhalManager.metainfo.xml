@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.3" date="2026-12-03">
+      <description>
+        <p>Expose `dmctl run` as the `game_boot` MCP tool in `dmctl mcp`.</p>
+        <ul>
+          <li>Double-gate `game_boot` behind `confirm: true` and `allow_display_disruption: true` (with `dry_run` support)</li>
+          <li>Return exit code, wall time, timeout flag, GL renderer, new crash directory, `meta_yml_head`, and embedded `crash_parse` output</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.2" date="2026-12-03">
       <description>
         <p>Add `dmctl run` for supervised game launches in the automated bisect loop.</p>
