@@ -17,7 +17,8 @@ use drukhal_core::mods::load_order::DlcLoad;
 use drukhal_core::mods::{archive, freeze};
 use drukhal_core::multiplayer::{self, Build, Comparison, FileDiff, HashCache, ModInput, Progress, Report};
 use drukhal_core::paradox::{launcher_db, steam, workshop};
-use iced::widget::{button, column, container, mouse_area, opaque, row, rule, scrollable, space, stack, text, text_input, toggler, tooltip};
+use iced::futures::SinkExt;
+use iced::widget::{button, column, container, mouse_area, opaque, progress_bar, row, rule, scrollable, space, stack, text, text_input, toggler, tooltip};
 use iced::{Background, Color, Element, Fill, Length, Shadow, Task, Vector};
 
 use crate::library::Library;
@@ -174,6 +175,7 @@ pub struct State {
     sheet: Option<Sheet>,
     /// What's running in the background, for the status line.
     busy: Option<String>,
+    merge_progress: Option<(usize, usize)>,
     /// The active collection's frozen mods Steam has updated since, by name.
     frozen_updates: Vec<String>,
     /// Which look at the Workshop the names above answer, so a slower one
@@ -241,6 +243,7 @@ pub enum Message {
     Frozen(Box<Result<Frozen, String>>),
     Unfroze(Box<Result<Unfroze, String>>),
     Merged(Box<Result<Merged, String>>),
+    MergeProgress(usize, usize),
     Fetched(Box<Result<Shared, String>>),
     Pasted(Option<String>),
     /// List the frozen mods that were updated on the Workshop, offering to unfreeze.
@@ -264,6 +267,7 @@ impl State {
         Self {
             sheet: None,
             busy: None,
+            merge_progress: None,
             frozen_updates: Vec::new(),
             frozen_check: 0,
             opening: false,
@@ -722,9 +726,12 @@ impl State {
                     let output = if zip { Output::Zip } else { Output::Folder };
                     let merge_name = name.clone();
                     self.busy = Some(tf!("Merging into “{name}”…", name = name.clone()));
-                    task = Task::perform(
-                        async move {
-                            tokio::task::spawn_blocking(move || {
+                    self.merge_progress = Some((0, 0));
+                    task = Task::stream(iced::stream::channel(
+                        16,
+                        async move |mut out: iced::futures::channel::mpsc::Sender<Message>| {
+                            let mut progress_out = out.clone();
+                            let result = tokio::task::spawn_blocking(move || {
                                 // Zipped mods are copied from their unpacked files.
                                 let inputs = inputs
                                     .into_iter()
@@ -735,22 +742,24 @@ impl State {
                                         })
                                     })
                                     .collect::<std::io::Result<Vec<_>>>()?;
-                                collection::write(&user_dir, &out_dir, &active, &merge_name, &version, &inputs, output)
+                                collection::write_with_progress(&user_dir, &out_dir, &active, &merge_name, &version, &inputs, output, |done, total| {
+                                    let _ = progress_out.try_send(Message::MergeProgress(done, total));
+                                })
                             })
-                            .await
+                            .await;
+                            let _ = out
+                                .send(Message::Merged(Box::new(match result {
+                                    Ok(Ok(merged)) => Ok(Merged {
+                                        name,
+                                        active: merged.id,
+                                        files: merged.files,
+                                    }),
+                                    Ok(Err(e)) => Err(tf!("Could not merge the collection: {error}", error = e)),
+                                    Err(_) => Err(t!("The merge failed")),
+                                })))
+                                .await;
                         },
-                        |result| {
-                            Message::Merged(Box::new(match result {
-                                Ok(Ok(merged)) => Ok(Merged {
-                                    name,
-                                    active: merged.id,
-                                    files: merged.files,
-                                }),
-                                Ok(Err(e)) => Err(tf!("Could not merge the collection: {error}", error = e)),
-                                Err(_) => Err(t!("The merge failed")),
-                            }))
-                        },
-                    );
+                    ));
                 }
             }
             Message::ExportConfirmed => {
@@ -950,8 +959,14 @@ impl State {
                     Err(e) => notice = Some((e, true)),
                 }
             }
+            Message::MergeProgress(done, total) => {
+                if self.merge_progress.is_some() {
+                    self.merge_progress = Some((done, total));
+                }
+            }
             Message::Merged(result) => {
                 self.busy = None;
+                self.merge_progress = None;
                 match *result {
                     Ok(done) => {
                         notice = match library.reload_mods() {
@@ -1885,11 +1900,29 @@ impl State {
         };
 
         let note: Element<'a, Message> = match busy {
-            Some(what) => container(row![text(tf!("{what}", what = what)).size(12).color(c(p.warning))])
-                .padding([8, 12])
-                .width(Fill)
-                .style(move |_| outlined(p.warning, 20.0))
-                .into(),
+            Some(what) => {
+                let content: Element<'a, Message> = if let Some((done, total)) = self.merge_progress {
+                    let count = if total == 0 {
+                        t!("Preparing…")
+                    } else {
+                        tf!("{done} / {total}", done = done, total = total)
+                    };
+                    column![
+                        row![
+                            text(tf!("{what}", what = what)).size(12).color(c(p.warning)),
+                            space().width(Fill),
+                            text(count).size(12).color(c(p.muted)),
+                        ]
+                        .align_y(iced::Center),
+                        progress_bar(0.0..=total.max(1) as f32, done.min(total.max(1)) as f32).girth(6),
+                    ]
+                    .spacing(6)
+                    .into()
+                } else {
+                    row![text(tf!("{what}", what = what)).size(12).color(c(p.warning))].into()
+                };
+                container(content).padding([8, 12]).width(Fill).style(move |_| outlined(p.warning, 20.0)).into()
+            }
             None => text(t!(
                 "A collection is a load order you can switch to. Switching saves the current one first, and sets the Paradox Launcher's playset too."
             ))

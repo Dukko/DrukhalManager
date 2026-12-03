@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 3.5.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-02 21:28+0000\n"
+"POT-Creation-Date: 2026-12-02 23:56+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1993,6 +1993,14 @@ msgid "frozen"
 msgstr ""
 
 #: src/collections_view.rs
+msgid "Preparing…"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{done} / {total}"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
 msgid "{what}"
 msgstr ""
 

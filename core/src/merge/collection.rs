@@ -136,6 +136,21 @@ pub enum Output {
 /// the same collection in either form and in either place. Its descriptor
 /// goes in `<user_dir>/mod`. Blocks; call off the main thread.
 pub fn write(user_dir: &Path, out_dir: &Path, collection: &str, name: &str, supported_version: &str, mods: &[Input], output: Output) -> io::Result<Merged> {
+    write_with_progress(user_dir, out_dir, collection, name, supported_version, mods, output, |_, _| {})
+}
+
+/// Like [`write`], reporting `(done, total)` file counts as files are written.
+#[allow(clippy::too_many_arguments)]
+pub fn write_with_progress(
+    user_dir: &Path,
+    out_dir: &Path,
+    collection: &str,
+    name: &str,
+    supported_version: &str,
+    mods: &[Input],
+    output: Output,
+    mut on_progress: impl FnMut(usize, usize),
+) -> io::Result<Merged> {
     let mod_dir = out_dir.to_path_buf();
     let folder = folder_for(collection, &mod_dir);
     let target = mod_dir.join(&folder);
@@ -153,6 +168,8 @@ pub fn write(user_dir: &Path, out_dir: &Path, collection: &str, name: &str, supp
         ));
     }
     let (files, replace_paths) = plan(mods)?;
+    let total = files.len();
+    on_progress(0, total);
     let needed: u64 = files.values().filter_map(|(_, source)| std::fs::metadata(source).ok()).map(|m| m.len()).sum();
     if let Some(free) = free_space(&mod_dir)
         && free < needed + (64 << 20)
@@ -172,11 +189,11 @@ pub fn write(user_dir: &Path, out_dir: &Path, collection: &str, name: &str, supp
     // leaves the previous one intact.
     let location = match output {
         Output::Folder => {
-            write_folder(&mod_dir, &folder, collection, &files, &inner)?;
+            write_folder(&mod_dir, &folder, collection, &files, &inner, &mut on_progress)?;
             format!("path=\"{}\"", crate::platform::descriptor_path(&target))
         }
         Output::Zip => {
-            write_zip(&mod_dir, &folder, collection, &files, &inner)?;
+            write_zip(&mod_dir, &folder, collection, &files, &inner, &mut on_progress)?;
             format!("archive=\"{}\"", crate::platform::descriptor_path(&zip))
         }
     };
@@ -236,7 +253,7 @@ fn remove_earlier_merges(user_dir: &Path, collection: &str, target: &Path, zip: 
     }
 }
 
-fn write_folder(mod_dir: &Path, folder: &str, collection: &str, files: &Files, descriptor: &str) -> io::Result<()> {
+fn write_folder(mod_dir: &Path, folder: &str, collection: &str, files: &Files, descriptor: &str, on_progress: &mut impl FnMut(usize, usize)) -> io::Result<()> {
     let target = mod_dir.join(folder);
     let building = mod_dir.join(format!("{folder}.drukhal-tmp"));
     if building.exists() {
@@ -245,10 +262,16 @@ fn write_folder(mod_dir: &Path, folder: &str, collection: &str, files: &Files, d
     let result = (|| {
         std::fs::create_dir_all(&building)?;
         std::fs::write(building.join(MARKER), collection)?;
-        for (path, source) in files.values() {
+        let total = files.len();
+        let step = (total / 200).max(1);
+        for (i, (path, source)) in files.values().enumerate() {
             let dest = building.join(path);
             std::fs::create_dir_all(dest.parent().unwrap())?;
             std::fs::copy(source, &dest)?;
+            let done = i + 1;
+            if done % step == 0 || done == total {
+                on_progress(done, total);
+            }
         }
         std::fs::write(building.join("descriptor.mod"), descriptor)?;
         // Rename the old merge aside first, then put the new one in place,
@@ -281,7 +304,7 @@ fn write_folder(mod_dir: &Path, folder: &str, collection: &str, files: &Files, d
     result
 }
 
-fn write_zip(mod_dir: &Path, folder: &str, collection: &str, files: &Files, descriptor: &str) -> io::Result<()> {
+fn write_zip(mod_dir: &Path, folder: &str, collection: &str, files: &Files, descriptor: &str, on_progress: &mut impl FnMut(usize, usize)) -> io::Result<()> {
     use zip::write::SimpleFileOptions;
     let target = mod_dir.join(format!("{folder}.zip"));
     let building = mod_dir.join(format!("{folder}.zip.drukhal-tmp"));
@@ -293,10 +316,16 @@ fn write_zip(mod_dir: &Path, folder: &str, collection: &str, files: &Files, desc
             .large_file(false);
         zip.start_file(MARKER, options).map_err(io::Error::other)?;
         io::Write::write_all(&mut zip, collection.as_bytes())?;
-        for (path, source) in files.values() {
+        let total = files.len();
+        let step = (total / 200).max(1);
+        for (i, (path, source)) in files.values().enumerate() {
             zip.start_file(path.as_str(), options.large_file(std::fs::metadata(source)?.len() >= u32::MAX as u64))
                 .map_err(io::Error::other)?;
             io::copy(&mut std::fs::File::open(source)?, &mut zip)?;
+            let done = i + 1;
+            if done % step == 0 || done == total {
+                on_progress(done, total);
+            }
         }
         zip.start_file("descriptor.mod", options).map_err(io::Error::other)?;
         io::Write::write_all(&mut zip, descriptor.as_bytes())?;
