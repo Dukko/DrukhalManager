@@ -139,6 +139,47 @@ pub fn stellaris_user_dir() -> PathBuf {
     crate::platform::paradox_dir().join("Stellaris")
 }
 
+/// Picks the Stellaris user directory: the native one for a native build,
+/// or the Steam Proton prefix's `Documents/Paradox Interactive/Stellaris` when
+/// running the Windows build (`stellaris.exe`) on Unix.
+pub fn resolve_stellaris_user_dir(libraries: &[PathBuf], game: Option<(&Path, bool)>) -> PathBuf {
+    #[cfg(unix)]
+    {
+        let native = stellaris_user_dir();
+        match game {
+            Some((dir, true)) => proton_user_dir(libraries, Some(dir)).unwrap_or(native),
+            Some((_, false)) => native,
+            None if native.is_dir() => native,
+            None => proton_user_dir(libraries, None).unwrap_or(native),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (libraries, game);
+        stellaris_user_dir()
+    }
+}
+
+#[cfg(unix)]
+fn proton_user_dir(libraries: &[PathBuf], game_dir: Option<&Path>) -> Option<PathBuf> {
+    const REL: &str = "pfx/drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris";
+    let mut candidates = Vec::new();
+    if let Some(compat) = std::env::var_os("STEAM_COMPAT_DATA_PATH").filter(|v| !v.is_empty()) {
+        candidates.push(PathBuf::from(compat).join(REL));
+    }
+    if let Some(steamapps) = game_dir.and_then(|d| d.parent()).and_then(|d| d.parent()) {
+        candidates.push(steamapps.join("compatdata").join(STELLARIS_APP_ID.to_string()).join(REL));
+    }
+    for lib in libraries {
+        candidates.push(lib.join("steamapps/compatdata").join(STELLARIS_APP_ID.to_string()).join(REL));
+    }
+    candidates
+        .iter()
+        .find(|p| p.join(super::launcher_db::FILE_NAME).is_file())
+        .cloned()
+        .or_else(|| candidates.into_iter().find(|p| p.is_dir()))
+}
+
 #[derive(Debug, PartialEq)]
 enum Token {
     Str(String),
@@ -415,5 +456,32 @@ mod tests {
 	"1" { "path" "/mnt/games/Steam" }
 }"#;
         assert_eq!(vdf_values(src, "path"), vec!["/home/u/.local/share/Steam", "/mnt/games/Steam"]);
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn resolves_proton_user_dir_for_windows_build() {
+        let root = std::env::temp_dir().join(format!("drukhal-proton-dir-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib_a = root.join("lib_a");
+        let lib_b = root.join("lib_b");
+        let game_dir = lib_b.join("steamapps/common/Stellaris");
+        let proton_b = lib_b.join("steamapps/compatdata/281990/pfx/drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        let proton_a = lib_a.join("steamapps/compatdata/281990/pfx/drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::create_dir_all(&proton_a).unwrap();
+        std::fs::create_dir_all(&proton_b).unwrap();
+
+        let libs = vec![lib_a.clone(), lib_b.clone()];
+        // Prefers the Steam library where the game itself lives.
+        assert_eq!(resolve_stellaris_user_dir(&libs, Some((&game_dir, true))), proton_b);
+        // Native build keeps the native Paradox dir.
+        assert_eq!(resolve_stellaris_user_dir(&libs, Some((&game_dir, false))), stellaris_user_dir());
+
+        // When the game library has no compatdata, falls back to another library's prefix.
+        std::fs::remove_dir_all(&proton_b).unwrap();
+        assert_eq!(resolve_stellaris_user_dir(&libs, Some((&game_dir, true))), proton_a);
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -82,7 +82,15 @@ impl Library {
         let home = platform::home_dir();
         let (settings, settings_problem) = load_settings(&settings::path());
         let options = &settings.game;
-        let user_dir = options.data_dir.clone().unwrap_or_else(steam::stellaris_user_dir);
+        let libraries = steam::library_folders(&home);
+        let game = match &options.executable {
+            Some(exe) => game::from_executable(exe).ok(),
+            None => game::find(&libraries),
+        };
+        let user_dir = options
+            .data_dir
+            .clone()
+            .unwrap_or_else(|| steam::resolve_stellaris_user_dir(&libraries, game.as_ref().map(|g| (g.dir.as_path(), g.is_windows_build()))));
         let workshop_dirs = steam::workshop_dirs(&home, steam::STELLARIS_APP_ID);
         // Mods subscribed or updated since the Paradox Launcher last ran.
         for error in mods::sync::sync(&user_dir, &workshop_dirs).errors {
@@ -91,10 +99,6 @@ impl Library {
         for error in mods::extra::link(&user_dir, options.extra_mod_dir.as_deref()).errors {
             diagnostics::log!("mods", "{error}");
         }
-        let game = match &options.executable {
-            Some(exe) => game::from_executable(exe).ok(),
-            None => game::find(&steam::library_folders(&home)),
-        };
         let (found, error) = match mods::discover(&user_dir, &workshop_dirs) {
             Ok(found) => (found, None),
             Err(e) => {
@@ -258,6 +262,9 @@ impl Library {
         };
         if self.state.dirty {
             self.save()?;
+        } else {
+            let notice = self.sync_launcher();
+            diagnostics::log!("game", "{notice}");
         }
         diagnostics::log!(
             "game",
@@ -265,6 +272,10 @@ impl Library {
             self.state.enabled.len(),
             if resume { ", continuing the last save" } else { "" }
         );
+        if cfg!(unix) && game.is_windows_build() {
+            diagnostics::log!("game", "Windows build detected on Unix; launching through Steam");
+            return launch_through_steam(resume);
+        }
         let mut extra = game::parse_launch_args(&self.settings.game.launch_args)
             .map_err(|error| tf!("Check the game launch options in Preferences: {error}", error = error))?;
         if resume {
@@ -278,14 +289,7 @@ impl Library {
             }
             Err(e) if platform::is_flatpak() => {
                 diagnostics::log!("game", "Host launch failed ({e}), falling back to Steam");
-                let id = steam::STELLARIS_APP_ID;
-                let uri = if resume {
-                    format!("steam://run/{id}//{}/", game::CONTINUE)
-                } else {
-                    format!("steam://rungameid/{id}")
-                };
-                platform::open(&uri).map_err(|err| tf!("Could not start Stellaris: {error}", error = err))?;
-                Ok(t!("Starting Stellaris through Steam…"))
+                launch_through_steam(resume)
             }
             Err(e) => Err(tf!("Could not start Stellaris: {error}", error = e)),
         }
@@ -881,6 +885,13 @@ impl Library {
         self.save_settings()
     }
 
+    /// Clears every ignored conflict key and ignore rule, and saves the settings.
+    pub fn restore_all_ignored(&mut self) -> Result<(), String> {
+        self.settings.ignored.clear();
+        self.settings.ignore_rules.clear();
+        self.save_settings()
+    }
+
     pub fn save_settings(&self) -> Result<(), String> {
         self.settings
             .save(&self.settings_path)
@@ -1172,6 +1183,17 @@ impl Library {
 }
 
 /// Where a patch is after a move that failed.
+fn launch_through_steam(resume: bool) -> Result<String, String> {
+    let id = steam::STELLARIS_APP_ID;
+    let uri = if resume {
+        format!("steam://run/{id}//{}/", game::CONTINUE)
+    } else {
+        format!("steam://rungameid/{id}")
+    };
+    platform::open(&uri).map_err(|err| tf!("Could not start Stellaris: {error}", error = err))?;
+    Ok(t!("Starting Stellaris through Steam…"))
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Whereabouts {
     Old,

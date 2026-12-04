@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 3.7.1\n"
+"Project-Id-Version: DrukhalManager 3.7.7\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-03 17:40+0000\n"
+"POT-Creation-Date: 2026-12-04 00:37+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3083,6 +3083,10 @@ msgid "Nothing ignored yet. Ignore a conflict from its action bar."
 msgstr ""
 
 #: src/conflicts_view/views.rs
+msgid "Restore all"
+msgstr ""
+
+#: src/conflicts_view/views.rs
 msgid "Edit rules…"
 msgstr ""
 
@@ -3196,6 +3200,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "The rejected draft is in the editor. Fix it, then save it."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "All ignored conflicts restored"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -4506,10 +4514,6 @@ msgid "Could not start Stellaris: {error}"
 msgstr ""
 
 #: src/library.rs
-msgid "Starting Stellaris through Steam…"
-msgstr ""
-
-#: src/library.rs
 msgid "Could not back up the merged patch first, so nothing was changed: {error}"
 msgstr ""
 
@@ -4639,6 +4643,10 @@ msgstr ""
 
 #: src/library.rs
 msgid "Moved {name} to {place}"
+msgstr ""
+
+#: src/library.rs
+msgid "Starting Stellaris through Steam…"
 msgstr ""
 
 #: src/library.rs

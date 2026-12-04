@@ -1824,3 +1824,49 @@ fn row_labels_name_the_mods_and_the_winner() {
     assert_eq!(labels[&Item::File(0)].mods, "Beta, Gamma");
     assert_eq!(labels[&Item::File(0)].winner.as_deref(), Some("Gamma"), "the mod that loads last wins a file");
 }
+
+#[test]
+fn ignore_rules_changes_reset_newly_non_ignored_hidden_conflicts() {
+    let mut state = scanned_state();
+    let mut library = library_without_disk();
+    library.settings.ignored.insert("objects-in:events".to_owned());
+    library.settings.ignored.insert("object:common/buildings:lab".to_owned());
+    state.rebuild(&library);
+    assert!(titles(&state).is_empty());
+
+    let _ = state.update(&mut library, Message::OpenRules);
+    let _ = state.update(
+        &mut library,
+        Message::IgnoreRules(crate::ignore_rules_view::Message::Edit(iced::widget::text_editor::Action::Edit(
+            iced::widget::text_editor::Edit::Paste(Arc::new("!events/**".into())),
+        ))),
+    );
+    let _ = state.update(&mut library, Message::IgnoreRules(crate::ignore_rules_view::Message::Save));
+
+    assert!(
+        !library.settings.ignored.contains("objects-in:events"),
+        "a negated rule resets the matching hidden folder"
+    );
+    assert!(
+        library.settings.ignored.contains("object:common/buildings:lab"),
+        "unrelated hidden conflicts stay ignored"
+    );
+    assert_eq!(titles(&state), vec!["events"]);
+}
+
+#[test]
+fn restore_all_ignored_clears_keys_and_rules_and_rebuilds_queue() {
+    let mut state = scanned_state();
+    let mut library = library_without_disk();
+    library.settings.ignored.insert("object:events:e1".to_owned());
+    library.settings.ignore_rules = "common/buildings/**".to_owned();
+    state.rebuild(&library);
+    assert_eq!(state.ignored.len(), 2);
+
+    let _ = state.update(&mut library, Message::RestoreAllIgnored);
+
+    assert!(library.settings.ignored.is_empty());
+    assert!(library.settings.ignore_rules.is_empty());
+    assert!(state.ignored.is_empty());
+    assert_eq!(titles(&state), vec!["common/buildings", "events"]);
+}

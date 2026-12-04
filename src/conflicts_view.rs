@@ -838,6 +838,7 @@ pub enum Message {
     CloseIgnore,
     UnignoreKey(String),
     UnignoreRule(String),
+    RestoreAllIgnored,
     /// Resolve every simple conflict not merged yet, as its verdict says.
     MergeSimple,
     SimpleReady(Arc<Vec<Resolution>>),
@@ -1735,6 +1736,9 @@ impl State {
                 let (task, n) = self.ignore_rules.update(library, self.analysis.as_deref(), m);
                 notice = n;
                 if before != (library.settings.ignore_rules.clone(), library.settings.show_dependency_conflicts) {
+                    if let Err(e) = self.reset_unignored_keys(library) {
+                        notice = Some((e, true));
+                    }
                     self.rebuild(library);
                     return (Task::batch([task.map(Message::IgnoreRules), self.reselect(library)]), notice);
                 }
@@ -1774,6 +1778,16 @@ impl State {
             Message::UnignoreRule(rule) => {
                 if let Err(e) = library.unignore(None, Some(&rule)) {
                     notice = Some((e, true));
+                } else if let Err(e) = self.reset_unignored_keys(library) {
+                    notice = Some((e, true));
+                }
+                self.rebuild(library);
+                Task::none()
+            }
+            Message::RestoreAllIgnored => {
+                match library.restore_all_ignored() {
+                    Ok(()) => notice = Some((t!("All ignored conflicts restored"), false)),
+                    Err(e) => notice = Some((e, true)),
                 }
                 self.rebuild(library);
                 Task::none()
@@ -2052,6 +2066,54 @@ impl State {
                 })),
             },
         )
+    }
+
+    /// Removes any key-ignored conflict or folder that the current ignore rules
+    /// explicitly show again (`!pattern`), and saves settings if anything changed.
+    fn reset_unignored_keys(&self, library: &mut Library) -> Result<(), String> {
+        let Some(a) = &self.analysis else { return Ok(()) };
+        let rules = Rules::parse(&library.settings.ignore_rules);
+        let mut changed = false;
+        for c in &a.report.objects {
+            if matches!(rules.deciding_object(c, &a.names), Some((_, false))) {
+                changed |= library.settings.ignored.remove(&scan::object_key(&c.category, &c.key));
+            }
+        }
+        for c in &a.report.files {
+            if matches!(rules.deciding_file(c, &a.names), Some((_, false))) {
+                changed |= library.settings.ignored.remove(&scan::file_key(&c.path));
+            }
+        }
+        let folder_keys: Vec<String> = library
+            .settings
+            .ignored
+            .iter()
+            .filter(|k| k.starts_with("objects-in:") || k.starts_with("files-in:"))
+            .cloned()
+            .collect();
+        for key in folder_keys {
+            let unignored = if let Some(category) = key.strip_prefix("objects-in:") {
+                let mut in_folder = a.report.objects.iter().filter(|c| c.category == category).peekable();
+                in_folder.peek().is_some() && in_folder.all(|c| matches!(rules.deciding_object(c, &a.names), Some((_, false))))
+            } else if let Some(folder) = key.strip_prefix("files-in:") {
+                let mut in_folder = a
+                    .report
+                    .files
+                    .iter()
+                    .filter(|c| scan::file_folder(&c.path).eq_ignore_ascii_case(folder))
+                    .peekable();
+                in_folder.peek().is_some() && in_folder.all(|c| matches!(rules.deciding_file(c, &a.names), Some((_, false))))
+            } else {
+                false
+            };
+            if unignored {
+                changed |= library.settings.ignored.remove(&key);
+            }
+        }
+        if changed {
+            library.save_settings()?;
+        }
+        Ok(())
     }
 
     /// The conflicts the settings don't hide, again.

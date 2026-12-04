@@ -2597,11 +2597,16 @@ impl State {
                 row![
                     text(t!("Ignored")).size(20),
                     space().width(Fill),
+                    button(text(t!("Restore all")).size(13))
+                        .padding([8, 14])
+                        .on_press_maybe((!library.settings.ignored.is_empty() || !rules.is_empty()).then_some(Message::RestoreAllIgnored))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
                     button(text(t!("Edit rules…")).size(13))
                         .padding([8, 14])
                         .on_press_maybe(self.analysis.is_some().then_some(Message::OpenRules))
                         .style(move |_, s| pill(p.container_high, p.on_window, s))
                 ]
+                .spacing(8)
                 .align_y(iced::Center),
                 text(t!("What keeps conflicts out of the queue: single conflicts, whole folders, and ignore rules."))
                     .size(13)

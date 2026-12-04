@@ -75,6 +75,11 @@ fn read_install(dir: &Path) -> io::Result<GameInstall> {
 }
 
 impl GameInstall {
+    /// Whether this install is the Windows build (`stellaris.exe`).
+    pub fn is_windows_build(&self) -> bool {
+        self.exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
+    }
+
     /// Starts the game and returns its process; wait on it to know when
     /// the game exits (and so it doesn't linger as a zombie). Steam must be
     /// running.

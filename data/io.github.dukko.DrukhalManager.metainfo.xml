@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.7" date="2026-12-03">
+      <description>
+        <p>Fix Paradox Launcher playset syncing for Steam Proton prefixes and add one-click ignored conflict restoration.</p>
+        <ul>
+          <li>Detect Steam Proton prefix Stellaris user directories (`compatdata/281990/pfx/...`) when running the Windows build on Linux, sync the Paradox Launcher playset on every launch, and launch Windows builds through Steam</li>
+          <li>Add a "Restore all" action to the Ignored conflicts view and clear matching key-ignored entries when ignore rules explicitly unhide them</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.6" date="2026-12-03">
       <description>
         <p>Split `dmctl` collection locking so read-only and `--dry-run` paths do not block while the GUI is open.</p>
