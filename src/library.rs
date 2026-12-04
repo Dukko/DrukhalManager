@@ -1182,7 +1182,6 @@ impl Library {
     }
 }
 
-/// Where a patch is after a move that failed.
 fn launch_through_steam(resume: bool) -> Result<String, String> {
     let id = steam::STELLARIS_APP_ID;
     let uri = if resume {
@@ -1190,10 +1189,33 @@ fn launch_through_steam(resume: bool) -> Result<String, String> {
     } else {
         format!("steam://rungameid/{id}")
     };
+    #[cfg(unix)]
+    {
+        if platform::is_flatpak()
+            && std::process::Command::new("flatpak-spawn")
+                .args(["--host", "sh", "-c", "command -v steam >/dev/null 2>&1"])
+                .status()
+                .is_ok_and(|s| s.success())
+        {
+            let mut cmd = std::process::Command::new("flatpak-spawn");
+            cmd.args(["--host", "steam", &uri])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            let mut child = cmd.spawn().map_err(|err| tf!("Could not start Stellaris: {error}", error = err))?;
+            std::thread::spawn(move || drop(child.wait()));
+            return Ok(t!("Starting Stellaris through Steam…"));
+        }
+        if let Some(steam) = platform::find_program("steam") {
+            platform::spawn_detached(&steam, &[std::ffi::OsString::from(&uri)]).map_err(|err| tf!("Could not start Stellaris: {error}", error = err))?;
+            return Ok(t!("Starting Stellaris through Steam…"));
+        }
+    }
     platform::open(&uri).map_err(|err| tf!("Could not start Stellaris: {error}", error = err))?;
     Ok(t!("Starting Stellaris through Steam…"))
 }
 
+/// Where a patch is after a move that failed.
 #[derive(Debug, PartialEq, Eq)]
 enum Whereabouts {
     Old,

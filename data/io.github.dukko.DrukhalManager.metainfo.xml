@@ -36,6 +36,14 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.8" date="2026-12-03">
+      <description>
+        <p>Launch Steam directly when starting Stellaris through Steam on Linux.</p>
+        <ul>
+          <li>Invoke `steam` directly (or via `flatpak-spawn --host steam` in the Flatpak) instead of relying solely on `xdg-open` for `steam://` URIs, falling back to `xdg-open` when `steam` is not on `PATH`</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.7" date="2026-12-03">
       <description>
         <p>Fix Paradox Launcher playset syncing for Steam Proton prefixes and add one-click ignored conflict restoration.</p>

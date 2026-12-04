@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 3.7.7\n"
+"Project-Id-Version: DrukhalManager 3.7.8\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-04 00:37+0000\n"
+"POT-Creation-Date: 2026-12-04 01:02+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4509,7 +4509,7 @@ msgstr ""
 msgid "Check the game launch options in Preferences: {error}"
 msgstr ""
 
-#: src/library.rs src/library.rs
+#: src/library.rs src/library.rs src/library.rs src/library.rs
 msgid "Could not start Stellaris: {error}"
 msgstr ""
 
@@ -4645,7 +4645,7 @@ msgstr ""
 msgid "Moved {name} to {place}"
 msgstr ""
 
-#: src/library.rs
+#: src/library.rs src/library.rs src/library.rs
 msgid "Starting Stellaris through Steam…"
 msgstr ""
 
