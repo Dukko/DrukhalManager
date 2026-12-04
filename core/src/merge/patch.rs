@@ -393,6 +393,17 @@ impl PatchReport {
     }
 
     pub fn error_summary(&self) -> Option<String> {
+        self.summary(true)
+    }
+
+    /// Summary of blocking errors for packaging/export (brace errors,
+    /// cross-file duplicates, and stale prints), excluding single-source
+    /// merges that match one input mod as-is.
+    pub fn packaging_error_summary(&self) -> Option<String> {
+        self.summary(false)
+    }
+
+    fn summary(&self, include_redundant: bool) -> Option<String> {
         let mut parts = Vec::new();
         if !self.brace_errors.is_empty() {
             parts.push(format!("{} brace/syntax error(s)", self.brace_errors.len()));
@@ -400,7 +411,7 @@ impl PatchReport {
         if !self.cross_file_duplicates.is_empty() {
             parts.push(format!("{} cross-file duplicate key(s)", self.cross_file_duplicates.len()));
         }
-        if !self.redundant_merges.is_empty() {
+        if include_redundant && !self.redundant_merges.is_empty() {
             parts.push(format!("{} redundant single-source merge(s)", self.redundant_merges.len()));
         }
         if !self.stale_prints.is_empty() {

@@ -36,6 +36,14 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.10" date="2026-12-04">
+      <description>
+        <p>Allow exporting collections whose merged patch contains single-source conflict resolutions.</p>
+        <ul>
+          <li>Do not block collection zip packaging when a merge matches one input mod as-is, while still blocking brace errors, cross-file duplicate keys, and stale source prints</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.9" date="2026-12-04">
       <description>
         <p>Include the merged patch in Irony Mod Manager collection exports.</p>

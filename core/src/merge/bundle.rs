@@ -45,7 +45,7 @@ fn export_zip(
     let root = target.root(user_dir);
     if root.is_dir() {
         let report = patch::validate_dir(&root, roots)?;
-        if let Some(summary) = report.error_summary() {
+        if let Some(summary) = report.packaging_error_summary() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 format!("Patch validation failed before packaging: {summary}"),
@@ -373,6 +373,26 @@ mod tests {
         let bundle = read(&exported_with_patch).unwrap();
         assert_eq!(bundle.collection, shared);
         assert_eq!(bundle.patch_files, 2);
+
+        // Single-source merges (picking one mod's version as-is) must not block packaging.
+        let mut patch_state = patch::Patch::open(&mine, &patch::test_target()).unwrap();
+        let eff_a = "pd_eff = {}";
+        let eff_b = "pd_eff = { add_modifier = { modifier = m days = -1 } }";
+        patch_state
+            .save(
+                &mine,
+                None,
+                "common/scripted_effects",
+                "pd_eff",
+                eff_b,
+                vec![
+                    patch::Print::new("mod/a.mod", "Mod A", "common/scripted_effects/a.txt", eff_a),
+                    patch::Print::new("mod/b.mod", "Mod B", "common/scripted_effects/b.txt", eff_b),
+                ],
+            )
+            .unwrap();
+        assert!(!patch::validate_dir(&mine_patch, None).unwrap().redundant_merges.is_empty());
+        assert!(export_irony_validated(&exported_with_patch, &shared, &mine, &patch::test_target(), None).is_ok());
         let theirs = root.join("theirs");
         install_patch(&bundle, &theirs, &patch::test_target(), &root.join("backups")).unwrap();
         assert_eq!(
