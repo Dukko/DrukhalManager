@@ -1726,7 +1726,7 @@ msgid_plural "Exported “{name}” with {count} mods"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs
+#: src/collections_view.rs src/collections_view.rs src/collections_view.rs
 msgid "Could not export: {error}"
 msgstr ""
 
