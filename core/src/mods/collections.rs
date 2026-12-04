@@ -637,14 +637,14 @@ struct IronyCollection {
     game: String,
     #[serde(default)]
     is_selected: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(default)]
     merged_folder_name: Option<String>,
     #[serde(default, deserialize_with = "null_as_default")]
     mod_ids: Vec<IronyModId>,
     #[serde(default, deserialize_with = "null_as_default")]
     mod_names: Vec<String>,
-    #[serde(default, deserialize_with = "null_as_default")]
-    mod_paths: Vec<String>,
+    #[serde(default)]
+    mod_paths: Option<Vec<String>>,
     #[serde(default, deserialize_with = "null_as_default")]
     mods: Vec<String>,
     #[serde(default, deserialize_with = "null_as_default")]
@@ -698,7 +698,7 @@ pub fn to_irony_collection_json(shared: &Shared, patch_mod_enabled: bool) -> Str
         merged_folder_name: None,
         mod_ids,
         mod_names,
-        mod_paths: Vec::new(),
+        mod_paths: None,
         mods,
         name: shared.name.clone(),
         patch_mod_enabled,

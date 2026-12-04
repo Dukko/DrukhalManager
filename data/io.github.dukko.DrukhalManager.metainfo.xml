@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.7.9" date="2026-12-04">
+      <description>
+        <p>Include the merged patch in Irony Mod Manager collection exports.</p>
+        <ul>
+          <li>Package `descriptor.mod` and merged patch files at the archive root with `PatchModEnabled` set in `exported.json` when exporting for Irony Mod Manager</li>
+          <li>Match Irony's `exported.json` null fields (`MergedFolderName` and `ModPaths`) for better compatibility</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.8" date="2026-12-03">
       <description>
         <p>Launch Steam directly when starting Stellaris through Steam on Linux.</p>

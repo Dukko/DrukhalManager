@@ -31,6 +31,17 @@ pub fn export_validated(
     target: &Target,
     roots: Option<&std::collections::HashMap<String, PathBuf>>,
 ) -> io::Result<usize> {
+    export_zip(path, shared, user_dir, target, roots, BundleKind::Drukhal)
+}
+
+fn export_zip(
+    path: &Path,
+    shared: &Shared,
+    user_dir: &Path,
+    target: &Target,
+    roots: Option<&std::collections::HashMap<String, PathBuf>>,
+    kind: BundleKind,
+) -> io::Result<usize> {
     let root = target.root(user_dir);
     if root.is_dir() {
         let report = patch::validate_dir(&root, roots)?;
@@ -45,15 +56,27 @@ pub fn export_validated(
     let result = (|| {
         let mut zip = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
         let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        zip.start_file(COLLECTION, options).map_err(io::Error::other)?;
-        zip.write_all(&serde_json::to_vec_pretty(shared).map_err(io::Error::other)?)?;
-        let root = target.root(user_dir);
         let mut files = Vec::new();
         if root.is_dir() {
             list(&root, &root, &mut files)?;
         }
+        match kind {
+            BundleKind::Drukhal => {
+                zip.start_file(COLLECTION, options).map_err(io::Error::other)?;
+                zip.write_all(&serde_json::to_vec_pretty(shared).map_err(io::Error::other)?)?;
+            }
+            BundleKind::Irony => {
+                zip.start_file(IRONY_COLLECTION, options).map_err(io::Error::other)?;
+                let json = collections::to_irony_collection_json(shared, !files.is_empty());
+                zip.write_all(json.as_bytes())?;
+            }
+        }
+        let prefix = match kind {
+            BundleKind::Drukhal => PATCH,
+            BundleKind::Irony => "",
+        };
         for relative in &files {
-            zip.start_file(format!("{PATCH}{relative}"), options).map_err(io::Error::other)?;
+            zip.start_file(format!("{prefix}{relative}"), options).map_err(io::Error::other)?;
             io::copy(&mut std::fs::File::open(root.join(relative))?, &mut zip)?;
         }
         zip.finish().map_err(io::Error::other)?.sync_all()?;
@@ -80,23 +103,24 @@ fn list(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
     Ok(())
 }
 
-/// Writes `shared` as an Irony Mod Manager collection `.zip` (`exported.json`),
-/// importable via Irony's main Import button.
-pub fn export_irony(path: &Path, shared: &Shared) -> io::Result<()> {
-    let tmp = path.with_extension("zip.drukhal-tmp");
-    let result = (|| {
-        let mut zip = zip::ZipWriter::new(std::fs::File::create(&tmp)?);
-        let options = SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated);
-        zip.start_file(IRONY_COLLECTION, options).map_err(io::Error::other)?;
-        let json = collections::to_irony_collection_json(shared, false);
-        zip.write_all(json.as_bytes())?;
-        zip.finish().map_err(io::Error::other)?.sync_all()?;
-        crate::platform::rename(&tmp, path)
-    })();
-    if result.is_err() {
-        let _ = std::fs::remove_file(&tmp);
-    }
-    result
+/// Writes `shared` and, if there is one, its patch `target` in `user_dir`
+/// as an Irony Mod Manager collection `.zip` (`exported.json` plus any patch
+/// files at the archive root), importable via Irony's main Import button.
+/// Returns how many patch files went in.
+pub fn export_irony(path: &Path, shared: &Shared, user_dir: &Path, target: &Target) -> io::Result<usize> {
+    export_irony_validated(path, shared, user_dir, target, None)
+}
+
+/// Like [`export_irony`], also running the patch validation gate (and freshness
+/// check when `roots` is `Some`) before packaging. Blocks export on any error.
+pub fn export_irony_validated(
+    path: &Path,
+    shared: &Shared,
+    user_dir: &Path,
+    target: &Target,
+    roots: Option<&std::collections::HashMap<String, PathBuf>>,
+) -> io::Result<usize> {
+    export_zip(path, shared, user_dir, target, roots, BundleKind::Irony)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -323,12 +347,38 @@ mod tests {
                 },
             ],
         };
+        let empty_user = root.join("empty_user");
         let path = root.join("IronyMain.zip");
-        export_irony(&path, &shared).unwrap();
+        assert_eq!(export_irony(&path, &shared, &empty_user, &patch::test_target()).unwrap(), 0);
 
         let bundle = read(&path).unwrap();
         assert_eq!(bundle.collection, shared);
         assert_eq!(bundle.patch_files, 0);
+
+        // Exporting with a merged patch places descriptor.mod and patch files at the zip root.
+        let mine = root.join("mine");
+        let mine_patch = patch::test_target().root(&mine);
+        std::fs::create_dir_all(mine_patch.join("common/buildings")).unwrap();
+        std::fs::write(mine_patch.join("descriptor.mod"), "name=\"DrukhalManager Merged Patch\"\n").unwrap();
+        std::fs::write(mine_patch.join("common/buildings/zz_merged.txt"), "a = {}").unwrap();
+        let exported_with_patch = root.join("IronyExportedWithPatch.zip");
+        assert_eq!(export_irony(&exported_with_patch, &shared, &mine, &patch::test_target()).unwrap(), 2);
+
+        let mut zip_reader = zip::ZipArchive::new(std::fs::File::open(&exported_with_patch).unwrap()).unwrap();
+        let exported_json = read_zip_text(&mut zip_reader, IRONY_COLLECTION).unwrap().unwrap();
+        assert!(exported_json.contains("\"PatchModEnabled\":true"));
+        assert!(exported_json.contains("\"MergedFolderName\":null"));
+        assert!(exported_json.contains("\"ModPaths\":null"));
+
+        let bundle = read(&exported_with_patch).unwrap();
+        assert_eq!(bundle.collection, shared);
+        assert_eq!(bundle.patch_files, 2);
+        let theirs = root.join("theirs");
+        install_patch(&bundle, &theirs, &patch::test_target(), &root.join("backups")).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(patch::test_target().root(&theirs).join("common/buildings/zz_merged.txt")).unwrap(),
+            "a = {}"
+        );
 
         // An Irony zip that also carries a patch mod at its root.
         let with_patch = root.join("IronyWithPatch.zip");

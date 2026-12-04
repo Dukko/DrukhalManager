@@ -1310,10 +1310,15 @@ fn export_collection(library: &mut Library, name: &str, path: &Path, format: Exp
             Ok(()) => Some((exported, false)),
             Err(e) => Some((tf!("Could not export: {error}", error = e), true)),
         },
-        ExportFormat::Bundle => {
+        ExportFormat::Bundle | ExportFormat::Irony => {
             let target = library.patch_target();
             let roots = library.stale_roots();
-            match bundle::export_validated(path, &shared, &library.user_dir, &target, Some(&roots)) {
+            let result = if format == ExportFormat::Bundle {
+                bundle::export_validated(path, &shared, &library.user_dir, &target, Some(&roots))
+            } else {
+                bundle::export_irony_validated(path, &shared, &library.user_dir, &target, Some(&roots))
+            };
+            match result {
                 Ok(0) => Some((tf!("{exported}; there's no merged patch yet", exported = exported), false)),
                 Ok(files) => Some((
                     tf!(
@@ -1326,10 +1331,6 @@ fn export_collection(library: &mut Library, name: &str, path: &Path, format: Exp
                 Err(e) => Some((tf!("Could not export: {error}", error = e), true)),
             }
         }
-        ExportFormat::Irony => match bundle::export_irony(path, &shared) {
-            Ok(()) => Some((exported, false)),
-            Err(e) => Some((tf!("Could not export: {error}", error = e), true)),
-        },
         ExportFormat::Launcher => {
             let (json, skipped) = collections::to_launcher_json(&shared);
             match std::fs::write(path, json) {
