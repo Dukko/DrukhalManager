@@ -36,6 +36,14 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.8.1" date="2026-12-07">
+      <description>
+        <p>Append (Irony) to the default zip filename when exporting a collection for Irony Mod Manager.</p>
+        <ul>
+          <li>Include ` (Irony)` before `.zip` in the default export path for Irony Mod Manager collections so they do not collide with DrukhalManager bundle zips</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.8.0" date="2026-12-06">
       <description>
         <p>Restore first-wins patch overrides for FIOS folders audited against Stellaris 4.6.1, and resurface ignored conflicts when participating mods update.</p>

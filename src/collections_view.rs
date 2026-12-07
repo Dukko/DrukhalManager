@@ -91,6 +91,13 @@ impl ExportFormat {
             ExportFormat::Drukhal | ExportFormat::Launcher => "json",
         }
     }
+
+    fn suffix(self) -> &'static str {
+        match self {
+            ExportFormat::Irony => " (Irony)",
+            ExportFormat::Drukhal | ExportFormat::Bundle | ExportFormat::Launcher => "",
+        }
+    }
 }
 
 /// What a background freeze made, for the UI thread.
@@ -1407,11 +1414,25 @@ fn safe_file_name(name: &str) -> String {
     if safe.is_empty() { "collection".to_owned() } else { safe }
 }
 
+fn export_file_name(name: &str, format: ExportFormat) -> String {
+    let base = if format == ExportFormat::Irony {
+        let trimmed = name.trim_end();
+        let split = trimmed.len().saturating_sub(7);
+        match trimmed.get(split..) {
+            Some(tail) if tail.eq_ignore_ascii_case("(Irony)") => {
+                let prefix = trimmed[..split].trim_end();
+                if prefix.is_empty() { name } else { prefix }
+            }
+            _ => name,
+        }
+    } else {
+        name
+    };
+    format!("{}{}.{}", safe_file_name(base), format.suffix(), format.extension())
+}
+
 fn default_export_path(name: &str, format: ExportFormat) -> String {
-    default_dir()
-        .join(format!("{}.{}", safe_file_name(name), format.extension()))
-        .display()
-        .to_string()
+    default_dir().join(export_file_name(name, format)).display().to_string()
 }
 
 fn default_import_path(library: &Library) -> String {
@@ -2199,6 +2220,20 @@ mod tests {
         assert_eq!(safe_file_name("My: Game?"), "My_ Game_");
         assert_eq!(safe_file_name("  ...  "), "collection");
         assert_eq!(safe_file_name("Main Campaign"), "Main Campaign");
+    }
+
+    #[test]
+    fn names_export_files_by_format() {
+        assert_eq!(export_file_name("Main Campaign", ExportFormat::Drukhal), "Main Campaign.json");
+        assert_eq!(export_file_name("Main Campaign", ExportFormat::Bundle), "Main Campaign.zip");
+        assert_eq!(export_file_name("Main Campaign", ExportFormat::Irony), "Main Campaign (Irony).zip");
+        assert_eq!(export_file_name("Main Campaign", ExportFormat::Launcher), "Main Campaign.json");
+        assert_eq!(export_file_name("My: Game?", ExportFormat::Irony), "My_ Game_ (Irony).zip");
+        assert_eq!(export_file_name("  ...  ", ExportFormat::Irony), "collection (Irony).zip");
+        assert_eq!(export_file_name("Main Campaign (Irony)", ExportFormat::Irony), "Main Campaign (Irony).zip");
+        assert_eq!(export_file_name("Main Campaign (irony)", ExportFormat::Irony), "Main Campaign (Irony).zip");
+        assert_eq!(export_file_name("Étoile (Irony)", ExportFormat::Irony), "_toile (Irony).zip");
+        assert_eq!(export_file_name("Étoile", ExportFormat::Irony), "_toile (Irony).zip");
     }
 
     #[test]
