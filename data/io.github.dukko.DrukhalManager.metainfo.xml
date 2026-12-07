@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="3.8.0" date="2026-12-06">
+      <description>
+        <p>Restore first-wins patch overrides for FIOS folders audited against Stellaris 4.6.1, and resurface ignored conflicts when participating mods update.</p>
+        <ul>
+          <li>Restore the `!!!!!!_drukhal_` prefix for Stellaris 4.6.1 binary-verified FIOS folders (`events`, `common/solar_system_initializers`, `common/component_sets`, `common/component_templates`, `common/section_templates`, `common/global_ship_designs`, `common/scripted_variables`, and `common/special_projects`) and remove 5 LIOS folders (`common/traits`, `common/event_chains`, `common/ship_behaviors`, `common/strategic_resources`, and `common/governments/authorities`) from `FIOS_RULES`</li>
+          <li>Auto-migrate existing v3.6.1–v3.7.10 patches on open, fix identical-path VFS shadowing in FIOS folders, and flag misplaced FIOS/LIOS prefixes in `validate` and bundle packaging</li>
+          <li>Record per-source baselines for single-conflict ignores and resurface changed conflicts as Updated with change reasons, a review banner, and one-click Ignore again controls</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.7.10" date="2026-12-04">
       <description>
         <p>Allow exporting collections whose merged patch contains single-source conflict resolutions.</p>

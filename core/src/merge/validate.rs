@@ -894,7 +894,7 @@ pub fn scripts_equivalent(a: &str, b: &str) -> bool {
 }
 
 /// Returns the winning source index in `sources` (in load order) according to
-/// the folder's LIOS/FIOS and file-name-stem precedence rules.
+/// the folder's LIOS/FIOS, VFS path-shadowing, and file-name-stem precedence rules.
 pub fn winner_index(category: &str, sources: &[Source]) -> Option<usize> {
     if sources.is_empty() {
         return None;
@@ -912,12 +912,28 @@ pub fn winner_index(category: &str, sources: &[Source]) -> Option<usize> {
             candidates = replacing;
         }
     }
+    // VFS shadowing: an identical relative path in a later source replaces earlier
+    // copies before Stellaris scans the directory (even in FIOS folders).
+    let mut latest_for_path: HashMap<String, usize> = HashMap::new();
+    for &i in &candidates {
+        let file = &sources[i].file;
+        if !file.is_empty() {
+            latest_for_path.insert(file.to_ascii_lowercase(), i);
+        }
+    }
+    let surviving: Vec<usize> = candidates
+        .into_iter()
+        .filter(|&i| {
+            let file = &sources[i].file;
+            file.is_empty() || latest_for_path.get(&file.to_ascii_lowercase()).copied() == Some(i)
+        })
+        .collect();
     if fios {
-        candidates
+        surviving
             .into_iter()
             .min_by(|&a, &b| (stem(&sources[a].file), a).cmp(&(stem(&sources[b].file), b)))
     } else {
-        candidates
+        surviving
             .into_iter()
             .max_by(|&a, &b| (stem(&sources[a].file), a).cmp(&(stem(&sources[b].file), b)))
     }
@@ -1455,6 +1471,34 @@ mod tests {
                 .any(|p| p.kind == ProblemKind::DanglingReference && p.message.contains("mmp_stale_patron")),
             "{:?}",
             err.problems
+        );
+    }
+
+    #[test]
+    fn winner_index_respects_fios_and_same_path_vfs_replacement() {
+        let mod_src = |label: &str, file: &str| Source {
+            label: label.into(),
+            file: file.into(),
+            text: String::new(),
+        };
+        assert_eq!(
+            winner_index("events", &[mod_src("M0", "events/MBS_events.txt"), mod_src("M1", "events/MBS_events.txt")]),
+            Some(1)
+        );
+        assert_eq!(
+            winner_index("events", &[mod_src("M0", "events/zz_late.txt"), mod_src("M1", "events/00_early.txt")]),
+            Some(1)
+        );
+        assert_eq!(
+            winner_index(
+                "events",
+                &[
+                    mod_src("M0", "events/00_a.txt"),
+                    mod_src("M1", "events/00_a.txt"),
+                    mod_src("M2", "events/zz_b.txt"),
+                ]
+            ),
+            Some(1)
         );
     }
 }

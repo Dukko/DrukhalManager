@@ -9,6 +9,7 @@
 //!   spares reading the base game's files again.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -32,6 +33,8 @@ pub struct ScanCache {
     app: String,
     #[serde(default)]
     files: HashMap<PathBuf, FileKeys>,
+    #[serde(default)]
+    hashes: HashMap<PathBuf, FileHash>,
     #[serde(default)]
     simple: HashMap<String, Verdict>,
     #[serde(skip)]
@@ -71,6 +74,14 @@ struct FileKeys {
     keys: Result<Vec<String>, ScanError>,
 }
 
+/// SHA-256 digest of a file's raw bytes, as of its size and modification time.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct FileHash {
+    size: u64,
+    modified: u128,
+    sha256: String,
+}
+
 /// Why a conflict needs no AI to merge, or `None` when it does.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct Verdict {
@@ -84,6 +95,22 @@ fn stamp(path: &Path) -> Option<(u64, u128)> {
     let meta = std::fs::metadata(path).ok()?;
     let modified = meta.modified().ok()?.duration_since(std::time::UNIX_EPOCH).ok()?.as_nanos();
     Some((meta.len(), modified))
+}
+
+/// Hex-encoded SHA-256 digest of the file's raw bytes.
+pub fn file_sha256(path: &Path) -> Option<String> {
+    let mut file = std::fs::File::open(path).ok()?;
+    let mut hasher = Sha256::new();
+    let mut buf = [0u8; 64 * 1024];
+    loop {
+        match file.read(&mut buf) {
+            Ok(0) => break,
+            Ok(n) => hasher.update(&buf[..n]),
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(_) => return None,
+        }
+    }
+    Some(hasher.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 fn today() -> u32 {
@@ -123,6 +150,7 @@ impl ScanCache {
             return Ok(());
         }
         self.files.retain(|p, _| p.exists());
+        self.hashes.retain(|p, _| p.exists());
         let oldest = today().saturating_sub(KEEP_DAYS);
         self.simple.retain(|_, v| v.used >= oldest);
         if let Some(dir) = path.parent() {
@@ -236,6 +264,28 @@ impl ScanCache {
     pub fn set_verdict(&mut self, print: String, reason: Option<String>) {
         self.simple.insert(print, Verdict { reason, used: today() });
         self.changed = true;
+    }
+
+    /// Hex-encoded SHA-256 digest of `path`, served from cache while its size
+    /// and modification time have not changed.
+    pub fn file_hash(&mut self, path: &Path) -> Option<String> {
+        let (size, modified) = stamp(path)?;
+        if let Some(cached) = self.hashes.get(path)
+            && (cached.size, cached.modified) == (size, modified)
+        {
+            return Some(cached.sha256.clone());
+        }
+        let sha256 = file_sha256(path)?;
+        self.hashes.insert(
+            path.to_path_buf(),
+            FileHash {
+                size,
+                modified,
+                sha256: sha256.clone(),
+            },
+        );
+        self.changed = true;
+        Some(sha256)
     }
 }
 
@@ -359,6 +409,37 @@ mod tests {
 
         let cache = ScanCache::load(&path);
         assert!(cache.files.is_empty() && cache.simple.is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn caches_file_hashes_by_stamp_and_recomputes_on_change() {
+        let root = std::env::temp_dir().join(format!("drukhal-scan-hash-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let file = root.join("bin.dds");
+        std::fs::write(&file, b"\x00\x01\xffhello").unwrap();
+
+        let mut cache = ScanCache::default();
+        let first = cache.file_hash(&file).unwrap();
+        assert_eq!(first, file_sha256(&file).unwrap());
+        assert!(cache.changed);
+
+        let cache_path = root.join("cache.json");
+        cache.save(&cache_path).unwrap();
+        assert!(!cache.changed);
+
+        let mut loaded = ScanCache::load(&cache_path);
+        assert_eq!(loaded.file_hash(&file).unwrap(), first);
+        assert!(!loaded.changed, "unchanged stamp hits cache");
+
+        std::fs::write(&file, b"\x00\x01\xffworld!").unwrap();
+        let second = loaded.file_hash(&file).unwrap();
+        assert_ne!(second, first);
+        assert_eq!(second, file_sha256(&file).unwrap());
+        assert!(loaded.changed);
+
+        assert_eq!(loaded.file_hash(&root.join("missing.dds")), None);
         std::fs::remove_dir_all(root).unwrap();
     }
 }

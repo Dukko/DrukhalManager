@@ -418,6 +418,8 @@ pub struct ValidateResult {
     pub brace_errors: Vec<String>,
     pub cross_file_duplicates: Vec<String>,
     pub cross_file_conflicts: Vec<CrossFileConflict>,
+    #[serde(default)]
+    pub misplaced_prefixes: Vec<String>,
     pub intra_file_duplicates: Vec<String>,
     pub redundant_merges: Vec<String>,
     pub stale_prints: Vec<String>,
@@ -454,6 +456,7 @@ pub fn validate_patch_at(root: &Path, roots: Option<&HashMap<String, PathBuf>>) 
         brace_errors: report.brace_errors,
         cross_file_duplicates: report.cross_file_duplicates,
         cross_file_conflicts,
+        misplaced_prefixes: report.misplaced_prefixes,
         intra_file_duplicates: report.intra_file_duplicates,
         redundant_merges: report.redundant_merges,
         stale_prints: report.stale_prints,
@@ -849,28 +852,28 @@ mod tests {
         let root = std::env::temp_dir().join(format!("dmctl-validate-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("common/zones")).unwrap();
-        std::fs::create_dir_all(root.join("common/traits")).unwrap();
+        std::fs::create_dir_all(root.join("events")).unwrap();
 
         // LIOS: common/zones -> 00_zones.txt vs 伞* (last wins -> 伞*)
         std::fs::write(root.join("common/zones/00_zones.txt"), "zone_x = { a = 1 }\n").unwrap();
         std::fs::write(root.join("common/zones/伞伞伞_drukhal_zone_x.txt"), "zone_x = { a = 2 }\n").unwrap();
 
-        // FIOS: common/traits -> 02_* vs !!!!!!_* (first wins -> !!!!!!_*)
+        // FIOS: events -> 00_* vs !!!!!!_* (first wins -> !!!!!!_*)
+        std::fs::write(root.join("events/00_events.txt"), "namespace = ev\ncountry_event = { id = ev.1 }\n").unwrap();
         std::fs::write(
-            root.join("common/traits/02_species_traits_basic_characteristics.txt"),
-            "trait_y = { cost = 1 }\n",
+            root.join("events/!!!!!!_drukhal_ev.1.txt"),
+            "namespace = ev\ncountry_event = { id = ev.1 hide_window = yes }\n",
         )
         .unwrap();
-        std::fs::write(root.join("common/traits/!!!!!!_drukhal_trait_y.txt"), "trait_y = { cost = 2 }\n").unwrap();
 
         let res = validate_patch_at(&root, None).unwrap();
         assert!(!res.ok);
         assert_eq!(res.cross_file_conflicts.len(), 2);
 
-        let trait_conflict = res.cross_file_conflicts.iter().find(|c| c.key == "trait_y").unwrap();
-        assert!(trait_conflict.fios);
-        assert!(trait_conflict.full_copy_vs_targeted);
-        assert_eq!(trait_conflict.sort_order_winner, "common/traits/!!!!!!_drukhal_trait_y.txt");
+        let event_conflict = res.cross_file_conflicts.iter().find(|c| c.key == "ev.1").unwrap();
+        assert!(event_conflict.fios);
+        assert!(event_conflict.full_copy_vs_targeted);
+        assert_eq!(event_conflict.sort_order_winner, "events/!!!!!!_drukhal_ev.1.txt");
 
         let zone_conflict = res.cross_file_conflicts.iter().find(|c| c.key == "zone_x").unwrap();
         assert!(!zone_conflict.fios);

@@ -14,7 +14,7 @@
 //! grouping objects by folder) follows Irony Mod Manager's conflict solver
 //! (MIT, © 2020 Mario, https://github.com/bcssov/IronyModManager).
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use super::scan_cache::{ScanCache, ScanError};
@@ -134,6 +134,9 @@ pub enum Reason {
     /// Its file has the same name as another mod's, so the load order
     /// decides.
     LoadOrder,
+    /// Its file replaces another mod's copy at the exact same path
+    /// because this mod loads later.
+    FileReplace,
     /// It's a localisation file in a `replace` folder, which overrides
     /// the others.
     Replace,
@@ -147,6 +150,7 @@ impl Reason {
             Reason::FirstFile => "its file name sorts first, and this folder keeps the first definition it reads",
             Reason::LoadOrder if fios => "its file has the same name as another mod's, and this mod loads first",
             Reason::LoadOrder => "its file has the same name as another mod's, and this mod loads later",
+            Reason::FileReplace => "its file replaces another mod's copy of the same path because this mod loads later",
             Reason::Replace => "it's in a localisation replace folder, which overrides the others",
         }
     }
@@ -155,22 +159,16 @@ impl Reason {
 /// Folders where the game keeps the first definition of an object it
 /// reads rather than the last (FIOS = first in, only served), tagged
 /// with the Stellaris version checked.
-/// Source: Irony Mod Manager's Stellaris rules, corrected against the
-/// Stellaris wiki's overwrite table (up to v4.5) and v4.6.0.
+/// Verified against the Stellaris v4.6.1 binary loaders (`stellaris`).
 const FIOS_RULES: &[(&str, &str)] = &[
-    ("4.6", "common/component_sets"),
-    ("4.6", "common/component_templates"),
-    ("4.6", "common/event_chains"),
-    ("4.6", "common/global_ship_designs"),
-    ("4.6", "common/scripted_variables"),
-    ("4.6", "common/section_templates"),
-    ("4.6", "common/ship_behaviors"),
-    ("4.6", "common/special_projects"),
-    ("4.6", "common/strategic_resources"),
-    ("4.6", "events"),
-    ("4.6", "common/solar_system_initializers"),
-    ("4.6", "common/traits"),
-    ("4.6", "common/governments/authorities"),
+    ("4.6.1", "common/component_sets"),
+    ("4.6.1", "common/component_templates"),
+    ("4.6.1", "common/global_ship_designs"),
+    ("4.6.1", "common/scripted_variables"),
+    ("4.6.1", "common/section_templates"),
+    ("4.6.1", "common/solar_system_initializers"),
+    ("4.6.1", "common/special_projects"),
+    ("4.6.1", "events"),
 ];
 
 /// Whether objects in `category` follow first-in-only-served rules.
@@ -203,7 +201,9 @@ impl Report {
 impl ObjectConflict {
     /// The definition the game uses, as an index into `definitions`, and
     /// why. The game reads a folder's files sorted by name (case-insensitively),
-    /// whichever mod they come from; same-named files are read in load order.
+    /// whichever mod they come from; same-named files in different paths are
+    /// decided by load order, while identical relative paths shadow earlier
+    /// mods' copies at the VFS layer so the later mod's file is the one read.
     pub fn winner(&self) -> Option<(usize, Reason)> {
         let fios = is_fios(&self.category);
         fn stem(d: &Definition) -> String {
@@ -220,21 +220,53 @@ impl ObjectConflict {
                 replaced = true;
             }
         }
+        // VFS shadowing: an identical relative path in a later mod replaces earlier
+        // mods' copies before Stellaris scans the directory (even in FIOS folders).
+        let mut latest_for_path: HashMap<String, (usize, usize)> = HashMap::new();
+        let mut path_mods: HashMap<String, BTreeSet<usize>> = HashMap::new();
+        for &i in &candidates {
+            let file = &self.definitions[i].file;
+            if file.is_empty() {
+                continue;
+            }
+            let lower = file.to_ascii_lowercase();
+            let pos = self.definitions[i].mod_position;
+            path_mods.entry(lower.clone()).or_default().insert(pos);
+            latest_for_path
+                .entry(lower)
+                .and_modify(|best| {
+                    if (pos, i) > (best.1, best.0) {
+                        *best = (i, pos);
+                    }
+                })
+                .or_insert((i, pos));
+        }
+        let shadowed_paths: HashSet<String> = path_mods.into_iter().filter(|(_, mods)| mods.len() >= 2).map(|(path, _)| path).collect();
+        let surviving: Vec<usize> = candidates
+            .into_iter()
+            .filter(|&i| {
+                let file = &self.definitions[i].file;
+                file.is_empty() || latest_for_path.get(&file.to_ascii_lowercase()).is_some_and(|&(best_idx, _)| best_idx == i)
+            })
+            .collect();
         // By file name, then load position.
         let key = |i: usize| (stem(&self.definitions[i]), self.definitions[i].mod_position);
         let best = if fios {
-            candidates.iter().copied().min_by(|&a, &b| key(a).cmp(&key(b)))?
+            surviving.iter().copied().min_by(|&a, &b| key(a).cmp(&key(b)))?
         } else {
-            candidates.iter().copied().max_by(|&a, &b| key(a).cmp(&key(b)))?
+            surviving.iter().copied().max_by(|&a, &b| key(a).cmp(&key(b)))?
         };
         let w = &self.definitions[best];
-        let tied = candidates.iter().any(|&i| {
+        let tied_different_path = surviving.iter().any(|&i| {
             let d = &self.definitions[i];
             d.mod_position != w.mod_position && stem(d) == stem(w)
         });
-        let reason = if tied {
+        let vfs_replaced = !w.file.is_empty() && shadowed_paths.contains(&w.file.to_ascii_lowercase());
+        let reason = if tied_different_path {
             Reason::LoadOrder
-        } else if replaced && candidates.len() == 1 {
+        } else if surviving.len() == 1 && vfs_replaced {
+            Reason::FileReplace
+        } else if replaced && surviving.len() == 1 {
             Reason::Replace
         } else if fios {
             Reason::FirstFile
@@ -1424,19 +1456,40 @@ mod tests {
         // Events keep the first definition read.
         let c = conflict("events", &[(0, "events/zz.txt"), (1, "events/aa.txt")]);
         assert_eq!(c.winner(), Some((1, Reason::FirstFile)));
-        assert!(
-            is_fios("common/governments/authorities")
-                && is_fios("common/traits")
-                && is_fios("common/strategic_resources")
-                && !is_fios("common/scripted_loc")
-                && !is_fios("common/ambient_objects")
-                && !is_fios("common/species_traits")
-        );
-        // Same names: the load order decides, either way round.
+        for fios_folder in [
+            "common/component_sets",
+            "common/component_templates",
+            "common/global_ship_designs",
+            "common/scripted_variables",
+            "common/section_templates",
+            "common/solar_system_initializers",
+            "common/special_projects",
+            "events",
+        ] {
+            assert!(is_fios(fios_folder), "expected FIOS: {fios_folder}");
+        }
+        for lios_folder in [
+            "common/traits",
+            "common/governments/authorities",
+            "common/strategic_resources",
+            "common/event_chains",
+            "common/ship_behaviors",
+            "common/scripted_loc",
+            "common/ambient_objects",
+            "common/species_traits",
+        ] {
+            assert!(!is_fios(lios_folder), "expected LIOS: {lios_folder}");
+        }
+        // Same names in different paths: the load order decides, either way round.
         let c = conflict("common/buildings", &[(0, "common/buildings/sub/x.txt"), (3, "common/buildings/x.txt")]);
         assert_eq!(c.winner(), Some((1, Reason::LoadOrder)));
         let c = conflict("events", &[(0, "events/a/x.txt"), (3, "events/x.txt")]);
         assert_eq!(c.winner(), Some((0, Reason::LoadOrder)));
+        // Identical path in a FIOS folder: later mod replaces earlier mod's file at VFS level.
+        let c = conflict("events", &[(0, "events/MBS_events.txt"), (1, "events/MBS_events.txt")]);
+        assert_eq!(c.winner(), Some((1, Reason::FileReplace)));
+        let c = conflict("events", &[(0, "events/00_a.txt"), (1, "events/00_a.txt"), (2, "events/zz_b.txt")]);
+        assert_eq!(c.winner(), Some((1, Reason::FirstFile)));
         // Localisation in a replace folder beats the rest.
         let c = conflict(
             "localisation",
@@ -1763,6 +1816,22 @@ mod tests {
                 Definition {
                     mod_position: 0,
                     file: "common/buildings/Foo.txt".into(),
+                },
+                Definition {
+                    mod_position: 1,
+                    file: "common/buildings/foo.txt".into(),
+                },
+            ],
+        };
+        assert_eq!(c.winner(), Some((1, Reason::FileReplace)));
+
+        let c = ObjectConflict {
+            category: "common/buildings".into(),
+            key: "x".into(),
+            definitions: vec![
+                Definition {
+                    mod_position: 0,
+                    file: "common/buildings/sub/Foo.txt".into(),
                 },
                 Definition {
                     mod_position: 1,

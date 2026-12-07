@@ -761,6 +761,7 @@ impl Library {
         patch
             .save_for_game(&user_dir, version.as_deref(), game_dir.as_deref(), category, key, script, prints)
             .map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
+        self.clear_ignored_key(&drukhal_core::merge::scan::object_key(category, key));
         self.check_stale();
         self.patch_saved()
     }
@@ -774,6 +775,7 @@ impl Library {
         patch
             .save_file(&user_dir, version.as_deref(), path, contents, prints)
             .map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
+        self.clear_ignored_key(&drukhal_core::merge::scan::file_key(path));
         self.check_stale();
         self.patch_saved()
     }
@@ -868,10 +870,24 @@ impl Library {
         self.save_settings()
     }
 
+    /// Ignores a single conflict by key while recording the source
+    /// fingerprints it had when ignored, so a later mod update can highlight it
+    /// again.
+    pub fn ignore_with_prints(&mut self, key: String, prints: Vec<Print>) -> Result<(), String> {
+        if prints.is_empty() {
+            self.settings.ignored_prints.remove(&key);
+        } else {
+            self.settings.ignored_prints.insert(key.clone(), prints);
+        }
+        self.settings.ignored.insert(key);
+        self.save_settings()
+    }
+
     /// Takes a key, or a rule line, out of what's ignored.
     pub fn unignore(&mut self, key: Option<&str>, rule: Option<&str>) -> Result<(), String> {
         if let Some(key) = key {
             self.settings.ignored.remove(key);
+            self.settings.ignored_prints.remove(key);
         }
         if let Some(rule) = rule {
             self.settings.ignore_rules = self
@@ -888,8 +904,21 @@ impl Library {
     /// Clears every ignored conflict key and ignore rule, and saves the settings.
     pub fn restore_all_ignored(&mut self) -> Result<(), String> {
         self.settings.ignored.clear();
+        self.settings.ignored_prints.clear();
         self.settings.ignore_rules.clear();
         self.save_settings()
+    }
+
+    /// Removes a single ignored conflict key and its stored fingerprints once
+    /// the conflict has been merged into the patch.
+    fn clear_ignored_key(&mut self, key: &str) {
+        let removed = self.settings.ignored.remove(key);
+        let removed_prints = self.settings.ignored_prints.remove(key).is_some();
+        if (removed || removed_prints)
+            && let Err(e) = self.save_settings()
+        {
+            diagnostics::log!("settings", "Could not save settings after resolving ignored conflict: {e}");
+        }
     }
 
     pub fn save_settings(&self) -> Result<(), String> {
@@ -1799,6 +1828,50 @@ mod tests {
         assert_eq!(dlc.enabled_mods, [new_target.id()]);
         assert_eq!(snapshot::list(&library.backup_dir, &new_target).len(), 1);
         assert!(snapshot::list(&library.backup_dir, &old_target).is_empty());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn ignore_prints_lifecycle_across_ignore_unignore_restore_and_merge() {
+        let (root, mut library) = with_patch("ignore-prints");
+        let obj_key = drukhal_core::merge::scan::object_key("common/buildings", "farm");
+        let file_key = drukhal_core::merge::scan::file_key("gfx/icon.dds");
+        let print = Print {
+            mod_id: "mod/a.mod".into(),
+            name: "Mod A".into(),
+            file: "gfx/icon.dds".into(),
+            hash: "1234".into(),
+        };
+
+        library.ignore_with_prints(obj_key.clone(), vec![print.clone()]).unwrap();
+        library.ignore_with_prints(file_key.clone(), vec![print.clone()]).unwrap();
+        let on_disk = Settings::load(&library.settings_path);
+        assert!(on_disk.ignored.contains(&obj_key));
+        assert!(on_disk.ignored.contains(&file_key));
+        assert_eq!(on_disk.ignored_prints.get(&obj_key), Some(&vec![print.clone()]));
+        assert_eq!(on_disk.ignored_prints.get(&file_key), Some(&vec![print.clone()]));
+
+        // Saving a merge clears both `ignored` and `ignored_prints` for that conflict.
+        library.save_merge("common/buildings", "farm", "farm = { cost = 1 }", vec![]).unwrap();
+        assert!(!library.settings.ignored.contains(&obj_key));
+        assert!(!library.settings.ignored_prints.contains_key(&obj_key));
+        assert!(library.settings.ignored.contains(&file_key));
+
+        library.save_file_merge("gfx/icon.dds", b"bytes", vec![]).unwrap();
+        assert!(!library.settings.ignored.contains(&file_key));
+        assert!(!library.settings.ignored_prints.contains_key(&file_key));
+
+        // Unignore and restore_all_ignored also clear `ignored_prints`.
+        library.ignore_with_prints(obj_key.clone(), vec![print.clone()]).unwrap();
+        library.ignore_with_prints(file_key.clone(), vec![print]).unwrap();
+        library.unignore(Some(&obj_key), None).unwrap();
+        assert!(!library.settings.ignored_prints.contains_key(&obj_key));
+        assert!(library.settings.ignored_prints.contains_key(&file_key));
+
+        library.restore_all_ignored().unwrap();
+        assert!(library.settings.ignored.is_empty());
+        assert!(library.settings.ignored_prints.is_empty());
+
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

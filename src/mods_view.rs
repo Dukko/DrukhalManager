@@ -1212,7 +1212,14 @@ impl State {
         if mods::remove::can_delete(m) {
             items = items.push(danger(t!("Delete…"), icons::TRASH, Message::AskDelete(i)));
         }
-        let card = container(items).padding(6).width(300).style(move |_| container::Style {
+        let card = container(
+            scrollable(items)
+                .height(Length::Shrink)
+                .direction(scrollable::Direction::Vertical(scrollable::Scrollbar::new().spacing(6))),
+        )
+        .padding(6)
+        .width(300)
+        .style(move |_| container::Style {
             shadow: Shadow {
                 color: Color::from_rgba(0.0, 0.0, 0.0, 0.35),
                 offset: Vector::new(0.0, 8.0),
@@ -1220,10 +1227,15 @@ impl State {
             },
             ..surface(p.container_high, p.on_window, 16.0)
         });
+        let padded = container(card).padding(iced::Padding {
+            bottom: 8.0,
+            right: 8.0,
+            ..iced::Padding::ZERO
+        });
         let away = mouse_area(container(space()).width(Fill).height(Fill))
             .on_press(Message::CloseMenu)
             .on_right_press(Message::CloseMenu);
-        Some(stack![away, pin(card).x(at.x).y(at.y).width(Fill).height(Fill)].into())
+        Some(stack![away, pin(padded).x(at.x).y(at.y).width(Fill).height(Fill)].into())
     }
 
     /// The details pane's name and note editors, and its quick actions.

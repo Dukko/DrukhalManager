@@ -298,6 +298,7 @@ fn cmd_validate(args: &[String]) -> i32 {
                 for (heading, items) in [
                     ("Brace/syntax errors", &res.brace_errors),
                     ("Cross-file duplicate keys", &res.cross_file_duplicates),
+                    ("Misplaced FIOS/LIOS prefixes", &res.misplaced_prefixes),
                     ("Redundant single-source merges", &res.redundant_merges),
                     ("Stale/drifted prints", &res.stale_prints),
                     ("Intra-file duplicate keys (info)", &res.intra_file_duplicates),

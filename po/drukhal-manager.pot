@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 3.7.8\n"
+"Project-Id-Version: DrukhalManager 3.8.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-04 01:02+0000\n"
+"POT-Creation-Date: 2026-12-07 02:23+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -140,11 +140,11 @@ msgstr ""
 msgid "{name} isn't enabled any more"
 msgstr ""
 
-#: core/src/merge/patch.rs
+#: core/src/merge/patch.rs core/src/merge/scan.rs
 msgid "{name} no longer defines it"
 msgstr ""
 
-#: core/src/merge/patch.rs core/src/merge/patch.rs
+#: core/src/merge/patch.rs core/src/merge/patch.rs core/src/merge/scan.rs
 msgid "{name} changed it"
 msgstr ""
 
@@ -186,6 +186,26 @@ msgstr ""
 
 #: core/src/merge/patch.rs
 msgid "{name} {missing}"
+msgstr ""
+
+#: core/src/merge/scan.rs
+msgid "{name} also defines it"
+msgstr ""
+
+#: core/src/merge/scan.rs
+msgid "{name} now ships this file"
+msgstr ""
+
+#: core/src/merge/scan.rs
+msgid "{name} no longer ships this file"
+msgstr ""
+
+#: core/src/merge/scan.rs
+msgid "{name} moved it to {file}"
+msgstr ""
+
+#: core/src/merge/scan.rs
+msgid "{name} now wins"
 msgstr ""
 
 #: core/src/merge/script_check.rs src/collections_view.rs src/conflicts_view.rs src/fix_view.rs
@@ -958,7 +978,7 @@ msgstr ""
 msgid "In patch"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view/views.rs src/logs_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/logs_view.rs
 msgid "Open"
 msgstr ""
 
@@ -2524,9 +2544,15 @@ msgid_plural "{count} outdated merges"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/conflicts_view/views.rs src/mod_details.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/mod_details.rs
 msgid "Review"
 msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{count} ignored conflict updated"
+msgid_plural "{count} ignored conflicts updated"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/conflicts_view/views.rs src/script_check_view.rs
 msgid "Hide ignored"
@@ -2548,6 +2574,14 @@ msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "Keep the existing merge as is and mark it up to date"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+msgid "Ignore"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Ignore this conflict again until a mod updates it"
 msgstr ""
 
 #: src/conflicts_view/views.rs src/conflicts_view/views.rs
@@ -2600,6 +2634,14 @@ msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Previously ignored, but changed since: {reasons}. Review it, keep a copy, or ignore it again."
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Ignore again"
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -2769,6 +2811,10 @@ msgid "Merge File…"
 msgstr ""
 
 #: src/conflicts_view/views.rs
+msgid "Previously ignored, but changed since: {reasons}. Review it, merge it, or ignore it again."
+msgstr ""
+
+#: src/conflicts_view/views.rs
 msgid "Right-click a block · Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"
 msgstr ""
 
@@ -2862,10 +2908,6 @@ msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "Ignored conflicts leave the queue. You can bring them back from Ignored."
-msgstr ""
-
-#: src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
-msgid "Ignore"
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -3066,12 +3108,16 @@ msgstr[1] ""
 msgid "Ignore…"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Show again"
 msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "Edit"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/conflicts_view.rs
+msgid "Updated"
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -3291,7 +3337,7 @@ msgid "Only {key}"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "Just this conflict."
+msgid "Just this conflict. Highlighted again if a mod updates it."
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -3315,7 +3361,7 @@ msgid "Only {file}"
 msgstr ""
 
 #: src/conflicts_view.rs
-msgid "Just this file."
+msgid "Just this file. Highlighted again if a mod updates it."
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -3368,6 +3414,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "{mods} · merge out of date"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{mods} · changed since ignored"
 msgstr ""
 
 #: src/conflicts_view.rs

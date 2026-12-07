@@ -727,17 +727,43 @@ mod tests {
         write(
             &dir,
             &[
+                ("m/common/solar_system_initializers/zz.txt", "init_a = { class = rl_standard_stars }\n"),
+                (
+                    "n/common/solar_system_initializers/00_initializers.txt",
+                    "init_a = { class = rl_standard_stars }\n",
+                ),
                 ("m/common/traits/zz.txt", "trait_a = { cost = 1 }\n"),
-                ("n/common/traits/00_traits.txt", "trait_a = { cost = 1 }\n"),
             ],
         );
-        let was = snapshot("v1", &[("common/traits", "trait_a", "common/traits/00_traits.txt", "trait_a = { cost = 1 }")]);
-        let now = snapshot("v2", &[("common/traits", "trait_a", "common/traits/00_traits.txt", "trait_a = { cost = 2 }")]);
-        // The folder keeps the first definition, and `00_traits` sorts before `zz`.
+        let was = snapshot(
+            "v1",
+            &[
+                (
+                    "common/solar_system_initializers",
+                    "init_a",
+                    "common/solar_system_initializers/00_initializers.txt",
+                    "init_a = { class = rl_standard_stars }",
+                ),
+                ("common/traits", "trait_a", "common/traits/00_traits.txt", "trait_a = { cost = 1 }"),
+            ],
+        );
+        let now = snapshot(
+            "v2",
+            &[
+                (
+                    "common/solar_system_initializers",
+                    "init_a",
+                    "common/solar_system_initializers/00_initializers.txt",
+                    "init_a = { class = rl_binary_stars }",
+                ),
+                ("common/traits", "trait_a", "common/traits/00_traits.txt", "trait_a = { cost = 2 }"),
+            ],
+        );
+        // FIOS folder keeps the first definition, and `00_initializers` sorts before `zz`.
         let loses = behind(
             &was,
             &now,
-            &defined(&[("common/traits", "trait_a", "common/traits/zz.txt")]),
+            &defined(&[("common/solar_system_initializers", "init_a", "common/solar_system_initializers/zz.txt")]),
             &[Some(dir.join("m"))],
         );
         assert!(loses.is_empty());
@@ -745,10 +771,22 @@ mod tests {
         let wins = behind(
             &was,
             &now,
-            &defined(&[("common/traits", "trait_a", "common/traits/00_traits.txt")]),
+            &defined(&[(
+                "common/solar_system_initializers",
+                "init_a",
+                "common/solar_system_initializers/00_initializers.txt",
+            )]),
             &[Some(dir.join("n"))],
         );
         assert_eq!(wins.len(), 1);
+        // LIOS folder (`common/traits`) lets later `zz.txt` override `00_traits.txt`.
+        let trait_wins = behind(
+            &was,
+            &now,
+            &defined(&[("common/traits", "trait_a", "common/traits/zz.txt")]),
+            &[Some(dir.join("m"))],
+        );
+        assert_eq!(trait_wins.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

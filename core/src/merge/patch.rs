@@ -2,10 +2,11 @@
 //! its definitions win over the mods it merges.
 //!
 //! Within a folder the game reads files from all mods in file-name order.
-//! Targeted overrides always sort after regular mod files (`伞伞伞_drukhal_`)
-//! so they win over full-file copies and earlier definitions.
-//! The idea of non-ASCII prefixes that sort after `zzz_` comes from
-//! the patches Irony Mod Manager writes
+//! For most `common/` folders the last definition read wins, so merged
+//! objects go in files that sort last (`伞伞伞_drukhal_`); for the folders
+//! where the first one wins (see [`conflicts::is_fios`]) they sort first
+//! (`!!!!!!_drukhal_`). The idea of non-ASCII prefixes that sort after
+//! `zzz_` comes from the patches Irony Mod Manager writes
 //! (MIT, © 2020 Mario, https://github.com/bcssov/IronyModManager).
 
 use std::collections::{HashMap, HashSet};
@@ -106,6 +107,9 @@ pub fn folder_for(collection: &str, taken: impl Fn(&str) -> bool) -> String {
 /// UTF-8 sorts after every ASCII name, including `zzz_` and `~` prefixes
 /// and Irony's own `伞伞zzz_` patches.
 const SORT_LAST: &str = "伞伞伞_drukhal_";
+/// ASCII `!` (`0x21`) sorts before digits, letters, and common mod prefixes
+/// like `!_`, `!00_`, and `!!00_` for FIOS folders.
+const SORT_FIRST: &str = "!!!!!!_drukhal_";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Merge {
@@ -373,13 +377,15 @@ pub fn render_merge(category: &str, key: &str, script: &str) -> String {
 }
 
 /// Result of validating a patch directory for brace balance, intra-patch
-/// duplicate keys, redundant single-source merges, and stale source prints.
+/// duplicate keys, misplaced FIOS/LIOS prefixes, redundant single-source merges,
+/// and stale source prints.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PatchReport {
     pub files_checked: usize,
     pub merges_checked: usize,
     pub brace_errors: Vec<String>,
     pub cross_file_duplicates: Vec<String>,
+    pub misplaced_prefixes: Vec<String>,
     pub intra_file_duplicates: Vec<String>,
     pub redundant_merges: Vec<String>,
     pub stale_prints: Vec<String>,
@@ -387,9 +393,14 @@ pub struct PatchReport {
 
 impl PatchReport {
     /// Whether all blocking checks passed (no brace errors, cross-file
-    /// duplicate keys, redundant single-source merges, or stale prints).
+    /// duplicate keys, misplaced FIOS/LIOS prefixes, redundant single-source
+    /// merges, or stale prints).
     pub fn is_ok(&self) -> bool {
-        self.brace_errors.is_empty() && self.cross_file_duplicates.is_empty() && self.redundant_merges.is_empty() && self.stale_prints.is_empty()
+        self.brace_errors.is_empty()
+            && self.cross_file_duplicates.is_empty()
+            && self.misplaced_prefixes.is_empty()
+            && self.redundant_merges.is_empty()
+            && self.stale_prints.is_empty()
     }
 
     pub fn error_summary(&self) -> Option<String> {
@@ -397,8 +408,8 @@ impl PatchReport {
     }
 
     /// Summary of blocking errors for packaging/export (brace errors,
-    /// cross-file duplicates, and stale prints), excluding single-source
-    /// merges that match one input mod as-is.
+    /// cross-file duplicates, misplaced FIOS/LIOS prefixes, and stale prints),
+    /// excluding single-source merges that match one input mod as-is.
     pub fn packaging_error_summary(&self) -> Option<String> {
         self.summary(false)
     }
@@ -410,6 +421,9 @@ impl PatchReport {
         }
         if !self.cross_file_duplicates.is_empty() {
             parts.push(format!("{} cross-file duplicate key(s)", self.cross_file_duplicates.len()));
+        }
+        if !self.misplaced_prefixes.is_empty() {
+            parts.push(format!("{} misplaced FIOS/LIOS prefix(es)", self.misplaced_prefixes.len()));
         }
         if include_redundant && !self.redundant_merges.is_empty() {
             parts.push(format!("{} redundant single-source merge(s)", self.redundant_merges.len()));
@@ -487,6 +501,45 @@ pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io
         report
             .cross_file_duplicates
             .push(format!("{category}/{key} defined in multiple patch files: {}", files.join(", ")));
+    }
+
+    let mut checked_prefix_files: HashSet<String> = HashSet::new();
+    for m in &manifest.merges {
+        if m.category == "localisation" {
+            continue;
+        }
+        let base = m.file.rsplit('/').next().unwrap_or(&m.file);
+        let fios = conflicts::is_fios(&m.category);
+        if fios && base.starts_with("伞") {
+            report.misplaced_prefixes.push(format!(
+                "{} ({}/{}): FIOS folder uses last-wins prefix (expected `{SORT_FIRST}`)",
+                m.file, m.category, m.key
+            ));
+            checked_prefix_files.insert(m.file.to_ascii_lowercase());
+        } else if !fios && base.starts_with("!!!!!!") {
+            report.misplaced_prefixes.push(format!(
+                "{} ({}/{}): LIOS folder uses first-wins prefix (expected `{SORT_LAST}`)",
+                m.file, m.category, m.key
+            ));
+            checked_prefix_files.insert(m.file.to_ascii_lowercase());
+        }
+    }
+    for rel in &txt_files {
+        if checked_prefix_files.contains(&rel.to_ascii_lowercase()) {
+            continue;
+        }
+        let category = super::file_merge::category(rel);
+        let base = rel.rsplit('/').next().unwrap_or(rel);
+        let fios = conflicts::is_fios(&category);
+        if fios && base.starts_with("伞") {
+            report
+                .misplaced_prefixes
+                .push(format!("{rel} ({category}): FIOS folder uses last-wins prefix (expected `{SORT_FIRST}`)"));
+        } else if !fios && base.starts_with("!!!!!!") {
+            report
+                .misplaced_prefixes
+                .push(format!("{rel} ({category}): LIOS folder uses first-wins prefix (expected `{SORT_LAST}`)"));
+        }
     }
 
     report.merges_checked = manifest.merges.len() + manifest.files.len();
@@ -586,7 +639,11 @@ impl Patch {
     fn rename_misplaced(&mut self) -> io::Result<()> {
         let mut moved = false;
         for merge in &mut self.manifest.merges {
-            if merge.category == "events" && merge.script.contains("base") && event_base(&merge.script).is_some() {
+            if merge.category == "events"
+                && merge.script.contains("base")
+                && event_base(&merge.script).is_some()
+                && !merge.file.starts_with(&format!("events/{SORT_LAST}"))
+            {
                 continue;
             }
             let wanted = file_for(&merge.category, &merge.key);
@@ -1610,7 +1667,7 @@ pub(crate) fn file_for(category: &str, key: &str) -> String {
         };
         return format!("localisation/replace/{folder}/drukhal_{name}{tag}_{language}.yml");
     }
-    let prefix = SORT_LAST;
+    let prefix = if conflicts::is_fios(category) { SORT_FIRST } else { SORT_LAST };
     let tag = if safe == key { String::new() } else { key_hash(key) };
     format!("{category}/{prefix}{safe}{tag}.txt")
 }
@@ -1912,22 +1969,34 @@ mod tests {
         std::fs::create_dir_all(user.join("mod")).unwrap();
         let mut patch = Patch::open(&user, &test_target()).unwrap();
         patch.save(&user, None, "common/component_templates", "c", "c = {}", vec![]).unwrap();
-        // As an older version saved it: sorting first with `!!!!!!_drukhal_`.
-        let old = "common/component_templates/!!!!!!_drukhal_c.txt";
+        patch.save(&user, None, "common/traits", "t", "t = {}", vec![]).unwrap();
         let root = test_target().root(&user);
-        std::fs::rename(root.join(file_for("common/component_templates", "c")), root.join(old)).unwrap();
-        patch.manifest.merges[0].file = old.into();
+
+        // FIOS merge mistakenly saved under `伞伞伞_drukhal_`.
+        let old_fios = "common/component_templates/伞伞伞_drukhal_c.txt";
+        std::fs::rename(root.join(file_for("common/component_templates", "c")), root.join(old_fios)).unwrap();
+        patch.manifest.merges[0].file = old_fios.into();
+
+        // LIOS merge mistakenly saved under `!!!!!!_drukhal_`.
+        let old_lios = "common/traits/!!!!!!_drukhal_t.txt";
+        std::fs::rename(root.join(file_for("common/traits", "t")), root.join(old_lios)).unwrap();
+        patch.manifest.merges[1].file = old_lios.into();
         patch.write_manifest().unwrap();
 
         let patch = Patch::open(&user, &test_target()).unwrap();
-        let wanted = file_for("common/component_templates", "c");
-        assert_eq!(patch.get("common/component_templates", "c").unwrap().file, wanted);
-        assert!(root.join(&wanted).is_file() && !root.join(old).exists());
-        assert_eq!(
-            Patch::open(&user, &test_target()).unwrap().get("common/component_templates", "c").unwrap().file,
-            wanted,
-            "saved"
-        );
+        let wanted_fios = file_for("common/component_templates", "c");
+        assert_eq!(wanted_fios, "common/component_templates/!!!!!!_drukhal_c.txt");
+        assert_eq!(patch.get("common/component_templates", "c").unwrap().file, wanted_fios);
+        assert!(root.join(&wanted_fios).is_file() && !root.join(old_fios).exists());
+
+        let wanted_lios = file_for("common/traits", "t");
+        assert_eq!(wanted_lios, "common/traits/伞伞伞_drukhal_t.txt");
+        assert_eq!(patch.get("common/traits", "t").unwrap().file, wanted_lios);
+        assert!(root.join(&wanted_lios).is_file() && !root.join(old_lios).exists());
+
+        let reopened = Patch::open(&user, &test_target()).unwrap();
+        assert_eq!(reopened.get("common/component_templates", "c").unwrap().file, wanted_fios, "saved");
+        assert_eq!(reopened.get("common/traits", "t").unwrap().file, wanted_lios, "saved");
         std::fs::remove_dir_all(user).unwrap();
     }
 
@@ -2705,8 +2774,22 @@ mod tests {
     fn names_files_to_win() {
         assert_eq!(file_for("common/buildings", "building_lab"), "common/buildings/伞伞伞_drukhal_building_lab.txt");
         assert_eq!(file_for("common/traits", "trait_x"), "common/traits/伞伞伞_drukhal_trait_x.txt");
-        assert_eq!(file_for("events", "ns.12"), "events/伞伞伞_drukhal_ns.12.txt");
-        assert_eq!(file_for("common/component_templates", "c"), "common/component_templates/伞伞伞_drukhal_c.txt");
+        assert_eq!(
+            file_for("common/governments/authorities", "auth_x"),
+            "common/governments/authorities/伞伞伞_drukhal_auth_x.txt"
+        );
+        assert_eq!(
+            file_for("common/strategic_resources", "sr_x"),
+            "common/strategic_resources/伞伞伞_drukhal_sr_x.txt"
+        );
+        assert_eq!(file_for("common/event_chains", "ec_x"), "common/event_chains/伞伞伞_drukhal_ec_x.txt");
+        assert_eq!(file_for("common/ship_behaviors", "sb_x"), "common/ship_behaviors/伞伞伞_drukhal_sb_x.txt");
+        assert_eq!(file_for("events", "ns.12"), "events/!!!!!!_drukhal_ns.12.txt");
+        assert_eq!(file_for("common/component_templates", "c"), "common/component_templates/!!!!!!_drukhal_c.txt");
+        assert_eq!(
+            file_for("common/solar_system_initializers", "init_x"),
+            "common/solar_system_initializers/!!!!!!_drukhal_init_x.txt"
+        );
         assert_eq!(file_for("localisation", "l_german:lab"), "localisation/replace/german/drukhal_lab_l_german.yml");
         assert_eq!(
             file_for("localisation", "l_braz_por:lab"),
@@ -2718,6 +2801,7 @@ mod tests {
             "a crafted language stays in the folder"
         );
         assert!(SORT_LAST > "zzzz_" && SORT_LAST > "~ste" && SORT_LAST > "伞伞zzz_");
+        assert!(SORT_FIRST < "!!00_" && SORT_FIRST < "!_pd" && SORT_FIRST < "00_" && SORT_FIRST < "aaa_");
     }
 
     #[test]
@@ -2754,7 +2838,7 @@ mod tests {
 
         let patch = Patch::open(&user, &test_target()).unwrap();
         assert_eq!(patch.get("events", "ns.1").unwrap().sources, ["A"]);
-        let event = std::fs::read_to_string(test_target().root(&user).join("events/伞伞伞_drukhal_ns.1.txt")).unwrap();
+        let event = std::fs::read_to_string(test_target().root(&user).join("events/!!!!!!_drukhal_ns.1.txt")).unwrap();
         assert!(event.contains("namespace = ns\n\ncountry_event = { id = ns.1 hide_window = yes }"));
         let loc = std::fs::read_to_string(test_target().root(&user).join("localisation/replace/english/drukhal_lab_l_english.yml")).unwrap();
         assert_eq!(loc, "\u{feff}l_english:\n lab:0 \"Lab\"\n");
@@ -3427,6 +3511,82 @@ mod tests {
         assert!(!report.cross_file_duplicates.is_empty(), "{report:?}");
         assert!(!report.redundant_merges.is_empty(), "{report:?}");
         assert!(!report.stale_prints.is_empty(), "{report:?}");
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn migrates_v3_6_1_event_overrides_and_flags_misplaced_prefixes() {
+        let root = std::env::temp_dir().join(format!("drukhal-fios-migration-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+
+        assert_eq!(file_for("events", "dpe_init.1005"), "events/!!!!!!_drukhal_dpe_init.1005.txt");
+        assert_eq!(
+            file_for("common/traits", "leader_trait_erudite"),
+            "common/traits/伞伞伞_drukhal_leader_trait_erudite.txt"
+        );
+
+        // Simulate a v3.6.1-v3.7.10 patch manifest storing an event under 伞伞伞_drukhal_*.
+        let patch_root = test_target().root(&user);
+        std::fs::create_dir_all(patch_root.join("events")).unwrap();
+        let old_rel = "events/伞伞伞_drukhal_dpe_init.1005.txt";
+        let new_rel = "events/!!!!!!_drukhal_dpe_init.1005.txt";
+        let script = "country_event = {\n\tid = dpe_init.1005\n}";
+        std::fs::write(patch_root.join(old_rel), render("events", "dpe_init.1005", script)).unwrap();
+        let manifest = Manifest {
+            merges: vec![Merge {
+                category: "events".into(),
+                key: "dpe_init.1005".into(),
+                script: script.into(),
+                sources: vec!["DPE".into()],
+                file: old_rel.into(),
+                prints: vec![],
+                game_version: Some("v4.6.1".into()),
+                scripts: vec![],
+                accepted: None,
+            }],
+            files: vec![],
+        };
+        std::fs::write(patch_root.join(MANIFEST), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+
+        // Pre-open validate_dir flags the misplaced LIOS prefix in a FIOS folder.
+        let pre_report = validate_dir(&patch_root, None).unwrap();
+        assert!(!pre_report.is_ok());
+        assert_eq!(pre_report.misplaced_prefixes.len(), 1, "{pre_report:?}");
+        assert!(pre_report.misplaced_prefixes[0].contains(old_rel));
+        assert!(pre_report.packaging_error_summary().is_some());
+
+        // Opening the patch automatically migrates the file and manifest back to !!!!!!_drukhal_.
+        let patch = Patch::open(&user, &test_target()).unwrap();
+        assert_eq!(patch.get("events", "dpe_init.1005").unwrap().file, new_rel);
+        assert!(patch_root.join(new_rel).is_file() && !patch_root.join(old_rel).exists());
+        let saved_manifest = Manifest::parse(&std::fs::read_to_string(patch_root.join(MANIFEST)).unwrap()).unwrap();
+        assert_eq!(saved_manifest.merges[0].file, new_rel);
+
+        // validate_dir passes once migrated, and leaves a `base =` event file clean.
+        std::fs::write(
+            patch_root.join("events/overlord_enclaves_events_drukhal_shroud.5310.txt"),
+            "namespace = shroud\n\ncountry_event = {\n\tid = shroud.5310\n\tbase = enclave.405\n}\n",
+        )
+        .unwrap();
+        let clean_report = validate_dir(&patch_root, None).unwrap();
+        assert!(clean_report.is_ok(), "{clean_report:?}");
+        assert!(clean_report.misplaced_prefixes.is_empty());
+
+        // Untracked FIOS prefix in a LIOS folder (`common/traits`) is also flagged.
+        std::fs::create_dir_all(patch_root.join("common/traits")).unwrap();
+        std::fs::write(
+            patch_root.join("common/traits/!!!!!!_drukhal_leader_trait_erudite.txt"),
+            "leader_trait_erudite = {}\n",
+        )
+        .unwrap();
+        let bad_lios = validate_dir(&patch_root, None).unwrap();
+        assert!(!bad_lios.is_ok());
+        assert_eq!(bad_lios.misplaced_prefixes.len(), 1, "{bad_lios:?}");
+        assert!(bad_lios.misplaced_prefixes[0].contains("common/traits/!!!!!!_drukhal_leader_trait_erudite.txt"));
+        assert!(bad_lios.packaging_error_summary().is_some());
 
         std::fs::remove_dir_all(root).unwrap();
     }

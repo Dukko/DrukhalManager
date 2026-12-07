@@ -1514,6 +1514,7 @@ fn ignored_conflicts_say_what_hides_them() {
     let depends_on = vec![BTreeSet::new(), BTreeSet::from([0]), BTreeSet::from([0, 1])];
     let ignores = Ignores {
         keys: &keys,
+        changed: &BTreeSet::new(),
         rules: &rules,
         names: &a.names,
         dependencies: Some(&depends_on),
@@ -1759,7 +1760,7 @@ fn a_rescan_closes_the_folder_menu_and_rebuilds_the_labels() {
     state.folder_menu = Some("objects-in:events".to_owned());
     let rescanned = Arc::new(analysis_in_folders(&[("events", "e9", &[0, 1])], &[]));
 
-    let _ = state.update(&mut library, Message::Scanned(rescanned));
+    let _ = state.update(&mut library, Message::Scanned(rescanned, None));
 
     assert_eq!(state.folder_menu, None);
     assert_eq!(titles(&state), vec!["events"]);
@@ -1811,6 +1812,7 @@ fn a_row_says_which_mods_and_where_the_conflict_stands() {
     assert_eq!(subtitle(&label, Status::NeedsMerge, None), "Alpha, Beta · Beta wins");
     assert_eq!(subtitle(&label, Status::Simple, None), "Alpha, Beta · simple, no AI needed");
     assert_eq!(subtitle(&label, Status::Stale, None), "Alpha, Beta · merge out of date");
+    assert_eq!(subtitle(&label, Status::Changed, None), "Alpha, Beta · changed since ignored");
     assert_eq!(subtitle(&label, Status::Done, None), "Alpha, Beta · saved to patch");
     assert_eq!(subtitle(&label, Status::Ignored, Some(Why::Rule(2))), "Alpha, Beta · ignored by rule 3");
     assert_eq!(subtitle(&label, Status::Ignored, Some(Why::Item)), "Alpha, Beta · ignored");
@@ -1869,4 +1871,189 @@ fn restore_all_ignored_clears_keys_and_rules_and_rebuilds_queue() {
     assert!(library.settings.ignore_rules.is_empty());
     assert!(state.ignored.is_empty());
     assert_eq!(titles(&state), vec!["common/buildings", "events"]);
+}
+
+fn write_test_mod(root: &std::path::Path, files: &[(&str, &[u8])]) {
+    for (rel, bytes) in files {
+        let path = root.join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, bytes).unwrap();
+    }
+}
+
+fn disk_analysis(roots: &[(&str, &str, PathBuf)]) -> Analysis {
+    let inputs: Vec<conflicts::ModInput> = roots
+        .iter()
+        .map(|(_, _, dir)| conflicts::ModInput {
+            root: Some(dir.clone()),
+            replace_path: Vec::new(),
+        })
+        .collect();
+    let report = conflicts::analyze_cached(&inputs, None, &mut drukhal_core::merge::scan_cache::ScanCache::default());
+    Analysis {
+        revision: 0,
+        names: roots.iter().map(|(_, n, _)| (*n).to_owned()).collect(),
+        ids: roots.iter().map(|(id, _, _)| (*id).to_owned()).collect(),
+        roots: roots.iter().map(|(_, _, dir)| Some(dir.clone())).collect(),
+        report,
+        simple: HashMap::new(),
+        depends_on: vec![BTreeSet::new(); roots.len()],
+        seconds: 0.0,
+    }
+}
+
+#[test]
+fn ignored_file_conflict_resurfaces_on_mod_update_and_can_be_reignored() {
+    let (root, mut library) = library_with_open_patch("ignored-file-update");
+    library.settings_path = root.join("settings.json");
+    library.collections_path = root.join("collections.json");
+    let mod_a = root.join("mod_a");
+    let mod_b = root.join("mod_b");
+    write_test_mod(&mod_a, &[("gfx/icon.dds", b"\x00\x01A")]);
+    write_test_mod(&mod_b, &[("gfx/icon.dds", b"\x00\x01B")]);
+    let mods = [("mod/a.mod", "Alpha", mod_a.clone()), ("mod/b.mod", "Beta", mod_b.clone())];
+
+    let mut state = State::new();
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(disk_analysis(&mods)), None));
+    assert_eq!(state.queue, vec![Item::File(0)]);
+
+    // Ignore just this file via the ignore sheet.
+    let _ = state.update(&mut library, Message::OpenIgnore);
+    let _ = state.update(&mut library, Message::ConfirmIgnore);
+    let key = scan::file_key("gfx/icon.dds");
+    assert!(library.settings.ignored.contains(&key));
+    assert_eq!(library.settings.ignored_prints.get(&key).map(Vec::len), Some(2));
+    assert!(state.queue.is_empty());
+    assert!(state.ignored.contains_key(&Item::File(0)));
+
+    // Rescan without changes: still ignored.
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(disk_analysis(&mods)), None));
+    assert!(state.queue.is_empty());
+    assert!(state.changed_ignored.is_empty());
+
+    // Update Mod B's copy of the ignored file and rescan.
+    write_test_mod(&mod_b, &[("gfx/icon.dds", b"\x00\x01B-updated")]);
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(disk_analysis(&mods)), None));
+    assert_eq!(state.queue, vec![Item::File(0)]);
+    assert!(!state.ignored.contains_key(&Item::File(0)));
+    assert_eq!(state.changed_ignored.get(&Item::File(0)), Some(&vec!["Beta changed it".to_owned()]));
+    let standing = state.standings(&library);
+    assert_eq!(standing.get(&Item::File(0)), Some(&Status::Changed));
+    assert_eq!(state.progress(&standing), (1, 0), "updated ignored conflict counts as open");
+    assert_eq!(state.first_open(&library), Some(Item::File(0)));
+
+    // NextChangedIgnored clears filters and selects the updated item.
+    state.filter = Filter::Done;
+    state.mod_filter = Some("other".into());
+    state.search = "unrelated".into();
+    state.selected = None;
+    let _ = state.update(&mut library, Message::NextChangedIgnored);
+    assert_eq!(state.filter, Filter::All);
+    assert_eq!(state.mod_filter, None);
+    assert!(state.search.is_empty());
+    assert_eq!(state.selected, Some(Item::File(0)));
+
+    // Clicking Ignore again updates stored prints and hides it again.
+    let _ = state.update(&mut library, Message::Reignore(Item::File(0)));
+    assert!(library.settings.ignored.contains(&key));
+    assert!(state.queue.is_empty());
+    assert!(state.changed_ignored.is_empty());
+    assert!(state.ignored.contains_key(&Item::File(0)));
+
+    // Subsequent rescan without changes stays hidden.
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(disk_analysis(&mods)), None));
+    assert!(state.queue.is_empty());
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn ignored_object_conflict_resurfaces_and_clears_ignore_when_merged() {
+    let (root, mut library) = library_with_open_patch("ignored-obj-update");
+    library.settings_path = root.join("settings.json");
+    library.collections_path = root.join("collections.json");
+    let mod_a = root.join("mod_a");
+    let mod_b = root.join("mod_b");
+    write_test_mod(&mod_a, &[("common/buildings/01.txt", b"lab = {\n\tcost = 10\n}\n")]);
+    write_test_mod(&mod_b, &[("common/buildings/02.txt", b"lab = {\n\tcost = 20\n}\n")]);
+    let mods = [("mod/a.mod", "Alpha", mod_a.clone()), ("mod/b.mod", "Beta", mod_b.clone())];
+    let patch_mod = library.state.mods.remove(0);
+    let make_mod = |id: &str, name: &str, dir: PathBuf| drukhal_core::mods::Mod {
+        id: id.to_owned(),
+        descriptor: drukhal_core::mods::Descriptor {
+            name: name.to_owned(),
+            ..Default::default()
+        },
+        content: Some(dir),
+        source: drukhal_core::mods::Source::Local,
+        load_position: None,
+        error: None,
+        steam: None,
+        requires: Vec::new(),
+    };
+    library.state = drukhal_core::load_order_state::State::new(vec![
+        make_mod("mod/a.mod", "Alpha", mod_a.clone()),
+        make_mod("mod/b.mod", "Beta", mod_b.clone()),
+        patch_mod,
+    ]);
+    library.state.set_enabled_many(&[0, 1, 2], true);
+
+    let mut state = State::new();
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(disk_analysis(&mods)), None));
+    let _ = state.update(&mut library, Message::OpenIgnore);
+    let _ = state.update(&mut library, Message::ConfirmIgnore);
+    let key = scan::object_key("common/buildings", "lab");
+    assert!(library.settings.ignored.contains(&key));
+    assert!(state.queue.is_empty());
+
+    // Update Mod A's lab object -> resurfaces.
+    write_test_mod(&mod_a, &[("common/buildings/01.txt", b"lab = {\n\tcost = 15\n}\n")]);
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(disk_analysis(&mods)), None));
+    assert_eq!(state.queue, vec![Item::Object(0)]);
+    assert_eq!(state.status(&library, Item::Object(0)), Status::Changed);
+    assert_eq!(state.changed_ignored.get(&Item::Object(0)), Some(&vec!["Alpha changed it".to_owned()]));
+
+    // Resolving and saving a merge clears the stale ignore entry and marks it Done.
+    state.selected = Some(Item::Object(0));
+    state.versions = Some(Arc::new(load_versions(state.analysis.as_ref().unwrap(), 0, None)));
+    state.merged = Some(vec!["lab = {\n\tcost = 15\n\tbuild_time = 90\n}".to_owned()]);
+    let (_, notice) = state.update(&mut library, Message::SaveMerge);
+    assert!(matches!(notice, Some((_, false))), "saved cleanly: {notice:?}");
+    assert!(!library.settings.ignored.contains(&key));
+    assert!(!library.settings.ignored_prints.contains_key(&key));
+    assert!(state.changed_ignored.is_empty());
+    assert_eq!(state.status(&library, Item::Object(0)), Status::Done);
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
+
+#[test]
+fn legacy_ignored_key_without_prints_is_seeded_then_tracks_updates() {
+    let (root, mut library) = library_with_open_patch("legacy-seed");
+    library.settings_path = root.join("settings.json");
+    library.collections_path = root.join("collections.json");
+    let mod_a = root.join("mod_a");
+    let mod_b = root.join("mod_b");
+    write_test_mod(&mod_a, &[("gfx/banner.dds", b"v1-a")]);
+    write_test_mod(&mod_b, &[("gfx/banner.dds", b"v1-b")]);
+    let mods = [("mod/a.mod", "Alpha", mod_a.clone()), ("mod/b.mod", "Beta", mod_b.clone())];
+
+    let key = scan::file_key("gfx/banner.dds");
+    library.settings.ignored.insert(key.clone());
+    assert!(!library.settings.ignored_prints.contains_key(&key));
+
+    // First scan seeds baseline silently without surfacing it.
+    let mut state = State::new();
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(disk_analysis(&mods)), None));
+    assert_eq!(library.settings.ignored_prints.get(&key).map(Vec::len), Some(2));
+    assert!(state.queue.is_empty());
+    assert!(state.changed_ignored.is_empty());
+
+    // Subsequent update touches the file -> now it resurfaces!
+    write_test_mod(&mod_a, &[("gfx/banner.dds", b"v2-a")]);
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(disk_analysis(&mods)), None));
+    assert_eq!(state.queue, vec![Item::File(0)]);
+    assert_eq!(state.changed_ignored.get(&Item::File(0)), Some(&vec!["Alpha changed it".to_owned()]));
+
+    std::fs::remove_dir_all(&root).unwrap();
 }

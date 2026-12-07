@@ -17,6 +17,10 @@ pub struct Settings {
     /// Conflicts the user chose to ignore, as keys from `conflicts_view`.
     #[serde(default)]
     pub ignored: std::collections::BTreeSet<String>,
+    /// Fingerprints of ignored conflicts when they were set aside, by key in
+    /// [`Self::ignored`], to notice when a mod update touches them later.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub ignored_prints: std::collections::BTreeMap<String, Vec<crate::merge::patch::Print>>,
     /// Rules that hide conflicts by path; see `merge::ignore_rules`.
     #[serde(default)]
     pub ignore_rules: String,
@@ -215,6 +219,7 @@ impl Default for Settings {
         Self {
             provider: default_provider(),
             ignored: Default::default(),
+            ignored_prints: Default::default(),
             ignore_rules: String::new(),
             parallel_merges: None,
             show_dependency_conflicts: false,
@@ -410,6 +415,16 @@ mod tests {
                 api_key: String::new(),
             },
             ignored: ["file:x".to_owned()].into(),
+            ignored_prints: [(
+                "file:x".to_owned(),
+                vec![crate::merge::patch::Print {
+                    mod_id: "mod/a.mod".into(),
+                    name: "Mod A".into(),
+                    file: "x".into(),
+                    hash: "abcd".into(),
+                }],
+            )]
+            .into(),
             ignore_rules: "gfx/**".into(),
             parallel_merges: Some(3),
             show_dependency_conflicts: true,

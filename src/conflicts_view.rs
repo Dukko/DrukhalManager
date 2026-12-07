@@ -143,6 +143,8 @@ enum Status {
     File,
     /// Merged, but a mod it came from, or the game, changed since.
     Stale,
+    /// Previously ignored, but a mod update touched it since.
+    Changed,
     Done,
     /// Hidden from the queue unless Show Ignored is on.
     Ignored,
@@ -602,6 +604,12 @@ pub struct State {
     queue: Vec<Item>,
     /// Every ignored conflict of the scan and what hides it.
     ignored: HashMap<Item, Why>,
+    /// Current fingerprints of individually ignored conflicts from the last
+    /// scan (plus items ignored since), for comparing against stored baselines.
+    scanned_ignored_prints: BTreeMap<String, Vec<Print>>,
+    /// Ignored conflicts whose sources changed since they were ignored, with
+    /// why they resurfaced.
+    changed_ignored: HashMap<Item, Vec<String>>,
     show_ignored: bool,
     /// The queue under its folder headings for the current search and mod
     /// filter; rebuilt when one of those changes, not per frame.
@@ -730,7 +738,7 @@ pub enum Message {
     /// Open or close the Done section at the bottom of the queue.
     ToggleDone,
     Scan,
-    Scanned(Arc<Analysis>),
+    Scanned(Arc<Analysis>, Option<Arc<BTreeMap<String, Vec<Print>>>>),
     Select(Item),
     Step(isize),
     /// The next message of the all-resolved screen.
@@ -818,6 +826,10 @@ pub enum Message {
     ToggleShowIgnored,
     /// Show an ignored conflict again, or open the rules when one hides it.
     StopIgnoring(Item),
+    /// Re-ignore a resurfaced conflict using its current fingerprints.
+    Reignore(Item),
+    /// Jump to the next resurfaced ignored conflict in the queue.
+    NextChangedIgnored,
     /// Show the files the game will misread and the mods that couldn't be
     /// scanned; the app routes it to where they are listed.
     OpenProblems,
@@ -895,6 +907,8 @@ impl State {
             scanning: false,
             queue: Vec::new(),
             ignored: HashMap::new(),
+            scanned_ignored_prints: BTreeMap::new(),
+            changed_ignored: HashMap::new(),
             show_ignored: false,
             groups: Vec::new(),
             listing: Vec::new(),
@@ -1025,10 +1039,20 @@ impl State {
                 Task::none()
             }
             Message::Scan => self.scan(library),
-            Message::Scanned(analysis) => {
+            Message::Scanned(analysis, precomputed_prints) => {
                 self.scanning = false;
                 library.analysis = Some(analysis.clone());
                 library.check_stale();
+                let current_prints = match precomputed_prints {
+                    Some(prints) => (*prints).clone(),
+                    None => scan::collect_ignored_prints(&analysis, &library.settings.ignored),
+                };
+                if scan::seed_missing_ignored_prints(&library.settings.ignored, &mut library.settings.ignored_prints, &current_prints)
+                    && let Err(e) = library.save_settings()
+                {
+                    drukhal_core::diagnostics::log!("settings", "Could not save baseline fingerprints for ignored conflicts: {e}");
+                }
+                self.scanned_ignored_prints = current_prints;
                 self.mod_filter = surviving_filter(self.mod_filter.take(), &analysis.ids);
                 self.labels = describe(&analysis);
                 self.folder_menu = None;
@@ -1458,6 +1482,9 @@ impl State {
                 match saved {
                     Ok(message) => {
                         notice = Some((message, false));
+                        if !self.changed_ignored.is_empty() {
+                            self.rebuild(library);
+                        }
                         self.next_open(library)
                     }
                     Err(e) => {
@@ -1485,6 +1512,9 @@ impl State {
                 match library.save_merge(&c.category, &c.key, &source.text, versions.prints.clone()) {
                     Ok(message) => {
                         notice = Some((message, false));
+                        if !self.changed_ignored.is_empty() {
+                            self.rebuild(library);
+                        }
                         self.next_open(library)
                     }
                     Err(e) => {
@@ -1509,6 +1539,9 @@ impl State {
                     Some(Ok(bytes)) => match library.save_file_merge(&f.path, &bytes, prints) {
                         Ok(message) => {
                             notice = Some((message, false));
+                            if !self.changed_ignored.is_empty() {
+                                self.rebuild(library);
+                            }
                             self.next_open(library)
                         }
                         Err(e) => {
@@ -1675,6 +1708,36 @@ impl State {
                 }
                 None => Task::none(),
             },
+            Message::Reignore(item) => {
+                if let (Some(a), Some(key)) = (self.analysis.as_deref(), self.ignore_key(item)) {
+                    let prints = self.prints_for_item(a, item);
+                    if !prints.is_empty() {
+                        self.scanned_ignored_prints.insert(key.clone(), prints.clone());
+                    }
+                    if let Err(e) = library.ignore_with_prints(key, prints) {
+                        notice = Some((e, true));
+                    }
+                    return (self.rebuild_advancing(library), notice);
+                }
+                Task::none()
+            }
+            Message::NextChangedIgnored => {
+                self.view = View::Queue;
+                self.filter = Filter::All;
+                self.mod_filter = None;
+                self.search.clear();
+                self.refresh_picker();
+                self.regroup();
+                let standing = self.standings(library);
+                let is_changed = |item: Item| standing.get(&item).copied() == Some(Status::Changed);
+                let start = self.selected.and_then(|s| self.listing.iter().position(|&i| i == s)).map_or(0, |p| p + 1);
+                let n = self.listing.len();
+                if let Some(next) = (0..n).map(|k| self.listing[(start + k) % n.max(1)]).find(|&i| is_changed(i)) {
+                    self.inspecting = false;
+                    return (self.select(library, next), notice);
+                }
+                Task::none()
+            }
             Message::FolderMenu(key) => {
                 self.folder_menu = if self.folder_menu.as_ref() == Some(&key) { None } else { Some(key) };
                 Task::none()
@@ -1753,6 +1816,19 @@ impl State {
             Message::ConfirmIgnore => {
                 if let Some(sheet) = self.ignore.take() {
                     let result = match sheet.scopes.into_iter().nth(sheet.picked).map(|s| s.0) {
+                        Some(Scope::Key { key, .. }) if scan::is_tracked_ignore_key(&key) => {
+                            let prints = match (self.analysis.as_deref(), self.selected) {
+                                (Some(a), Some(item)) if self.ignore_key(item).as_deref() == Some(key.as_str()) => {
+                                    let prints = self.prints_for_item(a, item);
+                                    if !prints.is_empty() {
+                                        self.scanned_ignored_prints.insert(key.clone(), prints.clone());
+                                    }
+                                    prints
+                                }
+                                _ => Vec::new(),
+                            };
+                            library.ignore_with_prints(key, prints)
+                        }
                         Some(Scope::Key { key, .. }) => library.ignore(Some(key), None),
                         Some(Scope::Rule { rule, .. }) => library.ignore(None, Some(rule)),
                         None => Ok(()),
@@ -1850,6 +1926,9 @@ impl State {
                     ));
                 }
                 self.merging_simple = false;
+                if saved > 0 && !self.changed_ignored.is_empty() {
+                    self.rebuild(library);
+                }
                 Task::none()
             }
             Message::RemoveMerge(object, path) => {
@@ -2049,21 +2128,30 @@ impl State {
         let languages = library.settings.game.languages(&library.user_dir);
         let game_dir = library.game_dir();
         let version = library.game_version().map(str::to_owned);
+        let ignored = library.settings.ignored.clone();
         Task::perform(
-            async move { tokio::task::spawn_blocking(move || scan::run(&mods, &enabled, revision, &languages, game_dir.as_deref(), version.as_deref())).await },
+            async move {
+                tokio::task::spawn_blocking(move || {
+                    scan::run_for_ignores(&mods, &enabled, revision, &languages, game_dir.as_deref(), version.as_deref(), &ignored)
+                })
+                .await
+            },
             |result| match result {
-                Ok(analysis) => Message::Scanned(Arc::new(analysis)),
+                Ok((analysis, prints)) => Message::Scanned(Arc::new(analysis), Some(Arc::new(prints))),
                 // A panicking scan is a bug; show an empty result rather than hang.
-                Err(_) => Message::Scanned(Arc::new(Analysis {
-                    revision: 0,
-                    names: Vec::new(),
-                    ids: Vec::new(),
-                    roots: Vec::new(),
-                    report: Default::default(),
-                    simple: Default::default(),
-                    depends_on: Vec::new(),
-                    seconds: 0.0,
-                })),
+                Err(_) => Message::Scanned(
+                    Arc::new(Analysis {
+                        revision: 0,
+                        names: Vec::new(),
+                        ids: Vec::new(),
+                        roots: Vec::new(),
+                        report: Default::default(),
+                        simple: Default::default(),
+                        depends_on: Vec::new(),
+                        seconds: 0.0,
+                    }),
+                    None,
+                ),
             },
         )
     }
@@ -2076,12 +2164,16 @@ impl State {
         let mut changed = false;
         for c in &a.report.objects {
             if matches!(rules.deciding_object(c, &a.names), Some((_, false))) {
-                changed |= library.settings.ignored.remove(&scan::object_key(&c.category, &c.key));
+                let key = scan::object_key(&c.category, &c.key);
+                changed |= library.settings.ignored.remove(&key);
+                changed |= library.settings.ignored_prints.remove(&key).is_some();
             }
         }
         for c in &a.report.files {
             if matches!(rules.deciding_file(c, &a.names), Some((_, false))) {
-                changed |= library.settings.ignored.remove(&scan::file_key(&c.path));
+                let key = scan::file_key(&c.path);
+                changed |= library.settings.ignored.remove(&key);
+                changed |= library.settings.ignored_prints.remove(&key).is_some();
             }
         }
         let folder_keys: Vec<String> = library
@@ -2120,13 +2212,36 @@ impl State {
     fn rebuild(&mut self, library: &Library) {
         let Some(a) = &self.analysis else { return };
         let rules = Rules::parse(&library.settings.ignore_rules);
+        let changed_by_key = scan::diff_ignored(a, &library.settings.ignored, &library.settings.ignored_prints, &self.scanned_ignored_prints);
+        let changed_keys: BTreeSet<String> = changed_by_key.keys().cloned().collect();
         let ignores = Ignores {
             keys: &library.settings.ignored,
+            changed: &changed_keys,
             rules: &rules,
             names: &a.names,
             dependencies: (!library.settings.show_dependency_conflicts).then_some(&a.depends_on[..]),
         };
         self.ignored = ignored_items(a, &ignores);
+        self.changed_ignored = (0..a.report.objects.len())
+            .filter_map(|i| {
+                let item = Item::Object(i);
+                if self.ignored.contains_key(&item) {
+                    return None;
+                }
+                let c = &a.report.objects[i];
+                let reasons = changed_by_key.get(&scan::object_key(&c.category, &c.key))?;
+                Some((item, reasons.clone()))
+            })
+            .chain((0..a.report.files.len()).filter_map(|i| {
+                let item = Item::File(i);
+                if self.ignored.contains_key(&item) {
+                    return None;
+                }
+                let f = &a.report.files[i];
+                let reasons = changed_by_key.get(&scan::file_key(&f.path))?;
+                Some((item, reasons.clone()))
+            }))
+            .collect();
         *self.standing_cache.borrow_mut() = None;
         let listed = |item: &Item| self.show_ignored || !self.ignored.contains_key(item);
         self.queue = (0..a.report.objects.len())
@@ -2228,6 +2343,20 @@ impl State {
         })
     }
 
+    /// Current fingerprints for `item` from the last scan, or read from disk.
+    fn prints_for_item(&self, a: &Analysis, item: Item) -> Vec<Print> {
+        if let Some(key) = self.ignore_key(item)
+            && let Some(prints) = self.scanned_ignored_prints.get(&key)
+            && !prints.is_empty()
+        {
+            return prints.clone();
+        }
+        match item {
+            Item::Object(i) => a.report.objects.get(i).map_or_else(Vec::new, |c| scan::object_conflict_prints(a, c)),
+            Item::File(i) => a.report.files.get(i).map_or_else(Vec::new, |f| scan::file_conflict_prints(a, f)),
+        }
+    }
+
     fn refresh_picker(&mut self) {
         if let Some(a) = &self.analysis {
             self.mod_picker = iced::widget::combo_box::State::new(mod_choices(a, &self.queue, self.mod_filter.as_deref()));
@@ -2257,17 +2386,30 @@ impl State {
         if self.ignored.contains_key(&item) {
             return Status::Ignored;
         }
+        let changed = self.changed_ignored.contains_key(&item);
         match item {
             Item::Object(i) => {
                 let c = &a.report.objects[i];
                 let merged = library.merged(&c.category, &c.key);
                 let stale = merged && is_stale(&library.stale, Some((&c.category, &c.key)), "");
-                standing(merged, stale, a.simple.contains_key(&i), false)
+                if merged {
+                    standing(true, stale, a.simple.contains_key(&i), false)
+                } else if changed {
+                    Status::Changed
+                } else {
+                    standing(false, false, a.simple.contains_key(&i), false)
+                }
             }
             Item::File(i) => {
                 let path = &a.report.files[i].path;
                 let merged = library.merged_file(path);
-                standing(merged, merged && is_stale(&library.stale, None, path), false, true)
+                if merged {
+                    standing(true, is_stale(&library.stale, None, path), false, true)
+                } else if changed {
+                    Status::Changed
+                } else {
+                    standing(false, false, false, true)
+                }
             }
         }
     }
@@ -2313,21 +2455,29 @@ impl State {
                 let status = if self.ignored.contains_key(&item) {
                     Status::Ignored
                 } else {
+                    let changed = self.changed_ignored.contains_key(&item);
                     match item {
                         Item::Object(i) => {
                             let c = &a.report.objects[i];
                             let merged = library.merged(&c.category, &c.key);
-                            standing(
-                                merged,
-                                merged && objects.contains(&(c.category.as_str(), c.key.as_str())),
-                                a.simple.contains_key(&i),
-                                false,
-                            )
+                            if merged {
+                                standing(true, objects.contains(&(c.category.as_str(), c.key.as_str())), a.simple.contains_key(&i), false)
+                            } else if changed {
+                                Status::Changed
+                            } else {
+                                standing(false, false, a.simple.contains_key(&i), false)
+                            }
                         }
                         Item::File(i) => {
                             let path = &a.report.files[i].path;
                             let merged = library.merged_file(path);
-                            standing(merged, merged && files.contains(&path.to_ascii_lowercase()), false, true)
+                            if merged {
+                                standing(true, files.contains(&path.to_ascii_lowercase()), false, true)
+                            } else if changed {
+                                Status::Changed
+                            } else {
+                                standing(false, false, false, true)
+                            }
                         }
                     }
                 };
@@ -2362,7 +2512,7 @@ impl State {
                 let status = status(item);
                 let by_filter = match self.filter {
                     Filter::All => true,
-                    Filter::NeedsMerge => matches!(status, Status::NeedsMerge | Status::Stale),
+                    Filter::NeedsMerge => matches!(status, Status::NeedsMerge | Status::Stale | Status::Changed),
                     Filter::Simple => status == Status::Simple,
                     Filter::Files => matches!(item, Item::File(_)),
                     Filter::Done => status == Status::Done,
@@ -3759,7 +3909,7 @@ impl State {
                             label: tf!("Only {key}", key = c.key.as_str()),
                         },
                         1,
-                        t!("Just this conflict."),
+                        t!("Just this conflict. Highlighted again if a mod updates it."),
                     ),
                     (
                         Scope::Key {
@@ -3793,7 +3943,7 @@ impl State {
                             label: tf!("Only {file}", file = f.path.as_str()),
                         },
                         1,
-                        t!("Just this file."),
+                        t!("Just this file. Highlighted again if a mod updates it."),
                     ),
                     (
                         Scope::Key {
@@ -3871,6 +4021,7 @@ fn status_look(p: &Palette, s: Status) -> (String, Rgb) {
         Status::Simple => (t!("Simple"), p.warning),
         Status::File => (t!("File"), p.accent),
         Status::Stale => (t!("Out of date"), p.warning),
+        Status::Changed => (t!("Updated"), p.warning),
         Status::Done => (t!("Done"), p.success),
         Status::Ignored => (t!("Ignored"), p.muted),
     }
@@ -3879,7 +4030,7 @@ fn status_look(p: &Palette, s: Status) -> (String, Rgb) {
 /// Every ignored conflict of the scan, and what hides it.
 fn ignored_items(a: &Analysis, ignores: &Ignores) -> HashMap<Item, Why> {
     let why = |item_key: String, folder_key: String, rule: Option<usize>, dependencies: bool| {
-        if ignores.keys.contains(&item_key) {
+        if ignores.keys.contains(&item_key) && !ignores.changed.contains(&item_key) {
             Some(Why::Item)
         } else if ignores.keys.contains(&folder_key) {
             Some(Why::Folder)
@@ -3962,6 +4113,7 @@ fn subtitle(label: &RowLabel, status: Status, why: Option<Why>) -> String {
             _ => tf!("{mods} · ignored", mods = mods),
         },
         Status::Stale => tf!("{mods} · merge out of date", mods = mods),
+        Status::Changed => tf!("{mods} · changed since ignored", mods = mods),
         Status::Done => tf!("{mods} · saved to patch", mods = mods),
         Status::Simple => tf!("{mods} · simple, no AI needed", mods = mods),
         Status::NeedsMerge | Status::File => match &label.winner {

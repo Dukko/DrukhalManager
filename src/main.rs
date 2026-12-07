@@ -170,6 +170,7 @@ fn run_validate_cli(args: &[String]) -> i32 {
     for (heading, items) in [
         ("Brace/syntax errors", &report.brace_errors),
         ("Cross-file duplicate keys", &report.cross_file_duplicates),
+        ("Misplaced FIOS/LIOS prefixes", &report.misplaced_prefixes),
         ("Redundant single-source merges", &report.redundant_merges),
         ("Stale/drifted prints", &report.stale_prints),
         ("Intra-file duplicate keys (info)", &report.intra_file_duplicates),
@@ -690,7 +691,7 @@ impl App {
             Message::Conflicts(m) => {
                 let opens_menu = matches!(m, conflicts_view::Message::OpenMenuAt(..) | conflicts_view::Message::OpenEditMenu(..));
                 let opens_behind_menu = matches!(m, conflicts_view::Message::Behind(behind_view::Message::OpenMenu(_)));
-                let scanned = matches!(m, conflicts_view::Message::Scanned(_));
+                let scanned = matches!(m, conflicts_view::Message::Scanned(..));
                 let (task, notice) = self.conflicts.update(&mut self.library, m);
                 if opens_menu {
                     self.conflicts.place_menu(self.cursor);
@@ -768,6 +769,9 @@ impl App {
                     self.mods.settings_changed(&self.library);
                     // Unsaved edits would only look like drift.
                     self.restore = !self.library.state.dirty && self.library.drifted_from_collection();
+                    if self.mode == Mode::Conflicts && self.conflicts.stale(&self.library) {
+                        return Task::batch([task.map(Message::Patches), self.conflicts.scan(&self.library).map(Message::Conflicts)]);
+                    }
                 }
                 return task.map(Message::Patches);
             }

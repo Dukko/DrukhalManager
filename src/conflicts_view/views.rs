@@ -252,6 +252,7 @@ impl State {
                     .color(c(p.muted)),
                 errors,
                 self.outdated_banner(library, p),
+                self.changed_ignored_banner(&standing, p),
                 text_input(&t!("Search objects and files"), &self.search)
                     .id(search_id())
                     .on_input(Message::Search)
@@ -417,6 +418,35 @@ impl State {
         .into()
     }
 
+    /// The queue's note about previously ignored conflicts touched by a mod
+    /// update, jumping to them on click.
+    fn changed_ignored_banner<'a>(&self, standing: &HashMap<Item, Status>, p: &'a Palette) -> Element<'a, Message> {
+        let count = self
+            .changed_ignored
+            .keys()
+            .filter(|item| standing.get(item).copied() == Some(Status::Changed))
+            .count();
+        if count == 0 {
+            return space().into();
+        }
+        button(
+            row![
+                icon(icons::WARNING, 14, p.warning),
+                text(tnf!("{count} ignored conflict updated", "{count} ignored conflicts updated", count = count))
+                    .size(12)
+                    .width(Fill),
+                text(t!("Review")).size(12).color(c(p.muted))
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .width(Fill)
+        .padding([6, 10])
+        .on_press(Message::NextChangedIgnored)
+        .style(move |_, s| pill(p.container_high, p.on_window, s))
+        .into()
+    }
+
     /// The queue's Show Ignored switch, with how many conflicts are ignored.
     fn ignored_toggle<'a>(&self, p: &'a Palette) -> Element<'a, Message> {
         if self.ignored.is_empty() && !self.show_ignored {
@@ -453,7 +483,7 @@ impl State {
         };
         let row_label = self.labels.get(&item);
         let subtitle = row_label.map_or_else(String::new, |l| subtitle(l, status, self.ignored.get(&item).copied()));
-        let warn: Element<'a, Message> = if status == Status::Stale {
+        let warn: Element<'a, Message> = if matches!(status, Status::Stale | Status::Changed) {
             icon(icons::WARNING, 16, p.warning)
         } else {
             space().into()
@@ -462,7 +492,7 @@ impl State {
             filled_chip(t!("Editing"), p.accent, p.on_accent)
         } else {
             match status {
-                Status::NeedsMerge | Status::Stale => filled_chip(label, p.warning, p.window),
+                Status::NeedsMerge | Status::Stale | Status::Changed => filled_chip(label, p.warning, p.window),
                 Status::Done => filled_chip(label, p.container.mix(p.success, 0.25), p.success),
                 _ => filled_chip(label, p.container_high, p.muted),
             }
@@ -515,6 +545,19 @@ impl State {
             );
             return row![main, keep].spacing(6).align_y(iced::Center).into();
         }
+        if status == Status::Changed {
+            let reignore = tooltip(
+                button(text(t!("Ignore")).size(12))
+                    .padding([6, 10])
+                    .on_press(Message::Reignore(item))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                container(text(t!("Ignore this conflict again until a mod updates it")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Bottom,
+            );
+            return row![main, reignore].spacing(6).align_y(iced::Center).into();
+        }
         if status != Status::Ignored {
             return main;
         }
@@ -551,7 +594,9 @@ impl State {
         }
         match self.selected {
             None => placeholder(p, t!("Nothing left to resolve"), t!("Every conflict here is merged or ignored.")),
-            Some(Item::File(i)) if !drukhal_core::merge::file_merge::mergeable(&a.report.files[i].path) => self.file_detail(library, p, a, &a.report.files[i]),
+            Some(Item::File(i)) if !drukhal_core::merge::file_merge::mergeable(&a.report.files[i].path) => {
+                self.file_detail(library, p, a, Item::File(i), &a.report.files[i])
+            }
             Some(item) => self.object_detail(library, p, a, item),
         }
     }
@@ -585,7 +630,7 @@ impl State {
         .into()
     }
 
-    fn file_detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, f: &'a FileConflict) -> Element<'a, Message> {
+    fn file_detail<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis, item: Item, f: &'a FileConflict) -> Element<'a, Message> {
         let last = f.mods.last().copied();
         let rows = column(f.mods.iter().map(|&m| {
             let wins = Some(m) == last;
@@ -651,7 +696,7 @@ impl State {
             .width(Fill)
             .into()
         };
-        column![
+        let mut body = column![
             row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = f.mods.len()), p)]
                 .spacing(10)
                 .align_y(iced::Center)
@@ -665,12 +710,31 @@ impl State {
                     t!("Several mods ship this file; the game loads only the copy from the mod that loads last. Keeping one copies it into the merged patch.")
                 }
             ),
-            copies,
-            container(container(self.ignore_button(p)).padding(6).style(move |_| floating_bar(p))).center_x(Fill),
         ]
         .spacing(12)
-        .width(Fill)
-        .into()
+        .width(Fill);
+        let changed = (!done).then(|| self.changed_ignored.get(&item)).flatten();
+        if let Some(reasons) = changed {
+            body = body.push(warning_banner(
+                p,
+                tf!(
+                    "Previously ignored, but changed since: {reasons}. Review it, keep a copy, or ignore it again.",
+                    reasons = reasons.join("; ")
+                ),
+            ));
+        }
+        let mut bar = row![self.ignore_button(p)].spacing(8).align_y(iced::Center);
+        if changed.is_some() {
+            bar = bar.push(
+                button(centered(text(t!("Ignore again")).size(14), 40.0))
+                    .padding([0, 16])
+                    .on_press(Message::Reignore(item))
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
+            );
+        }
+        body.push(copies)
+            .push(container(container(bar).padding(6).style(move |_| floating_bar(p))).center_x(Fill))
+            .into()
     }
 
     /// Two copies of an image side by side, with the buttons that pick which
@@ -993,6 +1057,7 @@ impl State {
             Item::Object(i) => library.merged(&a.report.objects[i].category, &a.report.objects[i].key),
             Item::File(i) => library.merged_file(&a.report.files[i].path),
         };
+        let changed = (!merged).then(|| self.changed_ignored.get(&item)).flatten();
         let winner_name = self.winner().map(|w| v.sources[w].label.clone()).unwrap_or_default();
         let why = match (&self.ai, self.compare, self.merged.is_some()) {
             (Some(Ai::Running), _, _) => t!("Merging with AI…"),
@@ -1161,6 +1226,15 @@ impl State {
                 },
                 self.merge_tool_button(p),
                 self.ignore_button(p),
+                if changed.is_some() {
+                    button(centered(text(t!("Ignore again")).size(14), 40.0))
+                        .padding([0, 16])
+                        .on_press(Message::Reignore(item))
+                        .style(move |_, s| pill(p.secondary, p.on_window, s))
+                        .into()
+                } else {
+                    Element::from(space())
+                },
                 rule_button(p),
             ]
         };
@@ -1203,11 +1277,21 @@ impl State {
                 .style(move |_| floating_bar(p)),
         )
         .center_x(Fill);
-        let mut banners = if warning.is_some() && why.is_empty() {
+        let mut banners = if (warning.is_some() || changed.is_some()) && why.is_empty() {
             column![]
         } else {
             column![banner(p, why)]
-        };
+        }
+        .spacing(8);
+        if let Some(reasons) = changed {
+            banners = banners.push(warning_banner(
+                p,
+                tf!(
+                    "Previously ignored, but changed since: {reasons}. Review it, merge it, or ignore it again.",
+                    reasons = reasons.join("; ")
+                ),
+            ));
+        }
         if let Some(message) = warning {
             banners = banners.push(warning_banner(p, message));
             if let Some(Ai::Rejected { rejection, .. }) = &self.ai {
@@ -2555,10 +2639,73 @@ impl State {
             .style(move |_| panel(p))
             .into()
         };
+        let changed_entry = |label: String, detail: String, reasons: &[String], item: Item, key: String| -> Element<'a, Message> {
+            container(
+                row![
+                    icon(icons::WARNING, 18, p.warning),
+                    column![
+                        row![text(label).size(14), filled_chip(t!("Updated"), p.warning, p.window)]
+                            .spacing(8)
+                            .align_y(iced::Center),
+                        text(detail).size(12).color(c(p.muted)),
+                        text(reasons.join("; ")).size(12).color(c(p.warning)),
+                    ]
+                    .spacing(2)
+                    .width(Fill),
+                    button(text(t!("Open")).size(13))
+                        .padding([8, 14])
+                        .on_press(Message::Select(item))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Ignore again")).size(13))
+                        .padding([8, 14])
+                        .on_press(Message::Reignore(item))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    button(text(t!("Show again")).size(13))
+                        .padding([8, 14])
+                        .on_press(Message::UnignoreKey(key))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                ]
+                .spacing(10)
+                .align_y(iced::Center),
+            )
+            .padding([12, 16])
+            .style(move |_| panel(p))
+            .into()
+        };
+        let mut changed_by_key: HashMap<String, (Item, &[String])> = HashMap::new();
+        if let Some(a) = &self.analysis {
+            for (&item, reasons) in &self.changed_ignored {
+                let key = match item {
+                    Item::Object(i) => {
+                        let c = &a.report.objects[i];
+                        if library.merged(&c.category, &c.key) {
+                            continue;
+                        }
+                        scan::object_key(&c.category, &c.key)
+                    }
+                    Item::File(i) => {
+                        let f = &a.report.files[i];
+                        if library.merged_file(&f.path) {
+                            continue;
+                        }
+                        scan::file_key(&f.path)
+                    }
+                };
+                changed_by_key.insert(key, (item, reasons.as_slice()));
+            }
+        }
         let mut list = column![].spacing(8);
         for key in &library.settings.ignored {
-            let (label, detail) = describe_key(key);
-            list = list.push(entry(label, detail, Message::UnignoreKey(key.clone())));
+            if let Some(&(item, reasons)) = changed_by_key.get(key) {
+                let (label, detail) = describe_key(key);
+                list = list.push(changed_entry(label, detail, reasons, item, key.clone()));
+            }
+        }
+        for key in &library.settings.ignored {
+            if !changed_by_key.contains_key(key) {
+                let (label, detail) = describe_key(key);
+                list = list.push(entry(label, detail, Message::UnignoreKey(key.clone())));
+            }
         }
         let rules = Rules::parse(&library.settings.ignore_rules);
         let lines: Vec<&str> = library.settings.ignore_rules.lines().collect();
