@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 4.0.0\n"
+"Project-Id-Version: DrukhalManager 4.1.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-08 19:32+0000\n"
+"POT-Creation-Date: 2026-12-08 20:41+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -698,7 +698,7 @@ msgstr ""
 msgid "Not tied to a file"
 msgstr ""
 
-#: core/src/secrets.rs
+#: core/src/secrets.rs core/src/secrets.rs
 msgid "No system keyring is available ({error})"
 msgstr ""
 
@@ -708,6 +708,10 @@ msgstr ""
 
 #: core/src/secrets.rs
 msgid "Could not save the API key in the keyring: {error}"
+msgstr ""
+
+#: core/src/secrets.rs
+msgid "The keyring didn't keep the saved key"
 msgstr ""
 
 #: core/src/secrets.rs core/src/secrets.rs
@@ -1072,7 +1076,7 @@ msgstr ""
 msgid "Updated copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/file_merge_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/behind_view.rs src/behind_view.rs src/file_merge_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/tool_ui.rs
 msgid "Stopping…"
 msgstr ""
 
@@ -1084,7 +1088,7 @@ msgstr ""
 msgid "Update with AI"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/fix_view.rs src/logs_view.rs src/merge_all_view.rs src/script_check_view.rs src/script_check_view.rs src/tool_ui.rs src/main.rs
 msgid "Stop"
 msgstr ""
 
@@ -1145,20 +1149,24 @@ msgid "Game Changes"
 msgstr ""
 
 #: src/behind_view.rs
+msgid "AI update finished"
+msgstr ""
+
+#: src/behind_view.rs src/script_check_view.rs
 msgid "No differences"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view/views.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/script_check_view.rs
 msgid "Difference {number} of {total}"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view/views.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/script_check_view.rs
 msgid "{count} difference"
 msgid_plural "{count} differences"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/preferences_view.rs
+#: src/behind_view.rs src/preferences_view.rs src/script_check_view.rs
 msgid "Take Change"
 msgstr ""
 
@@ -2400,11 +2408,11 @@ msgid_plural "  and {count} more"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/conflicts_view/diff_panes.rs
+#: src/conflicts_view/diff_panes.rs src/tool_ui.rs
 msgid "+ Add"
 msgstr ""
 
-#: src/conflicts_view/diff_panes.rs
+#: src/conflicts_view/diff_panes.rs src/tool_ui.rs
 msgid "⇄ Use"
 msgstr ""
 
@@ -2688,15 +2696,15 @@ msgstr ""
 msgid "Details"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/tool_ui.rs
 msgid "Waiting for the model…"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/tool_ui.rs
 msgid "Thinking: {thought}"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/tool_ui.rs
 msgid "Reasoning ({count} word)"
 msgid_plural "Reasoning ({count} words)"
 msgstr[0] ""
@@ -2706,11 +2714,11 @@ msgstr[1] ""
 msgid "AI merge finished"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/tool_ui.rs
 msgid "The model's answer"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/tool_ui.rs
 msgid "What the model is thinking will appear here."
 msgstr ""
 
@@ -5123,11 +5131,11 @@ msgstr ""
 msgid "Mods reloaded, none added or removed"
 msgstr ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/logs_view.rs
 msgid "Add an AI provider in Settings to have errors explained"
 msgstr ""
 
-#: src/logs_view.rs
+#: src/logs_view.rs src/logs_view.rs
 msgid "Add an AI provider in Settings to have errors fixed"
 msgstr ""
 
@@ -5309,6 +5317,10 @@ msgstr ""
 
 #: src/logs_view.rs
 msgid "Asking the AI for a corrected copy…"
+msgstr ""
+
+#: src/logs_view.rs src/script_check_view.rs
+msgid "AI fix finished"
 msgstr ""
 
 #: src/logs_view.rs
@@ -6527,6 +6539,10 @@ msgstr ""
 msgid "A key is saved in the keyring; type a new one to replace it"
 msgstr ""
 
+#: src/preferences_view.rs
+msgid "A key is saved in the settings file; type a new one to replace it"
+msgstr ""
+
 #: src/preferences_view.rs src/preferences_view.rs
 msgid "API key"
 msgstr ""
@@ -7036,6 +7052,10 @@ msgstr ""
 
 #: src/script_check_view.rs
 msgid "The AI writes a report you can copy and send to the mod's author. Check it before posting."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "AI report finished"
 msgstr ""
 
 #: src/script_check_view.rs

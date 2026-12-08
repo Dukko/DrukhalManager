@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.1.0" date="2026-12-08">
+      <description>
+        <p>Live AI thinking across fix and update tools, inline hunk controls in Script Check and Behind the Game, and reliable AI API key persistence across edits and updates.</p>
+        <ul>
+          <li>Live AI thinking panel: stream model reasoning and progress in Script Check (<code>Fix with AI</code> and bug reports), Behind the Game (<code>Update with AI</code>), and Logs (<code>Fix This Error</code>)</li>
+          <li>Modernized diff and script editors: Clausewitz syntax highlighting, line numbers, gutter diff bars, finding-line highlights, synced scrolling, and inline <code>+ Add</code> / <code>⇄ Use</code> hunk action pills in Script Check and Behind the Game, plus syntax highlighting and line numbers in inline-script, Fix, and file-merge editors</li>
+          <li>Reliable AI API key persistence: serialized and read-back-verified Linux/Flatpak keyring writes, eliminated false keyring-saved indicators and redundant per-merge keyring rewrites, preserved keyring- and file-backed keys across Preferences edits and directory reloads, and routed Logs AI actions through the keyring</li>
+          <li>Security dependency update: updated <code>serde_json</code> to patch RustSec advisories</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.0.0" date="2026-12-08">
       <description>
         <p>Major interface redesign introducing an adaptive Conflicts workbench, a dedicated Health tab, and comprehensive security and workflow hardening.</p>

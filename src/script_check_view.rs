@@ -12,7 +12,9 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::time::Duration;
 
+use drukhal_core::diff::{self, Diff};
 use drukhal_core::merge::ai::{self, CancelToken};
 use drukhal_core::merge::base_game;
 use drukhal_core::merge::patch::{Print, VANILLA};
@@ -22,13 +24,17 @@ use drukhal_core::merge::source::{self, Source};
 use drukhal_core::merge_dialog;
 use drukhal_core::paradox::error_log;
 use drukhal_core::paradox::script_docs::{self, Docs};
+use iced::futures::SinkExt;
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input};
 use iced::{Background, Border, Color, Element, Fill, Task};
 
+use crate::clausewitz_highlight::{self, ClausewitzHighlighter, ClausewitzSettings};
+use crate::code_editor::{self, code_editor};
+use crate::conflicts_view::{clamp_top, counterpart, rebuilt};
 use crate::library::Library;
 use crate::palette::Palette;
 use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
-use crate::tool_ui::{banner, code_pane, note, placeholder};
+use crate::tool_ui::{self, AiThinking, banner, note, placeholder};
 
 /// One object of one mod with its findings.
 #[derive(Debug, Clone)]
@@ -145,10 +151,16 @@ pub struct State {
     open: Option<(usize, usize)>,
     /// The open object's mod copy, read when it was opened.
     mod_text: Option<String>,
+    /// Read-only buffer for the open object's mod copy.
+    mod_pane: Option<code_editor::Content>,
+    /// 0-based line indices inside the extracted mod copy that have findings.
+    finding_lines: Vec<usize>,
     review: Option<Review>,
     /// The object whose fix is running, so a slow result doesn't land on
     /// another object opened meanwhile.
     fixing: Option<(usize, usize)>,
+    fix_run: u64,
+    ai_thinking: AiThinking,
     /// The token the running fix listens to, for the Stop button.
     cancel: Option<CancelToken>,
     stopping: bool,
@@ -166,11 +178,35 @@ pub struct State {
 
 /// An editable fixed copy, next to the mod's own.
 struct Review {
-    content: text_editor::Content,
+    content: code_editor::Content,
+    diff: Diff,
+    change: Option<usize>,
     notes: String,
     problem: Option<String>,
     /// The player has explicitly accepted a result validation rejected.
     confirmed: bool,
+}
+
+impl Review {
+    fn new(script: &str, mod_text: &str, notes: String, problem: Option<String>) -> Self {
+        Self {
+            content: code_editor::Content::with_text(script),
+            diff: diff::lines(script, mod_text, true),
+            change: None,
+            notes,
+            problem,
+            confirmed: false,
+        }
+    }
+
+    fn take_hunk(&mut self, mod_text: &str, hunk_idx: usize) -> Option<()> {
+        let hunk = self.diff.hunks.get(hunk_idx)?;
+        let taken = diff::take(&self.content.text(), mod_text, hunk);
+        self.content = rebuilt(&self.content, &taken);
+        self.diff = diff::lines(&self.content.text(), mod_text, true);
+        self.change = (!self.diff.hunks.is_empty()).then(|| hunk_idx.min(self.diff.hunks.len() - 1));
+        Some(())
+    }
 }
 
 /// A bug report the AI wrote, while it arrives and once it has.
@@ -181,6 +217,7 @@ struct ReportSheet {
     stopping: bool,
     error: Option<String>,
     cancel: Option<CancelToken>,
+    thinking: AiThinking,
 }
 
 #[derive(Debug, Clone)]
@@ -190,21 +227,31 @@ pub enum Message {
     Open(usize, usize),
     Close,
     FixAi,
-    FixDone(Result<FixResult, String>),
+    FixStream(u64, ai::Progress),
+    FixDone(u64, Result<FixResult, String>),
     StopFix,
+    ToggleThinking,
+    ThinkingScrolled(bool),
     /// Save a result that validation rejected, after the player asks for it.
     UseAnyway,
     Edit,
     Discard,
     EditorAction(text_editor::Action),
+    ModPaneAction(text_editor::Action),
+    StepChange(isize),
+    TakeChange,
+    InlineHunkAction(usize),
     Save,
     SaveBom(usize, String),
     ToggleDead,
     ToggleElsewhere,
     ToggleLess,
     Report(usize),
-    ReportDone(Result<String, String>),
+    ReportStream(u64, ai::Progress),
+    ReportDone(u64, Result<String, String>),
     StopReport,
+    ToggleReportThinking,
+    ReportThinkingScrolled(bool),
     CopyReport,
     CloseReport,
     /// Hide one finding or a whole mod for this scan, remembering the choice.
@@ -232,8 +279,12 @@ impl State {
             search: String::new(),
             open: None,
             mod_text: None,
+            mod_pane: None,
+            finding_lines: Vec::new(),
             review: None,
             fixing: None,
+            fix_run: 0,
+            ai_thinking: AiThinking::default(),
             cancel: None,
             stopping: false,
             report: None,
@@ -253,8 +304,12 @@ impl State {
         self.search.clear();
         self.open = None;
         self.mod_text = None;
+        self.mod_pane = None;
+        self.finding_lines.clear();
         self.review = None;
         self.fixing = None;
+        self.fix_run = self.fix_run.wrapping_add(1);
+        self.ai_thinking.clear();
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
         }
@@ -335,8 +390,12 @@ impl State {
                 self.loading = false;
                 self.open = None;
                 self.mod_text = None;
+                self.mod_pane = None;
+                self.finding_lines.clear();
                 self.review = None;
                 self.fixing = None;
+                self.fix_run = self.fix_run.wrapping_add(1);
+                self.ai_thinking.clear();
                 self.error = None;
                 match result {
                     Ok(data) => self.data = Some(data),
@@ -354,18 +413,30 @@ impl State {
             Message::Open(group, object) => {
                 self.open = Some((group, object));
                 self.mod_text = None;
+                self.mod_pane = None;
+                self.finding_lines.clear();
                 self.review = None;
                 self.error = None;
-                if let Some((data, _group, object)) = self.open_object() {
-                    self.mod_text = read_mod_copy(data, object);
+                if self.fixing != self.open {
+                    self.ai_thinking.clear();
+                }
+                if let Some((data, _group, object)) = self.open_object()
+                    && let Some((text, lines)) = read_mod_copy_with_lines(data, object)
+                {
+                    self.mod_pane = Some(code_editor::Content::with_text(&text));
+                    self.mod_text = Some(text);
+                    self.finding_lines = lines;
                 }
                 Task::none()
             }
             Message::Close => {
                 self.open = None;
                 self.mod_text = None;
+                self.mod_pane = None;
+                self.finding_lines.clear();
                 self.review = None;
                 self.error = None;
+                self.ai_thinking.clear();
                 Task::none()
             }
             Message::Edit => {
@@ -373,7 +444,19 @@ impl State {
                 Task::none()
             }
             Message::FixAi => self.fix_ai(library),
-            Message::FixDone(result) => {
+            Message::FixStream(run, progress) => {
+                if run == self.fix_run && self.fixing == self.open {
+                    self.ai_thinking.push(progress);
+                    if self.ai_thinking.expanded && !self.ai_thinking.detached {
+                        return (tool_ui::snap_to_end(thinking_id()), None);
+                    }
+                }
+                Task::none()
+            }
+            Message::FixDone(run, result) => {
+                if run != self.fix_run {
+                    return (Task::none(), None);
+                }
                 self.busy = false;
                 let cancelled = self.cancel.as_ref().is_some_and(CancelToken::is_cancelled);
                 self.cancel = None;
@@ -389,12 +472,8 @@ impl State {
                 match result {
                     Ok(fixed) => {
                         self.error = None;
-                        self.review = Some(Review {
-                            content: text_editor::Content::with_text(&fixed.script),
-                            notes: fixed.notes,
-                            problem: fixed.problem,
-                            confirmed: false,
-                        });
+                        let mod_str = self.mod_text.as_deref().unwrap_or_default();
+                        self.review = Some(Review::new(&fixed.script, mod_str, fixed.notes, fixed.problem));
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -408,6 +487,19 @@ impl State {
                 }
                 Task::none()
             }
+            Message::ToggleThinking => {
+                self.ai_thinking.expanded = !self.ai_thinking.expanded;
+                if self.ai_thinking.expanded {
+                    self.ai_thinking.detached = false;
+                    tool_ui::snap_to_end(thinking_id())
+                } else {
+                    Task::none()
+                }
+            }
+            Message::ThinkingScrolled(at_end) => {
+                self.ai_thinking.detached = !at_end;
+                Task::none()
+            }
             Message::UseAnyway => {
                 if let Some(review) = &mut self.review
                     && review.problem.is_some()
@@ -419,11 +511,73 @@ impl State {
             Message::Discard => {
                 self.review = None;
                 self.error = None;
+                self.ai_thinking.clear();
                 Task::none()
             }
             Message::EditorAction(action) => {
                 if let Some(review) = &mut self.review {
+                    let edits = action.is_edit();
+                    let before = review.content.scroll_top();
                     review.content.perform(action);
+                    if edits && let Some(mod_text) = &self.mod_text {
+                        review.diff = diff::lines(&review.content.text(), mod_text, true);
+                        review.change = review.change.filter(|&c| c < review.diff.hunks.len());
+                    }
+                    let after = review.content.scroll_top();
+                    let scrolled = matches!((before, after), (Some(a), Some(b)) if (a - b).abs() > f32::EPSILON);
+                    if (edits || scrolled)
+                        && let Some(mod_pane) = &mut self.mod_pane
+                    {
+                        follow(&review.diff.rows, true, &review.content, mod_pane);
+                    }
+                }
+                Task::none()
+            }
+            Message::ModPaneAction(action) => {
+                if action.is_edit() {
+                    return (Task::none(), None);
+                }
+                if let Some(mod_pane) = &mut self.mod_pane {
+                    let before = mod_pane.scroll_top();
+                    mod_pane.perform(action);
+                    let after = mod_pane.scroll_top();
+                    if matches!((before, after), (Some(a), Some(b)) if (a - b).abs() > f32::EPSILON)
+                        && let Some(review) = &mut self.review
+                    {
+                        follow(&review.diff.rows, false, mod_pane, &mut review.content);
+                    }
+                }
+                Task::none()
+            }
+            Message::StepChange(by) => {
+                if let Some(review) = &mut self.review {
+                    review.change = step_change(review.change, review.diff.hunks.len(), by);
+                    if let Some(line) = review.change.and_then(|c| review.diff.hunks.get(c)).map(|h| h.left.start.saturating_sub(3)) {
+                        review.content.scroll_to_line(line);
+                        if let Some(mod_pane) = &mut self.mod_pane {
+                            follow(&review.diff.rows, true, &review.content, mod_pane);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::TakeChange => {
+                if let (Some(review), Some(mod_text)) = (&mut self.review, &self.mod_text)
+                    && let Some(hunk) = review.change
+                    && review.take_hunk(mod_text, hunk).is_some()
+                    && let Some(mod_pane) = &mut self.mod_pane
+                {
+                    follow(&review.diff.rows, true, &review.content, mod_pane);
+                }
+                Task::none()
+            }
+            Message::InlineHunkAction(line) => {
+                if let (Some(review), Some(mod_text)) = (&mut self.review, &self.mod_text)
+                    && let Some(hunk) = review.diff.hunks.iter().position(|h| h.right.contains(&line))
+                    && review.take_hunk(mod_text, hunk).is_some()
+                    && let Some(mod_pane) = &mut self.mod_pane
+                {
+                    follow(&review.diff.rows, true, &review.content, mod_pane);
                 }
                 Task::none()
             }
@@ -460,7 +614,21 @@ impl State {
                 Task::none()
             }
             Message::Report(group) => self.report(library, group),
-            Message::ReportDone(result) => {
+            Message::ReportStream(run, progress) => {
+                if let Some(sheet) = &mut self.report
+                    && sheet.thinking.run == run
+                {
+                    sheet.thinking.push(progress);
+                    if sheet.thinking.expanded && !sheet.thinking.detached {
+                        return (tool_ui::snap_to_end(report_thinking_id()), None);
+                    }
+                }
+                Task::none()
+            }
+            Message::ReportDone(run, result) => {
+                if self.report.as_ref().is_none_or(|sheet| sheet.thinking.run != run) {
+                    return (Task::none(), None);
+                }
                 let cancelled = self.report_cancel.as_ref().is_some_and(CancelToken::is_cancelled);
                 self.report_cancel = None;
                 if let Some(sheet) = &mut self.report {
@@ -484,6 +652,22 @@ impl State {
                         sheet.stopping = true;
                     }
                     notice = Some((t!("Stopping the report…"), false));
+                }
+                Task::none()
+            }
+            Message::ToggleReportThinking => {
+                if let Some(sheet) = &mut self.report {
+                    sheet.thinking.expanded = !sheet.thinking.expanded;
+                    if sheet.thinking.expanded {
+                        sheet.thinking.detached = false;
+                        return (tool_ui::snap_to_end(report_thinking_id()), None);
+                    }
+                }
+                Task::none()
+            }
+            Message::ReportThinkingScrolled(at_end) => {
+                if let Some(sheet) = &mut self.report {
+                    sheet.thinking.detached = !at_end;
                 }
                 Task::none()
             }
@@ -516,14 +700,17 @@ impl State {
 
     fn edit_by_hand(&mut self) -> Notice {
         let (data, _group, object) = self.open_object()?;
-        let mod_text = read_mod_copy(data, object)?;
+        let (mod_text, lines) = read_mod_copy_with_lines(data, object)?;
         self.error = None;
-        self.review = Some(Review {
-            content: text_editor::Content::with_text(&mod_text),
-            notes: t!("Change the right-hand copy, then save it to the merged patch. Rescan to see what's left."),
-            problem: None,
-            confirmed: false,
-        });
+        self.mod_pane = Some(code_editor::Content::with_text(&mod_text));
+        self.finding_lines = lines;
+        self.review = Some(Review::new(
+            &mod_text,
+            &mod_text,
+            t!("Change the right-hand copy, then save it to the merged patch. Rescan to see what's left."),
+            None,
+        ));
+        self.mod_text = Some(mod_text);
         None
     }
 
@@ -552,14 +739,18 @@ impl State {
         let mod_name = data.names.get(position).cloned().unwrap_or_default();
         let cancel = CancelToken::new();
         let job_cancel = cancel.clone();
+        let run = self.ai_thinking.start();
+        self.fix_run = run;
         self.busy = true;
         self.error = None;
         self.fixing = self.open;
         self.cancel = Some(cancel);
         self.stopping = false;
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
+        let (tx, rx) = std::sync::mpsc::channel::<ai::Progress>();
+        Task::stream(iced::stream::channel(
+            32,
+            move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+                let job = tokio::task::spawn_blocking(move || {
                     let settings = settings.with_keyring().settings;
                     let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
                     ai::set_instructions(&settings.ai_instructions);
@@ -620,7 +811,9 @@ impl State {
                         &reference,
                         &check,
                         Some(&job_cancel),
-                        &mut |_| {},
+                        &mut |p| {
+                            let _ = tx.send(p);
+                        },
                     )?;
                     let problem = checked.script.as_ref().err().cloned();
                     let script = match &checked.script {
@@ -632,12 +825,27 @@ impl State {
                         notes: checked.merged.notes,
                         problem,
                     })
-                })
-                .await
-                .unwrap_or_else(|_| Err(t!("The fix failed")))
+                });
+                loop {
+                    match rx.try_recv() {
+                        Ok(progress) => {
+                            let _ = out.send(Message::FixStream(run, progress)).await;
+                            continue;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                    }
+                    if job.is_finished() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                while let Ok(progress) = rx.try_recv() {
+                    let _ = out.send(Message::FixStream(run, progress)).await;
+                }
+                let result = job.await.unwrap_or_else(|_| Err(t!("The fix failed")));
+                let _ = out.send(Message::FixDone(run, result)).await;
             },
-            Message::FixDone,
-        )
+        ))
     }
 
     fn save(&mut self, library: &mut Library) -> Notice {
@@ -669,6 +877,7 @@ impl State {
             Ok(message) => {
                 self.review = None;
                 self.error = None;
+                self.ai_thinking.clear();
                 Some((message, false))
             }
             Err(e) => Some((e, true)),
@@ -711,6 +920,8 @@ impl State {
         let settings = library.settings.clone();
         let cancel = CancelToken::new();
         let job_cancel = cancel.clone();
+        let mut thinking = AiThinking::default();
+        let run = thinking.start();
         self.report = Some(ReportSheet {
             name: name.clone(),
             text: String::new(),
@@ -718,11 +929,14 @@ impl State {
             stopping: false,
             error: None,
             cancel: Some(cancel),
+            thinking,
         });
         self.report_cancel = self.report.as_ref().and_then(|sheet| sheet.cancel.clone());
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
+        let (tx, rx) = std::sync::mpsc::channel::<ai::Progress>();
+        Task::stream(iced::stream::channel(
+            32,
+            move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+                let job = tokio::task::spawn_blocking(move || {
                     let settings = settings.with_keyring().settings;
                     let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
                     ai::set_instructions(&settings.ai_instructions);
@@ -737,13 +951,31 @@ impl State {
                         problems: &problems,
                         more,
                     };
-                    ai::report_cancellable(&provider, &question, Some(&job_cancel), &mut |_| {}).map(|merged| merged.notes)
-                })
-                .await
-                .unwrap_or_else(|_| Err(t!("The report failed")))
+                    ai::report_cancellable(&provider, &question, Some(&job_cancel), &mut |p| {
+                        let _ = tx.send(p);
+                    })
+                    .map(|merged| merged.notes)
+                });
+                loop {
+                    match rx.try_recv() {
+                        Ok(progress) => {
+                            let _ = out.send(Message::ReportStream(run, progress)).await;
+                            continue;
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                    }
+                    if job.is_finished() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                while let Ok(progress) = rx.try_recv() {
+                    let _ = out.send(Message::ReportStream(run, progress)).await;
+                }
+                let result = job.await.unwrap_or_else(|_| Err(t!("The report failed")));
+                let _ = out.send(Message::ReportDone(run, result)).await;
             },
-            Message::ReportDone,
-        )
+        ))
     }
 
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
@@ -1106,7 +1338,7 @@ impl State {
         .align_y(iced::Center)
         .padding([0, 4]);
         let described = column(object.findings.iter().map(|f| text(describe(f)).size(12).color(c(p.muted)).into())).spacing(3);
-        let Some(mod_text) = &self.mod_text else {
+        let Some(mod_pane) = &self.mod_pane else {
             return column![head, note(p, t!("The mod's copy couldn't be read, so it can't be fixed here."), p.warning)]
                 .spacing(12)
                 .width(Fill)
@@ -1114,35 +1346,81 @@ impl State {
         };
         let body: Element<'a, Message> = match &self.review {
             Some(review) => {
-                let left = code_pane(p, mod_name.clone(), object.file.clone(), mod_text, Fill);
-                let right = text_editor(&review.content)
-                    .on_action(Message::EditorAction)
-                    .font(MONO)
-                    .size(12.5)
-                    .padding(10)
-                    .height(Fill)
-                    .style(move |_, _| text_editor::Style {
-                        background: Background::Color(c(p.window)),
-                        border: Border {
-                            radius: 20.0.into(),
-                            width: 1.0,
-                            color: alpha(p.outline, 0.4),
-                        },
-                        placeholder: c(p.muted),
-                        value: c(p.on_window),
-                        selection: c(p.secondary),
-                    });
-                row![
+                let total = review.diff.hunks.len();
+                let count = match (total, review.change) {
+                    (0, _) => t!("No differences"),
+                    (total, Some(at)) => tf!("Difference {number} of {total}", number = at + 1, total = total),
+                    (total, None) => tnf!("{count} difference", "{count} differences", count = total),
+                };
+                let nav = |glyph: &'static [u8], by: isize| {
+                    button(icon(glyph, 14, p.on_window))
+                        .padding([4, 8])
+                        .on_press_maybe((total > 0).then_some(Message::StepChange(by)))
+                        .style(move |_, s| ghost(p.on_window, s))
+                };
+                let take = button(text(t!("Take Change")).size(12))
+                    .padding([5, 10])
+                    .on_press_maybe(review.change.map(|_| Message::TakeChange))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s));
+                let change_bar = row![nav(icons::UP, -1), nav(icons::DOWN_ARROW, 1), text(count).size(12).color(c(p.muted)), take]
+                    .spacing(6)
+                    .align_y(iced::Center)
+                    .padding([0, 4]);
+
+                let left_lines = mod_pane.line_count();
+                let left = script_pane(
+                    p,
+                    mod_name.clone(),
+                    object.file.clone(),
+                    mod_pane,
+                    tool_ui::diff_line_backgrounds(&review.diff, left_lines, true, review.change, p),
+                    tool_ui::diff_gutter_bars(&review.diff, left_lines, true, review.change, p),
+                    tool_ui::diff_inline_actions(&review.diff, left_lines, p),
+                    true,
+                    Message::ModPaneAction,
+                );
+                let right_lines = review.content.line_count();
+                let right = script_pane(
+                    p,
+                    t!("Fixed copy"),
+                    object.file.clone(),
+                    &review.content,
+                    tool_ui::diff_line_backgrounds(&review.diff, right_lines, false, review.change, p),
+                    tool_ui::diff_gutter_bars(&review.diff, right_lines, false, review.change, p),
+                    Vec::new(),
+                    false,
+                    Message::EditorAction,
+                );
+                let panes = row![
                     container(left).width(iced::Length::FillPortion(1)),
-                    column![text(t!("Fixed copy")).size(14), container(right).height(Fill)]
-                        .spacing(8)
-                        .width(iced::Length::FillPortion(1))
+                    container(right).width(iced::Length::FillPortion(1))
                 ]
                 .spacing(12)
-                .height(Fill)
-                .into()
+                .height(Fill);
+                column![change_bar, panes].spacing(8).height(Fill).into()
             }
-            None => code_pane(p, mod_name.clone(), object.file.clone(), mod_text, Fill),
+            None => {
+                let line_count = mod_pane.line_count();
+                let mut backgrounds = vec![None; line_count];
+                let mut bars = vec![None; line_count];
+                for &line in &self.finding_lines {
+                    if line < line_count {
+                        backgrounds[line] = Some(alpha(p.warning, 0.18));
+                        bars[line] = Some(c(p.warning));
+                    }
+                }
+                script_pane(
+                    p,
+                    mod_name.clone(),
+                    object.file.clone(),
+                    mod_pane,
+                    backgrounds,
+                    bars,
+                    Vec::new(),
+                    false,
+                    Message::ModPaneAction,
+                )
+            }
         };
         let mut notes = column![].spacing(6);
         if let Some(review) = &self.review
@@ -1228,18 +1506,32 @@ impl State {
             .padding(12)
             .width(Fill)
             .style(move |_| surface(p.container_high, p.on_window, 28.0));
-        column![head, described, body, notes, actions].spacing(12).width(Fill).into()
+        let mut page = column![head, described, body, notes].spacing(12).width(Fill);
+        if let Some(thinking) = tool_ui::reasoning_pane(
+            p,
+            &self.ai_thinking,
+            self.busy && self.fixing == self.open,
+            self.stopping,
+            thinking_id(),
+            t!("AI fix finished"),
+            Message::ToggleThinking,
+            Some(Message::StopFix),
+            Message::ThinkingScrolled,
+        ) {
+            page = page.push(thinking);
+        }
+        page.push(actions).into()
     }
 
     /// The bug report, while the AI writes it and once it has.
     pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
         let sheet = self.report.as_ref()?;
         let body: Element<'a, Message> = if let Some(error) = &sheet.error {
-            note(p, error.clone(), p.error)
+            container(note(p, error.clone(), p.error)).height(Fill).into()
         } else if sheet.running && sheet.text.is_empty() {
-            note(p, t!("The AI is writing the report…"), p.accent)
+            container(note(p, t!("The AI is writing the report…"), p.accent)).height(Fill).into()
         } else if sheet.text.is_empty() {
-            space().into()
+            space().height(Fill).into()
         } else {
             container(scrollable(text(sheet.text.as_str()).size(12.5).font(MONO).wrapping(text::Wrapping::Word)).height(Fill))
                 .padding(12)
@@ -1248,36 +1540,50 @@ impl State {
                 .style(move |_| surface(p.window, p.on_window, 20.0))
                 .into()
         };
-        let card = container(
-            column![
-                text(tf!("Bug Report for {name}", name = sheet.name.as_str())).size(20),
-                text(t!("The AI writes a report you can copy and send to the mod's author. Check it before posting."))
-                    .size(13)
-                    .color(c(p.muted)),
-                body,
-                row![
-                    space().width(Fill),
-                    button(text(if sheet.stopping { t!("Stopping…") } else { t!("Stop") }).size(14))
-                        .padding([10, 18])
-                        .on_press_maybe((sheet.running && !sheet.stopping).then_some(Message::StopReport))
-                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
-                    button(text(t!("Close")).size(14))
-                        .padding([10, 18])
-                        .on_press(Message::CloseReport)
-                        .style(move |_, s| ghost(p.on_window, s)),
-                    button(text(t!("Copy Report")).size(14))
-                        .padding([10, 18])
-                        .on_press_maybe((!sheet.running && !sheet.text.trim().is_empty()).then_some(Message::CopyReport))
-                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
-                ]
-                .spacing(8),
+        let mut content = column![
+            text(tf!("Bug Report for {name}", name = sheet.name.as_str())).size(20),
+            text(t!("The AI writes a report you can copy and send to the mod's author. Check it before posting."))
+                .size(13)
+                .color(c(p.muted)),
+            body,
+        ]
+        .spacing(12);
+        if let Some(thinking) = tool_ui::reasoning_pane(
+            p,
+            &sheet.thinking,
+            sheet.running,
+            sheet.stopping,
+            report_thinking_id(),
+            t!("AI report finished"),
+            Message::ToggleReportThinking,
+            Some(Message::StopReport),
+            Message::ReportThinkingScrolled,
+        ) {
+            content = content.push(thinking);
+        }
+        content = content.push(
+            row![
+                space().width(Fill),
+                button(text(if sheet.stopping { t!("Stopping…") } else { t!("Stop") }).size(14))
+                    .padding([10, 18])
+                    .on_press_maybe((sheet.running && !sheet.stopping).then_some(Message::StopReport))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(text(t!("Close")).size(14))
+                    .padding([10, 18])
+                    .on_press(Message::CloseReport)
+                    .style(move |_, s| ghost(p.on_window, s)),
+                button(text(t!("Copy Report")).size(14))
+                    .padding([10, 18])
+                    .on_press_maybe((!sheet.running && !sheet.text.trim().is_empty()).then_some(Message::CopyReport))
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
             ]
-            .spacing(12),
-        )
-        .padding(22)
-        .width(820)
-        .height(620)
-        .style(move |_| surface(p.container_high, p.on_window, 28.0));
+            .spacing(8),
+        );
+        let card = container(content)
+            .padding(22)
+            .width(820)
+            .height(620)
+            .style(move |_| surface(p.container_high, p.on_window, 28.0));
         let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
             background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
             ..Default::default()
@@ -1285,6 +1591,81 @@ impl State {
         .on_press(Message::CloseReport);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
+}
+
+fn thinking_id() -> iced::widget::Id {
+    iced::widget::Id::new("script-check-thinking")
+}
+
+fn report_thinking_id() -> iced::widget::Id {
+    iced::widget::Id::new("script-check-report-thinking")
+}
+
+#[allow(clippy::too_many_arguments)]
+fn script_pane<'a>(
+    p: &'a Palette,
+    title: String,
+    subtitle: String,
+    content: &'a code_editor::Content,
+    backgrounds: Vec<Option<Color>>,
+    bars: Vec<Option<Color>>,
+    inline_actions: Vec<Option<code_editor::InlineAction>>,
+    allow_inline: bool,
+    on_action: impl Fn(text_editor::Action) -> Message + 'a,
+) -> Element<'a, Message> {
+    let editor = code_editor(content)
+        .on_action(on_action)
+        .font(MONO)
+        .size(12.5)
+        .wrapping(text::Wrapping::None)
+        .padding(10)
+        .height(Fill)
+        .line_numbers(true)
+        .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
+        .gutter_bars(bars)
+        .inline_actions(inline_actions)
+        .style(move |_, _| text_editor::Style {
+            background: Background::Color(c(p.window)),
+            border: Border {
+                radius: 20.0.into(),
+                width: 1.0,
+                color: alpha(p.outline, 0.4),
+            },
+            placeholder: c(p.muted),
+            value: c(p.on_window),
+            selection: c(p.secondary),
+        })
+        .line_backgrounds(backgrounds);
+    let editor = if allow_inline {
+        editor.on_inline_action(Message::InlineHunkAction)
+    } else {
+        editor
+    }
+    .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
+    column![
+        column![text(title).size(14), text(subtitle).font(MONO).size(11).color(c(p.muted))].spacing(2),
+        container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)),
+    ]
+    .spacing(10)
+    .into()
+}
+
+fn follow(rows: &[diff::Row], from_left: bool, source: &code_editor::Content, target: &mut code_editor::Content) {
+    let Some(top) = source.scroll_top() else { return };
+    if let Some(line) = counterpart(rows, from_left, clamp_top(top, source.line_count())) {
+        target.scroll_to_line(line);
+    }
+}
+
+fn step_change(from: Option<usize>, total: usize, by: isize) -> Option<usize> {
+    if total == 0 {
+        return None;
+    }
+    Some(match from {
+        Some(at) => (at as isize + by).rem_euclid(total as isize) as usize,
+        None if by < 0 => total - 1,
+        None => 0,
+    })
 }
 
 /// Reads the game's documentation and checks every enabled mod against it.
@@ -1572,6 +1953,62 @@ fn read_mod_copy(data: &Data, object: &ObjectGroup) -> Option<String> {
     source::extract(&object.category, &object.key, String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'))
 }
 
+fn read_mod_copy_with_lines(data: &Data, object: &ObjectGroup) -> Option<(String, Vec<usize>)> {
+    let root = data.roots.get(object.position)?.as_deref()?;
+    let bytes = std::fs::read(root.join(&object.file)).ok()?;
+    let full = String::from_utf8_lossy(&bytes);
+    let full = full.trim_start_matches('\u{feff}');
+    let extracted = source::extract(&object.category, &object.key, full)?;
+    let lines = locate_finding_lines(full, &extracted, &object.findings);
+    Some((extracted, lines))
+}
+
+/// Maps 1-based file line numbers in `findings` to 0-based line indices inside
+/// `extracted`, falling back to name matching when the exact snippet offset
+/// isn't found.
+fn locate_finding_lines(full_file: &str, extracted: &str, findings: &[Finding]) -> Vec<usize> {
+    let full_norm = full_file.replace("\r\n", "\n");
+    let ext_norm = extracted.replace("\r\n", "\n");
+    let line_count = ext_norm.lines().count();
+    let mut start_1based = None;
+    if !ext_norm.is_empty() {
+        let mut search_from = 0;
+        while let Some(pos) = full_norm[search_from..].find(&ext_norm) {
+            let abs = search_from + pos;
+            let start = full_norm[..abs].bytes().filter(|&b| b == b'\n').count() + 1;
+            if start_1based.is_none() {
+                start_1based = Some(start);
+            }
+            if findings.iter().any(|f| f.line >= start && f.line < start + line_count) {
+                start_1based = Some(start);
+                break;
+            }
+            search_from = abs + ext_norm.len().max(1);
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(start) = start_1based {
+        for f in findings {
+            if f.line >= start {
+                let rel = f.line - start;
+                if rel < line_count {
+                    out.push(rel);
+                }
+            }
+        }
+    }
+    if out.is_empty() {
+        for (idx, line) in ext_norm.lines().enumerate() {
+            if findings.iter().any(|f| !f.name.is_empty() && line.contains(&f.name)) {
+                out.push(idx);
+            }
+        }
+    }
+    out.sort_unstable();
+    out.dedup();
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1588,6 +2025,27 @@ mod tests {
             unused: false,
             call: false,
             siblings: Vec::new(),
+        }
+    }
+
+    fn library_without_disk() -> Library {
+        Library {
+            user_dir: PathBuf::from("user"),
+            backup_dir: PathBuf::from("backups"),
+            collections_path: std::env::temp_dir().join(format!("drukhal-sc-collections-{}.json", std::process::id())),
+            settings_path: std::env::temp_dir().join(format!("drukhal-sc-settings-{}.json", std::process::id())),
+            game: None,
+            settings: drukhal_core::settings::Settings::default(),
+            collections: drukhal_core::mods::collections::Collections::starting_with(Vec::new()),
+            state: drukhal_core::load_order_state::State::new(Vec::new()),
+            error: None,
+            issues: HashMap::new(),
+            patch: None,
+            stale: Vec::new(),
+            analysis: None,
+            last_session: None,
+            saves: 0,
+            moving_patch: false,
         }
     }
 
@@ -1646,5 +2104,55 @@ mod tests {
             ..Default::default()
         };
         assert!(group.reportable().is_empty());
+    }
+
+    #[test]
+    fn locate_finding_lines_maps_lines_with_crlf_and_falls_back_to_name() {
+        let full = "# header\r\nother = { ok = yes }\r\nstub = {\r\n\tbad_effect = yes\r\n\tok = yes\r\n}\r\n";
+        let extracted = "stub = {\n\tbad_effect = yes\n\tok = yes\n}";
+        let mut f = finding(0, "bad_effect", Problem::Unknown, None);
+        f.line = 4;
+        assert_eq!(locate_finding_lines(full, extracted, std::slice::from_ref(&f)), vec![1]);
+
+        let unaligned_full = "completely different source text";
+        assert_eq!(locate_finding_lines(unaligned_full, extracted, &[f]), vec![1]);
+    }
+
+    #[test]
+    fn inline_hunk_action_replaces_hunk_from_mod_copy() {
+        let mut library = library_without_disk();
+        let mod_text = "a = {\n\tbad_a = 1\n\tok = 2\n\tbad_b = 3\n}\n";
+        let fixed_text = "a = {\n\tgood_a = 1\n\tok = 2\n\tgood_b = 3\n}\n";
+        let mut state = State::new();
+        state.open = Some((0, 0));
+        state.mod_text = Some(mod_text.to_owned());
+        state.mod_pane = Some(code_editor::Content::with_text(mod_text));
+        state.review = Some(Review::new(fixed_text, mod_text, String::new(), None));
+
+        assert_eq!(state.review.as_ref().unwrap().diff.hunks.len(), 2);
+        let _ = state.update(&mut library, Message::InlineHunkAction(1));
+
+        let review = state.review.as_ref().unwrap();
+        assert_eq!(review.content.text(), "a = {\n\tbad_a = 1\n\tok = 2\n\tgood_b = 3\n}\n");
+        assert_eq!(review.diff.hunks.len(), 1);
+    }
+
+    #[test]
+    fn fix_stream_ignores_stale_runs_and_buffers_current() {
+        let mut library = library_without_disk();
+        let mut state = State::new();
+        state.open = Some((0, 0));
+        state.fixing = Some((0, 0));
+        state.fix_run = 2;
+
+        let _ = state.update(&mut library, Message::FixStream(1, ai::Progress::Thinking("stale".into())));
+        assert!(state.ai_thinking.is_empty());
+
+        let _ = state.update(&mut library, Message::FixStream(2, ai::Progress::Thinking("checking trigger".into())));
+        assert_eq!(state.ai_thinking.latest(), "checking trigger");
+
+        state.open = Some((0, 1));
+        let _ = state.update(&mut library, Message::FixStream(2, ai::Progress::Thinking("wrong item".into())));
+        assert_eq!(state.ai_thinking.latest(), "checking trigger");
     }
 }

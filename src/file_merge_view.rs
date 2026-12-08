@@ -22,6 +22,7 @@ use drukhal_core::settings::Settings;
 use iced::widget::{button, column, container, row, scrollable, space, text, text_editor, tooltip};
 use iced::{Background, Border, Element, Fill, Length, Task};
 
+use crate::clausewitz_highlight::{self, ClausewitzHighlighter, ClausewitzSettings};
 use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use crate::merge_all_view::{describe, patch_context, push_thinking, tail};
@@ -912,6 +913,8 @@ impl State {
             .wrapping(text::Wrapping::None)
             .padding(10)
             .height(Fill)
+            .line_numbers(true)
+            .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
             .style(move |_, _| text_editor::Style {
                 background: Background::Color(c(p.window)),
                 border: Border {
@@ -923,7 +926,8 @@ impl State {
                 value: c(p.on_window),
                 selection: c(p.secondary),
             });
-        let editor = if self.can_edit() { editor.on_action(Message::Edit) } else { editor };
+        let editor = if self.can_edit() { editor.on_action(Message::Edit) } else { editor }
+            .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
         section = section.push(container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)));
         container(section.height(Fill)).width(Fill).height(Length::FillPortion(3)).into()
     }

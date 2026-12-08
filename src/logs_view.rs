@@ -7,7 +7,7 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use drukhal_core::merge::ai::{self, CancelToken, Provider};
 use drukhal_core::merge::file_merge;
@@ -17,12 +17,16 @@ use drukhal_core::merge_dialog;
 use drukhal_core::mods::archive;
 use drukhal_core::paradox::error_log::{self, Entry, Group, Kind, Report};
 use drukhal_core::paradox::suggest::{self, HarmlessSuggestion, NoteSuggestion};
+use iced::futures::SinkExt;
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor};
-use iced::{Background, Color, Element, Fill, Shadow, Task, Vector};
+use iced::{Background, Border, Color, Element, Fill, Shadow, Task, Vector};
 
+use crate::clausewitz_highlight::{self, ClausewitzHighlighter, ClausewitzSettings};
+use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, c, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, c, ghost, icon, icons, pill, surface};
+use crate::tool_ui::{self, AiThinking};
 
 /// What the AI said about one error, or why it couldn't.
 struct Answer {
@@ -56,11 +60,12 @@ pub struct Draft {
 /// The fix being reviewed before it goes into the merged patch.
 struct Fix {
     target: Target,
-    editor: text_editor::Content,
+    editor: code_editor::Content,
     notes: String,
     rejected: Option<String>,
     /// Still waiting for the AI.
     working: bool,
+    stopping: bool,
     /// Why saving failed, if it did.
     error: Option<String>,
     /// The player explicitly accepted a result that failed validation.
@@ -69,6 +74,7 @@ struct Fix {
     by_hand: bool,
     /// Which request opened this fix; an AI answer for another one is stale.
     run: u64,
+    thinking: AiThinking,
 }
 
 /// Whether an AI answer for request `run` belongs to the fix that is open.
@@ -120,8 +126,11 @@ pub enum Message {
     Explained(String, Result<String, String>),
     FixStart(usize, usize),
     FixByHand(usize, usize),
+    FixStream(u64, ai::Progress),
     FixReady(u64, Box<Result<Draft, String>>),
     FixStop,
+    ToggleFixThinking,
+    FixThinkingScrolled(bool),
     FixUseAnyway,
     FixEdit(text_editor::Action),
     FixSave,
@@ -198,7 +207,7 @@ impl State {
                 Task::none()
             }
             Message::Explain(group, entry) => {
-                if library.settings.ready_provider().is_none() {
+                if library.settings.ready_provider().is_none() && !library.settings.key_in_keyring {
                     notice = Some((t!("Add an AI provider in Settings to have errors explained"), true));
                     Task::none()
                 } else {
@@ -217,10 +226,10 @@ impl State {
                 Task::none()
             }
             Message::FixStart(group, entry) => {
-                let Some(provider) = library.settings.ready_provider() else {
+                if library.settings.ready_provider().is_none() && !library.settings.key_in_keyring {
                     notice = Some((t!("Add an AI provider in Settings to have errors fixed"), true));
                     return (Task::none(), notice);
-                };
+                }
                 let Some(target) = self.target(library, group, entry) else {
                     notice = Some((t!("This error doesn't point at an object that can be fixed"), true));
                     return (Task::none(), notice);
@@ -231,32 +240,62 @@ impl State {
                 };
                 let cancel = CancelToken::new();
                 let job_cancel = cancel.clone();
+                let settings = library.settings.clone();
                 self.fix_runs += 1;
                 let run = self.fix_runs;
+                let mut thinking = AiThinking::default();
+                let _ = thinking.start();
                 self.fix = Some(Fix {
                     target: target.clone(),
-                    editor: text_editor::Content::with_text(""),
+                    editor: code_editor::Content::with_text(""),
                     notes: String::new(),
                     rejected: None,
                     working: true,
+                    stopping: false,
                     error: None,
                     accepted: false,
                     by_hand: false,
                     run,
+                    thinking,
                 });
                 self.fix_cancel = Some(cancel);
-                Task::perform(
-                    async move { tokio::task::spawn_blocking(move || fix_with_ai(&provider, &target, &message, &job_cancel)).await },
-                    move |result| {
-                        Message::FixReady(
-                            run,
-                            Box::new(match result {
-                                Ok(result) => result,
-                                Err(_) => Err(t!("The request failed unexpectedly").to_owned()),
-                            }),
-                        )
+                let (tx, rx) = std::sync::mpsc::channel::<ai::Progress>();
+                Task::stream(iced::stream::channel(
+                    32,
+                    move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+                        let job = tokio::task::spawn_blocking(move || {
+                            let settings = settings.with_keyring().settings;
+                            let provider = settings
+                                .ready_provider()
+                                .ok_or_else(|| t!("Add an AI provider in Settings to have errors fixed"))?;
+                            ai::set_instructions(&settings.ai_instructions);
+                            fix_with_ai(&provider, &target, &message, &job_cancel, &mut |p| {
+                                let _ = tx.send(p);
+                            })
+                        });
+                        loop {
+                            match rx.try_recv() {
+                                Ok(progress) => {
+                                    let _ = out.send(Message::FixStream(run, progress)).await;
+                                    continue;
+                                }
+                                Err(std::sync::mpsc::TryRecvError::Empty) | Err(std::sync::mpsc::TryRecvError::Disconnected) => {}
+                            }
+                            if job.is_finished() {
+                                break;
+                            }
+                            tokio::time::sleep(Duration::from_millis(25)).await;
+                        }
+                        while let Ok(progress) = rx.try_recv() {
+                            let _ = out.send(Message::FixStream(run, progress)).await;
+                        }
+                        let result = match job.await {
+                            Ok(result) => result,
+                            Err(_) => Err(t!("The request failed unexpectedly").to_owned()),
+                        };
+                        let _ = out.send(Message::FixReady(run, Box::new(result))).await;
                     },
-                )
+                ))
             }
             Message::FixByHand(group, entry) => {
                 let Some(target) = self.target(library, group, entry) else {
@@ -266,15 +305,28 @@ impl State {
                 self.fix_runs += 1;
                 self.fix = Some(Fix {
                     run: self.fix_runs,
-                    editor: text_editor::Content::with_text(&target.mod_text),
+                    editor: code_editor::Content::with_text(&target.mod_text),
                     target,
                     notes: t!("Change the copy below, then save it to the merged patch. Rescan to see what's left."),
                     rejected: None,
                     working: false,
+                    stopping: false,
                     error: None,
                     accepted: false,
                     by_hand: true,
+                    thinking: AiThinking::default(),
                 });
+                Task::none()
+            }
+            Message::FixStream(run, progress) => {
+                if let Some(fix) = &mut self.fix
+                    && fix.run == run
+                {
+                    fix.thinking.push(progress);
+                    if fix.thinking.expanded && !fix.thinking.detached {
+                        return (tool_ui::snap_to_end(fix_thinking_id()), notice);
+                    }
+                }
                 Task::none()
             }
             Message::FixReady(run, result) => {
@@ -286,22 +338,26 @@ impl State {
                 if cancelled {
                     if let Some(fix) = &mut self.fix {
                         fix.working = false;
+                        fix.stopping = false;
                         fix.error = Some(t!("Fix stopped"));
                     }
                     return (Task::none(), notice);
                 }
                 match *result {
                     Ok(draft) => {
+                        let thinking = self.fix.take().map(|f| f.thinking).unwrap_or_default();
                         let mut fix = Fix {
                             target: draft.target,
-                            editor: text_editor::Content::with_text(&draft.script),
+                            editor: code_editor::Content::with_text(&draft.script),
                             notes: draft.notes,
                             rejected: draft.rejected,
                             working: false,
+                            stopping: false,
                             error: None,
                             accepted: false,
                             by_hand: false,
                             run,
+                            thinking,
                         };
                         if fix.rejected.is_some() {
                             // A rejected answer is a draft to correct, not the fix.
@@ -312,6 +368,7 @@ impl State {
                     Err(e) => {
                         if let Some(fix) = &mut self.fix {
                             fix.working = false;
+                            fix.stopping = false;
                             fix.error = Some(e);
                         }
                     }
@@ -321,7 +378,26 @@ impl State {
             Message::FixStop => {
                 if let Some(cancel) = &self.fix_cancel {
                     cancel.cancel();
+                    if let Some(fix) = &mut self.fix {
+                        fix.stopping = true;
+                    }
                     notice = Some((t!("Stopping the fix…"), false));
+                }
+                Task::none()
+            }
+            Message::ToggleFixThinking => {
+                if let Some(fix) = &mut self.fix {
+                    fix.thinking.expanded = !fix.thinking.expanded;
+                    if fix.thinking.expanded {
+                        fix.thinking.detached = false;
+                        return (tool_ui::snap_to_end(fix_thinking_id()), notice);
+                    }
+                }
+                Task::none()
+            }
+            Message::FixThinkingScrolled(at_end) => {
+                if let Some(fix) = &mut self.fix {
+                    fix.thinking.detached = !at_end;
                 }
                 Task::none()
             }
@@ -487,9 +563,9 @@ impl State {
 
     /// Asks the AI what an error means, sending the file around it.
     fn explain(&mut self, library: &Library, group: usize, entry: usize) -> Task<Message> {
-        let Some(provider) = library.settings.ready_provider() else {
+        if library.settings.ready_provider().is_none() && !library.settings.key_in_keyring {
             return Task::none();
-        };
+        }
         let Some(entry) = self.report.groups.get(group).and_then(|g| g.entries.get(entry)) else {
             return Task::none();
         };
@@ -513,21 +589,28 @@ impl State {
             });
         let mod_name = self.report.groups[group].mod_id.as_ref().map(|_| self.report.groups[group].label.clone());
         let game_version = library.game_version().map(str::to_owned);
+        let settings = library.settings.clone();
         self.explaining = Some(message.clone());
         let key = message.clone();
         Task::perform(
             async move {
                 tokio::task::spawn_blocking(move || {
+                    let settings = settings.with_keyring().settings;
+                    let provider = settings
+                        .ready_provider()
+                        .ok_or_else(|| t!("Add an AI provider in Settings to have errors explained"))?;
+                    ai::set_instructions(&settings.ai_instructions);
                     let question = ai::ErrorQuestion {
                         message: &message,
                         mod_name: mod_name.as_deref(),
                         game_version: game_version.as_deref(),
                         file: excerpt.as_ref().map(|(f, t)| (f.as_str(), t.as_str())),
                     };
-                    ai::explain(&provider, &question, &mut |_| {}).map(|m| m.notes)
+                    ai::explain(&provider, &question, &mut |_| {})
+                        .map(|m| m.notes)
+                        .map_err(|e| tf!("Couldn't get an explanation: {error}", error = e))
                 })
                 .await
-                .map(|r| r.map_err(|e| tf!("Couldn't get an explanation: {error}", error = e)))
                 .unwrap_or_else(|_| Err(t!("Couldn't get an explanation").to_owned()))
             },
             move |result| Message::Explained(key.clone(), result),
@@ -815,7 +898,7 @@ fn quiet<'a>(p: &'a Palette, label: String, glyph: &'static [u8], message: Messa
 
 /// Asks the AI for a corrected copy of the object; the check is the same one
 /// merged objects go through.
-fn fix_with_ai(provider: &Provider, target: &Target, message: &str, cancel: &CancelToken) -> Result<Draft, String> {
+fn fix_with_ai(provider: &Provider, target: &Target, message: &str, cancel: &CancelToken, on: &mut dyn FnMut(ai::Progress)) -> Result<Draft, String> {
     let mod_copy = Source {
         label: target.mod_name.clone(),
         file: target.mod_file.clone(),
@@ -823,28 +906,8 @@ fn fix_with_ai(provider: &Provider, target: &Target, message: &str, cancel: &Can
     };
     let check = |text: &str| merge_dialog::validate(&target.category, &target.key, text);
     let checked = match &target.game {
-        Some(game) => ai::repair_checked_cancellable(
-            provider,
-            &target.category,
-            &target.key,
-            game,
-            &mod_copy,
-            message,
-            &check,
-            Some(cancel),
-            &mut |_| {},
-        )?,
-        None => ai::repair_own_checked_cancellable(
-            provider,
-            &target.category,
-            &target.key,
-            &mod_copy,
-            message,
-            "",
-            &check,
-            Some(cancel),
-            &mut |_| {},
-        )?,
+        Some(game) => ai::repair_checked_cancellable(provider, &target.category, &target.key, game, &mod_copy, message, &check, Some(cancel), on)?,
+        None => ai::repair_own_checked_cancellable(provider, &target.category, &target.key, &mod_copy, message, "", &check, Some(cancel), on)?,
     };
     let rejected = match &checked.script {
         Ok(_) => None,
@@ -940,6 +1003,10 @@ fn prepare_save(target: &Target, text: &str) -> Result<(String, Vec<Print>), Str
     Ok((script, prints))
 }
 
+fn fix_thinking_id() -> iced::widget::Id {
+    iced::widget::Id::new("logs-fix-thinking")
+}
+
 /// The fix as the AI left it, to correct and save.
 fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
     let intro = if fix.target.game.is_some() {
@@ -991,7 +1058,41 @@ fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
         if let Some(error) = &fix.error {
             body = body.push(text(error.as_str()).size(12).color(c(p.error)));
         }
-        body = body.push(text_editor(&fix.editor).on_action(Message::FixEdit).padding(10).height(Fill).font(MONO));
+        let editor = code_editor(&fix.editor)
+            .on_action(Message::FixEdit)
+            .font(MONO)
+            .size(12.5)
+            .wrapping(iced::widget::text::Wrapping::None)
+            .padding(10)
+            .height(Fill)
+            .line_numbers(true)
+            .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
+            .style(move |_, _| text_editor::Style {
+                background: Background::Color(c(p.window)),
+                border: Border {
+                    radius: 20.0.into(),
+                    width: 1.0,
+                    color: alpha(p.outline, 0.4),
+                },
+                placeholder: c(p.muted),
+                value: c(p.on_window),
+                selection: c(p.secondary),
+            })
+            .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
+        body = body.push(container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)));
+    }
+    if let Some(thinking) = tool_ui::reasoning_pane(
+        p,
+        &fix.thinking,
+        fix.working,
+        fix.stopping,
+        fix_thinking_id(),
+        t!("AI fix finished"),
+        Message::ToggleFixThinking,
+        None,
+        Message::FixThinkingScrolled,
+    ) {
+        body = body.push(thinking);
     }
     let buttons: Element<'a, Message> = if fix.working {
         row![
@@ -1143,14 +1244,16 @@ mod tests {
     fn a_late_ai_answer_does_not_replace_a_hand_edit_opened_after_it() {
         let by_hand = Fix {
             target: target(None),
-            editor: text_editor::Content::with_text("building_lab = { cost = { a = 2 } }"),
+            editor: code_editor::Content::with_text("building_lab = { cost = { a = 2 } }"),
             notes: String::new(),
             rejected: None,
             working: false,
+            stopping: false,
             error: None,
             accepted: false,
             by_hand: true,
             run: 2,
+            thinking: AiThinking::default(),
         };
 
         assert!(!is_current(Some(&by_hand), 1));

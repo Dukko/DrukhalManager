@@ -413,13 +413,13 @@ impl Library {
     /// Applies the keyring's answer from start-up: the AI key isn't in the
     /// settings file, so the UI asks to set it up again until this fills it.
     /// Keeps whatever the user changed in Preferences while it was answering.
-    pub fn apply_keyring(&mut self, found: Keyring) {
-        if found.settings.key_in_keyring && secrets::kind(&self.settings.provider) == secrets::kind(&found.settings.provider) {
+    pub fn apply_keyring(&mut self, mut found: Keyring) {
+        let found_key = settings::api_key_mut(&mut found.settings.provider).trim().to_owned();
+        if found.settings.key_in_keyring && !found_key.is_empty() && secrets::kind(&self.settings.provider) == secrets::kind(&found.settings.provider) {
             self.settings.key_in_keyring = true;
             let live_key = settings::api_key_mut(&mut self.settings.provider);
             if live_key.is_empty() {
-                let mut found_provider = found.settings.provider;
-                *live_key = std::mem::take(settings::api_key_mut(&mut found_provider));
+                *live_key = found_key;
             }
         }
         if found.moved_steam_key.as_ref().is_some_and(|moved| self.settings.steam_key == *moved) {
@@ -1446,6 +1446,14 @@ mod tests {
             "must not apply OpenRouter keyring token after switching origin"
         );
         assert!(!switched.settings.key_in_keyring);
+    }
+
+    #[test]
+    fn apply_keyring_ignores_empty_keyring_result() {
+        let mut library = library_in(&std::env::temp_dir());
+        library.apply_keyring(answer(Provider::claude(""), true));
+        assert!(!library.settings.key_in_keyring);
+        assert!(library.settings.ready_provider().is_none());
     }
 
     #[test]

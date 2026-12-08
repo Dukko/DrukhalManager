@@ -43,6 +43,7 @@ use iced::keyboard;
 use iced::widget::{button, column, container, mouse_area, opaque, row, scrollable, space, stack, text, text_editor, text_input};
 use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector};
 
+use crate::clausewitz_highlight::{self, ClausewitzHighlighter, ClausewitzSettings};
 use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use crate::palette::{Palette, Rgb};
@@ -3060,6 +3061,8 @@ impl State {
             .wrapping(text::Wrapping::None)
             .padding(10)
             .height(Fill)
+            .line_numbers(true)
+            .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
             .style(move |_, _| text_editor::Style {
                 background: Background::Color(c(p.container_low)),
                 border: Border {
@@ -3070,7 +3073,8 @@ impl State {
                 placeholder: c(p.muted),
                 value: c(p.on_window),
                 selection: c(p.secondary),
-            });
+            })
+            .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
         let right = column![
             column![
                 text(comparison.right.source_label.as_str()).size(14),

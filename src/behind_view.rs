@@ -11,6 +11,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, mpsc};
+use std::time::Duration;
 
 use drukhal_core::diff::{self, Diff};
 use drukhal_core::merge::ai::{self, CancelToken, Estimate, MergedScript, Price, Provider, Versions};
@@ -27,12 +28,13 @@ use iced::futures::SinkExt;
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, tooltip};
 use iced::{Background, Border, Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard};
 
+use crate::clausewitz_highlight::{self, ClausewitzHighlighter, ClausewitzSettings};
 use crate::code_editor::{self, code_editor};
 use crate::conflicts_view::{clamp_top, counterpart, normalized, rebuilt};
 use crate::library::Library;
 use crate::palette::Palette;
 use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
-use crate::tool_ui::{code_pane, note, placeholder};
+use crate::tool_ui::{self, AiThinking, code_pane, note, placeholder};
 
 /// Everything the view needs from a scan, worked out off the UI thread.
 #[derive(Debug, Default)]
@@ -378,6 +380,8 @@ pub struct State {
     warnings: Vec<String>,
     error: Option<String>,
     busy: bool,
+    ai_run: u64,
+    ai_thinking: AiThinking,
     /// Inline scripts brought forward with the selected object's update.
     scripts: Vec<MergedScript>,
     /// The single-object AI update, stopped by its Stop button.
@@ -427,8 +431,11 @@ pub enum Message {
     /// Repairs misplaced braces in the editor.
     MenuLint,
     UpdateAi,
-    AiDone(usize, Result<AiDone, String>),
+    AiStream(usize, u64, ai::Progress),
+    AiDone(usize, u64, Result<AiDone, String>),
     StopAi,
+    ToggleThinking,
+    ThinkingScrolled(bool),
     /// Save a result validation rejected, after the player asks for it.
     UseAnyway,
     UseModVersion,
@@ -442,6 +449,7 @@ pub enum Message {
     StepChange(isize),
     /// Copies the selected difference from the mod's copy into the editor.
     TakeChange,
+    InlineHunkAction(usize),
     MergeTool,
     MergeToolDone(usize, String, Result<Option<String>, String>),
     CopyReport,
@@ -540,6 +548,8 @@ impl State {
             warnings: Vec::new(),
             error: None,
             busy: false,
+            ai_run: 0,
+            ai_thinking: AiThinking::default(),
             scripts: Vec::new(),
             cancel: None,
             stopping: false,
@@ -569,6 +579,8 @@ impl State {
         self.warnings.clear();
         self.error = None;
         self.busy = false;
+        self.ai_run = self.ai_run.wrapping_add(1);
+        self.ai_thinking.clear();
         self.scripts.clear();
         if let Some(cancel) = self.cancel.take() {
             cancel.cancel();
@@ -635,6 +647,7 @@ impl State {
                 | Message::Step(_)
                 | Message::StepChange(_)
                 | Message::TakeChange
+                | Message::InlineHunkAction(_)
                 | Message::UpdateAi
                 | Message::MergeTool
                 | Message::Save
@@ -649,7 +662,12 @@ impl State {
             return (Task::none(), None);
         }
         // The hidden editor isn't the comparison on show.
-        if self.show_game_changes && matches!(message, Message::MenuLint | Message::Save | Message::UpdateAi | Message::MergeTool) {
+        if self.show_game_changes
+            && matches!(
+                message,
+                Message::MenuLint | Message::Save | Message::UpdateAi | Message::MergeTool | Message::InlineHunkAction(_)
+            )
+        {
             return (Task::none(), None);
         }
         let task = match message {
@@ -803,6 +821,19 @@ impl State {
                 }
                 Task::none()
             }
+            Message::InlineHunkAction(line) => {
+                if self.busy || self.show_game_changes {
+                    return (Task::none(), None);
+                }
+                if let (Some(hunk), Some(editor), Some(mod_text)) = (self.diff.hunks.iter().position(|h| h.right.contains(&line)), &self.editor, &self.mod_text)
+                    && let Some(taken) = take_change(&editor.text(), mod_text, hunk)
+                {
+                    self.set_editor(&taken);
+                    self.change = (!self.diff.hunks.is_empty()).then(|| hunk.min(self.diff.hunks.len() - 1));
+                    self.scroll_along(Pane::Editor);
+                }
+                Task::none()
+            }
             Message::MergeTool => {
                 let (task, found) = self.merge_tool(library);
                 notice = found;
@@ -900,7 +931,19 @@ impl State {
                 Task::none()
             }
             Message::UpdateAi => self.update_ai(library),
-            Message::AiDone(index, result) => {
+            Message::AiStream(index, run, progress) => {
+                if index == self.selected && run == self.ai_run {
+                    self.ai_thinking.push(progress);
+                    if self.ai_thinking.expanded && !self.ai_thinking.detached {
+                        return (tool_ui::snap_to_end(thinking_id()), None);
+                    }
+                }
+                Task::none()
+            }
+            Message::AiDone(index, run, result) => {
+                if run != self.ai_run {
+                    return (Task::none(), None);
+                }
                 self.busy = false;
                 let cancelled = self.cancel.as_ref().is_some_and(CancelToken::is_cancelled);
                 self.cancel = None;
@@ -931,6 +974,19 @@ impl State {
                     self.stopping = true;
                     notice = Some((t!("Stopping the update…"), false));
                 }
+                Task::none()
+            }
+            Message::ToggleThinking => {
+                self.ai_thinking.expanded = !self.ai_thinking.expanded;
+                if self.ai_thinking.expanded {
+                    self.ai_thinking.detached = false;
+                    tool_ui::snap_to_end(thinking_id())
+                } else {
+                    Task::none()
+                }
+            }
+            Message::ThinkingScrolled(at_end) => {
+                self.ai_thinking.detached = !at_end;
                 Task::none()
             }
             Message::UseAnyway => {
@@ -1145,6 +1201,7 @@ impl State {
         self.notes.clear();
         self.warnings.clear();
         self.error = None;
+        self.ai_thinking.clear();
         self.scripts.clear();
         self.problem = None;
         self.confirmed = false;
@@ -1185,6 +1242,7 @@ impl State {
         self.scripts.clear();
         self.problem = None;
         self.confirmed = false;
+        self.ai_thinking.clear();
     }
 
     fn clear_panes(&mut self) {
@@ -1449,23 +1507,44 @@ impl State {
         let settings = library.settings.clone();
         let cancel = CancelToken::new();
         let job_cancel = cancel.clone();
+        let run = self.ai_thinking.start();
+        self.ai_run = run;
         self.busy = true;
         self.error = None;
         self.cancel = Some(cancel);
         self.stopping = false;
-        Task::perform(
-            async move {
-                tokio::task::spawn_blocking(move || {
+        let (tx, rx) = mpsc::channel::<ai::Progress>();
+        Task::stream(iced::stream::channel(
+            32,
+            move |mut out: iced::futures::channel::mpsc::Sender<Message>| async move {
+                let job = tokio::task::spawn_blocking(move || {
                     let settings = settings.with_keyring().settings;
                     let provider = settings.ready_provider().ok_or_else(|| t!("Set up an AI provider in the settings first"))?;
                     ai::set_instructions(&settings.ai_instructions);
-                    job.run(&provider, Some(&job_cancel), &mut |_| {})
-                })
-                .await
-                .unwrap_or_else(|_| Err(t!("The update failed")))
+                    job.run(&provider, Some(&job_cancel), &mut |p| {
+                        let _ = tx.send(p);
+                    })
+                });
+                loop {
+                    match rx.try_recv() {
+                        Ok(progress) => {
+                            let _ = out.send(Message::AiStream(index, run, progress)).await;
+                            continue;
+                        }
+                        Err(mpsc::TryRecvError::Empty) | Err(mpsc::TryRecvError::Disconnected) => {}
+                    }
+                    if job.is_finished() {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(25)).await;
+                }
+                while let Ok(progress) = rx.try_recv() {
+                    let _ = out.send(Message::AiStream(index, run, progress)).await;
+                }
+                let result = job.await.unwrap_or_else(|_| Err(t!("The update failed")));
+                let _ = out.send(Message::AiDone(index, run, result)).await;
             },
-            move |result| Message::AiDone(index, result),
-        )
+        ))
     }
 
     /// Reads every mod copy, works out the estimates, and opens the
@@ -1815,14 +1894,34 @@ impl State {
                 (Some(was_pane), Some(now_pane)) => {
                     let was_tints = tints(&self.game_diff, was_pane.line_count(), false, None);
                     let now_tints = tints(&self.game_diff, now_pane.line_count(), true, None);
+                    let was_bars = tool_ui::diff_gutter_bars(&self.game_diff, was_pane.line_count(), false, None, p);
+                    let now_bars = tool_ui::diff_gutter_bars(&self.game_diff, now_pane.line_count(), true, None, p);
                     row![
-                        container(pane(p, was_title.clone(), b.was.file.clone(), was_pane, was_tints, Pane::Was, |a| {
-                            Message::GamePaneAction(0, a)
-                        }))
+                        container(pane(
+                            p,
+                            was_title.clone(),
+                            b.was.file.clone(),
+                            was_pane,
+                            was_tints,
+                            was_bars,
+                            Vec::new(),
+                            false,
+                            Pane::Was,
+                            |a| Message::GamePaneAction(0, a),
+                        ))
                         .width(Length::FillPortion(1)),
-                        container(pane(p, now_title.clone(), now.file.clone(), now_pane, now_tints, Pane::Now, |a| {
-                            Message::GamePaneAction(1, a)
-                        }))
+                        container(pane(
+                            p,
+                            now_title.clone(),
+                            now.file.clone(),
+                            now_pane,
+                            now_tints,
+                            now_bars,
+                            Vec::new(),
+                            false,
+                            Pane::Now,
+                            |a| Message::GamePaneAction(1, a),
+                        ))
                         .width(Length::FillPortion(1)),
                     ]
                     .spacing(12)
@@ -1835,6 +1934,13 @@ impl State {
                 (Some(mod_pane), Some(editor)) => {
                     let mod_tints = tints(&self.diff, mod_pane.line_count(), true, self.change);
                     let edit_tints = tints(&self.diff, editor.line_count(), false, self.change);
+                    let mod_bars = tool_ui::diff_gutter_bars(&self.diff, mod_pane.line_count(), true, self.change, p);
+                    let edit_bars = tool_ui::diff_gutter_bars(&self.diff, editor.line_count(), false, self.change, p);
+                    let mod_inline = if self.busy {
+                        Vec::new()
+                    } else {
+                        tool_ui::diff_inline_actions(&self.diff, mod_pane.line_count(), p)
+                    };
                     let title = if saved { t!("Updated in the merged patch") } else { t!("Updated copy") };
                     row![
                         container(pane(
@@ -1843,11 +1949,26 @@ impl State {
                             b.file.clone(),
                             mod_pane,
                             mod_tints,
+                            mod_bars,
+                            mod_inline,
+                            !self.busy,
                             Pane::Mod,
-                            Message::ModPaneAction
+                            Message::ModPaneAction,
                         ))
                         .width(Length::FillPortion(1)),
-                        container(pane(p, title, now.file.clone(), editor, edit_tints, Pane::Editor, Message::EditorAction)).width(Length::FillPortion(1)),
+                        container(pane(
+                            p,
+                            title,
+                            now.file.clone(),
+                            editor,
+                            edit_tints,
+                            edit_bars,
+                            Vec::new(),
+                            false,
+                            Pane::Editor,
+                            Message::EditorAction,
+                        ))
+                        .width(Length::FillPortion(1)),
                     ]
                     .spacing(12)
                     .height(Fill)
@@ -1971,7 +2092,21 @@ impl State {
         if has_mod && !self.show_game_changes {
             page = page.push(self.change_bar(p));
         }
-        page.push(body).push(actions).into()
+        page = page.push(body);
+        if let Some(thinking) = tool_ui::reasoning_pane(
+            p,
+            &self.ai_thinking,
+            self.busy,
+            self.stopping,
+            thinking_id(),
+            t!("AI update finished"),
+            Message::ToggleThinking,
+            Some(Message::StopAi),
+            Message::ThinkingScrolled,
+        ) {
+            page = page.push(thinking);
+        }
+        page.push(actions).into()
     }
 
     /// Steps through the differences and takes the selected one.
@@ -2293,6 +2428,8 @@ impl State {
             .wrapping(text::Wrapping::None)
             .padding(10)
             .height(Fill)
+            .line_numbers(true)
+            .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
             .style(move |_, _| text_editor::Style {
                 background: Background::Color(c(p.window)),
                 border: Border {
@@ -2303,7 +2440,8 @@ impl State {
                 placeholder: c(p.muted),
                 value: c(p.on_window),
                 selection: c(p.secondary),
-            });
+            })
+            .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
         let right = column![
             column![
                 text(comparison.right.source_label.as_str()).size(14),
@@ -2403,14 +2541,22 @@ fn tip<'a>(p: &'a Palette, content: impl Into<Element<'a, Message>>, label: Stri
     .into()
 }
 
+fn thinking_id() -> iced::widget::Id {
+    iced::widget::Id::new("behind-thinking")
+}
+
 /// One version of the text in a read-only or editable code editor, with a
 /// background behind the lines that differ.
+#[allow(clippy::too_many_arguments)]
 fn pane<'a>(
     p: &'a Palette,
     title: String,
     subtitle: String,
     content: &'a code_editor::Content,
     lines: Vec<Tint>,
+    bars: Vec<Option<Color>>,
+    inline_actions: Vec<Option<code_editor::InlineAction>>,
+    allow_inline: bool,
     which: Pane,
     on_action: impl Fn(text_editor::Action) -> Message + 'a,
 ) -> Element<'a, Message> {
@@ -2429,6 +2575,10 @@ fn pane<'a>(
         .wrapping(text::Wrapping::None)
         .padding(10)
         .height(Fill)
+        .line_numbers(true)
+        .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
+        .gutter_bars(bars)
+        .inline_actions(inline_actions)
         .style(move |_, _| text_editor::Style {
             background: Background::Color(c(p.window)),
             border: Border {
@@ -2441,6 +2591,12 @@ fn pane<'a>(
             selection: c(p.secondary),
         })
         .line_backgrounds(lines.into_iter().map(|tint| tint.color(p)).collect());
+    let editor = if allow_inline {
+        editor.on_inline_action(Message::InlineHunkAction)
+    } else {
+        editor
+    }
+    .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
     column![
         column![text(title).size(14), text(subtitle).font(MONO).size(11).color(c(p.muted))].spacing(2),
         container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)),
@@ -3241,5 +3397,34 @@ mod tests {
 
         assert!(state.diff.hunks.is_empty());
         assert_eq!(state.change, None);
+    }
+
+    #[test]
+    fn inline_hunk_action_copies_mod_change_into_editor() {
+        let mut library = library_without_disk();
+        let mut state = State::new();
+        let mod_text = "a\nB\nc\nD\n";
+        state.mod_text = Some(mod_text.into());
+        state.mod_pane = Some(code_editor::Content::with_text(mod_text));
+        state.set_editor("a\nb\nc\nd\n");
+        assert_eq!(state.diff.hunks.len(), 2);
+
+        let _ = state.update(&mut library, Message::InlineHunkAction(1));
+
+        assert_eq!(state.editor.as_ref().unwrap().text(), "a\nB\nc\nd\n");
+        assert_eq!(state.diff.hunks.len(), 1);
+    }
+
+    #[test]
+    fn ai_stream_ignores_stale_runs_and_buffers_current() {
+        let mut library = library_without_disk();
+        let mut state = State::new();
+        state.ai_run = 3;
+
+        let _ = state.update(&mut library, Message::AiStream(0, 2, ai::Progress::Thinking("old".into())));
+        assert!(state.ai_thinking.is_empty());
+
+        let _ = state.update(&mut library, Message::AiStream(0, 3, ai::Progress::Thinking("merging".into())));
+        assert_eq!(state.ai_thinking.latest(), "merging");
     }
 }

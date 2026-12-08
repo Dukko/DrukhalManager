@@ -3,7 +3,7 @@
 //! Everything this sheet changes comes from `drukhal-core`'s settings.
 
 use std::collections::BTreeSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use drukhal_core::diagnostics;
 use drukhal_core::merge::ai::{self, Provider};
@@ -210,13 +210,22 @@ pub enum Kind {
     Other,
 }
 
+fn api_key(provider: &Provider) -> &str {
+    match provider {
+        Provider::Anthropic { api_key, .. } | Provider::OpenAiCompatible { api_key, .. } => api_key,
+    }
+}
+
 /// The settings being edited, as text until saved.
 pub struct Draft {
     tab: Tab,
     kind: Kind,
     api_key: String,
-    /// Whether a key is already saved in the keyring for the provider.
-    key_saved: bool,
+    key_touched: bool,
+    initial_secret_kind: String,
+    initial_key_in_keyring: bool,
+    initial_has_file_key: bool,
+    probed_keyring: Option<(String, bool)>,
     model: String,
     base_url: String,
     data_dir: String,
@@ -260,6 +269,7 @@ pub enum Message {
     Tab(Tab),
     Kind(Kind),
     ApiKey(String),
+    AiKeyProbed(String, bool),
     Model(String),
     BaseUrl(String),
     DataDir(String),
@@ -316,10 +326,13 @@ impl Draft {
     pub fn new(library: &Library) -> Self {
         let s = &library.settings;
         let kind = kind_of(&s.provider);
-        let (api_key, model, base_url) = match &s.provider {
-            Provider::Anthropic { api_key, model } => (api_key.clone(), model.clone(), String::new()),
-            Provider::OpenAiCompatible { base_url, model, api_key } => (api_key.clone(), model.clone(), base_url.clone()),
+        let (model, base_url) = match &s.provider {
+            Provider::Anthropic { model, .. } => (model.clone(), String::new()),
+            Provider::OpenAiCompatible { base_url, model, .. } => (model.clone(), base_url.clone()),
         };
+        let initial_secret_kind = drukhal_core::secrets::kind(&s.provider);
+        let initial_key_in_keyring = s.key_in_keyring;
+        let initial_has_file_key = !s.key_in_keyring && !api_key(&s.provider).trim().is_empty();
         let path = |p: &Option<PathBuf>| p.as_ref().map(|p| p.display().to_string()).unwrap_or_default();
         let game_language = settings::game_language(&library.user_dir);
         let chosen = {
@@ -330,8 +343,12 @@ impl Draft {
         Self {
             tab: Tab::Game,
             kind,
-            api_key,
-            key_saved: s.key_in_keyring,
+            api_key: String::new(),
+            key_touched: false,
+            initial_secret_kind,
+            initial_key_in_keyring,
+            initial_has_file_key,
+            probed_keyring: None,
             model,
             base_url,
             data_dir: path(&s.game.data_dir),
@@ -373,6 +390,33 @@ impl Draft {
         }
     }
 
+    /// Keeps saved-key status accurate if startup keyring resolution finishes
+    /// while Preferences is open.
+    pub fn sync_from_keyring(&mut self, settings: &Settings) {
+        if drukhal_core::secrets::kind(&settings.provider) == self.initial_secret_kind {
+            self.initial_key_in_keyring = settings.key_in_keyring;
+            self.initial_has_file_key = !settings.key_in_keyring && !api_key(&settings.provider).trim().is_empty();
+        }
+    }
+
+    fn candidate_provider(&self) -> Provider {
+        match self.kind {
+            Kind::Claude => Provider::Anthropic {
+                api_key: String::new(),
+                model: self.model.trim().to_owned(),
+            },
+            Kind::OpenRouter | Kind::Other => Provider::OpenAiCompatible {
+                base_url: self.base_url.trim().to_owned(),
+                model: self.model.trim().to_owned(),
+                api_key: String::new(),
+            },
+        }
+    }
+
+    fn current_secret_kind(&self) -> String {
+        drukhal_core::secrets::kind(&self.candidate_provider())
+    }
+
     /// Reads the Steam key from the system keyring when the sheet opens, so
     /// a key saved there isn't shown as an empty field. Blocks on a possible
     /// unlock prompt, so it runs off the UI thread; a keyring that isn't
@@ -402,8 +446,10 @@ impl Draft {
             Message::Kind(kind) => {
                 if kind != self.kind {
                     self.kind = kind;
-                    self.api_key.clear();
-                    self.key_saved = false;
+                    if self.key_touched {
+                        self.api_key.clear();
+                        self.key_touched = false;
+                    }
                     match kind {
                         Kind::Claude => self.model = ai::builtin_claude_models().first().map(|m| m.id.clone()).unwrap_or_default(),
                         Kind::OpenRouter => {
@@ -417,16 +463,27 @@ impl Draft {
                             self.model.clear();
                         }
                     }
+                    let secret_kind = self.current_secret_kind();
+                    if secret_kind != self.initial_secret_kind {
+                        task = probe_ai_key(secret_kind);
+                    }
                 }
             }
-            Message::ApiKey(key) => self.api_key = key,
+            Message::ApiKey(key) => {
+                self.api_key = key;
+                self.key_touched = true;
+            }
+            Message::AiKeyProbed(kind, has) => {
+                self.probed_keyring = Some((kind, has));
+            }
             Message::Model(model) => self.model = model,
             Message::BaseUrl(url) => {
-                if drukhal_core::merge::ai::normalized_origin(&self.base_url) != drukhal_core::merge::ai::normalized_origin(&url) {
-                    self.api_key.clear();
-                    self.key_saved = false;
-                }
+                let old_kind = self.current_secret_kind();
                 self.base_url = url;
+                let new_kind = self.current_secret_kind();
+                if new_kind != old_kind && new_kind != self.initial_secret_kind {
+                    task = probe_ai_key(new_kind);
+                }
             }
             Message::DataDir(dir) => self.data_dir = dir,
             Message::Executable(exe) => self.executable = exe,
@@ -540,32 +597,36 @@ impl Draft {
     }
 
     fn save(&self, current: &Settings) -> Result<Saved, String> {
+        self.save_to(current, &settings::path(), drukhal_core::secrets::get, drukhal_core::secrets::set)
+    }
+
+    fn save_to(
+        &self,
+        current: &Settings,
+        path: &Path,
+        get_secret: impl Fn(&str) -> Result<Option<String>, String>,
+        set_secret: impl Fn(&str, &str) -> Result<(), String>,
+    ) -> Result<Saved, String> {
         let mut s = current.clone();
-        let key = self.api_key.trim().to_owned();
         let trimmed_base_url = self.base_url.trim().to_owned();
         if matches!(self.kind, Kind::OpenRouter | Kind::Other) && !trimmed_base_url.is_empty() {
             drukhal_core::merge::ai::validate_base_url(&trimmed_base_url)?;
         }
-        s.provider = match self.kind {
-            Kind::Claude => Provider::Anthropic {
-                api_key: String::new(),
-                model: self.model.trim().to_owned(),
-            },
-            Kind::OpenRouter | Kind::Other => Provider::OpenAiCompatible {
-                base_url: trimmed_base_url,
-                model: self.model.trim().to_owned(),
-                api_key: String::new(),
-            },
-        };
+        s.provider = self.candidate_provider();
         let new_kind = drukhal_core::secrets::kind(&s.provider);
         let origin_changed = new_kind != drukhal_core::secrets::kind(&current.provider);
+        let typed_key = self.api_key.trim().to_owned();
+        let current_key = api_key(&current.provider).trim().to_owned();
         let mut notice = t!("Settings saved");
-        if !key.is_empty() {
+        if !typed_key.is_empty() {
             // The keyring keeps the key; without one, the settings file does.
-            match drukhal_core::secrets::set(&new_kind, &key) {
-                Ok(()) => s.key_in_keyring = true,
+            match set_secret(&new_kind, &typed_key) {
+                Ok(()) => {
+                    *settings::api_key_mut(&mut s.provider) = typed_key;
+                    s.key_in_keyring = true;
+                }
                 Err(e) => {
-                    *settings::api_key_mut(&mut s.provider) = key;
+                    *settings::api_key_mut(&mut s.provider) = typed_key;
                     s.key_in_keyring = false;
                     notice = tf!(
                         "Settings saved. The keyring couldn't be reached ({error}), so the key is in the settings file, readable only by you.",
@@ -573,13 +634,34 @@ impl Draft {
                     );
                 }
             }
-        } else if !self.key_saved || origin_changed {
+        } else if !origin_changed {
+            if current.key_in_keyring {
+                s.key_in_keyring = true;
+                if !current_key.is_empty() {
+                    *settings::api_key_mut(&mut s.provider) = current_key;
+                }
+            } else if !current_key.is_empty() {
+                *settings::api_key_mut(&mut s.provider) = current_key;
+                s.key_in_keyring = false;
+            } else {
+                s.key_in_keyring = false;
+            }
+        } else {
             s.key_in_keyring = false;
+            if new_kind != "openai-compatible:invalid"
+                && let Ok(Some(found)) = get_secret(&new_kind)
+            {
+                let found = found.trim().to_owned();
+                if !found.is_empty() {
+                    *settings::api_key_mut(&mut s.provider) = found;
+                    s.key_in_keyring = true;
+                }
+            }
         }
         // The Steam key is changed only when something was typed.
         let steam = self.steam_key.trim().to_owned();
         if !steam.is_empty() && steam != current.steam_key {
-            match drukhal_core::secrets::set(drukhal_core::secrets::STEAM, &steam) {
+            match set_secret(drukhal_core::secrets::STEAM, &steam) {
                 Ok(()) => s.steam_key.clear(),
                 Err(e) => {
                     s.steam_key = steam;
@@ -602,11 +684,11 @@ impl Draft {
             skipped_version: self.skipped_version.clone(),
             prereleases: self.prereleases,
         };
-        let path = |t: &str| (!t.trim().is_empty()).then(|| PathBuf::from(t.trim()));
+        let path_opt = |t: &str| (!t.trim().is_empty()).then(|| PathBuf::from(t.trim()));
         let merged = self.merged_name.trim();
         s.game = GameOptions {
-            executable: path(&self.executable),
-            data_dir: path(&self.data_dir),
+            executable: path_opt(&self.executable),
+            data_dir: path_opt(&self.data_dir),
             launch_args: self.launch_args.trim().to_owned(),
             refresh_descriptors: self.refresh_descriptors,
             close_after_launch: self.close_after_launch,
@@ -618,10 +700,10 @@ impl Draft {
             skip_localisation: self.skip_localisation,
             merged_name: (collection::is_template(merged) && merged != collection::DEFAULT_TEMPLATE).then(|| merged.to_owned()),
             merge_to_zip: current.game.merge_to_zip,
-            extra_mod_dir: path(&self.extra_mod_dir),
+            extra_mod_dir: path_opt(&self.extra_mod_dir),
             merge_to_extra: self.merge_to_extra,
         };
-        s.save(&settings::path()).map_err(|e| tf!("Could not save settings: {error}", error = e))?;
+        s.save(path).map_err(|e| tf!("Could not save settings: {error}", error = e))?;
         let reload =
             s.game.data_dir != current.game.data_dir || s.game.executable != current.game.executable || s.game.extra_mod_dir != current.game.extra_mod_dir;
         Ok(Saved { settings: s, reload, notice })
@@ -894,8 +976,14 @@ impl Draft {
                 .on_press(Message::Kind(kind))
                 .style(move |_, s| crate::style::segment(p, on, false, s))
         };
-        let key_hint = if self.key_saved && self.api_key.is_empty() {
+        let cur = self.current_secret_kind();
+        let in_keyring = (cur == self.initial_secret_kind && self.initial_key_in_keyring)
+            || (cur != self.initial_secret_kind && self.probed_keyring.as_ref().is_some_and(|(k, has)| *k == cur && *has));
+        let in_file = cur == self.initial_secret_kind && self.initial_has_file_key;
+        let key_hint = if in_keyring && self.api_key.is_empty() {
             t!("A key is saved in the keyring; type a new one to replace it")
+        } else if in_file && self.api_key.is_empty() {
+            t!("A key is saved in the settings file; type a new one to replace it")
         } else {
             t!("API key")
         };
@@ -1240,9 +1328,54 @@ fn shortcuts_page<'a>(p: &'a Palette) -> Element<'a, Message> {
     .into()
 }
 
+fn probe_ai_key(secret_kind: String) -> Task<Message> {
+    if secret_kind == "openai-compatible:invalid" {
+        return Task::none();
+    }
+    let kind_for_msg = secret_kind.clone();
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || drukhal_core::secrets::get(&secret_kind).ok().flatten().is_some_and(|k| !k.trim().is_empty()))
+                .await
+                .unwrap_or(false)
+        },
+        move |has| Message::AiKeyProbed(kind_for_msg.clone(), has),
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::collections::HashMap;
+
+    fn test_library(settings: Settings) -> Library {
+        Library {
+            user_dir: std::env::temp_dir().join(format!("drukhal-pref-user-{}", std::process::id())),
+            backup_dir: std::env::temp_dir(),
+            collections_path: std::env::temp_dir().join(format!("drukhal-pref-coll-{}.json", std::process::id())),
+            settings_path: std::env::temp_dir().join(format!("drukhal-pref-set-{}.json", std::process::id())),
+            game: None,
+            settings,
+            collections: drukhal_core::mods::collections::Collections::starting_with(Vec::new()),
+            state: drukhal_core::load_order_state::State::new(Vec::new()),
+            error: None,
+            issues: HashMap::new(),
+            patch: None,
+            stale: Vec::new(),
+            analysis: None,
+            last_session: None,
+            saves: 0,
+            moving_patch: false,
+        }
+    }
+
+    fn temp_settings_path(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("drukhal-pref-test-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir.join("settings.json")
+    }
 
     fn keys(items: &[Shortcut]) -> Vec<&'static str> {
         items.iter().map(|i| i.keys).collect()
@@ -1267,5 +1400,149 @@ mod tests {
     #[test]
     fn provider_is_summarised_without_its_key() {
         assert_eq!(provider_summary(Kind::Claude, "claude-x"), "Claude, claude-x");
+    }
+
+    #[test]
+    fn saving_new_key_into_keyring_keeps_it_in_memory_and_strips_it_on_disk() {
+        let path = temp_settings_path("new-key");
+        let store = RefCell::new(HashMap::<String, String>::new());
+        let current = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "https://api.example.com/v1".into(),
+                model: "m1".into(),
+                api_key: String::new(),
+            },
+            ..Default::default()
+        };
+        let lib = test_library(current.clone());
+        let mut draft = Draft::new(&lib);
+        let _ = draft.update(&current, Message::ApiKey("  sk-new  ".into()));
+
+        let saved = draft
+            .save_to(
+                &current,
+                &path,
+                |k| Ok(store.borrow().get(k).cloned()),
+                |k, v| {
+                    store.borrow_mut().insert(k.to_owned(), v.to_owned());
+                    Ok(())
+                },
+            )
+            .unwrap();
+
+        assert!(saved.settings.key_in_keyring);
+        assert_eq!(api_key(&saved.settings.provider), "sk-new");
+        assert_eq!(
+            store.borrow().get("openai-compatible:https://api.example.com").map(String::as_str),
+            Some("sk-new")
+        );
+        assert!(!std::fs::read_to_string(&path).unwrap().contains("sk-new"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn editing_model_url_or_tabs_on_same_origin_preserves_keyring_and_file_keys() {
+        let path = temp_settings_path("preserve-same-origin");
+        let current_keyring = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "https://api.example.com/v1".into(),
+                model: "m1".into(),
+                api_key: "sk-kr".into(),
+            },
+            key_in_keyring: true,
+            ..Default::default()
+        };
+        let lib = test_library(current_keyring.clone());
+        let mut draft = Draft::new(&lib);
+        // Temporarily erase/edit URL back to same origin and switch tabs & back.
+        let _ = draft.update(&current_keyring, Message::BaseUrl("https://".into()));
+        let _ = draft.update(&current_keyring, Message::BaseUrl("https://api.example.com/v2".into()));
+        let _ = draft.update(&current_keyring, Message::Model("m2".into()));
+        let _ = draft.update(&current_keyring, Message::Kind(Kind::Claude));
+        let _ = draft.update(&current_keyring, Message::Kind(Kind::Other));
+        let _ = draft.update(&current_keyring, Message::BaseUrl("https://api.example.com/v2".into()));
+        let _ = draft.update(&current_keyring, Message::Model("m2".into()));
+        assert_eq!(draft.current_secret_kind(), draft.initial_secret_kind);
+
+        let saved = draft.save_to(&current_keyring, &path, |_| Ok(None), |_, _| Ok(())).unwrap();
+        assert!(saved.settings.key_in_keyring);
+        assert_eq!(api_key(&saved.settings.provider), "sk-kr");
+        assert_eq!(saved.settings.provider.model_name(), "m2");
+
+        // File-backed key when keyring was unavailable must also survive unrelated edits.
+        let current_file = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "http://localhost:11434/v1".into(),
+                model: "qwen2".into(),
+                api_key: "sk-file".into(),
+            },
+            key_in_keyring: false,
+            ..Default::default()
+        };
+        let lib_file = test_library(current_file.clone());
+        let mut draft_file = Draft::new(&lib_file);
+        let _ = draft_file.update(&current_file, Message::Model("qwen3".into()));
+        let saved_file = draft_file.save_to(&current_file, &path, |_| Ok(None), |_, _| Ok(())).unwrap();
+        assert!(!saved_file.settings.key_in_keyring);
+        assert_eq!(api_key(&saved_file.settings.provider), "sk-file");
+        assert!(std::fs::read_to_string(&path).unwrap().contains("sk-file"));
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn typing_key_before_editing_url_keeps_typed_key_and_origin_change_isolates_old_key() {
+        let path = temp_settings_path("url-then-save");
+        let current = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "https://old.example.com/v1".into(),
+                model: "m1".into(),
+                api_key: "sk-old".into(),
+            },
+            key_in_keyring: true,
+            ..Default::default()
+        };
+        let lib = test_library(current.clone());
+        let mut draft = Draft::new(&lib);
+        let _ = draft.update(&current, Message::ApiKey("sk-new-typed".into()));
+        let _ = draft.update(&current, Message::BaseUrl("https://new.example.com/v1".into()));
+
+        let store = RefCell::new(HashMap::from([(
+            "openai-compatible:https://other.example.com".to_owned(),
+            "sk-existing-other".to_owned(),
+        )]));
+        let saved = draft
+            .save_to(
+                &current,
+                &path,
+                |k| Ok(store.borrow().get(k).cloned()),
+                |k, v| {
+                    store.borrow_mut().insert(k.to_owned(), v.to_owned());
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(api_key(&saved.settings.provider), "sk-new-typed");
+        assert_eq!(
+            store.borrow().get("openai-compatible:https://new.example.com").map(String::as_str),
+            Some("sk-new-typed")
+        );
+
+        // Switching to another origin without typing never carries old key, and picks up target origin's key if present.
+        let mut draft_switch = Draft::new(&lib);
+        let _ = draft_switch.update(&current, Message::BaseUrl("https://unrelated.example.com/v1".into()));
+        let saved_empty = draft_switch
+            .save_to(&current, &path, |k| Ok(store.borrow().get(k).cloned()), |_, _| Ok(()))
+            .unwrap();
+        assert!(!saved_empty.settings.key_in_keyring);
+        assert_eq!(api_key(&saved_empty.settings.provider), "");
+
+        let _ = draft_switch.update(&current, Message::BaseUrl("https://other.example.com/v1".into()));
+        let saved_other = draft_switch
+            .save_to(&current, &path, |k| Ok(store.borrow().get(k).cloned()), |_, _| Ok(()))
+            .unwrap();
+        assert!(saved_other.settings.key_in_keyring);
+        assert_eq!(api_key(&saved_other.settings.provider), "sk-existing-other");
+
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

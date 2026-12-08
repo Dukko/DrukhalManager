@@ -18,6 +18,7 @@ use iced::futures::SinkExt;
 use iced::widget::{button, column, container, mouse_area, opaque, radio, row, scrollable, space, stack, text, text_editor};
 use iced::{Background, Border, Color, Element, Fill, Length, Task};
 
+use crate::clausewitz_highlight::{self, ClausewitzHighlighter, ClausewitzSettings};
 use crate::code_editor::{self, code_editor};
 use crate::library::Library;
 use crate::palette::Palette;
@@ -1018,6 +1019,8 @@ fn editor_pane<'a>(
         .wrapping(text::Wrapping::None)
         .padding(10)
         .height(Fill)
+        .line_numbers(true)
+        .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
         .style(move |_, _| text_editor::Style {
             background: Background::Color(c(p.window)),
             border: Border {
@@ -1029,7 +1032,8 @@ fn editor_pane<'a>(
             value: c(p.on_window),
             selection: c(p.secondary),
         })
-        .line_backgrounds(lines.iter().map(|tint| tint.color(p)).collect());
+        .line_backgrounds(lines.iter().map(|tint| tint.color(p)).collect())
+        .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
     column![
         column![text(title).size(14), text(subtitle).size(11).color(c(p.muted))].spacing(2),
         container(editor).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 20.0)),

@@ -1137,6 +1137,9 @@ impl App {
                 let Some((found, problem)) = found else { return Task::none() };
                 let moved = found.moved;
                 self.library.apply_keyring(*found);
+                if let Some(draft) = &mut self.settings {
+                    draft.sync_from_keyring(&self.library.settings);
+                }
                 // The settings file couldn't be read here. The start-up
                 // load may have found it first and said so already; this
                 // is the other case.
@@ -1175,7 +1178,18 @@ impl App {
                         self.say(saved.notice, false);
                         if saved.reload {
                             // Other folders: read the game and the mods again.
-                            let (library, problem) = Library::load();
+                            let (mut library, problem) = Library::load();
+                            let prev_key = match &saved.settings.provider {
+                                drukhal_core::merge::ai::Provider::Anthropic { api_key, .. }
+                                | drukhal_core::merge::ai::Provider::OpenAiCompatible { api_key, .. } => api_key.trim().to_owned(),
+                            };
+                            if drukhal_core::secrets::kind(&library.settings.provider) == drukhal_core::secrets::kind(&saved.settings.provider) {
+                                library.settings.key_in_keyring = saved.settings.key_in_keyring;
+                                let live_key = settings::api_key_mut(&mut library.settings.provider);
+                                if live_key.trim().is_empty() && !prev_key.is_empty() {
+                                    *live_key = prev_key;
+                                }
+                            }
                             self.library = library;
                             self.restore = self.library.drifted_from_collection();
                             self.mods = mods_view::State::new(&self.library);

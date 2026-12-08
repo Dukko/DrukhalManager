@@ -39,7 +39,11 @@ pub fn set(kind: &str, key: &str) -> Result<(), String> {
 
 #[cfg(unix)]
 mod store {
+    use std::sync::Mutex;
+
     use futures_lite::future::block_on;
+
+    static LOCK: Mutex<()> = Mutex::new(());
 
     fn label(kind: &str) -> String {
         if let Some(origin) = kind.strip_prefix("openai-compatible:") {
@@ -66,28 +70,50 @@ mod store {
         .map_err(|e: oo7::Error| tf!("No system keyring is available ({error})", error = e))
     }
 
-    pub fn get(kind: &str) -> Result<Option<String>, String> {
-        let keyring = keyring()?;
-        block_on(async {
-            let Some(item) = keyring.search_items(&attributes(kind)).await?.into_iter().next() else {
-                return Ok(None);
-            };
+    async fn read_matching(keyring: &oo7::Keyring, kind: &str) -> Result<Vec<String>, oo7::Error> {
+        let mut found = Vec::new();
+        for item in keyring.search_items(&attributes(kind)).await? {
             let secret = item.secret().await?;
-            Ok(Some(String::from_utf8_lossy(secret.as_bytes()).into_owned()))
-        })
-        .map_err(|e: oo7::Error| tf!("Could not read the API key from the keyring: {error}", error = e))
+            let value = String::from_utf8_lossy(secret.as_bytes()).trim().to_owned();
+            if !value.is_empty() {
+                found.push(value);
+            }
+        }
+        Ok(found)
+    }
+
+    pub fn get(kind: &str) -> Result<Option<String>, String> {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let keyring = keyring()?;
+        block_on(read_matching(&keyring, kind))
+            .map(|items| items.into_iter().next())
+            .map_err(|e: oo7::Error| tf!("Could not read the API key from the keyring: {error}", error = e))
     }
 
     pub fn set(kind: &str, key: &str) -> Result<(), String> {
+        let _guard = LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let keyring_err = |e: oo7::Error| tf!("No system keyring is available ({error})", error = e);
+        let save_err = |e: oo7::Error| tf!("Could not save the API key in the keyring: {error}", error = e);
         let keyring = keyring()?;
+        let trimmed = key.trim();
+        if trimmed.is_empty() {
+            return block_on(keyring.delete(&attributes(kind))).map_err(save_err);
+        }
         block_on(async {
-            if key.is_empty() {
-                keyring.delete(&attributes(kind)).await
-            } else {
-                keyring.create_item(&label(kind), &attributes(kind), key, true).await
+            keyring.create_item(&label(kind), &attributes(kind), trimmed, true).await.map_err(save_err)?;
+            let verify = oo7::Keyring::new().await.map_err(keyring_err)?;
+            verify.unlock().await.map_err(keyring_err)?;
+            let stored = read_matching(&verify, kind).await.map_err(save_err)?;
+            if !stored.iter().any(|s| s == trimmed) {
+                crate::diagnostics::log!("secrets", "Keyring did not retain saved {kind} key on read-back");
+                return Err(t!("The keyring didn't keep the saved key"));
             }
+            if stored.len() > 1 {
+                verify.delete(&attributes(kind)).await.map_err(save_err)?;
+                verify.create_item(&label(kind), &attributes(kind), trimmed, true).await.map_err(save_err)?;
+            }
+            Ok(())
         })
-        .map_err(|e| tf!("Could not save the API key in the keyring: {error}", error = e))
     }
 }
 

@@ -304,7 +304,11 @@ impl Settings {
     /// Nothing is saved here: the caller applies the result to the live
     /// settings and saves from the main thread, so a copy loaded before a
     /// keyring prompt can't overwrite newer settings.
-    pub fn with_keyring(mut self) -> Keyring {
+    pub fn with_keyring(self) -> Keyring {
+        self.with_keyring_using(crate::secrets::get, crate::secrets::set)
+    }
+
+    fn with_keyring_using(mut self, get: impl Fn(&str) -> Result<Option<String>, String>, set: impl Fn(&str, &str) -> Result<(), String>) -> Keyring {
         let mut moved = false;
         let mut moved_steam_key = None;
         let kind = crate::secrets::kind(&self.provider);
@@ -312,31 +316,66 @@ impl Settings {
         let key = api_key_mut(&mut self.provider);
         *key = key.trim().to_owned();
         if !key.is_empty() {
-            if crate::secrets::set(&kind, key).is_ok() {
-                self.key_in_keyring = true;
-                moved = true;
+            if !self.key_in_keyring {
+                match set(&kind, key) {
+                    Ok(()) => {
+                        self.key_in_keyring = true;
+                        moved = true;
+                    }
+                    Err(e) => {
+                        crate::diagnostics::log!("secrets", "Could not move {kind} API key to keyring: {e}");
+                    }
+                }
             }
-        } else if let Ok(found) = crate::secrets::get(&kind) {
-            // Reachable: keys saved from now on go there.
-            self.key_in_keyring = true;
-            if let Some(found) = found.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
-                *key = found;
-            } else if is_openai
-                && kind != "openai-compatible:invalid"
-                && let Ok(Some(legacy)) = crate::secrets::get(crate::secrets::LEGACY_OPENAI)
-            {
-                let legacy = legacy.trim().to_owned();
-                if !legacy.is_empty() && crate::secrets::set(&kind, &legacy).is_ok() {
-                    let _ = crate::secrets::set(crate::secrets::LEGACY_OPENAI, "");
-                    *key = legacy;
-                    moved = true;
+        } else {
+            self.key_in_keyring = false;
+            match get(&kind) {
+                Ok(Some(found)) if !found.trim().is_empty() => {
+                    *key = found.trim().to_owned();
+                    self.key_in_keyring = true;
+                }
+                Ok(Some(_)) | Ok(None) => {
+                    if is_openai && kind != "openai-compatible:invalid" {
+                        match get(crate::secrets::LEGACY_OPENAI) {
+                            Ok(Some(legacy)) => {
+                                let legacy = legacy.trim().to_owned();
+                                if !legacy.is_empty() {
+                                    *key = legacy.clone();
+                                    match set(&kind, &legacy) {
+                                        Ok(()) => {
+                                            let _ = set(crate::secrets::LEGACY_OPENAI, "");
+                                            self.key_in_keyring = true;
+                                            moved = true;
+                                        }
+                                        Err(e) => {
+                                            crate::diagnostics::log!("secrets", "Could not migrate legacy OpenAI API key to {kind}: {e}");
+                                        }
+                                    }
+                                }
+                            }
+                            Ok(None) => {}
+                            Err(e) => {
+                                crate::diagnostics::log!("secrets", "Could not read legacy OpenAI API key from keyring: {e}");
+                            }
+                        }
+                    }
+                }
+                Err(e) => {
+                    crate::diagnostics::log!("secrets", "Could not read {kind} API key from keyring: {e}");
                 }
             }
         }
         // A Steam key saved while there was no keyring moves there too.
-        if !self.steam_key.is_empty() && crate::secrets::set(crate::secrets::STEAM, &self.steam_key).is_ok() {
-            moved_steam_key = Some(std::mem::take(&mut self.steam_key));
-            moved = true;
+        if !self.steam_key.is_empty() {
+            match set(crate::secrets::STEAM, &self.steam_key) {
+                Ok(()) => {
+                    moved_steam_key = Some(std::mem::take(&mut self.steam_key));
+                    moved = true;
+                }
+                Err(e) => {
+                    crate::diagnostics::log!("secrets", "Could not move Steam API key to keyring: {e}");
+                }
+            }
         }
         Keyring {
             settings: self,
@@ -566,5 +605,136 @@ mod tests {
             .is_empty()
         );
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn with_keyring_leaves_key_in_keyring_false_when_missing() {
+        let mut s = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "http://localhost:11434/v1".into(),
+                model: "qwen3".into(),
+                api_key: String::new(),
+            },
+            key_in_keyring: true,
+            ..Default::default()
+        };
+        s = s.with_keyring_using(|_| Ok(None), |_, _| Ok(())).settings;
+        assert!(!s.key_in_keyring);
+        assert_eq!(api_key_mut(&mut s.provider), "");
+    }
+
+    #[test]
+    fn with_keyring_does_not_rewrite_already_loaded_keyring_key() {
+        use std::cell::Cell;
+        let writes = Cell::new(0usize);
+        let s = Settings {
+            provider: Provider::claude("already-loaded"),
+            key_in_keyring: true,
+            ..Default::default()
+        };
+        let mut res = s.with_keyring_using(
+            |_| unreachable!(),
+            |_, _| {
+                writes.set(writes.get() + 1);
+                Ok(())
+            },
+        );
+        assert_eq!(writes.get(), 0);
+        assert!(!res.moved);
+        assert!(res.settings.key_in_keyring);
+        assert_eq!(api_key_mut(&mut res.settings.provider), "already-loaded");
+    }
+
+    #[test]
+    fn with_keyring_migrates_plaintext_key_and_keeps_it_when_keyring_fails() {
+        use std::cell::RefCell;
+        let saved = RefCell::new(Vec::<(String, String)>::new());
+        let plain = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "https://api.example.com/v1".into(),
+                model: "m".into(),
+                api_key: "  sk-plain  ".into(),
+            },
+            key_in_keyring: false,
+            ..Default::default()
+        };
+        let mut ok_res = plain.clone().with_keyring_using(
+            |_| Ok(None),
+            |kind, val| {
+                saved.borrow_mut().push((kind.to_owned(), val.to_owned()));
+                Ok(())
+            },
+        );
+        assert!(ok_res.moved);
+        assert!(ok_res.settings.key_in_keyring);
+        assert_eq!(api_key_mut(&mut ok_res.settings.provider), "sk-plain");
+        assert_eq!(
+            saved.borrow().as_slice(),
+            &[("openai-compatible:https://api.example.com".to_owned(), "sk-plain".to_owned())]
+        );
+
+        let mut err_res = plain.with_keyring_using(|_| Ok(None), |_, _| Err("keyring unavailable".into()));
+        assert!(!err_res.moved);
+        assert!(!err_res.settings.key_in_keyring);
+        assert_eq!(api_key_mut(&mut err_res.settings.provider), "sk-plain");
+    }
+
+    #[test]
+    fn with_keyring_migrates_legacy_openai_key_and_preserves_it_if_write_fails() {
+        use std::cell::RefCell;
+        let writes = RefCell::new(Vec::<(String, String)>::new());
+        let base = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "https://openrouter.ai/api/v1".into(),
+                model: "m".into(),
+                api_key: String::new(),
+            },
+            ..Default::default()
+        };
+        let mut ok = base.clone().with_keyring_using(
+            |kind| {
+                if kind == crate::secrets::LEGACY_OPENAI {
+                    Ok(Some("sk-legacy".into()))
+                } else {
+                    Ok(None)
+                }
+            },
+            |kind, val| {
+                writes.borrow_mut().push((kind.to_owned(), val.to_owned()));
+                Ok(())
+            },
+        );
+        assert!(ok.moved);
+        assert!(ok.settings.key_in_keyring);
+        assert_eq!(api_key_mut(&mut ok.settings.provider), "sk-legacy");
+        assert_eq!(
+            writes.borrow().as_slice(),
+            &[
+                ("openai-compatible:https://openrouter.ai".to_owned(), "sk-legacy".to_owned()),
+                (crate::secrets::LEGACY_OPENAI.to_owned(), String::new()),
+            ]
+        );
+
+        let deleted_legacy = RefCell::new(false);
+        let mut fail = base.with_keyring_using(
+            |kind| {
+                if kind == crate::secrets::LEGACY_OPENAI {
+                    Ok(Some("sk-legacy".into()))
+                } else {
+                    Ok(None)
+                }
+            },
+            |kind, _| {
+                if kind == crate::secrets::LEGACY_OPENAI {
+                    *deleted_legacy.borrow_mut() = true;
+                    return Ok(());
+                }
+                Err("portal refused write".into())
+            },
+        );
+        assert!(!fail.moved);
+        assert!(!fail.settings.key_in_keyring);
+        assert_eq!(api_key_mut(&mut fail.settings.provider), "sk-legacy");
+        assert!(!*deleted_legacy.borrow(), "must not clear legacy entry if migration write failed");
     }
 }
