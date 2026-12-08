@@ -196,6 +196,9 @@ impl<W: Write> TarWriter<W> {
         let mut entries: Vec<_> = std::fs::read_dir(disk_dir)?.collect::<io::Result<Vec<_>>>()?;
         entries.sort_by_key(|e| e.file_name());
         for entry in entries {
+            if entry.file_type()?.is_symlink() {
+                continue;
+            }
             let path = entry.path();
             let name = entry.file_name();
             let archive_path = archive_prefix.join(&name);

@@ -10,11 +10,19 @@ use crate::merge::ai::Provider;
 /// The Steam Web API key's kind, for reading Workshop required items.
 pub const STEAM: &str = "steam";
 
-/// Which provider a key belongs to, as stored in the keyring.
-pub fn kind(provider: &Provider) -> &'static str {
+/// Legacy unscoped keyring slot used by pre-4.0 releases for OpenAI-compatible providers.
+pub const LEGACY_OPENAI: &str = "openai-compatible";
+
+/// Which provider and origin a key belongs to, as stored in the keyring.
+/// OpenAI-compatible providers are isolated per normalized `scheme://host[:port]`
+/// origin so switching endpoints never reuses an existing Bearer token.
+pub fn kind(provider: &Provider) -> String {
     match provider {
-        Provider::Anthropic { .. } => "anthropic",
-        Provider::OpenAiCompatible { .. } => "openai-compatible",
+        Provider::Anthropic { .. } => "anthropic".to_owned(),
+        Provider::OpenAiCompatible { base_url, .. } => match crate::merge::ai::normalized_origin(base_url) {
+            Some(origin) => format!("openai-compatible:{origin}"),
+            None => "openai-compatible:invalid".to_owned(),
+        },
     }
 }
 
@@ -34,6 +42,9 @@ mod store {
     use futures_lite::future::block_on;
 
     fn label(kind: &str) -> String {
+        if let Some(origin) = kind.strip_prefix("openai-compatible:") {
+            return format!("DrukhalManager OpenAI-compatible API key ({origin})");
+        }
         let name = match kind {
             "anthropic" => "Claude",
             super::STEAM => "Steam Web",
@@ -131,6 +142,48 @@ mod store {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn openai_keyring_kinds_are_isolated_per_origin() {
+        use super::Provider;
+        let or_default = Provider::OpenAiCompatible {
+            base_url: "https://openrouter.ai/api/v1".into(),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        let or_upper_port = Provider::OpenAiCompatible {
+            base_url: "https://OPENROUTER.AI:443/v2".into(),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        let openai = Provider::OpenAiCompatible {
+            base_url: "https://api.openai.com/v1".into(),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        let ollama = Provider::OpenAiCompatible {
+            base_url: "http://localhost:11434/v1".into(),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        let lmstudio = Provider::OpenAiCompatible {
+            base_url: "http://localhost:1234/v1".into(),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        let cleartext_remote = Provider::OpenAiCompatible {
+            base_url: "http://example.com/v1".into(),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+
+        assert_eq!(super::kind(&or_default), "openai-compatible:https://openrouter.ai");
+        assert_eq!(super::kind(&or_default), super::kind(&or_upper_port));
+        assert_ne!(super::kind(&or_default), super::kind(&openai));
+        assert_ne!(super::kind(&ollama), super::kind(&lmstudio));
+        assert_eq!(super::kind(&cleartext_remote), "openai-compatible:invalid");
+        assert_eq!(super::kind(&Provider::claude("k")), "anthropic");
+    }
+
     /// Uses the real keyring, under a throwaway provider name. Run with
     /// `cargo test -- --ignored keyring`.
     #[test]

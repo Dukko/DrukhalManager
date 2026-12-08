@@ -189,10 +189,14 @@ pub fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if ft.is_dir() {
             copy_dir(&entry.path(), &target)?;
-        } else {
+        } else if ft.is_file() {
             std::fs::copy(entry.path(), &target)?;
         }
     }
@@ -284,6 +288,27 @@ mod tests {
         assert_eq!(snapshots.len(), KEPT);
         assert_eq!(snapshots[0].reason, format!("run {}", KEPT + 2));
         assert_eq!(snapshots[KEPT - 1].reason, "run 3");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn copy_dir_skips_symlinks_and_cycles() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-snapshot-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (src, dst, outside) = (root.join("src"), root.join("dst"), root.join("secret.txt"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(&outside, "secret").unwrap();
+        std::fs::write(src.join("ok.txt"), "ok").unwrap();
+        symlink(&outside, src.join("leak.txt")).unwrap();
+        symlink(&src, src.join("loop")).unwrap();
+
+        copy_dir(&src, &dst).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("ok.txt")).unwrap(), "ok");
+        assert!(!dst.join("leak.txt").exists());
+        assert!(!dst.join("loop").exists());
         std::fs::remove_dir_all(root).unwrap();
     }
 }

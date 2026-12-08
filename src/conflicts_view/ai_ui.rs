@@ -62,7 +62,6 @@ pub(super) const PANE_GAP: f32 = 12.0;
 pub(super) const MOD_PANE_MIN: f32 = 320.0;
 /// The narrowest the merge draft gets once the mod panes start to scroll.
 pub(super) const DRAFT_PANE_MIN: f32 = 420.0;
-pub(super) const BAR_HEIGHT: f32 = 40.0;
 pub(super) const PREVIEW_ROW: f32 = 16.0;
 /// More mods than this and "Keep …" becomes one dropdown instead of a button each.
 pub(super) const KEEP_BUTTONS_MAX: usize = 4;

@@ -606,6 +606,11 @@ impl State {
         }
     }
 
+    /// Summary of any game update comparison: `(version pair, count of vanilla objects changed behind mods)`.
+    pub fn summary(&self) -> Option<(Option<(String, String)>, usize)> {
+        self.data.as_ref().map(|d| (d.versions.clone(), d.behind.len()))
+    }
+
     /// Compares the game's saved objects with the ones on disk, in the
     /// background. Does nothing when this scan's result is already shown.
     pub fn load(&mut self, library: &Library, analysis: &Arc<Analysis>) -> Task<Message> {

@@ -360,7 +360,8 @@ pub fn price(provider: &Provider) -> Option<Price> {
     match provider {
         Provider::Anthropic { model, .. } => claude_price(model),
         Provider::OpenAiCompatible { base_url, model, api_key } => {
-            let url = format!("{}/models", base_url.trim_end_matches('/'));
+            validate_base_url(base_url).ok()?;
+            let url = format!("{}/models", base_url.trim().trim_end_matches('/'));
             let mut request = model_list_agent().get(&url);
             if !api_key.is_empty() {
                 request = request.header("authorization", &format!("Bearer {}", api_key.trim()));
@@ -1484,6 +1485,7 @@ mod transport;
 use prompts::*;
 pub use prompts::{DEFAULT_INSTRUCTIONS, has_note, set_instructions, with_instructions};
 use transport::*;
+pub use transport::{is_openrouter, normalized_origin, validate_base_url};
 
 #[cfg(test)]
 mod tests;

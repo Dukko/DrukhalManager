@@ -288,8 +288,8 @@ pub fn freshness_at(root: &Path, roots: &HashMap<String, PathBuf>) -> Result<Fre
                 });
                 continue;
             };
-            let actual = std::fs::read_to_string(mod_root.join(&p.file))
-                .ok()
+            let actual = drukhal_core::merge::source::contained(mod_root, &p.file)
+                .and_then(|path| std::fs::read_to_string(path).ok())
                 .and_then(|t| drukhal_core::merge::source::extract(&m.category, &m.key, &t))
                 .map(|text| patch::fingerprint(&text));
             match actual {
@@ -354,8 +354,8 @@ pub fn freshness_at(root: &Path, roots: &HashMap<String, PathBuf>) -> Result<Fre
                 });
                 continue;
             };
-            match std::fs::read_to_string(mod_root.join(&p.file)) {
-                Err(_) => drifted.push(DriftedMerge {
+            match drukhal_core::merge::source::contained(mod_root, &p.file).map(std::fs::read_to_string) {
+                None | Some(Err(_)) => drifted.push(DriftedMerge {
                     kind: "file".to_owned(),
                     patch_file: f.path.clone(),
                     category: None,
@@ -367,7 +367,7 @@ pub fn freshness_at(root: &Path, roots: &HashMap<String, PathBuf>) -> Result<Fre
                     actual_hash: None,
                     reason: format!("`{}` no longer ships {}", p.name, p.file),
                 }),
-                Ok(text) => {
+                Some(Ok(text)) => {
                     let actual = patch::fingerprint(&text);
                     if actual != p.hash {
                         drifted.push(DriftedMerge {
@@ -512,10 +512,16 @@ fn is_targeted_patch_file(rel: &str) -> bool {
 
 fn collect_txt(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
             collect_txt(root, &path, out)?;
-        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+        } else if ft.is_file()
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt"))
             && let Ok(rel) = path.strip_prefix(root)
         {
             out.push(platform::game_path(rel));

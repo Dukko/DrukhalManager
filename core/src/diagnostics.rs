@@ -85,29 +85,100 @@ fn timestamp(at: SystemTime) -> String {
     format!("{year:04}-{month:02}-{day:02} {:02}:{:02}:{:02}", rest / 3600, rest / 60 % 60, rest % 60)
 }
 
-/// Hides anything that looks like a secret: `key=` query values, bearer
-/// tokens, and `sk-` style API keys.
-fn scrub(text: &str) -> String {
+/// Hides URL credentials (`scheme://user:pass@host`) without touching email
+/// addresses or paths after the authority component.
+fn scrub_url_userinfo(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
+    while let Some(scheme_at) = rest.find("://") {
+        let auth_start = scheme_at + 3;
+        out.push_str(&rest[..auth_start]);
+        rest = &rest[auth_start..];
+        let auth_end = rest
+            .find(|c: char| c.is_whitespace() || matches!(c, '/' | '?' | '#' | '"' | '\'' | ')' | '>'))
+            .unwrap_or(rest.len());
+        let auth = &rest[..auth_end];
+        if let Some(at) = auth.rfind('@') {
+            out.push_str("[hidden]@");
+            out.push_str(&auth[at + 1..]);
+        } else {
+            out.push_str(auth);
+        }
+        rest = &rest[auth_end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+pub(crate) fn scrub_line(text: &str) -> String {
+    scrub(text)
+}
+
+/// Hides anything that looks like a secret: URL credentials, query/header
+/// tokens (`key=`, `api_key=`, `token=`, `x-api-key`, `Authorization`),
+/// bearer tokens, and known API token prefixes (`sk-`, `AIza`, `gsk_`, `ghp_`,
+/// `github_pat_`, `xai-`).
+fn scrub(text: &str) -> String {
+    const CI_PREFIXES: &[&str] = &[
+        "access_token=",
+        "api_key=",
+        "api-key=",
+        "key=",
+        "token=",
+        "authorization:",
+        "x-api-key:",
+        "x-api-key=",
+        "bearer ",
+    ];
+    const TOKEN_PREFIXES: &[&str] = &["sk-", "AIza", "gsk_", "ghp_", "github_pat_", "xai-"];
+
+    let text = scrub_url_userinfo(text);
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
     let secret_end = |s: &str| {
         s.find(|c: char| c.is_whitespace() || matches!(c, '&' | '"' | '\'' | ')' | ','))
             .unwrap_or(s.len())
     };
     loop {
-        let found = ["key=", "Bearer ", "sk-"].iter().filter_map(|p| rest.find(p).map(|i| (i, *p))).min();
-        let Some((at, prefix)) = found else { break };
-        // `sk-` only counts at the start of a word, so `task-1` is kept.
-        let starts_word = at == 0 || !rest[..at].ends_with(|c: char| c.is_alphanumeric());
+        let lower = rest.to_ascii_lowercase();
+        let ci_match = CI_PREFIXES.iter().filter_map(|p| lower.find(p).map(|i| (i, *p, false))).min_by_key(|m| m.0);
+        let tok_match = TOKEN_PREFIXES.iter().filter_map(|p| rest.find(p).map(|i| (i, *p, true))).min_by_key(|m| m.0);
+        let found = match (ci_match, tok_match) {
+            (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
+            (Some(a), None) | (None, Some(a)) => Some(a),
+            (None, None) => None,
+        };
+        let Some((at, prefix, is_token)) = found else { break };
+        let starts_word = if is_token {
+            at == 0 || !rest[..at].ends_with(|c: char| c.is_alphanumeric())
+        } else {
+            at == 0 || !rest[..at].ends_with(|c: char| c.is_ascii_alphanumeric() || c == '_')
+        };
         let head = at + prefix.len();
         out.push_str(&rest[..head]);
         rest = &rest[head..];
-        if prefix != "sk-" || starts_word {
-            let end = secret_end(rest);
-            if end > 0 {
-                out.push_str("[hidden]");
-                rest = &rest[end..];
+        if !starts_word {
+            continue;
+        }
+        if matches!(prefix, "authorization:" | "x-api-key:") {
+            let ws_len = rest.bytes().take_while(|b| *b == b' ' || *b == b'\t').count();
+            out.push_str(&rest[..ws_len]);
+            rest = &rest[ws_len..];
+            if prefix == "authorization:" {
+                let lower_after = rest.to_ascii_lowercase();
+                if lower_after.starts_with("bearer ") {
+                    continue;
+                }
+                if lower_after.starts_with("basic ") {
+                    out.push_str(&rest[..6]);
+                    rest = &rest[6..];
+                }
             }
+        }
+        let end = secret_end(rest);
+        if end > 0 {
+            out.push_str("[hidden]");
+            rest = &rest[end..];
         }
     }
     out.push_str(rest);
@@ -220,8 +291,22 @@ mod tests {
             "GET https://api.steampowered.com/x?key=[hidden]&itemcount=1 failed"
         );
         assert_eq!(scrub("authorization: Bearer sk-or-v1-abc def"), "authorization: Bearer [hidden] def");
+        assert_eq!(scrub("Authorization: Basic dXNlcjpwYXNz ok"), "Authorization: Basic [hidden] ok");
+        assert_eq!(scrub("x-api-key: ant-secret-123 ok"), "x-api-key: [hidden] ok");
+        assert_eq!(
+            scrub("https://user:pass@openrouter.ai/api/v1?api_key=abc&token=xyz"),
+            "https://[hidden]@openrouter.ai/api/v1?api_key=[hidden]&token=[hidden]"
+        );
+        assert_eq!(
+            scrub("https://openrouter.ai/api/v1 mail@example.com"),
+            "https://openrouter.ai/api/v1 mail@example.com"
+        );
         assert_eq!(scrub("bad key sk-ant-api03-xyz"), "bad key sk-[hidden]");
-        assert_eq!(scrub("task-1 and disk-2 stay"), "task-1 and disk-2 stay");
+        assert_eq!(
+            scrub("tokens AIzaSyTest123 gsk_abc123 ghp_xyz789"),
+            "tokens AIza[hidden] gsk_[hidden] ghp_[hidden]"
+        );
+        assert_eq!(scrub("task-1 and disk-2 and hotkey=1 stay"), "task-1 and disk-2 and hotkey=1 stay");
         assert_eq!(line(UNIX_EPOCH, "ai", "two\nlines"), "1970-01-01 00:00:00 [ai] two\n    lines\n");
     }
 

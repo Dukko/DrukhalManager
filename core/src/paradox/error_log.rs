@@ -389,8 +389,7 @@ pub fn count_problems(log: &str) -> usize {
 /// Whether `file` is a plain relative path that stays inside a mod folder:
 /// no `..`, no root and no drive prefix.
 pub fn is_inside(file: &str) -> bool {
-    use std::path::Component;
-    Path::new(file).components().all(|c| matches!(c, Component::Normal(_)))
+    crate::merge::source::is_inside(file)
 }
 
 /// The line an error points at in `file`, if it says:`file.txt:18`,
@@ -893,7 +892,7 @@ Supported Scopes: planet ship colony\n";
     #[test]
     fn only_paths_inside_the_mod_are_read() {
         assert!(is_inside("common/x.txt"));
-        for bad in ["../x.txt", "common/../../x", "/etc/passwd"] {
+        for bad in ["", "../x.txt", "common/../../x", "/etc/passwd", "C:/x", "C:\\x", "a\\..\\b"] {
             assert!(!is_inside(bad), "{bad}");
         }
     }

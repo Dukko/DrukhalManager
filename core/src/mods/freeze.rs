@@ -66,13 +66,15 @@ pub fn folder_name(collection: &str, taken: impl Fn(&str) -> bool) -> String {
         .unwrap()
 }
 
-/// How many bytes copying `contents` takes.
+/// How many bytes copying `contents` takes, ignoring symlinks so outside
+/// files and directory loops aren't followed.
 pub fn size(contents: &[&Path]) -> u64 {
     fn walk(path: &Path) -> u64 {
-        match std::fs::metadata(path) {
+        match std::fs::symlink_metadata(path) {
+            Ok(m) if m.file_type().is_symlink() => 0,
             Ok(m) if m.is_dir() => std::fs::read_dir(path).map_or(0, |entries| entries.filter_map(Result::ok).map(|e| walk(&e.path())).sum()),
-            Ok(m) => m.len(),
-            Err(_) => 0,
+            Ok(m) if m.is_file() => m.len(),
+            _ => 0,
         }
     }
     contents.iter().map(|p| walk(p)).sum()
@@ -216,10 +218,14 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        if ft.is_dir() {
             copy_dir(&entry.path(), &target)?;
-        } else {
+        } else if ft.is_file() {
             std::fs::copy(entry.path(), &target)?;
         }
     }
@@ -310,5 +316,27 @@ mod tests {
     fn names_folders_apart() {
         assert_eq!(folder_name("Main Campaign", |_| false), "main_campaign");
         assert_eq!(folder_name("Main Campaign", |f| f == "main_campaign"), "main_campaign_2");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinks_and_cycles_in_size_and_copy() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-freeze-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (src, dst, outside) = (root.join("src"), root.join("dst"), root.join("secret.txt"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::write(&outside, "0123456789").unwrap();
+        std::fs::write(src.join("ok.txt"), "ab").unwrap();
+        symlink(&outside, src.join("leak.txt")).unwrap();
+        symlink(&src, src.join("loop")).unwrap();
+
+        assert_eq!(size(&[&src]), 2);
+        copy_dir(&src, &dst).unwrap();
+        assert_eq!(std::fs::read_to_string(dst.join("ok.txt")).unwrap(), "ab");
+        assert!(!dst.join("leak.txt").exists());
+        assert!(!dst.join("loop").exists());
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

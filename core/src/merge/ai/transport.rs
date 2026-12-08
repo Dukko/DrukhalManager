@@ -81,8 +81,60 @@ pub(super) fn model_limits(provider: &Provider) -> Limits {
     }
 }
 
-pub(super) fn is_openrouter(base_url: &str) -> bool {
-    host(base_url).eq_ignore_ascii_case("openrouter.ai")
+pub fn is_openrouter(base_url: &str) -> bool {
+    normalized_origin(base_url).as_deref() == Some("https://openrouter.ai")
+}
+
+fn is_loopback_host(host: &str) -> bool {
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let bare = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
+    bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+/// Validates an OpenAI-compatible `base_url` and returns its canonical
+/// `scheme://host[:port]` origin. Remote hosts must use `https://`; plain
+/// `http://` is restricted to loopback addresses (`localhost`, `127.0.0.1`, `[::1]`).
+pub fn validate_base_url(base_url: &str) -> Result<String, String> {
+    let trimmed = base_url.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) || trimmed.contains('#') || trimmed.contains('?') {
+        return Err(t!("Enter a valid http:// or https:// base URL."));
+    }
+    let uri: ureq::http::Uri = trimmed.parse().map_err(|_| t!("Enter a valid http:// or https:// base URL."))?;
+    let scheme = uri
+        .scheme_str()
+        .map(str::to_ascii_lowercase)
+        .ok_or_else(|| t!("Enter a valid http:// or https:// base URL."))?;
+    if scheme != "http" && scheme != "https" {
+        return Err(t!("AI base URLs must use https:// or http://."));
+    }
+    let Some(authority) = uri.authority() else {
+        return Err(t!("Enter a valid http:// or https:// base URL."));
+    };
+    if authority.as_str().contains('@') {
+        return Err(t!("Do not embed credentials in the AI base URL."));
+    }
+    let host_str = authority.host();
+    if host_str.is_empty() {
+        return Err(t!("Enter a valid http:// or https:// base URL."));
+    }
+    if scheme == "http" && !is_loopback_host(host_str) {
+        return Err(t!("Remote AI endpoints must use https:// (plain http:// is only allowed for localhost)."));
+    }
+    let host_lower = host_str.to_ascii_lowercase();
+    let default_port = if scheme == "https" { 443 } else { 80 };
+    let port = authority.port_u16().filter(|&p| p != default_port);
+    Ok(match port {
+        Some(p) => format!("{scheme}://{host_lower}:{p}"),
+        None => format!("{scheme}://{host_lower}"),
+    })
+}
+
+/// Canonical `scheme://host[:port]` origin for `base_url`, or `None` when
+/// `base_url` is invalid or uses cleartext non-loopback HTTP.
+pub fn normalized_origin(base_url: &str) -> Option<String> {
+    validate_base_url(base_url).ok()
 }
 
 /// Reads every model's limits from an OpenRouter model list: its context
@@ -138,7 +190,8 @@ pub(super) fn openrouter_limits(base_url: &str, model: &str, api_key: &str) -> O
 }
 
 pub(super) fn fetch_model_list(base_url: &str, api_key: &str) -> Option<Value> {
-    let url = format!("{}/models", base_url.trim_end_matches('/'));
+    validate_base_url(base_url).ok()?;
+    let url = format!("{}/models", base_url.trim().trim_end_matches('/'));
     let mut request = model_list_agent().get(&url);
     if !api_key.is_empty() {
         request = request.header("authorization", &format!("Bearer {}", api_key.trim()));
@@ -306,17 +359,71 @@ pub(super) fn complete_as(
             } else {
                 "error"
             };
-            crate::diagnostics::log!("ai", "{who} hash={req_hash} took={took:.1}s outcome={outcome}: {e}");
+            crate::diagnostics::log!("ai", "{who} hash={req_hash} took={took:.1}s outcome={outcome} ({})", summarize_error_for_log(e));
         }
     }
     result
 }
 
+/// Condenses an AI error into a bounded, scrubbed summary for diagnostics logs
+/// so echoed provider bodies, scripts, or tokens are never written verbatim.
+pub(super) fn summarize_error_for_log(err: &str) -> String {
+    let single = err.split_whitespace().collect::<Vec<_>>().join(" ");
+    if single.contains("rejected the API key") {
+        return "auth rejected (401/403)".to_owned();
+    }
+    if single.contains("Rate limited") {
+        return "rate limited (429)".to_owned();
+    }
+    if let Some((_, rest)) = single.split_once("error ")
+        && let Some((code, _)) = rest.split_once(':')
+        && code.trim().bytes().all(|b| b.is_ascii_digit())
+        && !code.trim().is_empty()
+    {
+        return format!("http error {}", code.trim());
+    }
+    if single.contains("too long and got cut off") {
+        return "output cut off".to_owned();
+    }
+    if single.contains("declined to merge") {
+        return "model declined".to_owned();
+    }
+    if single.contains("Could not reach") {
+        return "network error".to_owned();
+    }
+    if single.contains("reported an error:") {
+        return "provider stream error".to_owned();
+    }
+    if single.contains("Unreadable reply") || single.contains("Unreadable event") {
+        return "unreadable provider response".to_owned();
+    }
+    let scrubbed = crate::diagnostics::scrub_line(&single);
+    if scrubbed.len() <= 120 {
+        scrubbed
+    } else {
+        let mut end = 120;
+        while end > 0 && !scrubbed.is_char_boundary(end) {
+            end -= 1;
+        }
+        format!("{}...", &scrubbed[..end])
+    }
+}
+
 /// The host of a provider's URL, which is all the log needs of it.
-pub(super) fn host(url: &str) -> &str {
-    let rest = url.split_once("://").map_or(url, |(_, r)| r);
-    let host = rest.split(['/', '?']).next().unwrap_or(rest);
-    host.rsplit_once('@').map_or(host, |(_, h)| h)
+pub(super) fn host(url: &str) -> String {
+    let trimmed = url.trim();
+    if let Ok(uri) = trimmed.parse::<ureq::http::Uri>()
+        && let Some(auth) = uri.authority()
+    {
+        let h = auth.host().to_ascii_lowercase();
+        return match auth.port_u16() {
+            Some(p) => format!("{h}:{p}"),
+            None => h,
+        };
+    }
+    let rest = trimmed.split_once("://").map_or(trimmed, |(_, r)| r);
+    let auth = rest.split(['/', '?', '#']).next().unwrap_or(rest);
+    auth.rsplit_once('@').map_or(auth, |(_, h)| h).to_ascii_lowercase()
 }
 
 /// Whether a declined request can be retried on another model by the API.
@@ -774,7 +881,8 @@ pub(super) fn merge_openai(
     if model.trim().is_empty() {
         return Err(t!("Choose a model for the OpenAI-compatible provider in Preferences."));
     }
-    let url = format!("{}/chat/completions", base_url.trim_end_matches('/'));
+    validate_base_url(base_url)?;
+    let url = format!("{}/chat/completions", base_url.trim().trim_end_matches('/'));
     let mut caps = Capabilities::full(model);
     // Only OpenRouter documents `reasoning`; other servers get nothing, since
     // an unknown field is a hard error on some of them.
@@ -788,7 +896,7 @@ pub(super) fn merge_openai(
             if !api_key.is_empty() {
                 request = request.header("authorization", &format!("Bearer {}", api_key.trim()));
             }
-            request.send_json(&body).map_err(|e| format!("Could not reach {url}: {e}"))
+            request.send_json(&body).map_err(|e| format!("Could not reach {}: {e}", host(base_url)))
         })?;
         let status = response.status().as_u16();
         if status != 200 {

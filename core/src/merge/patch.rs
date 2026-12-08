@@ -437,10 +437,16 @@ impl PatchReport {
 
 fn collect_txt_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
             collect_txt_files(root, &path, out)?;
-        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+        } else if ft.is_file()
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt"))
             && let Ok(rel) = path.strip_prefix(root)
         {
             out.push(crate::platform::game_path(rel));
@@ -565,8 +571,8 @@ pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io
                             .push(format!("{}: source `{}` ({}) is not available", m.file, p.name, p.mod_id));
                         continue;
                     };
-                    let now = std::fs::read_to_string(mod_root.join(&p.file))
-                        .ok()
+                    let now = super::source::contained(mod_root, &p.file)
+                        .and_then(|path| std::fs::read_to_string(path).ok())
                         .and_then(|t| super::source::extract(&m.category, &m.key, &t));
                     match now {
                         None => report
@@ -595,10 +601,12 @@ pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io
                         .push(format!("{}: source `{}` ({}) is not available", f.path, p.name, p.mod_id));
                     continue;
                 };
-                match std::fs::read_to_string(mod_root.join(&p.file)) {
-                    Err(_) => report.stale_prints.push(format!("{}: `{}` no longer ships {}", f.path, p.name, p.file)),
-                    Ok(text) if fingerprint(&text) != p.hash => report.stale_prints.push(format!("{}: `{}` ({}) drifted since merge", f.path, p.name, p.file)),
-                    Ok(_) => {}
+                match super::source::contained(mod_root, &p.file).map(std::fs::read_to_string) {
+                    None | Some(Err(_)) => report.stale_prints.push(format!("{}: `{}` no longer ships {}", f.path, p.name, p.file)),
+                    Some(Ok(text)) if fingerprint(&text) != p.hash => {
+                        report.stale_prints.push(format!("{}: `{}` ({}) drifted since merge", f.path, p.name, p.file))
+                    }
+                    Some(Ok(_)) => {}
                 }
             }
         }
@@ -3587,6 +3595,48 @@ mod tests {
         assert_eq!(bad_lios.misplaced_prefixes.len(), 1, "{bad_lios:?}");
         assert!(bad_lios.misplaced_prefixes[0].contains("common/traits/!!!!!!_drukhal_leader_trait_erudite.txt"));
         assert!(bad_lios.packaging_error_summary().is_some());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn validate_dir_blocks_print_symlink_escapes_and_loops() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-patch-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, mod_root, outside) = (root.join("user"), root.join("mod_a"), root.join("outside.txt"));
+        std::fs::create_dir_all(&mod_root).unwrap();
+        let secret_script = "lab = { cost = 1 }";
+        std::fs::write(&outside, secret_script).unwrap();
+        symlink(&outside, mod_root.join("common_leak.txt")).unwrap();
+
+        let patch_root = test_target().root(&user);
+        std::fs::create_dir_all(patch_root.join("common/buildings")).unwrap();
+        std::fs::write(patch_root.join("common/buildings/伞伞伞_drukhal_lab.txt"), secret_script).unwrap();
+        symlink(&patch_root, patch_root.join("common/loop")).unwrap();
+
+        let manifest = Manifest {
+            merges: vec![Merge {
+                category: "common/buildings".into(),
+                key: "lab".into(),
+                script: secret_script.into(),
+                sources: vec!["Mod A".into()],
+                file: "common/buildings/伞伞伞_drukhal_lab.txt".into(),
+                prints: vec![Print::new("mod/a.mod", "Mod A", "common_leak.txt", secret_script)],
+                game_version: None,
+                scripts: vec![],
+                accepted: None,
+            }],
+            files: vec![],
+        };
+        std::fs::write(patch_root.join(MANIFEST), serde_json::to_vec_pretty(&manifest).unwrap()).unwrap();
+
+        let roots: HashMap<String, PathBuf> = [("mod/a.mod".into(), mod_root)].into();
+        let report = validate_dir(&patch_root, Some(&roots)).unwrap();
+        assert!(!report.is_ok(), "symlink outside mod_root must not satisfy print check");
+        assert_eq!(report.stale_prints.len(), 1);
 
         std::fs::remove_dir_all(root).unwrap();
     }

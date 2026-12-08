@@ -131,7 +131,7 @@ pub fn version_line() -> String {
 fn kind_of(provider: &Provider) -> Kind {
     match provider {
         Provider::Anthropic { .. } => Kind::Claude,
-        Provider::OpenAiCompatible { base_url, .. } if base_url.contains("openrouter.ai") => Kind::OpenRouter,
+        Provider::OpenAiCompatible { base_url, .. } if drukhal_core::merge::ai::is_openrouter(base_url) => Kind::OpenRouter,
         Provider::OpenAiCompatible { .. } => Kind::Other,
     }
 }
@@ -421,7 +421,13 @@ impl Draft {
             }
             Message::ApiKey(key) => self.api_key = key,
             Message::Model(model) => self.model = model,
-            Message::BaseUrl(url) => self.base_url = url,
+            Message::BaseUrl(url) => {
+                if drukhal_core::merge::ai::normalized_origin(&self.base_url) != drukhal_core::merge::ai::normalized_origin(&url) {
+                    self.api_key.clear();
+                    self.key_saved = false;
+                }
+                self.base_url = url;
+            }
             Message::DataDir(dir) => self.data_dir = dir,
             Message::Executable(exe) => self.executable = exe,
             Message::ExtraModDir(dir) => self.extra_mod_dir = dir,
@@ -536,21 +542,27 @@ impl Draft {
     fn save(&self, current: &Settings) -> Result<Saved, String> {
         let mut s = current.clone();
         let key = self.api_key.trim().to_owned();
+        let trimmed_base_url = self.base_url.trim().to_owned();
+        if matches!(self.kind, Kind::OpenRouter | Kind::Other) && !trimmed_base_url.is_empty() {
+            drukhal_core::merge::ai::validate_base_url(&trimmed_base_url)?;
+        }
         s.provider = match self.kind {
             Kind::Claude => Provider::Anthropic {
                 api_key: String::new(),
                 model: self.model.trim().to_owned(),
             },
             Kind::OpenRouter | Kind::Other => Provider::OpenAiCompatible {
-                base_url: self.base_url.trim().to_owned(),
+                base_url: trimmed_base_url,
                 model: self.model.trim().to_owned(),
                 api_key: String::new(),
             },
         };
+        let new_kind = drukhal_core::secrets::kind(&s.provider);
+        let origin_changed = new_kind != drukhal_core::secrets::kind(&current.provider);
         let mut notice = t!("Settings saved");
         if !key.is_empty() {
             // The keyring keeps the key; without one, the settings file does.
-            match drukhal_core::secrets::set(drukhal_core::secrets::kind(&s.provider), &key) {
+            match drukhal_core::secrets::set(&new_kind, &key) {
                 Ok(()) => s.key_in_keyring = true,
                 Err(e) => {
                     *settings::api_key_mut(&mut s.provider) = key;
@@ -561,7 +573,7 @@ impl Draft {
                     );
                 }
             }
-        } else if !self.key_saved {
+        } else if !self.key_saved || origin_changed {
             s.key_in_keyring = false;
         }
         // The Steam key is changed only when something was typed.

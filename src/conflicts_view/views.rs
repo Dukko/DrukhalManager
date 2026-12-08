@@ -1,4 +1,5 @@
 use super::*;
+use crate::clausewitz_highlight::{self, ClausewitzHighlighter, ClausewitzSettings};
 use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, tooltip};
 
 impl State {
@@ -139,8 +140,31 @@ impl State {
     fn queue_pane<'a>(&'a self, library: &'a Library, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
         let standing = self.standings(library);
         let (total, done) = self.progress(&standing);
+        let left = total.saturating_sub(done);
+        if self.queue_collapsed {
+            let expand = tooltip(
+                button(container(icon(icons::NEXT, 16, p.on_window)).center(28))
+                    .padding(0)
+                    .on_press(Message::ToggleQueue)
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                container(text(t!("Expand queue (Ctrl+B)")).size(12))
+                    .padding([6, 10])
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Right,
+            );
+            let count_color = if left > 0 { p.accent } else { p.success };
+            let badge = container(text(left.to_string()).size(11).color(c(count_color)))
+                .padding([3, 6])
+                .style(move |_| surface(p.container_high, count_color, 999.0));
+            return container(column![expand, badge].spacing(10).align_x(iced::Center))
+                .width(44)
+                .height(Fill)
+                .padding([12, 6])
+                .style(move |_| card(p))
+                .into();
+        }
         let progress = {
-            let w = 300.0 * done as f32 / total.max(1) as f32;
+            let w = 248.0 * done as f32 / total.max(1) as f32;
             row![
                 container(space()).width(w).height(8).style(move |_| surface(p.success, p.success, 4.0)),
                 container(space())
@@ -238,37 +262,47 @@ impl State {
             .style(move |_, s| ghost(p.warning, s))
             .into();
         }
+        let collapse = tooltip(
+            button(container(icon(icons::PREVIOUS, 14, p.muted)).center(26))
+                .padding(0)
+                .on_press(Message::ToggleQueue)
+                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            container(text(t!("Collapse queue (Ctrl+B)")).size(12))
+                .padding([6, 10])
+                .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+            tooltip::Position::Bottom,
+        );
         container(
             column![
                 row![
-                    text(tnf!("{count} conflict", "{count} conflicts", count = total)).size(20),
+                    text(tnf!("{count} conflict", "{count} conflicts", count = total)).size(18),
                     space().width(Fill),
-                    text(tnf!("{count} mod", "{count} mods", count = a.names.len())).size(12).color(c(p.muted))
+                    text(tnf!("{count} mod", "{count} mods", count = a.names.len())).size(11).color(c(p.muted)),
+                    collapse,
                 ]
+                .spacing(6)
                 .align_y(iced::Center),
                 progress,
-                text(tf!("{done} done · {left} to go", done = done, left = total - done))
-                    .size(11)
-                    .color(c(p.muted)),
+                text(tf!("{done} done · {left} to go", done = done, left = left)).size(11).color(c(p.muted)),
                 errors,
                 self.outdated_banner(library, p),
                 self.changed_ignored_banner(&standing, p),
                 text_input(&t!("Search objects and files"), &self.search)
                     .id(search_id())
                     .on_input(Message::Search)
-                    .size(14)
-                    .padding([13, 16])
+                    .size(13)
+                    .padding([10, 14])
                     .style(move |_, s| search_field(p, s)),
                 self.mod_picker_view(p),
                 filters,
                 scrollable(list).height(Fill),
                 self.ignored_toggle(p),
             ]
-            .spacing(10),
+            .spacing(8),
         )
-        .width(360)
+        .width(280)
         .height(Fill)
-        .padding(14)
+        .padding(12)
         .style(move |_| card(p))
         .into()
     }
@@ -960,10 +994,10 @@ impl State {
         };
         let step = |label: String, glyph: &'static [u8], by: isize| {
             button(centered(
-                row![icon(glyph, 16, p.on_window), text(label).size(13)].spacing(6).align_y(iced::Center),
-                34.0,
+                row![icon(glyph, 16, p.on_window), text(label).size(12)].spacing(6).align_y(iced::Center),
+                32.0,
             ))
-            .padding([0, 14])
+            .padding([0, 12])
             .on_press(Message::Step(by))
             .style(move |_, s| pill(p.container_high, p.on_window, s))
         };
@@ -971,22 +1005,22 @@ impl State {
         let mode_button = |label: String, mode: Compare| {
             let on = self.compare == mode;
             let enabled = mode == Compare::Merge || has_vanilla;
-            button(centered(text(label).size(13).color(c(if enabled { p.on_window } else { p.outline })), 34.0))
-                .padding([0, 14])
+            button(centered(text(label).size(12).color(c(if enabled { p.on_window } else { p.outline })), 30.0))
+                .padding([0, 12])
                 .on_press_maybe(enabled.then_some(Message::Compare(mode)))
                 .style(move |_, s| segment(p, on, true, s))
         };
         let compare = row![
             text(t!("Compare with")).size(12).color(c(p.muted)),
             container(row![mode_button(t!("the merge"), Compare::Merge), mode_button(t!("the base game"), Compare::Base)].spacing(4))
-                .padding(4)
+                .padding(3)
                 .style(move |_| segment_track(p)),
         ]
         .spacing(8)
         .align_y(iced::Center);
         let option = |label: String, tip: String, on: bool, message: Message| {
-            let toggle = button(centered(text(label).size(13), 34.0))
-                .padding([0, 14])
+            let toggle = button(centered(text(label).size(12), 30.0))
+                .padding([0, 12])
                 .on_press(message)
                 .style(move |_, s| segment(p, on, true, s));
             tooltip(
@@ -1016,37 +1050,85 @@ impl State {
             .spacing(4)
             .align_y(iced::Center),
         )
-        .padding(4)
+        .padding(3)
         .style(move |_| segment_track(p));
         let mod_count = match item {
             Item::Object(i) => mods_of_object(&a.report.objects[i]).len(),
             Item::File(i) => a.report.files[i].mods.len(),
         };
-        let name = text(title).font(MONO).size(15).wrapping(text::Wrapping::Glyph).width(Fill);
+        let winner_pill: Element<'a, Message> = if let Some(v) = &self.versions
+            && let Some((w, reason)) = v.winner
+            && let Some(src) = v.sources.get(w)
+        {
+            let short_reason = match reason {
+                conflicts::Reason::LastFile => t!("LIOS · last file wins"),
+                conflicts::Reason::FirstFile => t!("FIOS · first file wins"),
+                conflicts::Reason::LoadOrder | conflicts::Reason::FileReplace => t!("Last in load order"),
+                conflicts::Reason::Replace => t!("replace/ folder wins"),
+            };
+            let full_explain = tf!(
+                "In game now: {name}'s version ({reason})",
+                name = src.label.as_str(),
+                reason = reason.explain(conflicts::is_fios(&category))
+            );
+            tooltip(
+                filled_chip(short_reason, p.secondary, p.on_window),
+                container(text(full_explain).size(12))
+                    .padding([6, 10])
+                    .max_width(380)
+                    .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                tooltip::Position::Bottom,
+            )
+            .into()
+        } else {
+            space().width(0).into()
+        };
+        let full_title = if place.is_empty() { title.clone() } else { format!("{place}/{title}") };
+        let name = tooltip(
+            text(title).font(MONO).size(15).wrapping(text::Wrapping::None),
+            container(text(full_title).font(MONO).size(12))
+                .padding([6, 10])
+                .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+            tooltip::Position::Bottom,
+        );
         let heading: Element<'a, Message> = match item {
-            Item::File(_) if !place.is_empty() => column![
-                text(place).font(MONO).size(12).color(c(p.muted)).wrapping(text::Wrapping::Glyph).width(Fill),
+            Item::File(_) if !place.is_empty() => row![
+                text(place).font(MONO).size(12).color(c(p.muted)).wrapping(text::Wrapping::None),
+                text("/").font(MONO).size(12).color(c(p.muted)),
                 name
             ]
-            .spacing(2)
-            .width(Fill)
+            .spacing(4)
+            .align_y(iced::Center)
             .into(),
-            Item::File(_) => name.into(),
-            Item::Object(_) => row![name, info_chip(place, p)].spacing(10).align_y(iced::Center).width(Fill).into(),
+            _ => row![name, info_chip(category.clone(), p)].spacing(8).align_y(iced::Center).into(),
         };
-        let head = row![
-            row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = mod_count), p)]
-                .spacing(10)
-                .align_y(iced::Center)
-                .width(Fill),
-            compare,
-            options,
+        let title_row = row![
+            container(
+                row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = mod_count), p), winner_pill]
+                    .spacing(8)
+                    .align_y(iced::Center)
+            )
+            .width(Fill)
+            .clip(true),
             step(t!("Previous"), icons::PREVIOUS, -1),
             step(t!("Next"), icons::NEXT, 1),
         ]
         .spacing(8)
-        .align_y(iced::Center)
-        .padding([0, 8]);
+        .align_y(iced::Center);
+        let layout_label = if self.queue_collapsed { t!("Show queue") } else { t!("Expand panes ⤢") };
+        let layout_btn = tooltip(
+            button(centered(text(layout_label).size(12).color(c(p.accent)), 30.0))
+                .padding([0, 12])
+                .on_press(Message::ToggleQueue)
+                .style(move |_, s| filter_chip(p, self.queue_collapsed, s)),
+            container(text(t!("Toggle queue panel (Ctrl+B) to switch between Focused and Side-by-side view")).size(12))
+                .padding([6, 10])
+                .max_width(340)
+                .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+            tooltip::Position::Bottom,
+        );
+        let tools_row = row![compare, options, layout_btn].spacing(8).align_y(iced::Center).wrap();
+        let head = column![title_row, tools_row].spacing(6).padding([0, 4]);
         let Some(v) = &self.versions else {
             return column![head, placeholder(p, t!("Reading the versions…"), String::new())]
                 .spacing(12)
@@ -1058,37 +1140,9 @@ impl State {
             Item::File(i) => library.merged_file(&a.report.files[i].path),
         };
         let changed = (!merged).then(|| self.changed_ignored.get(&item)).flatten();
-        let winner_name = self.winner().map(|w| v.sources[w].label.clone()).unwrap_or_default();
-        let why = match (&self.ai, self.compare, self.merged.is_some()) {
-            (Some(Ai::Running), _, _) => t!("Merging with AI…"),
-            (Some(Ai::Rejected { .. } | Ai::Overridden { .. }), _, _) => String::new(),
-            (Some(Ai::Failed(e)), _, _) => e.clone(),
-            (Some(Ai::Notes(notes)), _, _) => tf!("AI merge: {notes} Review it, then save.", notes = notes.as_str()),
-            (None, Compare::Base, _) => t!(
-                "Coloured lines are what each mod changed from the base game; green where every mod made the same change. A bar at the left marks what you can still add to the merge."
-            ),
-            (None, _, true) => tf!(
-                "You're building a merge on {name}'s version, the one the game uses. Right-click a highlighted block in another version, or use Alt+[ ] and Alt+A, Alt+B, Alt+R.",
-                name = winner_name.as_str()
-            ),
-            (None, _, false) if merged => t!("The merged patch has a merge of this object. Saving again replaces it."),
-            (None, _, false) => match (item, v.winner) {
-                (Item::Object(i), _) if a.simple.contains_key(&i) => tf!(
-                    "{reason}. In game now: {name}'s version.",
-                    reason = a.simple[&i].as_str(),
-                    name = winner_name.as_str()
-                ),
-                (Item::File(_), _) => tf!(
-                    "Several mods ship this file; the game loads {name}'s copy, from the mod that loads last. Build a merge of them, or keep one.",
-                    name = winner_name.as_str()
-                ),
-                (Item::Object(_), Some((_, reason))) => tf!(
-                    "In game now: {name}'s version, because {reason}.",
-                    name = winner_name.as_str(),
-                    reason = reason.explain(conflicts::is_fios(&category))
-                ),
-                (Item::Object(_), None) => String::new(),
-            },
+        let why = match &self.ai {
+            Some(Ai::Failed(e)) => e.clone(),
+            _ => String::new(),
         };
         let warning = match &self.ai {
             Some(Ai::Rejected { rejection, .. }) => Some(match (rejection.dropped_text(), rejection.others_text()) {
@@ -1122,139 +1176,138 @@ impl State {
         });
         let rule_button = |p: &'a Palette| -> Element<'a, Message> {
             button(centered(
-                row![icon(icons::HIDE, 16, p.muted), text(t!("Add Rule…")).size(14).color(c(p.muted))]
+                row![icon(icons::HIDE, 16, p.muted), text(t!("Add Rule…")).size(13).color(c(p.muted))]
                     .spacing(6)
                     .align_y(iced::Center),
-                40.0,
+                38.0,
             ))
-            .padding([0, 14])
+            .padding([0, 12])
             .on_press_maybe(rule.clone())
             .style(move |_, s| ghost(p.on_window, s))
             .into()
         };
-        let mut actions = if self.merged.is_some() {
-            row![
-                button(centered(
-                    row![icon(icons::OK, 18, p.on_accent), text(t!("Save merge")).size(14).color(c(p.on_accent))]
-                        .spacing(8)
-                        .align_y(iced::Center),
-                    40.0
-                ))
-                .padding([0, 18])
-                .on_press(Message::SaveMerge)
-                .style(move |_, s| pill(p.accent, p.on_accent, s)),
-                text(tf!("{count} lines · Alt+S", count = self.merge_lines().len())).size(12).color(c(p.muted)),
-                self.merge_tool_button(p),
-                button(centered(text(t!("Undo")).size(14), 40.0))
-                    .padding([0, 16])
-                    .on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo))
-                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
-                button(centered(text(t!("Start over")).size(14).color(c(p.muted)), 40.0))
-                    .padding([0, 14])
-                    .on_press(Message::Reset)
-                    .style(move |_, s| ghost(p.on_window, s)),
-                rule_button(p),
-            ]
+        let has_draft = self.merged.is_some();
+        let running = matches!(self.ai, Some(Ai::Running));
+        let keep: Element<'a, Message> = if v.sources.len() > KEEP_BUTTONS_MAX {
+            let choices: Vec<KeepChoice> = v
+                .sources
+                .iter()
+                .enumerate()
+                .map(|(n, s)| KeepChoice {
+                    index: n,
+                    label: format!("#{} {}", v.positions[n] + 1, s.label),
+                })
+                .collect();
+            iced::widget::pick_list(choices, None::<KeepChoice>, |choice| Message::Keep(choice.index))
+                .placeholder(t!("Keep…"))
+                .text_size(13)
+                .padding([9, 14])
+                .width(220)
+                .menu_height(360)
+                .into()
         } else {
-            let keep: Element<'a, Message> = if v.sources.len() > KEEP_BUTTONS_MAX {
-                let choices: Vec<KeepChoice> = v
-                    .sources
-                    .iter()
-                    .enumerate()
-                    .map(|(n, s)| KeepChoice {
-                        index: n,
-                        label: format!("#{} {}", v.positions[n] + 1, s.label),
-                    })
-                    .collect();
-                iced::widget::pick_list(choices, None::<KeepChoice>, |choice| Message::Keep(choice.index))
-                    .placeholder(t!("Keep…"))
-                    .text_size(14)
-                    .padding([11, 16])
-                    .width(260)
-                    .menu_height(360)
-                    .into()
-            } else {
-                let mut keep = row![].spacing(8);
-                for (n, s) in v.sources.iter().enumerate() {
-                    keep = keep.push(
-                        button(centered(text(tf!("Keep {name}", name = short(&s.label))).size(14), 40.0))
-                            .padding([0, 16])
-                            .on_press(Message::Keep(n))
-                            .style(move |_, st| pill(p.secondary, p.on_window, st)),
-                    );
-                }
-                keep.into()
-            };
-            let running = matches!(self.ai, Some(Ai::Running));
-            row![
-                button(centered(
-                    row![
-                        icon(icons::AI, 18, p.on_accent),
-                        text(if running { t!("Merging…") } else { t!("Merge with AI") }).size(14).color(c(p.on_accent))
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Center),
-                    40.0
-                ))
-                .padding([0, 18])
-                .on_press_maybe((!running && ai_ready && v.sources.len() + usize::from(v.vanilla.is_some()) >= 2).then_some(Message::MergeAi))
-                .style(move |_, s| pill(p.accent, p.on_accent, s)),
-                {
-                    let stop: Element<'a, Message> = if running {
-                        button(centered(text(t!("Stop")).size(14), 40.0))
-                            .padding([0, 16])
-                            .on_press(Message::AiStop)
-                            .style(move |_, s| pill(p.warning, p.window, s))
-                            .into()
-                    } else {
-                        space().into()
-                    };
-                    stop
-                },
-                text(if ai_ready { String::new() } else { t!("Set up AI in the settings") })
-                    .size(12)
-                    .color(c(p.muted)),
-                keep,
-                if let Some(at) = stale_index(library, Some(a), item) {
-                    button(centered(text(t!("Keep as is")).size(14), 40.0))
-                        .padding([0, 16])
-                        .on_press(Message::KeepMerge(at))
-                        .style(move |_, s| pill(p.secondary, p.on_window, s))
-                        .into()
-                } else {
-                    Element::from(space())
-                },
-                self.merge_tool_button(p),
-                self.ignore_button(p),
-                if changed.is_some() {
-                    button(centered(text(t!("Ignore again")).size(14), 40.0))
-                        .padding([0, 16])
-                        .on_press(Message::Reignore(item))
-                        .style(move |_, s| pill(p.secondary, p.on_window, s))
-                        .into()
-                } else {
-                    Element::from(space())
-                },
-                rule_button(p),
-            ]
+            let mut keep = row![].spacing(6);
+            for (n, s) in v.sources.iter().enumerate() {
+                keep = keep.push(
+                    button(centered(text(tf!("Keep {name}", name = short(&s.label))).size(13), 38.0))
+                        .padding([0, 14])
+                        .on_press(Message::Keep(n))
+                        .style(move |_, st| pill(p.secondary, p.on_window, st)),
+                );
+            }
+            keep.into()
         };
+        let mut actions = row![
+            button(centered(
+                row![
+                    icon(icons::AI, 17, if has_draft { p.on_window } else { p.on_accent }),
+                    text(if running {
+                        t!("Merging…")
+                    } else if has_draft {
+                        t!("Re-merge with AI")
+                    } else {
+                        t!("Merge with AI")
+                    })
+                    .size(13)
+                    .color(c(if has_draft { p.on_window } else { p.on_accent }))
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+                38.0
+            ))
+            .padding([0, 16])
+            .on_press_maybe((!running && ai_ready && v.sources.len() + usize::from(v.vanilla.is_some()) >= 2).then_some(Message::MergeAi))
+            .style(move |_, s| {
+                if has_draft {
+                    pill(p.secondary, p.on_window, s)
+                } else {
+                    pill(p.accent, p.on_accent, s)
+                }
+            }),
+        ];
+        if running {
+            actions = actions.push(
+                button(centered(text(t!("Stop")).size(13), 38.0))
+                    .padding([0, 14])
+                    .on_press(Message::AiStop)
+                    .style(move |_, s| pill(p.warning, p.window, s)),
+            );
+        }
+        if !ai_ready {
+            actions = actions.push(text(t!("Set up AI in settings")).size(12).color(c(p.muted)));
+        }
+        if has_draft {
+            actions = actions
+                .push(
+                    button(centered(text(t!("Undo")).size(13), 38.0))
+                        .padding([0, 14])
+                        .on_press_maybe((!self.undo.is_empty()).then_some(Message::Undo))
+                        .style(move |_, s| pill(p.secondary, p.on_window, s)),
+                )
+                .push(
+                    button(centered(text(t!("Start over")).size(13).color(c(p.muted)), 38.0))
+                        .padding([0, 12])
+                        .on_press(Message::Reset)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                );
+        } else {
+            actions = actions.push(keep);
+            if let Some(at) = stale_index(library, Some(a), item) {
+                actions = actions.push(
+                    button(centered(text(t!("Keep as is")).size(13), 38.0))
+                        .padding([0, 14])
+                        .on_press(Message::KeepMerge(at))
+                        .style(move |_, s| pill(p.secondary, p.on_window, s)),
+                );
+            }
+        }
+        actions = actions.push(self.merge_tool_button(p)).push(self.ignore_button(p));
+        if changed.is_some() {
+            actions = actions.push(
+                button(centered(text(t!("Ignore again")).size(13), 38.0))
+                    .padding([0, 14])
+                    .on_press(Message::Reignore(item))
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
+            );
+        }
+        actions = actions.push(rule_button(p));
         if matches!(self.ai, Some(Ai::Rejected { .. })) {
             actions = actions
                 .push(
-                    button(centered(text(t!("Use It Anyway")).size(14), 40.0))
-                        .padding([0, 16])
+                    button(centered(text(t!("Use It Anyway")).size(13), 38.0))
+                        .padding([0, 14])
                         .on_press(Message::UseAiAnyway)
                         .style(move |_, s| pill(p.warning, p.window, s)),
                 )
                 .push(
-                    button(centered(text(t!("Edit by hand")).size(14), 40.0))
-                        .padding([0, 16])
+                    button(centered(text(t!("Edit by hand")).size(13), 38.0))
+                        .padding([0, 14])
                         .on_press(Message::EditByHand)
                         .style(move |_, s| pill(p.secondary, p.on_window, s)),
                 )
                 .push(
-                    button(centered(text(t!("Discard")).size(14).color(c(p.muted)), 40.0))
-                        .padding([0, 14])
+                    button(centered(text(t!("Discard")).size(13).color(c(p.muted)), 38.0))
+                        .padding([0, 12])
                         .on_press(Message::DiscardAiDraft)
                         .style(move |_, s| ghost(p.on_window, s)),
                 );
@@ -1262,13 +1315,24 @@ impl State {
         if let Item::File(i) = item
             && a.report.files.get(i).is_some_and(|f| drukhal_core::merge::file_merge::mergeable(&f.path))
         {
-            // One file object by object with the AI, instead of the whole
-            // folder at once; not while a bulk merge is running.
             actions = actions.push(
-                button(centered(text(t!("Merge File…")).size(14), 40.0))
-                    .padding([0, 16])
+                button(centered(text(t!("Merge File…")).size(13), 38.0))
+                    .padding([0, 14])
                     .on_press_maybe((!self.merge_all_busy).then_some(Message::MergeFile(i)))
                     .style(move |_, s| pill(p.secondary, p.on_window, s)),
+            );
+        }
+        if has_draft {
+            actions = actions.push(
+                button(centered(
+                    row![icon(icons::OK, 17, p.on_accent), text(t!("Save merge")).size(13).color(c(p.on_accent))]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                    38.0,
+                ))
+                .padding([0, 16])
+                .on_press(Message::SaveMerge)
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
             );
         }
         let actions = container(
@@ -1277,12 +1341,10 @@ impl State {
                 .style(move |_| floating_bar(p)),
         )
         .center_x(Fill);
-        let mut banners = if (warning.is_some() || changed.is_some()) && why.is_empty() {
-            column![]
-        } else {
-            column![banner(p, why)]
+        let mut banners = column![].spacing(6);
+        if !why.is_empty() {
+            banners = banners.push(banner(p, why));
         }
-        .spacing(8);
         if let Some(reasons) = changed {
             banners = banners.push(warning_banner(
                 p,
@@ -1301,108 +1363,236 @@ impl State {
         if let Some(reasoning) = self.reasoning_pane(p) {
             banners = banners.push(reasoning);
         }
-        let hints = container(
-            text(t!(
-                "Right-click a block · Alt+[ ]  blocks   Alt+A above   Alt+B below   Alt+R replace   Alt+T take change   Alt+C copy over"
-            ))
-            .font(MONO)
-            .size(11)
-            .color(c(p.muted))
-            .wrapping(text::Wrapping::None),
-        )
-        .center_x(Fill)
-        .clip(true);
-        column![head, banners, panes, hints, actions].spacing(12).width(Fill).into()
+        column![head, banners, panes, actions].spacing(8).width(Fill).into()
     }
 
-    /// The mod panes and the merge draft. The draft keeps a comfortable
-    /// width on the right; the mod panes scroll sideways once they would get
-    /// narrower than [`MOD_PANE_MIN`].
+    /// The mod panes and the merge draft: Focused (1A: tabbed source + pinned
+    /// draft) dynamically expanding to Expanded (1B: all sources + draft side by
+    /// side) when width allows.
     fn diff_panes<'a>(&'a self, p: &'a Palette, v: &'a Versions, library: &'a Library, width: f32) -> Element<'a, Message> {
         if v.sources.is_empty() {
             return placeholder(p, t!("No version could be read"), tf!("Missing: {mods}", mods = v.missing.join(", ")));
         }
         let has_base = self.compare == Compare::Base && v.vanilla.is_some();
-        let layout = pane_layout(width, v.sources.len(), has_base);
+        let mode = diff_layout_mode(width, v.sources.len(), has_base);
         let merge = self.merge_lines();
-        let mut mod_panes = row![].spacing(PANE_GAP).height(Fill);
-        let mut bars = row![].spacing(PANE_GAP);
-        if let Some(vanilla) = &v.vanilla
-            && has_base
-        {
-            mod_panes = mod_panes.push(base_pane(p, vanilla, library.game_version(), 0, layout.base_width));
-            bars = bars.push(space().width(layout.base_width));
-        }
-        // The change bars sit in a row above the panes, with the draft's
-        // column reserving the same height, so every editor starts at one height.
-        let mut any_bar = false;
-        for n in 0..v.sources.len() {
-            let data = self.pane_data_for(n);
-            let bar = self.change_bar(p, v, n, &merge, &data);
-            any_bar |= bar.is_some();
-            bars = bars.push(container(bar.unwrap_or_else(|| space().into())).width(layout.mod_width));
-            mod_panes = mod_panes.push(self.code_pane(p, v, n, n + usize::from(has_base), data, (layout.mod_width, layout.mod_px)));
-        }
-        let preview = self
-            .change
-            .filter(|selected| selected.version != self.editable_pane())
-            .and_then(|selected| {
-                Some(
-                    preview_lines(
-                        &self.pane_data_for(selected.version).diff,
-                        v.sources.get(selected.version)?,
-                        &merge,
-                        selected.hunk,
-                    )
-                    .len(),
-                )
-            })
-            .unwrap_or(0);
-        let bars_h = if any_bar { bars_height(preview) } else { 0.0 };
-        let editable = self.editable_pane();
-        let draft = self.code_pane(
-            p,
-            v,
-            editable,
-            editable + usize::from(has_base),
-            self.pane_data_for(editable),
-            (Fill, layout.draft_px),
-        );
-        let below = if layout.scroll { 14.0 } else { 0.0 };
-        let mods: Element<'a, Message> = if any_bar {
-            column![bars.height(bars_h).clip(true), mod_panes].spacing(PANE_GAP).height(Fill).into()
-        } else {
-            mod_panes.into()
-        };
-        let mods: Element<'a, Message> = if layout.scroll {
-            container(
-                scrollable(mods)
-                    .direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::default()))
+        match mode {
+            DiffLayoutMode::Focused => {
+                let pane_w = ((width - PANE_GAP) * 0.5).max(300.0);
+                let mut tabs = row![].spacing(6).align_y(iced::Center);
+                if v.vanilla.is_some() {
+                    let on = self.source_tab == SourceTab::Vanilla;
+                    tabs = tabs.push(
+                        button(text(t!("Vanilla (Base)")).size(12).color(c(if on { p.on_accent } else { p.on_window })))
+                            .padding([6, 12])
+                            .on_press(Message::SelectSourceTab(SourceTab::Vanilla))
+                            .style(move |_, s| if on { pill(p.accent, p.on_accent, s) } else { filter_chip(p, false, s) }),
+                    );
+                }
+                let active_mod = match self.source_tab {
+                    SourceTab::Mod(i) if i < v.sources.len() => i,
+                    _ => 0,
+                };
+                for (n, s) in v.sources.iter().enumerate() {
+                    let on = self.source_tab == SourceTab::Mod(n);
+                    let is_winner = Some(n) == self.winner();
+                    let hunks = self.pane_data_for(n).diff.hunks.len();
+                    let name = truncate_chars(&s.label, 20);
+                    let label = if is_winner { format!("★ {name}") } else { name };
+                    let fg = if on { p.on_accent } else { p.on_window };
+                    let mut tab_row = row![text(label).size(12).color(c(fg))].spacing(6).align_y(iced::Center);
+                    if hunks > 0 {
+                        let count_bg = if on { p.window } else { p.container_high };
+                        let count_fg = if on { p.on_window } else { p.muted };
+                        tab_row = tab_row.push(
+                            container(text(hunks.to_string()).size(10).color(c(count_fg)))
+                                .padding([1, 6])
+                                .style(move |_| surface(count_bg, count_fg, 999.0)),
+                        );
+                    }
+                    tabs = tabs.push(
+                        button(tab_row)
+                            .padding([6, 12])
+                            .on_press(Message::SelectSourceTab(SourceTab::Mod(n)))
+                            .style(move |_, st| if on { pill(p.accent, p.on_accent, st) } else { filter_chip(p, false, st) }),
+                    );
+                }
+                let tab_bar = container(scrollable(tabs).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::hidden())))
+                    .padding([4, 8])
                     .width(Fill)
-                    .height(Fill),
-            )
-            .padding(iced::Padding {
-                bottom: below,
-                ..iced::Padding::ZERO
-            })
-            .width(Fill)
-            .height(Fill)
-            .into()
-        } else {
-            container(mods).width(layout.block).height(Fill).into()
+                    .style(move |_| surface(p.container, p.on_window, 16.0));
+                let active_source: Element<'a, Message> = if self.source_tab == SourceTab::Vanilla
+                    && let Some(vanilla) = &v.vanilla
+                {
+                    self.vanilla_code_pane(p, vanilla, library.game_version())
+                } else {
+                    let data = self.pane_data_for(active_mod);
+                    let pane = self.code_pane(p, v, active_mod, active_mod + usize::from(has_base), data.clone(), (Fill, pane_w));
+                    if let Some(bar) = self.change_bar(p, v, active_mod, &merge, &data) {
+                        column![bar, pane].spacing(PANE_GAP).height(Fill).into()
+                    } else {
+                        pane
+                    }
+                };
+                let left = column![tab_bar, active_source].spacing(8).width(Length::FillPortion(1)).height(Fill);
+                let draft = column![self.draft_pane_with_strip(p, v, has_base, (Fill, pane_w))]
+                    .width(Length::FillPortion(1))
+                    .height(Fill);
+                row![left, draft].spacing(PANE_GAP).height(Fill).into()
+            }
+            DiffLayoutMode::Expanded => {
+                let layout = pane_layout(width, v.sources.len(), has_base);
+                let mut columns = row![].spacing(PANE_GAP).height(Fill);
+                if let Some(vanilla) = &v.vanilla
+                    && has_base
+                {
+                    columns = columns.push(base_pane(p, vanilla, library.game_version(), 0, layout.base_width));
+                }
+                for n in 0..v.sources.len() {
+                    let data = self.pane_data_for(n);
+                    let pane = self.code_pane(p, v, n, n + usize::from(has_base), data.clone(), (layout.mod_width, layout.mod_px));
+                    let col_el: Element<'a, Message> = if let Some(bar) = self.change_bar(p, v, n, &merge, &data) {
+                        column![bar, pane].spacing(PANE_GAP).width(layout.mod_width).height(Fill).into()
+                    } else {
+                        pane
+                    };
+                    columns = columns.push(col_el);
+                }
+                let draft = self.draft_pane_with_strip(p, v, has_base, (layout.draft, layout.draft_px));
+                columns.push(draft).into()
+            }
+        }
+    }
+
+    fn draft_pane_with_strip<'a>(&'a self, p: &'a Palette, v: &'a Versions, has_base: bool, (width, px): (Length, f32)) -> Element<'a, Message> {
+        let editable = self.editable_pane();
+        let data = self.pane_data_for(editable);
+        let pane = self.code_pane(p, v, editable, editable + usize::from(has_base), data, (Fill, px));
+        let strip: Option<Element<'a, Message>> = match &self.ai {
+            Some(Ai::Running) => Some(
+                container(text(t!("Merging with AI…")).size(12).color(c(p.accent)))
+                    .padding([6, 12])
+                    .width(Fill)
+                    .style(move |_| surface(p.container.mix(p.accent, 0.14), p.accent, 14.0))
+                    .into(),
+            ),
+            Some(Ai::Notes(notes)) => {
+                let mut col = column![
+                    row![
+                        icon(icons::OK, 15, p.success),
+                        text(t!("AI merge · Valid Clausewitz syntax")).size(12).color(c(p.success)),
+                        space().width(Fill),
+                        button(text(if self.ai_notes_expanded { t!("Hide notes ▴") } else { t!("AI Notes ▾") }).size(12))
+                            .padding([3, 10])
+                            .on_press(Message::ToggleAiNotes)
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    ]
+                    .spacing(6)
+                    .align_y(iced::Center)
+                ]
+                .spacing(6);
+                if self.ai_notes_expanded && !notes.trim().is_empty() {
+                    col = col.push(text(notes).size(12).color(c(p.muted)));
+                }
+                Some(
+                    container(col)
+                        .padding([8, 12])
+                        .width(Fill)
+                        .style(move |_| surface(p.container.mix(p.success, 0.10), p.on_window, 14.0))
+                        .into(),
+                )
+            }
+            Some(Ai::Rejected { .. }) | Some(Ai::Overridden { .. }) => Some(
+                container(text(t!("Check validation warnings above before saving.")).size(12).color(c(p.warning)))
+                    .padding([6, 12])
+                    .width(Fill)
+                    .style(move |_| surface(p.container.mix(p.warning, 0.14), p.warning, 14.0))
+                    .into(),
+            ),
+            _ if self.draft_edited() => Some(
+                container(
+                    row![
+                        icon(icons::OK, 15, p.success),
+                        text(tf!("{count} lines · Modified · Alt+S to save", count = self.merge_lines().len()))
+                            .size(12)
+                            .color(c(p.on_window)),
+                    ]
+                    .spacing(6)
+                    .align_y(iced::Center),
+                )
+                .padding([6, 12])
+                .width(Fill)
+                .style(move |_| surface(p.container, p.on_window, 14.0))
+                .into(),
+            ),
+            _ => None,
         };
-        let draft = container(
-            column![space().height(bars_h), draft]
-                .spacing(if any_bar { PANE_GAP } else { 0.0 })
-                .height(Fill),
+        if let Some(strip) = strip {
+            column![strip, pane].spacing(8).width(width).height(Fill).into()
+        } else {
+            container(pane).width(width).height(Fill).into()
+        }
+    }
+
+    fn vanilla_code_pane<'a>(&'a self, p: &'a Palette, vanilla: &'a Source, version: Option<&'a str>) -> Element<'a, Message> {
+        let subtitle = version.map_or_else(|| vanilla.file.clone(), |v| tf!("Stellaris {version}", version = v));
+        let head = row![
+            info_chip(t!("Base"), p),
+            column![
+                text(t!("Vanilla (Base Game)")).size(15),
+                text(subtitle).font(MONO).size(11).color(c(p.muted)).wrapping(text::Wrapping::None),
+            ]
+            .spacing(2)
+            .width(Fill),
+        ]
+        .spacing(10)
+        .align_y(iced::Center);
+        let editor = code_editor(&self.vanilla_editor)
+            .id(iced::widget::Id::new("conflicts-vanilla-pane"))
+            .on_action(Message::VanillaAction)
+            .key_binding(|press| {
+                if chord(normalized(&press.key, press.physical_key, press.modifiers).as_ref(), press.modifiers).is_some() {
+                    None
+                } else {
+                    text_editor::Binding::from_key_press(press)
+                }
+            })
+            .font(MONO)
+            .size(12.5)
+            .wrapping(text::Wrapping::None)
+            .padding(10)
+            .height(Fill)
+            .line_numbers(true)
+            .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
+            .style(move |_, _| text_editor::Style {
+                background: Background::Color(c(p.container_low)),
+                border: Border {
+                    radius: 0.0.into(),
+                    width: 0.0,
+                    color: Color::TRANSPARENT,
+                },
+                placeholder: c(p.muted),
+                value: c(p.on_window),
+                selection: c(p.secondary),
+            })
+            .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
+        container(
+            column![
+                container(head).padding(iced::Padding {
+                    top: 0.0,
+                    right: 14.0,
+                    bottom: 4.0,
+                    left: 20.0
+                }),
+                container(editor).width(Fill).height(Fill),
+            ]
+            .spacing(6),
         )
-        .padding(iced::Padding {
-            bottom: below,
-            ..iced::Padding::ZERO
-        })
-        .width(layout.draft)
-        .height(Fill);
-        row![mods, draft].spacing(PANE_GAP).height(Fill).into()
+        .padding([12, 0])
+        .width(Fill)
+        .height(Fill)
+        .style(move |_| card(p))
+        .into()
     }
 
     /// A compact diff bar above a version's lines: where its changed hunks
@@ -1485,10 +1675,10 @@ impl State {
         } else {
             source.unwrap().file.clone()
         };
-        let badge: Element<'a, Message> = if editable {
-            filled_chip(t!("Editing"), p.accent, p.on_accent)
+        let badge: Element<'a, Message> = if editable && self.draft_edited() {
+            filled_chip(t!("Modified"), p.accent, p.on_accent)
         } else if wins {
-            filled_chip(t!("In game if ignored"), p.accent, p.on_accent)
+            filled_chip(t!("In game"), p.accent, p.on_accent)
         } else {
             space().into()
         };
@@ -1587,6 +1777,20 @@ impl State {
             _ => tints,
         };
         let colors = tints.into_iter().map(|tint| tint.color(p)).collect();
+        let raw_bars = gutter_bars(&data, base_mode, self.lit_lines(n), p);
+        let bars = match self.foldings.get(n) {
+            Some(folding) if !editable && !folding.is_empty() => folding.per_shown(&raw_bars, None),
+            _ => raw_bars,
+        };
+        let inline_actions = if editable {
+            Vec::new()
+        } else {
+            let raw = source_inline_actions(&data, base_mode, p);
+            match self.foldings.get(n) {
+                Some(folding) if !editable && !folding.is_empty() => folding.per_shown(&raw, None),
+                _ => raw,
+            }
+        };
         let editor = code_editor(if editable { &self.merge_editor } else { &self.source_editors[n] })
             .id(pane_id(pane))
             .on_action(move |action| {
@@ -1608,6 +1812,10 @@ impl State {
             .wrapping(text::Wrapping::None)
             .padding(10)
             .height(Fill)
+            .line_numbers(true)
+            .gutter_style(c(p.container), c(p.outline.mix(p.window, 0.5)), c(p.muted))
+            .gutter_bars(bars)
+            .inline_actions(inline_actions)
             .style(move |_, _| text_editor::Style {
                 background: Background::Color(c(p.container_low)),
                 border: Border {
@@ -1623,8 +1831,11 @@ impl State {
         let editor = if editable {
             editor.on_right_click(move |_| Message::OpenEditMenu(n))
         } else {
-            editor.on_right_click(move |line| Message::OpenMenuAt(n, line))
-        };
+            editor
+                .on_inline_action(move |shown_line| Message::InlineHunkAction(n, shown_line))
+                .on_right_click(move |line| Message::OpenMenuAt(n, line))
+        }
+        .highlight_with::<ClausewitzHighlighter>(ClausewitzSettings::from_palette(p), clausewitz_highlight::format);
         body = body.push(container(editor).width(Fill).height(Fill));
         body = body.push(container(keys).padding([0, 20]));
         container(body.spacing(6))
@@ -2695,13 +2906,13 @@ impl State {
             }
         }
         let mut list = column![].spacing(8);
-        for key in &library.settings.ignored {
+        for key in library.settings.ignored.iter().filter(|k| !k.starts_with("script-check:")) {
             if let Some(&(item, reasons)) = changed_by_key.get(key) {
                 let (label, detail) = describe_key(key);
                 list = list.push(changed_entry(label, detail, reasons, item, key.clone()));
             }
         }
-        for key in &library.settings.ignored {
+        for key in library.settings.ignored.iter().filter(|k| !k.starts_with("script-check:")) {
             if !changed_by_key.contains_key(key) {
                 let (label, detail) = describe_key(key);
                 list = list.push(entry(label, detail, Message::UnignoreKey(key.clone())));

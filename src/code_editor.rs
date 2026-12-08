@@ -36,6 +36,18 @@ const CARET_MARGIN: f32 = 16.0;
 /// Pixels a horizontal wheel notch scrolls.
 const WHEEL_COLUMN_PX: f32 = 40.0;
 
+/// Gutter width reserved when line numbers are enabled.
+const GUTTER_WIDTH: f32 = 46.0;
+
+/// A clickable pill rendered at the right edge of a logical line inside the editor.
+#[derive(Debug, Clone)]
+pub struct InlineAction {
+    pub label: String,
+    pub bg: Color,
+    pub fg: Color,
+    pub border: Color,
+}
+
 /// A multi-line text editor that can paint a background behind logical
 /// lines and report which line was right-clicked.
 pub struct TextEditor<'a, Highlighter, Message, Theme = iced::Theme, Renderer = iced::Renderer>
@@ -61,6 +73,13 @@ where
     on_edit: Option<Box<dyn Fn(Action) -> Message + 'a>>,
     on_right_click: Option<Box<dyn Fn(usize) -> Message + 'a>>,
     line_backgrounds: Vec<Option<Color>>,
+    line_numbers: bool,
+    gutter_bg: Option<Color>,
+    gutter_sep: Option<Color>,
+    gutter_num: Option<Color>,
+    gutter_bars: Vec<Option<Color>>,
+    inline_actions: Vec<Option<InlineAction>>,
+    on_inline_action: Option<Box<dyn Fn(usize) -> Message + 'a>>,
     highlighter_settings: Highlighter::Settings,
     highlighter_format: fn(&Highlighter::Highlight, &Theme) -> highlighter::Format<Renderer::Font>,
     last_status: Option<Status>,
@@ -99,6 +118,13 @@ where
             on_edit: None,
             on_right_click: None,
             line_backgrounds: Vec::new(),
+            line_numbers: false,
+            gutter_bg: None,
+            gutter_sep: None,
+            gutter_num: None,
+            gutter_bars: Vec::new(),
+            inline_actions: Vec::new(),
+            on_inline_action: None,
             highlighter_settings: (),
             highlighter_format: |_highlight, _theme| highlighter::Format::default(),
             last_status: None,
@@ -170,6 +196,38 @@ where
         self
     }
 
+    /// Shows 1-based line numbers in a left gutter.
+    pub fn line_numbers(mut self, show: bool) -> Self {
+        self.line_numbers = show;
+        self
+    }
+
+    /// Sets the gutter's background, separator line, and line-number colours.
+    pub fn gutter_style(mut self, bg: Color, sep: Color, num: Color) -> Self {
+        self.gutter_bg = Some(bg);
+        self.gutter_sep = Some(sep);
+        self.gutter_num = Some(num);
+        self
+    }
+
+    /// Sets one optional vertical indicator bar colour per logical line in the gutter.
+    pub fn gutter_bars(mut self, colors: Vec<Option<Color>>) -> Self {
+        self.gutter_bars = colors;
+        self
+    }
+
+    /// Sets clickable right-aligned pills on specific logical lines.
+    pub fn inline_actions(mut self, actions: Vec<Option<InlineAction>>) -> Self {
+        self.inline_actions = actions;
+        self
+    }
+
+    /// Called with the logical line index when an inline action pill is clicked.
+    pub fn on_inline_action(mut self, f: impl Fn(usize) -> Message + 'a) -> Self {
+        self.on_inline_action = Some(Box::new(f));
+        self
+    }
+
     /// Sets the [`Font`] of the [`TextEditor`].
     ///
     /// [`Font`]: text::Renderer::Font
@@ -227,6 +285,13 @@ where
             on_edit: self.on_edit,
             on_right_click: self.on_right_click,
             line_backgrounds: self.line_backgrounds,
+            line_numbers: self.line_numbers,
+            gutter_bg: self.gutter_bg,
+            gutter_sep: self.gutter_sep,
+            gutter_num: self.gutter_num,
+            gutter_bars: self.gutter_bars,
+            inline_actions: self.inline_actions,
+            on_inline_action: self.on_inline_action,
             highlighter_settings: settings,
             highlighter_format: to_format,
             last_status: self.last_status,
@@ -258,6 +323,57 @@ where
         self
     }
 
+    fn gutter_width(&self) -> f32 {
+        if self.line_numbers { GUTTER_WIDTH } else { 0.0 }
+    }
+
+    fn text_padding(&self) -> Padding {
+        let mut padding = self.padding;
+        padding.left += self.gutter_width();
+        padding
+    }
+
+    fn inline_action_rect(&self, bounds: Rectangle, scroll: Scroll, line: usize, label: &str, has_vscrollbar: bool) -> Option<Rectangle> {
+        let text_bounds = bounds.shrink(self.text_padding());
+        let top = line_top(text_bounds.y, line, scroll.line, scroll.vertical, scroll.line_height);
+        if top + scroll.line_height <= text_bounds.y || top >= text_bounds.y + text_bounds.height {
+            return None;
+        }
+        let h = (scroll.line_height - 4.0).clamp(16.0, scroll.line_height);
+        let y = top + (scroll.line_height - h) / 2.0;
+        let w = (label.chars().count() as f32 * 7.2 + 18.0).clamp(52.0, 96.0);
+        let right_margin = if has_vscrollbar { 14.0 } else { 8.0 };
+        let x = bounds.x + bounds.width - w - right_margin;
+        if x < text_bounds.x + 20.0 {
+            return None;
+        }
+        Some(Rectangle::new(Point::new(x, y), Size::new(w, h)))
+    }
+
+    fn hit_inline_action(&self, bounds: Rectangle, point: Point, has_vscrollbar: bool) -> Option<usize> {
+        if self.inline_actions.is_empty() || self.on_inline_action.is_none() {
+            return None;
+        }
+        let internal = self.content.0.borrow();
+        let scroll = scroll_of(&internal.editor)?;
+        let line_count = internal.editor.line_count();
+        let text_bounds = bounds.shrink(self.text_padding());
+        let text_bottom = text_bounds.y + text_bounds.height;
+        for line in scroll.line..line_count {
+            let top = line_top(text_bounds.y, line, scroll.line, scroll.vertical, scroll.line_height);
+            if top >= text_bottom {
+                break;
+            }
+            if let Some(Some(action)) = self.inline_actions.get(line)
+                && let Some(rect) = self.inline_action_rect(bounds, scroll, line, &action.label, has_vscrollbar)
+                && rect.contains(point)
+            {
+                return Some(line);
+            }
+        }
+        None
+    }
+
     fn line_at_point(&self, bounds: Rectangle, y: f32) -> Option<usize> {
         let internal = self.content.0.borrow();
         let scroll = scroll_of(&internal.editor)?;
@@ -278,7 +394,7 @@ where
         let internal = self.content.0.borrow();
         let scroll = scroll_of(&internal.editor)?;
         let line_count = internal.editor.line_count();
-        let text_bounds = bounds.shrink(self.padding);
+        let text_bounds = bounds.shrink(self.text_padding());
         let visible = (text_bounds.height / scroll.line_height).max(1.0);
         let max_top = (line_count as f32 - visible).max(0.0);
 
@@ -316,7 +432,7 @@ where
     /// vertical scrollbar occupies.
     fn horizontal_scrollbar(&self, bounds: Rectangle, vertical: bool) -> Option<HScrollbar> {
         let internal = self.content.0.borrow();
-        let text_bounds = bounds.shrink(self.padding);
+        let text_bounds = bounds.shrink(self.text_padding());
         let max_offset = self.max_horizontal(internal.content_width, text_bounds.width);
 
         if max_offset <= 0.0 {
@@ -347,7 +463,7 @@ where
         let bounds = layout.bounds();
         let internal = self.content.0.borrow_mut();
 
-        let text_bounds = bounds.shrink(self.padding);
+        let text_bounds = bounds.shrink(self.text_padding());
         let translation = text_bounds.position() - Point::ORIGIN;
 
         let cursor = match internal.editor.selection() {
@@ -383,6 +499,8 @@ where
     /// Widest laid-out line seen so far. Shaping is lazy, so this only grows
     /// until edits; keeping the maximum stops the thumb jumping on scroll.
     content_width: f32,
+    /// Recomputes `content_width` on the next layout when text has changed.
+    width_dirty: bool,
     /// Set by caret-moving actions so the next layout scrolls the caret into
     /// view. Wheel and scrollbar scrolling leave it clear.
     follow_caret: bool,
@@ -405,6 +523,7 @@ where
             editor: R::Editor::with_text(text),
             horizontal: 0.0,
             content_width: 0.0,
+            width_dirty: true,
             follow_caret: false,
         }))
     }
@@ -413,6 +532,9 @@ where
     pub fn perform(&mut self, action: Action) {
         let internal = self.0.get_mut();
 
+        if matches!(action, Action::Edit(_)) {
+            internal.width_dirty = true;
+        }
         internal.follow_caret = !matches!(action, Action::Scroll { .. });
         internal.editor.perform(action);
     }
@@ -754,7 +876,8 @@ where
             .min_height(self.min_height)
             .max_height(self.max_height);
 
-        let text_area = limits.shrink(self.padding).max();
+        let padding = self.text_padding();
+        let text_area = limits.shrink(padding).max();
 
         internal.editor.update(
             text_area,
@@ -765,6 +888,9 @@ where
             state.highlighter.borrow_mut().deref_mut(),
         );
 
+        if std::mem::take(&mut internal.width_dirty) {
+            internal.content_width = 0.0;
+        }
         internal.content_width = internal.content_width.max(widest_line(&internal.editor).unwrap_or(0.0));
 
         if std::mem::take(&mut internal.follow_caret) {
@@ -781,7 +907,7 @@ where
             Length::Shrink => {
                 let min_bounds = internal.editor.min_bounds();
 
-                layout::Node::new(limits.height(min_bounds.height).max().expand(Size::new(0.0, self.padding.y())))
+                layout::Node::new(limits.height(min_bounds.height).max().expand(Size::new(0.0, padding.y())))
             }
         }
     }
@@ -797,6 +923,18 @@ where
         shell: &mut Shell<'_, Message>,
         _viewport: &Rectangle,
     ) {
+        let text_padding = self.text_padding();
+        if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Left)) = event
+            && let Some(on_inline) = self.on_inline_action.as_deref()
+            && let Some(point) = cursor.position().filter(|_| cursor.is_over(layout.bounds()))
+            && let has_vbar = self.scrollbar(layout.bounds()).is_some()
+            && let Some(line) = self.hit_inline_action(layout.bounds(), point, has_vbar)
+        {
+            shell.publish(on_inline(line));
+            shell.capture_event();
+            return;
+        }
+
         if let Event::Mouse(mouse::Event::ButtonPressed(mouse::Button::Right)) = event
             && let Some(on_right_click) = self.on_right_click.as_deref()
             && let Some(point) = cursor.position().filter(|_| cursor.is_over(layout.bounds()))
@@ -804,7 +942,7 @@ where
         {
             if let Some(on_edit) = self.on_edit.as_ref() {
                 let horizontal = self.content.0.borrow().horizontal;
-                let local = point - Vector::new(layout.bounds().x + self.padding.left - horizontal, layout.bounds().y + self.padding.top);
+                let local = point - Vector::new(layout.bounds().x + text_padding.left - horizontal, layout.bounds().y + text_padding.top);
                 let inside = match self.content.0.borrow().editor.selection() {
                     Selection::Range(ranges) => ranges.iter().any(|range| range.contains(local)),
                     Selection::Caret(_) => false,
@@ -921,7 +1059,7 @@ where
 
         let horizontal = self.content.0.borrow().horizontal;
 
-        if let Some(update) = Update::from_event(event, state, layout.bounds(), self.padding, horizontal, cursor, self.key_binding.as_deref()) {
+        if let Some(update) = Update::from_event(event, state, layout.bounds(), text_padding, horizontal, cursor, self.key_binding.as_deref()) {
             match update {
                 Update::Click(click) => {
                     let action = match click.kind() {
@@ -957,7 +1095,7 @@ where
                     shell.capture_event();
                 }
                 Update::ScrollX(dx) => {
-                    let text_width = bounds.shrink(self.padding).width;
+                    let text_width = bounds.shrink(text_padding).width;
                     let mut internal = self.content.0.borrow_mut();
                     let max_offset = self.max_horizontal(internal.content_width, text_width);
 
@@ -1137,18 +1275,53 @@ where
             style.background,
         );
 
-        let text_bounds = bounds.shrink(self.padding);
+        let text_padding = self.text_padding();
+        let text_bounds = bounds.shrink(text_padding);
+        let inset = style.border.width;
+        let gw = self.gutter_width();
 
-        if let Some(scroll) = scroll_of(&internal.editor) {
+        if self.line_numbers {
+            let gutter_rect = Rectangle::new(
+                Point::new(bounds.x + inset, bounds.y + inset),
+                Size::new((gw - 1.0).max(0.0), (bounds.height - 2.0 * inset).max(0.0)),
+            );
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: gutter_rect,
+                    ..renderer::Quad::default()
+                },
+                Background::Color(self.gutter_bg.unwrap_or(Color::from_rgba(0.0, 0.0, 0.0, 0.16))),
+            );
+            renderer.fill_quad(
+                renderer::Quad {
+                    bounds: Rectangle::new(
+                        Point::new(bounds.x + inset + gw - 1.0, bounds.y + inset),
+                        Size::new(1.0, (bounds.height - 2.0 * inset).max(0.0)),
+                    ),
+                    ..renderer::Quad::default()
+                },
+                Background::Color(self.gutter_sep.unwrap_or(Color::from_rgba(1.0, 1.0, 1.0, 0.08))),
+            );
+        }
+
+        let scroll_info = scroll_of(&internal.editor);
+        if let Some(scroll) = scroll_info {
             let text_bottom = text_bounds.y + text_bounds.height;
             let line_count = internal.editor.line_count();
-            let inset = style.border.width;
             let visible = Rectangle {
-                x: bounds.x + inset,
+                x: bounds.x + inset + gw,
                 y: text_bounds.y,
-                width: (bounds.width - 2.0 * inset).max(0.0),
+                width: (bounds.width - 2.0 * inset - gw).max(0.0),
                 height: text_bounds.height,
             };
+            let gutter_clip = Rectangle {
+                x: bounds.x + inset,
+                y: text_bounds.y,
+                width: gw,
+                height: text_bounds.height,
+            };
+            let num_size = Pixels((self.text_size.map_or_else(|| renderer.default_size().0, |p| p.0) - 1.5).max(10.0));
+            let num_color = self.gutter_num.unwrap_or(style.placeholder);
 
             for line in scroll.line..line_count {
                 let top = line_top(text_bounds.y, line, scroll.line, scroll.vertical, scroll.line_height);
@@ -1170,8 +1343,55 @@ where
                         );
                     }
                 }
+
+                if self.line_numbers {
+                    if let Some(Some(bar_color)) = self.gutter_bars.get(line) {
+                        let bar_rect = Rectangle::new(
+                            Point::new(bounds.x + inset + 2.0, top + 1.0),
+                            Size::new(3.5, (scroll.line_height - 2.0).max(4.0)),
+                        );
+                        if let Some(clipped) = gutter_clip.intersection(&bar_rect) {
+                            renderer.fill_quad(
+                                renderer::Quad {
+                                    bounds: clipped,
+                                    border: Border {
+                                        radius: 1.5.into(),
+                                        ..Border::default()
+                                    },
+                                    ..renderer::Quad::default()
+                                },
+                                Background::Color(*bar_color),
+                            );
+                        }
+                    }
+                    renderer.fill_text(
+                        Text {
+                            content: (line + 1).to_string(),
+                            bounds: Size::new((gw - 10.0).max(8.0), scroll.line_height),
+                            size: num_size,
+                            line_height: self.line_height,
+                            font,
+                            align_x: text::Alignment::Right,
+                            align_y: alignment::Vertical::Center,
+                            shaping: text::Shaping::Basic,
+                            wrapping: Wrapping::None,
+                        },
+                        Point::new(bounds.x + inset + gw - 7.0, top + scroll.line_height / 2.0),
+                        num_color,
+                        gutter_clip,
+                    );
+                }
             }
         }
+
+        let translation = text_bounds.position() - Point::ORIGIN - Vector::new(internal.horizontal, 0.0);
+        // Shrink clip_bounds by 1px so `iced_tiny_skia` does not skip its clip_mask
+        // (`physical_bounds.is_within(&clip_bounds)`) on unwrapped overflow lines.
+        let editor_clip = Rectangle {
+            width: (text_bounds.width - 1.0).max(0.0),
+            height: (text_bounds.height - 1.0).max(0.0),
+            ..text_bounds
+        };
 
         if internal.editor.is_empty() {
             if let Some(placeholder) = self.placeholder.clone() {
@@ -1189,7 +1409,7 @@ where
                     },
                     text_bounds.position(),
                     style.placeholder,
-                    text_bounds,
+                    editor_clip,
                 );
             }
         } else {
@@ -1197,11 +1417,9 @@ where
                 &internal.editor,
                 text_bounds.position() - Vector::new(internal.horizontal, 0.0),
                 style.value,
-                text_bounds,
+                editor_clip,
             );
         }
-
-        let translation = text_bounds.position() - Point::ORIGIN - Vector::new(internal.horizontal, 0.0);
 
         if let Some(focus) = state.focus.as_ref() {
             match internal.editor.selection() {
@@ -1243,22 +1461,73 @@ where
         track.a *= 0.12;
         let mut thumb = style.selection;
         thumb.a = 0.7;
-        let bars = [scrollbar.map(|bar| (bar.track, bar.thumb)), hscrollbar.map(|bar| (bar.track, bar.thumb))];
-        for (track_rect, thumb_rect) in bars.into_iter().flatten() {
-            for (rect, color) in [(track_rect, track), (thumb_rect, thumb)] {
-                renderer.fill_quad(
-                    renderer::Quad {
-                        bounds: rect,
-                        border: Border {
-                            radius: (track_rect.width.min(track_rect.height) / 2.0).into(),
-                            ..Border::default()
-                        },
-                        ..renderer::Quad::default()
-                    },
-                    Background::Color(color),
-                );
+        let has_vbar = scrollbar.is_some();
+        let line_count = internal.editor.line_count();
+        drop(internal);
+
+        renderer.with_layer(bounds, |renderer| {
+            if let Some(scroll) = scroll_info
+                && !self.inline_actions.is_empty()
+                && self.on_inline_action.is_some()
+            {
+                let text_bottom = text_bounds.y + text_bounds.height;
+                for line in scroll.line..line_count {
+                    let top = line_top(text_bounds.y, line, scroll.line, scroll.vertical, scroll.line_height);
+                    if top >= text_bottom {
+                        break;
+                    }
+                    if let Some(Some(action)) = self.inline_actions.get(line)
+                        && let Some(rect) = self.inline_action_rect(bounds, scroll, line, &action.label, has_vbar)
+                    {
+                        renderer.fill_quad(
+                            renderer::Quad {
+                                bounds: rect,
+                                border: Border {
+                                    radius: 6.0.into(),
+                                    width: 1.0,
+                                    color: action.border,
+                                },
+                                ..renderer::Quad::default()
+                            },
+                            Background::Color(action.bg),
+                        );
+                        renderer.fill_text(
+                            Text {
+                                content: action.label.clone(),
+                                bounds: rect.size(),
+                                size: Pixels(11.0),
+                                line_height: LineHeight::default(),
+                                font,
+                                align_x: text::Alignment::Center,
+                                align_y: alignment::Vertical::Center,
+                                shaping: text::Shaping::Advanced,
+                                wrapping: Wrapping::None,
+                            },
+                            rect.center(),
+                            action.fg,
+                            rect,
+                        );
+                    }
+                }
             }
-        }
+
+            let bars = [scrollbar.map(|bar| (bar.track, bar.thumb)), hscrollbar.map(|bar| (bar.track, bar.thumb))];
+            for (track_rect, thumb_rect) in bars.into_iter().flatten() {
+                for (rect, color) in [(track_rect, track), (thumb_rect, thumb)] {
+                    renderer.fill_quad(
+                        renderer::Quad {
+                            bounds: rect,
+                            border: Border {
+                                radius: (track_rect.width.min(track_rect.height) / 2.0).into(),
+                                ..Border::default()
+                            },
+                            ..renderer::Quad::default()
+                        },
+                        Background::Color(color),
+                    );
+                }
+            }
+        });
     }
 
     fn mouse_interaction(
@@ -1277,7 +1546,12 @@ where
             let vertical = self.scrollbar(bounds);
             let horizontal = self.horizontal_scrollbar(bounds, vertical.is_some());
 
-            if on_track(vertical.map(|bar| bar.track)) || on_track(horizontal.map(|bar| bar.track)) {
+            if cursor
+                .position()
+                .is_some_and(|p| self.hit_inline_action(bounds, p, vertical.is_some()).is_some())
+            {
+                mouse::Interaction::Pointer
+            } else if on_track(vertical.map(|bar| bar.track)) || on_track(horizontal.map(|bar| bar.track)) {
                 mouse::Interaction::Grab
             } else if is_disabled {
                 mouse::Interaction::NotAllowed
@@ -1435,9 +1709,10 @@ impl<Message> Update<Message> {
 
 #[cfg(test)]
 mod tests {
-    use super::{HScrollbar, Scrollbar, caret_x, follow_offset, line_at, line_top};
+    use super::{Content, GUTTER_WIDTH, HScrollbar, Scroll, Scrollbar, TextEditor, caret_x, follow_offset, line_at, line_top};
+    use iced::advanced::text::highlighter::PlainText;
     use iced::widget::text_editor::Selection;
-    use iced::{Point, Rectangle, Size};
+    use iced::{Padding, Point, Rectangle, Size};
 
     #[test]
     fn line_top_unscrolled() {
@@ -1521,5 +1796,41 @@ mod tests {
         ]);
         assert_eq!(caret_x(range), 30.0);
         assert_eq!(caret_x(Selection::Caret(Point::new(7.0, 0.0))), 7.0);
+    }
+
+    #[test]
+    fn gutter_padding_expands_left_padding_only_when_enabled() {
+        let content = Content::with_text("a\nb\n");
+        let base = TextEditor::<PlainText, ()>::new(&content).padding(Padding::new(6.0));
+        assert_eq!(base.gutter_width(), 0.0);
+        assert_eq!(base.text_padding().left, 6.0);
+
+        let numbered = TextEditor::<PlainText, ()>::new(&content).padding(Padding::new(6.0)).line_numbers(true);
+        assert_eq!(numbered.gutter_width(), GUTTER_WIDTH);
+        assert_eq!(numbered.text_padding().left, 6.0 + GUTTER_WIDTH);
+        assert_eq!(numbered.text_padding().top, 6.0);
+    }
+
+    #[test]
+    fn inline_action_rect_respects_visibility_and_scrollbar_margin() {
+        let content = Content::with_text("0\n1\n2\n");
+        let editor = TextEditor::<PlainText, ()>::new(&content).padding(Padding::new(4.0)).line_numbers(true);
+        let bounds = Rectangle::new(Point::new(0.0, 0.0), Size::new(400.0, 100.0));
+        let scroll = Scroll {
+            line: 0,
+            vertical: 0.0,
+            line_height: 20.0,
+        };
+
+        let no_sb = editor
+            .inline_action_rect(bounds, scroll, 1, "+ Add", false)
+            .expect("line 1 visible without scrollbar");
+        let with_sb = editor
+            .inline_action_rect(bounds, scroll, 1, "+ Add", true)
+            .expect("line 1 visible with scrollbar");
+        assert!(with_sb.x < no_sb.x);
+        assert_eq!(no_sb.width, with_sb.width);
+        assert!(no_sb.y >= 24.0 && no_sb.y + no_sb.height <= 44.0);
+        assert!(editor.inline_action_rect(bounds, scroll, 10, "+ Add", false).is_none());
     }
 }

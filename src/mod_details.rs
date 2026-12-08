@@ -8,7 +8,7 @@ use drukhal_core::merge::patch;
 use drukhal_core::mods::checks::{Issue, Severity};
 use drukhal_core::mods::{self, Mod, Source};
 use iced::widget::{button, column, container, row, rule, scrollable, space, text, text_editor, text_input};
-use iced::{Element, Fill, Length};
+use iced::{Border, Element, Fill, Length};
 
 use crate::library::Library;
 use crate::palette::{Palette, Rgb};
@@ -208,9 +208,7 @@ pub fn inspector<'a>(
             .style(move |_| surface(p.container_high, p.on_window, 28.0)),
         );
     }
-    if found.is_empty() && extras.dismissed.is_none() {
-        problems = problems.push(text(t!("Nothing to look at.")).size(13).color(c(p.muted)));
-    }
+    let has_attention = !found.is_empty() || extras.dismissed.is_some();
     for problem in found {
         problems = problems.push(issue_card(problem, p));
     }
@@ -296,23 +294,13 @@ pub fn inspector<'a>(
             .style(move |_, s| ghost(p.error, s)),
         );
     }
-    let actions = actions
-        .push(
-            button(text(if alias_saved { t!("Save name") } else { t!("Use the mod's name") }).size(12))
-                .padding([8, 12])
-                .on_press(Message::SaveAlias)
-                .style(move |_, s| pill(p.secondary, p.on_window, s)),
-        )
-        .spacing(8)
-        .align_y(iced::Center)
-        .wrap()
-        .vertical_spacing(8);
+    let actions = actions.spacing(6).align_y(iced::Center).wrap().vertical_spacing(6);
 
     let needed = needs(&library.state.mods, &library.state.enabled, m);
     let needs_list: Element<'a, Message> = if needed.is_empty() {
         space().height(0).into()
     } else {
-        let mut list = column![text(t!("Needs")).size(15)].spacing(4);
+        let mut list = column![text(t!("Needs")).size(14)].spacing(4);
         for (name, state) in needed {
             let (label, tone) = match state {
                 Need::Missing => (t!("not installed"), p.warning),
@@ -327,37 +315,19 @@ pub fn inspector<'a>(
                 )
                 .padding([6, 12])
                 .width(Fill)
-                .style(move |_| surface(p.container_high, p.on_window, 20.0)),
+                .style(move |_| surface(p.container_high, p.on_window, 16.0)),
             );
         }
         list.into()
     };
 
-    container(
-        column![
-            row![
-                thumbnails.rounded(m, 80, p, 6.0),
-                column![
-                    text(if m.source == Source::Workshop { t!("WORKSHOP") } else { t!("LOCAL") })
-                        .size(11)
-                        .color(c(p.accent)),
-                    text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str))
-                        .font(DISPLAY)
-                        .size(20),
-                    text(subtitle).size(12).color(c(p.muted)),
-                    text(when.join(" · ")).size(12).color(c(p.muted)),
-                ]
-                .spacing(2)
-                .width(Fill),
-            ]
-            .spacing(14)
-            .align_y(iced::Center),
-            rule::horizontal(1).style(move |_| rule::Style {
-                color: c(p.outline.mix(p.window, 0.5)),
-                radius: 0.0.into(),
-                fill_mode: rule::FillMode::Full,
-                snap: true
-            }),
+    let mut body_items = column![].spacing(10);
+    if has_attention {
+        body_items = body_items.push(text(t!("Needs attention")).size(14)).push(problems);
+    }
+    body_items = body_items
+        .push(stats)
+        .push(
             row![
                 fact(m.descriptor.game_version().to_owned(), t!("game version")),
                 fact(
@@ -371,34 +341,58 @@ pub fn inspector<'a>(
                 fact(pos.map_or_else(|| "–".to_owned(), |pos| format!("#{}", pos + 1)), t!("in load order")),
             ]
             .spacing(12),
-            stats,
-            text(t!("Your name for it")).size(13).color(c(p.muted)),
+        )
+        .push(text(t!("Your name for it")).size(12).color(c(p.muted)))
+        .push(
             row![
                 text_input(&alias_hint, alias)
                     .id(ALIAS_INPUT)
                     .on_input(Message::Alias)
                     .on_submit(Message::SaveAlias)
-                    .padding([8, 18])
+                    .padding([8, 14])
                     .width(Fill)
-                    .style(move |_, _| field(p, 999.0, false)),
-                button(text(if alias_saved { t!("Clear") } else { t!("Mod's name") }).size(12))
+                    .style(move |_, _| text_input::Style {
+                        background: iced::Background::Color(c(p.container_high)),
+                        border: Border {
+                            radius: 12.0.into(),
+                            width: 1.0,
+                            color: c(p.outline.mix(p.window, 0.45)),
+                        },
+                        ..field(p, 12.0, false)
+                    }),
+                button(text(t!("Save")).size(12).color(c(p.on_accent)))
+                    .padding([8, 12])
+                    .on_press(Message::SaveAlias)
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                button(text(if alias_saved { t!("Reset") } else { t!("Mod's name") }).size(12))
                     .padding([8, 12])
                     .on_press(Message::ClearAlias)
                     .style(move |_, s| ghost(p.muted, s)),
             ]
             .spacing(6)
             .align_y(iced::Center),
-            text(t!("Notes on this mod")).size(13).color(c(p.muted)),
+        )
+        .push(text(t!("Notes on this mod")).size(12).color(c(p.muted)))
+        .push(
             container(
                 text_editor(note)
                     .id(NOTE_INPUT)
                     .on_action(Message::Note)
-                    .padding(8)
-                    .height(90)
-                    .style(move |_, _| text_editor_style(p))
+                    .padding(10)
+                    .height(92)
+                    .style(move |_, _| text_editor_style(p)),
             )
             .width(Fill)
-            .style(move |_| surface(p.container, p.on_window, 20.0)),
+            .style(move |_| iced::widget::container::Style {
+                border: Border {
+                    radius: 14.0.into(),
+                    width: 1.0,
+                    color: c(p.outline.mix(p.window, 0.45)),
+                },
+                ..surface(p.container_high, p.on_window, 14.0)
+            }),
+        )
+        .push(
             row![
                 button(text(t!("Save note")).size(12))
                     .padding([6, 12])
@@ -410,15 +404,42 @@ pub fn inspector<'a>(
                     .style(move |_, s| ghost(p.muted, s)),
             ]
             .spacing(6),
-            text(t!("To look at")).size(15),
-            scrollable(column![problems, needs_list].spacing(12)).height(Fill),
+        )
+        .push(needs_list);
+
+    container(
+        column![
+            row![
+                thumbnails.rounded(m, 64, p, 8.0),
+                column![
+                    text(if m.source == Source::Workshop { t!("WORKSHOP") } else { t!("LOCAL") })
+                        .size(11)
+                        .color(c(p.accent)),
+                    text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str))
+                        .font(DISPLAY)
+                        .size(19),
+                    text(subtitle).size(12).color(c(p.muted)),
+                    text(when.join(" · ")).size(12).color(c(p.muted)),
+                ]
+                .spacing(2)
+                .width(Fill),
+            ]
+            .spacing(12)
+            .align_y(iced::Center),
             actions,
+            rule::horizontal(1).style(move |_| rule::Style {
+                color: c(p.outline.mix(p.window, 0.5)),
+                radius: 0.0.into(),
+                fill_mode: rule::FillMode::Full,
+                snap: true
+            }),
+            scrollable(body_items.padding([2, 4])).height(Fill),
         ]
         .spacing(10),
     )
     .width(Length::FillPortion(2))
     .height(Fill)
-    .padding(20)
+    .padding(18)
     .style(move |_| surface(p.container, p.on_window, 28.0))
     .into()
 }
@@ -427,9 +448,9 @@ pub fn inspector<'a>(
 /// theme of its own.
 fn text_editor_style(p: &Palette) -> text_editor::Style {
     text_editor::Style {
-        background: iced::Background::Color(c(p.container)),
+        background: iced::Background::Color(c(p.container_high)),
         border: iced::Border {
-            radius: 20.0.into(),
+            radius: 14.0.into(),
             width: 0.0,
             color: c(p.outline),
         },

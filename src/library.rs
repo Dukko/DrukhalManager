@@ -416,8 +416,10 @@ impl Library {
     pub fn apply_keyring(&mut self, found: Keyring) {
         if found.settings.key_in_keyring && secrets::kind(&self.settings.provider) == secrets::kind(&found.settings.provider) {
             self.settings.key_in_keyring = true;
-            if settings::api_key_mut(&mut self.settings.provider).is_empty() {
-                self.settings.provider = found.settings.provider;
+            let live_key = settings::api_key_mut(&mut self.settings.provider);
+            if live_key.is_empty() {
+                let mut found_provider = found.settings.provider;
+                *live_key = std::mem::take(settings::api_key_mut(&mut found_provider));
             }
         }
         if found.moved_steam_key.as_ref().is_some_and(|moved| self.settings.steam_key == *moved) {
@@ -901,9 +903,9 @@ impl Library {
         self.save_settings()
     }
 
-    /// Clears every ignored conflict key and ignore rule, and saves the settings.
+    /// Clears every ignored conflict key and ignore rule (preserving script-check ignores), and saves the settings.
     pub fn restore_all_ignored(&mut self) -> Result<(), String> {
-        self.settings.ignored.clear();
+        self.settings.ignored.retain(|k| k.starts_with("script-check:"));
         self.settings.ignored_prints.clear();
         self.settings.ignore_rules.clear();
         self.save_settings()
@@ -1399,6 +1401,54 @@ mod tests {
     }
 
     #[test]
+    fn apply_keyring_preserves_edited_model_on_same_origin_and_isolates_origins() {
+        let mut library = library_in(&std::env::temp_dir());
+        library.settings.provider = Provider::OpenAiCompatible {
+            base_url: "https://openrouter.ai/api/v1".into(),
+            model: "edited/model".into(),
+            api_key: String::new(),
+        };
+        library.apply_keyring(answer(
+            Provider::OpenAiCompatible {
+                base_url: "https://OPENROUTER.AI:443/api/v1".into(),
+                model: "stale/model".into(),
+                api_key: "secret-or-key".into(),
+            },
+            true,
+        ));
+        assert_eq!(
+            library.settings.provider,
+            Provider::OpenAiCompatible {
+                base_url: "https://openrouter.ai/api/v1".into(),
+                model: "edited/model".into(),
+                api_key: "secret-or-key".into(),
+            }
+        );
+
+        let mut switched = library_in(&std::env::temp_dir());
+        switched.settings.provider = Provider::OpenAiCompatible {
+            base_url: "https://api.example.com/v1".into(),
+            model: "m".into(),
+            api_key: String::new(),
+        };
+        switched.apply_keyring(answer(
+            Provider::OpenAiCompatible {
+                base_url: "https://openrouter.ai/api/v1".into(),
+                model: "m".into(),
+                api_key: "or-key".into(),
+            },
+            true,
+        ));
+        assert!(switched.settings.ready_provider().is_some());
+        assert_eq!(
+            drukhal_core::settings::api_key_mut(&mut switched.settings.provider),
+            "",
+            "must not apply OpenRouter keyring token after switching origin"
+        );
+        assert!(!switched.settings.key_in_keyring);
+    }
+
+    #[test]
     fn a_moved_steam_key_is_cleared_only_if_still_unchanged() {
         let mut library = library_in(&std::env::temp_dir());
         library.settings.steam_key = "old".into();
@@ -1868,8 +1918,10 @@ mod tests {
         assert!(!library.settings.ignored_prints.contains_key(&obj_key));
         assert!(library.settings.ignored_prints.contains_key(&file_key));
 
+        library.settings.ignored.insert("script-check:finding:id:file.txt:1:missing_loc".to_owned());
         library.restore_all_ignored().unwrap();
-        assert!(library.settings.ignored.is_empty());
+        assert_eq!(library.settings.ignored.len(), 1);
+        assert!(library.settings.ignored.contains("script-check:finding:id:file.txt:1:missing_loc"));
         assert!(library.settings.ignored_prints.is_empty());
 
         std::fs::remove_dir_all(&root).unwrap();

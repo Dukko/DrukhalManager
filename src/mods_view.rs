@@ -36,7 +36,6 @@ pub enum View {
     LoadOrder,
     Collections,
     Housekeeping,
-    Launch,
     Logs,
     Saves,
     ScriptProfile,
@@ -44,11 +43,10 @@ pub enum View {
 }
 
 impl View {
-    const ALL: [View; 8] = [
+    const ALL: [View; 7] = [
         View::LoadOrder,
         View::Collections,
         View::Housekeeping,
-        View::Launch,
         View::Logs,
         View::Saves,
         View::ScriptProfile,
@@ -60,7 +58,6 @@ impl View {
             View::LoadOrder => t!("Load order"),
             View::Collections => t!("Collections"),
             View::Housekeeping => t!("Housekeeping"),
-            View::Launch => t!("Launch"),
             View::Logs => t!("Logs"),
             View::Saves => t!("Saves"),
             View::ScriptProfile => t!("Script performance"),
@@ -73,7 +70,6 @@ impl View {
             View::LoadOrder => icons::LIST,
             View::Collections => icons::COLLECTIONS,
             View::Housekeeping => icons::TOOLS,
-            View::Launch => icons::GAMES,
             View::Logs => icons::INFO,
             View::Saves => icons::PATCH,
             View::ScriptProfile => icons::INFO,
@@ -1355,15 +1351,15 @@ impl State {
                 .align_y(iced::Center),
             44.0,
         ))
-        .padding([0, 16])
+        .padding([0, 12])
         .on_press(Message::View(View::Collections))
         .style(move |_, s| pill(p.container_high, p.on_window, s));
-        let search_width = if tight { 200 } else { 260 };
+        let search_width = if tight { 155 } else { 220 };
         let search: Element<'a, Message> = if self.view == View::LoadOrder {
             text_input(&t!("Search mods"), &self.search)
                 .id(SEARCH_INPUT)
                 .on_input(Message::Search)
-                .padding([14, 20])
+                .padding([12, 16])
                 .width(search_width)
                 .style(move |_, s| search_field(p, s))
                 .into()
@@ -1372,26 +1368,35 @@ impl State {
         };
         let save = button(centered(
             row![
-                icon(icons::OK, 18, p.on_window),
+                icon(icons::OK, 17, p.on_window),
                 text(if library.state.dirty { t!("Save") } else { t!("Saved") }).size(14)
             ]
-            .spacing(8)
+            .spacing(6)
             .align_y(iced::Center),
             44.0,
         ))
-        .padding([0, 18])
+        .padding([0, 12])
         .on_press_maybe(library.state.dirty.then_some(Message::Save))
         .style(move |_, s| pill(p.container_high, p.on_window, s));
-        let launch = button(centered(
-            row![icon(icons::PLAY, 18, p.on_accent), text(t!("Launch Stellaris")).size(14).color(c(p.on_accent))]
-                .spacing(8)
+        let resume = button(centered(
+            row![icon(icons::PLAY, 15, p.on_window), text(t!("Continue")).size(14)]
+                .spacing(6)
                 .align_y(iced::Center),
             44.0,
         ))
-        .padding([0, 20])
+        .padding([0, 12])
+        .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume: true }))
+        .style(move |_, s| pill(p.secondary, p.on_window, s));
+        let launch = button(centered(
+            row![icon(icons::PLAY, 17, p.on_accent), text(t!("Launch Stellaris")).size(14).color(c(p.on_accent))]
+                .spacing(6)
+                .align_y(iced::Center),
+            44.0,
+        ))
+        .padding([0, 16])
         .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume: false }))
         .style(move |_, s| pill(p.accent, p.on_accent, s));
-        row![collection, search, save, launch].spacing(10).align_y(iced::Center).into()
+        row![collection, search, save, resume, launch].spacing(8).align_y(iced::Center).into()
     }
 
     pub fn status(&self, library: &Library) -> String {
@@ -1423,6 +1428,22 @@ impl State {
         self.view = view;
     }
 
+    /// Number of enabled mods currently flagged as outdated for this game version.
+    pub fn outdated_count(&self, library: &Library) -> usize {
+        library
+            .state
+            .enabled
+            .iter()
+            .filter(|&&i| self.facts.get(i).is_some_and(|facts| facts.outdated))
+            .count()
+    }
+
+    /// Switches to Load order filtered by outdated mods (for Health deep-links).
+    pub fn filter_outdated(&mut self) {
+        self.view = View::LoadOrder;
+        self.filter = filter::View::Outdated;
+    }
+
     /// The page itself, for the views this module owns. The Logs, Saves and
     /// Updates pages belong to other modules.
     pub fn body<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
@@ -1436,7 +1457,6 @@ impl State {
             .into(),
             View::Collections => self.collections.view(library, p).map(Message::Collections),
             View::Housekeeping => self.housekeeping.view(library, p).map(Message::Housekeeping),
-            View::Launch => launch(library, p),
             View::Logs | View::Saves | View::ScriptProfile | View::Updates => space().into(),
         }
     }
@@ -1525,37 +1545,17 @@ impl State {
                 .style(move |_, s| pill(p.container, p.on_window, s)),
         ]
         .spacing(6);
-        let colours = container(
-            column![
-                text(t!("Colours")).size(12).color(c(p.muted)),
-                text(crate::source_name(&p.source)).size(13),
-                row(
-                    [p.accent, p.secondary, p.container_high, p.success, p.warning, p.error].map(|col| container(space())
-                        .width(18)
-                        .height(18)
-                        .style(move |_| surface(col, col, 999.0))
-                        .into())
-                )
-                .spacing(4),
-            ]
-            .spacing(6),
-        )
-        .padding(14)
-        .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 28.0));
-        // Shown while the load order has no compatibility patches; the
-        // Patches header in the list offers the same action.
         let find: Element<'a, Message> = if self.categories.contains(&Some(Category::Patches)) {
             space().height(0).into()
         } else {
-            button(text(t!("Find Compatibility Patches…")).size(13).color(c(p.accent)))
-                .padding([8, 14])
+            button(text(t!("Find Compatibility Patches…")).size(12).color(c(p.accent)))
+                .padding([8, 12])
                 .on_press(Message::FindPatches)
                 .style(move |_, s| ghost(p.accent, s))
                 .into()
         };
-        container(column![column(items).spacing(4), find, space().height(Fill), history, colours].spacing(8))
-            .width(220)
+        container(column![column(items).spacing(4), find, space().height(Fill), history].spacing(8))
+            .width(200)
             .height(Fill)
             .padding(8)
             .style(move |_| card(p))
@@ -1633,18 +1633,22 @@ impl State {
         let filters = row(filter::View::ALL.into_iter().map(|view| {
             let on = self.filter == view;
             let fg = if on { p.on_window } else { p.muted };
+            let count = self.facts.iter().filter(|facts| view.matches(facts)).count();
             button(centered(
-                row![icon(filter_icon(view), 14, fg), text(view.title()).size(13).color(c(fg))]
-                    .spacing(6)
-                    .align_y(iced::Center),
-                34.0,
+                row![
+                    icon(filter_icon(view), 14, fg),
+                    text(tf!("{label} ({count})", label = view.title(), count = count)).size(12).color(c(fg))
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+                32.0,
             ))
-            .padding([0, 14])
+            .padding([0, 12])
             .on_press(Message::Filter(view))
             .style(move |_, s| filter_chip(p, on, s))
             .into()
         }))
-        .spacing(8)
+        .spacing(6)
         .wrap();
         let sort = |label: String, message: Message, primary: bool| {
             button(centered(text(label).size(14), 40.0))
@@ -2284,58 +2288,6 @@ fn empty<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         column![text(t!("No mods yet")).size(20), text(why).size(13).color(c(p.muted))]
             .spacing(8)
             .max_width(640),
-    )
-    .padding(20)
-    .width(Fill)
-    .height(Fill)
-    .style(move |_| surface(p.container_low, p.on_window, 24.0))
-    .into()
-}
-
-fn launch<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-    let game: Element<'a, Message> = match &library.game {
-        Some(game) => column![
-            text(
-                game.version
-                    .as_deref()
-                    .map_or_else(|| t!("Stellaris"), |v| tf!("Stellaris {version}", version = v))
-            )
-            .size(18),
-            text(game.dir.display().to_string()).font(MONO).size(12).color(c(p.muted)),
-        ]
-        .spacing(4)
-        .into(),
-        None => text(t!("Stellaris wasn't found. Set where it is in Preferences."))
-            .size(14)
-            .color(c(p.error))
-            .into(),
-    };
-    let start = |label: String, resume: bool, primary: bool| {
-        button(text(label).size(14).color(c(if primary { p.on_accent } else { p.on_window })))
-            .padding([10, 18])
-            .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume }))
-            .style(move |_, s| {
-                if primary {
-                    pill(p.accent, p.on_accent, s)
-                } else {
-                    pill(p.container_high, p.on_window, s)
-                }
-            })
-    };
-    let how = if drukhal_core::platform::is_flatpak() {
-        t!("In the Flatpak, the game starts through Steam with this load order as the Paradox Launcher's playset.")
-    } else {
-        t!("The game starts directly with this load order and your launch options.")
-    };
-    container(
-        column![
-            text(t!("Launch")).size(20),
-            container(game).padding(18).width(Fill).style(move |_| surface(p.container, p.on_window, 20.0)),
-            row![start(t!("Launch Stellaris"), false, true), start(t!("Continue last save"), true, false)].spacing(8),
-            text(how).size(13).color(c(p.muted)),
-        ]
-        .spacing(12)
-        .max_width(760),
     )
     .padding(20)
     .width(Fill)

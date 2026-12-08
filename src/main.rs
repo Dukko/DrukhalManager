@@ -14,6 +14,7 @@ extern crate drukhal_core;
 
 mod behind_view;
 mod bulk_view;
+mod clausewitz_highlight;
 mod code_editor;
 mod collections_view;
 mod compat_patch_view;
@@ -23,6 +24,7 @@ mod external_tool;
 mod file_merge_view;
 mod fix_view;
 mod game_update_view;
+mod health_view;
 mod housekeeping_view;
 mod ignore_rules_view;
 mod library;
@@ -103,7 +105,7 @@ fn platform_window() -> window::settings::PlatformSpecific {
 
 /// `--palette <file>` (a `gtk.css`, `colors.toml` or Omarchy theme folder
 /// instead of the desktop's), `--screenshot <out.png>` (saves the first
-/// frame and quits), `--mode mods|conflicts`.
+/// frame and quits), `--mode mods|conflicts|health`.
 struct Args {
     palette: Option<PathBuf>,
     screenshot: Option<PathBuf>,
@@ -122,10 +124,10 @@ fn args() -> Args {
             "--palette" => args.palette = it.next().map(PathBuf::from),
             "--screenshot" => args.screenshot = it.next().map(PathBuf::from),
             "--mode" => {
-                args.mode = if it.next().as_deref() == Some("conflicts") {
-                    Mode::Conflicts
-                } else {
-                    Mode::Mods
+                args.mode = match it.next().as_deref() {
+                    Some("conflicts") => Mode::Conflicts,
+                    Some("health") => Mode::Health,
+                    _ => Mode::Mods,
                 }
             }
             _ => eprintln!("unknown argument {a}"),
@@ -195,11 +197,12 @@ fn run_validate_cli(args: &[String]) -> i32 {
 /// The command palette's field, focused when it opens.
 const COMMAND_INPUT: &str = "command-input";
 
-/// The two halves of the app. Nothing of one shows in the other.
+/// Top-level application tabs: Mods, Conflicts, and Health.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mode {
     Mods,
     Conflicts,
+    Health,
 }
 
 struct App {
@@ -212,6 +215,7 @@ struct App {
     /// The Find Compatibility Patches dialog, while open.
     patches: compat_patch_view::State,
     conflicts: conflicts_view::State,
+    health: health_view::State,
     logs: logs_view::State,
     saves: saves_view::State,
     script: script_profile_view::State,
@@ -336,6 +340,7 @@ fn touches_patch(message: &Message) -> bool {
         Message::Updates(updates_view::Message::Restart | updates_view::Message::InstallUpdate | updates_view::Message::ConfirmInstall) => true,
         // Saving new folders reads the library again, forgetting the move.
         Message::Settings(preferences_view::Message::Save) => true,
+        Message::Health(health_view::Message::Act(health_view::Action::SnapshotCollection)) => true,
         _ => false,
     }
 }
@@ -406,6 +411,7 @@ enum Message {
     Modifiers(keyboard::Modifiers),
     Patches(compat_patch_view::Message),
     Conflicts(conflicts_view::Message),
+    Health(health_view::Message),
     Logs(logs_view::Message),
     Saves(saves_view::Message),
     Script(script_profile_view::Message),
@@ -510,6 +516,7 @@ impl App {
             mods,
             patches: compat_patch_view::State::new(),
             conflicts: conflicts_view::State::new(),
+            health: health_view::State::new(),
             logs,
             saves,
             script,
@@ -562,8 +569,13 @@ impl App {
         if app.library.game.is_none() && platform::is_flatpak() {
             app.steam_access.open(&platform::home_dir());
         }
+        if app.mode == Mode::Health {
+            app.library.open_patch();
+        }
         let scan = if app.mode == Mode::Conflicts {
             app.conflicts.scan(&app.library).map(Message::Conflicts)
+        } else if app.mode == Mode::Health {
+            app.health.refresh(&mut app.library).map(Message::Health)
         } else {
             Task::none()
         };
@@ -645,6 +657,10 @@ impl App {
                 if m == Mode::Mods {
                     self.script.refresh(&self.library);
                 }
+                if m == Mode::Health {
+                    self.library.open_patch();
+                    return self.health.refresh(&mut self.library).map(Message::Health);
+                }
             }
             Message::Modifiers(modifiers) => self.mods.modifiers(modifiers),
             Message::Conflicts(conflicts_view::Message::OpenProblems) => return self.update(Message::OpenFix),
@@ -705,6 +721,70 @@ impl App {
                     self.script.refresh(&self.library);
                 }
                 return task.map(Message::Conflicts);
+            }
+            Message::Health(m) => {
+                let (task, action) = self.health.update(&mut self.library, m);
+                let extra = match action {
+                    Some(health_view::Action::SnapshotCollection) => {
+                        let base = tf!("{name} (backup)", name = self.library.collections.active.as_str());
+                        let name = self.library.collections.unique_name(&base);
+                        self.library.collections.add(&name, self.library.state.enabled_ids());
+                        match self.library.save_collections().and_then(|()| self.library.backup_patch("health-snapshot")) {
+                            Ok(()) => {
+                                self.health.mark_snapshotted();
+                                self.say(tf!("Saved collection snapshot “{name}”", name = name), false);
+                            }
+                            Err(e) => self.say(e, true),
+                        }
+                        Task::none()
+                    }
+                    Some(health_view::Action::OpenOutdatedMods) => {
+                        self.mode = Mode::Mods;
+                        self.mods.filter_outdated();
+                        Task::none()
+                    }
+                    Some(health_view::Action::OpenUpdates) => {
+                        self.mode = Mode::Mods;
+                        self.updates.refresh(&self.library);
+                        self.mods.show(mods_view::View::Updates);
+                        Task::none()
+                    }
+                    Some(health_view::Action::OpenLogs) => {
+                        self.mode = Mode::Mods;
+                        self.logs.refresh(&self.library);
+                        self.mods.show(mods_view::View::Logs);
+                        Task::none()
+                    }
+                    Some(health_view::Action::OpenCrashHunt) => {
+                        self.mode = Mode::Mods;
+                        self.crash.open();
+                        Task::none()
+                    }
+                    Some(health_view::Action::OpenPatch) => {
+                        self.mode = Mode::Conflicts;
+                        self.conflicts
+                            .open_view(&mut self.library, conflicts_view::View::Patches)
+                            .map(Message::Conflicts)
+                    }
+                    Some(health_view::Action::OpenBehind) => {
+                        self.mode = Mode::Conflicts;
+                        self.conflicts
+                            .open_view(&mut self.library, conflicts_view::View::Behind)
+                            .map(Message::Conflicts)
+                    }
+                    Some(health_view::Action::OpenScriptCheck) => {
+                        self.mode = Mode::Conflicts;
+                        self.conflicts
+                            .open_view(&mut self.library, conflicts_view::View::Script)
+                            .map(Message::Conflicts)
+                    }
+                    Some(health_view::Action::ScanConflicts) => {
+                        self.mode = Mode::Conflicts;
+                        self.conflicts.scan(&self.library).map(Message::Conflicts)
+                    }
+                    None => Task::none(),
+                };
+                return Task::batch([task.map(Message::Health), extra]);
             }
             // A click can arrive in the same batch as the move before it,
             // after the menu opened at the old position: place it again.
@@ -981,6 +1061,18 @@ impl App {
                 {
                     return self.update(Message::Conflicts(conflicts_view::Message::Behind(message)));
                 }
+                if self.command.is_none()
+                    && self.settings.is_none()
+                    && self.mode == Mode::Conflicts
+                    && self.file_merge.is_none()
+                    && !self.conflicts.has_sheet()
+                    && modifiers.command()
+                    && !modifiers.shift()
+                    && !modifiers.alt()
+                    && key.as_ref() == keyboard::Key::Character("b")
+                {
+                    return self.update(Message::Conflicts(conflicts_view::Message::ToggleQueue));
+                }
                 if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Conflicts && self.file_merge.is_none() && !self.conflicts.has_sheet()
                 {
                     // The chords work while typing in the merge; the single
@@ -1007,7 +1099,7 @@ impl App {
                     match self.mode {
                         Mode::Mods => return self.mods.focus_search().map(Message::Mods),
                         Mode::Conflicts if !self.conflicts.has_sheet() => return self.conflicts.focus_search().map(Message::Conflicts),
-                        Mode::Conflicts => {}
+                        Mode::Conflicts | Mode::Health => {}
                     }
                 }
                 if self.command.is_none() && self.settings.is_none() && self.mode == Mode::Mods && modifiers.command() {
@@ -1088,6 +1180,7 @@ impl App {
                             self.restore = self.library.drifted_from_collection();
                             self.mods = mods_view::State::new(&self.library);
                             self.conflicts = conflicts_view::State::new();
+                            self.health = health_view::State::new();
                             self.script = script_profile_view::State::new(&self.library);
                             if let Some(problem) = problem {
                                 self.say(problem, true);
@@ -1284,6 +1377,11 @@ impl App {
         self.saves.refresh(&self.library);
         self.script.refresh(&self.library);
         self.updates.refresh(&self.library);
+        let health_task = if self.mode == Mode::Health {
+            self.health.refresh(&mut self.library).map(Message::Health)
+        } else {
+            Task::none()
+        };
         let minutes = watch.started.elapsed().unwrap_or_default().as_secs() / 60;
         diagnostics::log!("game", "Stellaris {} after {minutes} min", if crashed { "crashed" } else { "exited" });
         // Only a log written by this session describes it.
@@ -1292,7 +1390,7 @@ impl App {
         let report = if fresh { self.library.error_report() } else { Default::default() };
         let from_mods = report.mod_errors();
         if from_mods == 0 && !crashed {
-            return Task::none();
+            return health_task;
         }
         let patch: usize = report.groups.iter().find(|g| g.is_patch).map_or(0, |g| g.total());
         let mut title = match (crashed, from_mods) {
@@ -1315,7 +1413,7 @@ impl App {
         if crashed {
             self.mods.show(mods_view::View::Logs);
         }
-        Task::none()
+        health_task
     }
 
     /// Reads the page that was just opened again, since it may have changed
@@ -1362,6 +1460,7 @@ impl App {
                 keyboard::Key::Character("k") if modifiers.command() => Some(Message::OpenCommands),
                 keyboard::Key::Character("1") if modifiers.command() => Some(Message::Mode(Mode::Mods)),
                 keyboard::Key::Character("2") if modifiers.command() => Some(Message::Mode(Mode::Conflicts)),
+                keyboard::Key::Character("3") if modifiers.command() => Some(Message::Mode(Mode::Health)),
                 keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Escape),
                 _ => Some(Message::Key(key.clone(), modifiers)),
             }
@@ -1426,6 +1525,10 @@ impl App {
                 row![self.mods.rail(&self.library, p).map(Message::Mods), page].spacing(12).height(Fill).into()
             }
             Mode::Conflicts => self.conflicts.view(&self.library, p).map(Message::Conflicts),
+            Mode::Health => {
+                let summary = self.health_summary();
+                self.health.view(&summary, p).map(Message::Health)
+            }
         };
         let status: Element<'_, Message> = match &self.notice {
             Some((message, error)) => {
@@ -1456,6 +1559,7 @@ impl App {
             None => text(match self.mode {
                 Mode::Mods => self.mods.status(&self.library),
                 Mode::Conflicts => self.conflicts.status_line(&self.library),
+                Mode::Health => self.health.status(&self.health_summary()),
             })
             .size(12)
             .color(c(p.muted))
@@ -1667,17 +1771,18 @@ impl App {
             let on = self.mode == mode;
             let fg = if on { p.on_accent } else { p.on_window };
             button(style::centered(
-                row![icon(glyph, 18, fg), text(label).size(14).color(c(fg))].spacing(8).align_y(iced::Center),
+                row![icon(glyph, 17, fg), text(label).size(14).color(c(fg))].spacing(7).align_y(iced::Center),
                 40.0,
             ))
-            .padding([0, 18])
+            .padding([0, 14])
             .on_press(Message::Mode(mode))
             .style(move |_, s| style::segment(p, on, false, s))
         };
         let switch = container(
             row![
                 segment(Mode::Mods, t!("Mods"), icons::LIST),
-                segment(Mode::Conflicts, t!("Conflicts"), icons::WARNING)
+                segment(Mode::Conflicts, t!("Conflicts"), icons::WARNING),
+                segment(Mode::Health, t!("Health"), icons::OK)
             ]
             .spacing(4),
         )
@@ -1686,6 +1791,7 @@ impl App {
         let mut actions: Element<'_, Message> = match self.mode {
             Mode::Mods => self.mods.header_actions(&self.library, p, tight).map(Message::Mods),
             Mode::Conflicts => self.conflicts.header_actions(p, tight).map(Message::Conflicts),
+            Mode::Health => self.health.header_actions(p).map(Message::Health),
         };
         if let Some(problems) = problems {
             let label = tnf!("{count} problem", "{count} problems", count = problems);
@@ -1932,6 +2038,11 @@ impl App {
                     keys: "Ctrl 2",
                     run: Box::new(Message::Mode(Mode::Conflicts)),
                 });
+                list.push(Command {
+                    name: t!("Go to Health"),
+                    keys: "Ctrl 3",
+                    run: Box::new(Message::Mode(Mode::Health)),
+                });
                 list
             }
             Mode::Conflicts => {
@@ -1941,6 +2052,7 @@ impl App {
                     run: Box::new(Message::Conflicts(m)),
                 };
                 vec![
+                    conflicts(t!("Toggle queue"), "Ctrl B", conflicts_view::Message::ToggleQueue),
                     conflicts(t!("Rescan"), "Ctrl R", conflicts_view::Message::Scan),
                     conflicts(t!("Merge with AI"), "Alt M", conflicts_view::Message::MergeAi),
                     conflicts(t!("Use It Anyway"), "Ctrl Y", conflicts_view::Message::UseAiAnyway),
@@ -2011,8 +2123,81 @@ impl App {
                         keys: "Ctrl 1",
                         run: Box::new(Message::Mode(Mode::Mods)),
                     },
+                    Command {
+                        name: t!("Go to Health"),
+                        keys: "Ctrl 3",
+                        run: Box::new(Message::Mode(Mode::Health)),
+                    },
                 ]
             }
+            Mode::Health => {
+                vec![
+                    Command {
+                        name: t!("Run Health Check"),
+                        keys: "",
+                        run: Box::new(Message::Health(health_view::Message::RunPatchCheck)),
+                    },
+                    Command {
+                        name: t!("Snapshot Collection"),
+                        keys: "",
+                        run: Box::new(Message::Health(health_view::Message::Act(health_view::Action::SnapshotCollection))),
+                    },
+                    Command {
+                        name: t!("Settings"),
+                        keys: "Ctrl ,",
+                        run: Box::new(Message::OpenSettings),
+                    },
+                    Command {
+                        name: t!("Notifications"),
+                        keys: "",
+                        run: Box::new(Message::ToggleHistory),
+                    },
+                    Command {
+                        name: t!("Copy Diagnostics"),
+                        keys: "",
+                        run: Box::new(Message::CopyDiagnostics),
+                    },
+                    Command {
+                        name: t!("Go to Mods"),
+                        keys: "Ctrl 1",
+                        run: Box::new(Message::Mode(Mode::Mods)),
+                    },
+                    Command {
+                        name: t!("Go to Conflicts"),
+                        keys: "Ctrl 2",
+                        run: Box::new(Message::Mode(Mode::Conflicts)),
+                    },
+                ]
+            }
+        }
+    }
+
+    fn health_summary(&self) -> health_view::Summary<'_> {
+        let (update_versions, behind_count) = match self.conflicts.behind_summary() {
+            Some((versions, count)) => (versions, Some(count)),
+            None => (None, None),
+        };
+        let patch_pos = self
+            .library
+            .state
+            .enabled
+            .iter()
+            .position(|&i| drukhal_core::merge::patch::is_patch(&self.library.state.mods[i].id));
+        let pinned_last = patch_pos.is_some_and(|at| at + 1 == self.library.state.enabled.len());
+        let patch_exists = self.library.patch.as_ref().is_some_and(|p| p.target().root(&self.library.user_dir).is_dir());
+        health_view::Summary {
+            game_version: self.library.game_version(),
+            update_versions,
+            enabled_count: self.library.state.enabled.len(),
+            outdated_count: self.mods.outdated_count(&self.library),
+            workshop_updates_count: self.updates.workshop_update_count(),
+            stale_merges_count: self.library.stale.len(),
+            behind_count,
+            script_issues_count: self.conflicts.script_issue_count(&self.library),
+            has_scan: self.conflicts.has_scan(),
+            active_collection: &self.library.collections.active,
+            pinned_last,
+            patch_exists,
         }
     }
 

@@ -224,6 +224,13 @@ pub enum Compare {
     Base,
 }
 
+/// Active tab in the Focused (single-source) workbench layout.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum SourceTab {
+    Vanilla,
+    Mod(usize),
+}
+
 /// A run of lines that differ between a version and the merge: `src` in
 /// the version, `dst` in the merge. Either can be empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -697,6 +704,14 @@ pub struct State {
     last_pane: Option<usize>,
     /// Diff and highlight data, cached by what it was computed from.
     panes: RefCell<HashMap<PaneKey, Arc<PaneData>>>,
+    /// Whether the left conflicts queue panel is collapsed (Focused -> Expanded on Ctrl+B).
+    queue_collapsed: bool,
+    /// Which tab is active in Focused single-source view.
+    source_tab: SourceTab,
+    /// Whether extended AI merge reasoning/notes are expanded in the draft strip.
+    ai_notes_expanded: bool,
+    /// Read-only buffer for the Vanilla (Base) source tab when present.
+    vanilla_editor: code_editor::Content,
     merging_simple: bool,
     /// A Merge All with AI is open or running; only one at a time.
     merge_all_busy: bool,
@@ -889,6 +904,16 @@ pub enum Message {
     Behind(crate::behind_view::Message),
     Order(crate::order_check_view::Message),
     Script(crate::script_check_view::Message),
+    /// Collapse or expand the conflicts queue panel (`Ctrl+B`).
+    ToggleQueue,
+    /// Switch active tab in Focused source viewer.
+    SelectSourceTab(SourceTab),
+    /// Apply the hunk at `shown_line` in read-only source pane `source_idx`.
+    InlineHunkAction(usize, usize),
+    /// Expand or collapse AI notes inside the draft review strip.
+    ToggleAiNotes,
+    /// Read-only selection/scroll actions inside the Vanilla tab editor.
+    VanillaAction(text_editor::Action),
     /// Close whatever a tool has open over the page.
     CloseSheet,
 }
@@ -957,6 +982,10 @@ impl State {
             image_right: 0,
             last_pane: None,
             panes: RefCell::new(HashMap::new()),
+            queue_collapsed: false,
+            source_tab: SourceTab::Mod(0),
+            ai_notes_expanded: false,
+            vanilla_editor: code_editor::Content::new(),
             merging_simple: false,
             merge_all_busy: false,
             lookup: String::new(),
@@ -973,6 +1002,28 @@ impl State {
             order: crate::order_check_view::State::new(),
             script: crate::script_check_view::State::new(),
         }
+    }
+
+    /// Whether a conflict scan has completed.
+    pub fn has_scan(&self) -> bool {
+        self.analysis.is_some()
+    }
+
+    /// Summary of any game update comparison from the Behind view.
+    pub fn behind_summary(&self) -> Option<(Option<(String, String)>, usize)> {
+        self.behind.summary()
+    }
+
+    /// Count of unignored live script issues from the Script Check view.
+    pub fn script_issue_count(&self, library: &Library) -> Option<usize> {
+        self.script.issue_count(library)
+    }
+
+    /// Switches to `view` and ensures its data is loaded (scanning first if stale).
+    pub fn open_view(&mut self, library: &mut Library, view: View) -> Task<Message> {
+        self.view = view;
+        self.confirm_clear_patch = false;
+        if self.stale(library) { self.scan(library) } else { self.load_tool(library) }
     }
 
     /// Whether the last scan no longer describes the load order.
@@ -1115,6 +1166,13 @@ impl State {
                     // Every source gets its own read-only pane. The separate
                     // merge pane starts from the game's copy or the saved merge.
                     self.source_editors = versions.sources.iter().map(|s| code_editor::Content::with_text(&s.text)).collect();
+                    self.vanilla_editor = versions
+                        .vanilla
+                        .as_ref()
+                        .map_or_else(code_editor::Content::new, |v| code_editor::Content::with_text(&v.text));
+                    let preferred = (0..versions.sources.len()).find(|&i| Some(i) != versions.winner.map(|(w, _)| w)).unwrap_or(0);
+                    self.source_tab = SourceTab::Mod(preferred);
+                    self.ai_notes_expanded = false;
                     self.foldings.clear();
                     self.opened_folds.clear();
                     self.close_inline();
@@ -1900,6 +1958,49 @@ impl State {
                 self.behind.close_sheet();
                 Task::none()
             }
+            Message::ToggleQueue => {
+                self.queue_collapsed = !self.queue_collapsed;
+                Task::none()
+            }
+            Message::SelectSourceTab(tab) => {
+                self.source_tab = tab;
+                if let SourceTab::Mod(n) = tab {
+                    self.last_pane = Some(n);
+                }
+                Task::none()
+            }
+            Message::InlineHunkAction(n, shown_line) => {
+                let line = self.version_line(n, shown_line);
+                let hunk_idx = self
+                    .pane_data_for(n)
+                    .diff
+                    .hunks
+                    .iter()
+                    .position(|h| h.right.contains(&line) || (h.right.is_empty() && h.right.start == line));
+                if let Some(hunk) = hunk_idx {
+                    let merge = self.merge_lines().join("\n");
+                    if let Some(source) = self.versions.as_ref().and_then(|v| v.sources.get(n))
+                        && let Some(taken) = take_change(&merge, &source.text, hunk, self.ignore_spacing)
+                    {
+                        self.set_merged(&taken, true);
+                        return (Task::none(), None);
+                    }
+                }
+                if let Some(block) = self.pane_data_for(n).block.get(line).copied().flatten() {
+                    self.apply(Op::Replace, block);
+                }
+                Task::none()
+            }
+            Message::ToggleAiNotes => {
+                self.ai_notes_expanded = !self.ai_notes_expanded;
+                Task::none()
+            }
+            Message::VanillaAction(action) => {
+                if !action.is_edit() {
+                    self.vanilla_editor.perform(action);
+                }
+                Task::none()
+            }
             Message::SimpleReady(resolved) => {
                 let mut saved = 0;
                 for (category, key, script, prints) in resolved.iter() {
@@ -2627,6 +2728,8 @@ impl State {
         self.editing = false;
         self.merge_editor = code_editor::Content::new();
         self.source_editors.clear();
+        self.vanilla_editor = code_editor::Content::new();
+        self.ai_notes_expanded = false;
         self.foldings.clear();
         self.opened_folds.clear();
         self.close_inline();
@@ -3533,12 +3636,12 @@ impl State {
             return None;
         }
         let (hunk, _) = d.hunks.iter().enumerate().min_by_key(|(_, h)| {
-            if h.right.start < local.dst.end && h.right.end > local.dst.start {
+            if h.left.start < local.dst.end && h.left.end > local.dst.start {
                 0
-            } else if h.right.end <= local.dst.start {
-                local.dst.start - h.right.end
+            } else if h.left.end <= local.dst.start {
+                local.dst.start - h.left.end
             } else {
-                h.right.start - local.dst.end
+                h.left.start - local.dst.end
             }
         })?;
         Some(Change { version: block.version, hunk })
@@ -3556,12 +3659,12 @@ impl State {
             return None;
         }
         let (hunk, _) = blocks.iter().enumerate().min_by_key(|(_, b)| {
-            if b.dst.start < h.right.end && b.dst.end > h.right.start {
+            if b.dst.start < h.left.end && b.dst.end > h.left.start {
                 0
-            } else if b.dst.end <= h.right.start {
-                h.right.start - b.dst.end
+            } else if b.dst.end <= h.left.start {
+                h.left.start - b.dst.end
             } else {
-                b.dst.start - h.right.end
+                b.dst.start - h.left.end
             }
         })?;
         Some(Block { version: change.version, hunk })

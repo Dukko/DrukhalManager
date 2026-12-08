@@ -162,17 +162,24 @@ fn picture_path(m: &Mod) -> Option<PathBuf> {
 /// `name` in `dir`, ignoring case: mods made on Windows often name a
 /// `Thumbnail.png` as `thumbnail.png`.
 fn find(dir: &Path, name: &str) -> Option<PathBuf> {
-    let exact = dir.join(name);
-    if exact.is_file() {
+    if let Some(exact) = drukhal_core::merge::source::contained(dir, name)
+        && exact.is_file()
+    {
         return Some(exact);
     }
     let wanted = Path::new(name);
-    let folder = dir.join(wanted.parent().unwrap_or(Path::new("")));
+    let parent_rel = wanted.parent().and_then(Path::to_str).unwrap_or("");
+    let folder = if parent_rel.is_empty() {
+        dir.to_path_buf()
+    } else {
+        drukhal_core::merge::source::contained(dir, parent_rel)?
+    };
     let file = wanted.file_name()?;
+    let base = std::fs::canonicalize(dir).ok()?;
     std::fs::read_dir(folder)
         .ok()?
         .flatten()
-        .find(|e| e.file_name().eq_ignore_ascii_case(file) && e.path().is_file())
+        .find(|e| e.file_name().eq_ignore_ascii_case(file) && std::fs::canonicalize(e.path()).is_ok_and(|c| c.starts_with(&base) && c.is_file()))
         .map(|e| e.path())
 }
 

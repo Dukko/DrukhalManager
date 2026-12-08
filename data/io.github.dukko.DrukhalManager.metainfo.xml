@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.0.0" date="2026-12-08">
+      <description>
+        <p>Major interface redesign introducing an adaptive Conflicts workbench, a dedicated Health tab, and comprehensive security and workflow hardening.</p>
+        <ul>
+          <li>Adaptive Conflicts workspace: focused two-pane view that expands to a multi-pane side-by-side workspace on wide windows, paired with Clausewitz syntax highlighting, inline gutter and hunk actions, collapsible unchanged sections, and a compact Merge Bar</li>
+          <li>Dedicated Health tab (<code>Ctrl+3</code>, <code>--mode health</code>): guided post-update checklist, structural patch health checks (braces, duplicates, FIOS/LIOS prefixes, stale source prints, load-order pin status), latest crash diagnostics, and one-click Collection Snapshot</li>
+          <li>Redesigned Load Order and Mod Inspector: compact rows with status pills and a contextual Mod Inspector panel</li>
+          <li>Security and workflow hardening: origin-scoped AI credentials in the system keyring (with automatic one-time migration from pre-4.0 entries), HTTPS enforcement for remote AI endpoints while keeping plain HTTP for localhost, bounded archive metadata decompression, symlink containment across exports, snapshots, validation, freeze, logs, and thumbnails, expanded diagnostics scrubbing and bounded provider error summaries, <code>dmctl</code> environment allowlisting and start-time-verified PID tracking, and SHA-pinned GitHub Actions with least-privilege workflow secrets</li>
+        </ul>
+      </description>
+    </release>
     <release version="3.8.1" date="2026-12-07">
       <description>
         <p>Append (Irony) to the default zip filename when exporting a collection for Irony Mod Manager.</p>

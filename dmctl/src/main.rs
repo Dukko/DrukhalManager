@@ -559,7 +559,13 @@ fn cmd_kill(args: &[String]) -> i32 {
             }
         }
     }
-    let res = run::kill_game();
+    let res = match run::kill_game() {
+        Ok(res) => res,
+        Err(e) => {
+            eprintln!("kill: {e}");
+            return 1;
+        }
+    };
     if json {
         let code = print_json(&res);
         if code != 0 {

@@ -359,6 +359,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
                     env.insert(k.clone(), val.to_owned());
                 }
             }
+            run::validate_env_overrides(&env)?;
             let res = run::execute_run(&run::RunOptions {
                 mode,
                 timeout_secs,
@@ -385,7 +386,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         }
         "game_kill" => {
             require_confirm(args, "game_kill")?;
-            serde_json::to_value(run::kill_game()).map_err(|e| e.to_string())
+            serde_json::to_value(run::kill_game()?).map_err(|e| e.to_string())
         }
         other => Err(format!("Unknown tool `{other}`")),
     }
@@ -468,6 +469,27 @@ mod tests {
     }
 
     #[test]
+    fn game_boot_dry_run_rejects_disallowed_env_overrides() {
+        for bad_key in ["LD_PRELOAD", "PATH"] {
+            let mut env_obj = serde_json::Map::new();
+            env_obj.insert(bad_key.to_owned(), json!("/tmp/evil"));
+            let resp = handle_request(
+                json!(9),
+                "tools/call",
+                &json!({
+                    "name": "game_boot",
+                    "arguments": {
+                        "mode": "steam",
+                        "env": env_obj,
+                        "dry_run": true
+                    }
+                }),
+            );
+            assert_eq!(resp["result"]["isError"], true, "expected `{bad_key}` error");
+        }
+    }
+
+    #[test]
     fn game_kill_refuses_without_confirm() {
         let resp = handle_request(json!(7), "tools/call", &json!({ "name": "game_kill", "arguments": {} }));
         assert_eq!(resp["result"]["isError"], true);
@@ -478,9 +500,15 @@ mod tests {
     #[test]
     fn game_kill_succeeds_with_confirm_and_never_takes_collection_lock() {
         let resp = handle_request(json!(8), "tools/call", &json!({ "name": "game_kill", "arguments": { "confirm": true } }));
-        assert_eq!(resp["result"]["isError"], false);
-        let text = resp["result"]["content"][0]["text"].as_str().unwrap();
-        let body: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(body["still_alive"], false);
+        if cfg!(target_os = "linux") {
+            assert_eq!(resp["result"]["isError"], false);
+            let text = resp["result"]["content"][0]["text"].as_str().unwrap();
+            let body: Value = serde_json::from_str(text).unwrap();
+            assert_eq!(body["still_alive"], false);
+        } else {
+            assert_eq!(resp["result"]["isError"], true);
+            let msg = resp["result"]["content"][0]["text"].as_str().unwrap();
+            assert!(msg.contains("Linux"), "{msg}");
+        }
     }
 }

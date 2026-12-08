@@ -10,17 +10,17 @@ on:
     paths: [Cargo.toml]
 
 permissions:
-  contents: write
-  pages: write
-  id-token: write
+  contents: read
 
 jobs:
   tag:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - id: tag
         run: |
@@ -43,16 +43,24 @@ jobs:
   release:
     needs: tag
     if: needs.tag.outputs.tag != ''
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
     uses: ./.github/workflows/flatpak.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
-    secrets: inherit
+    secrets:
+      FLATPAK_GPG_PRIVATE_KEY: ${{ secrets.FLATPAK_GPG_PRIVATE_KEY }}
 
   windows:
     needs: tag
     if: needs.tag.outputs.tag != ''
+    permissions:
+      contents: write
     uses: ./.github/workflows/windows-bundle.yml
     with:
       tag: ${{ needs.tag.outputs.tag }}
-    # WINGET_TOKEN, for the winget update PR.
-    secrets: inherit
+    secrets:
+      DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+      WINGET_TOKEN: ${{ secrets.WINGET_TOKEN }}

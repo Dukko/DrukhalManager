@@ -1,14 +1,39 @@
 use super::*;
+use crate::code_editor;
 use iced::widget::{column, row};
+
+/// Whether the diff workbench renders Focused (1A: tabbed source + draft) or
+/// Expanded (1B: all sources + draft side by side) for the available width.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DiffLayoutMode {
+    Focused,
+    Expanded,
+}
+
+const EXPANDED_MOD_MIN: f32 = 335.0;
+const EXPANDED_DRAFT_MIN: f32 = 365.0;
+const EXPANDED_BASE_MIN: f32 = 260.0;
+
+pub(super) fn diff_layout_mode(width: f32, mods: usize, has_base: bool) -> DiffLayoutMode {
+    if mods == 0 {
+        return DiffLayoutMode::Focused;
+    }
+    let gaps = PANE_GAP * (mods + usize::from(has_base)) as f32;
+    let required = mods as f32 * EXPANDED_MOD_MIN + EXPANDED_DRAFT_MIN + if has_base { EXPANDED_BASE_MIN } else { 0.0 } + gaps;
+    if width >= required {
+        DiffLayoutMode::Expanded
+    } else {
+        DiffLayoutMode::Focused
+    }
+}
 
 /// How the diff view divides its width between the mod panes and the draft.
 pub(super) struct PaneLayout {
-    /// The area the mod panes share.
-    pub(super) block: Length,
     pub(super) mod_width: Length,
     pub(super) base_width: Length,
     pub(super) draft: Length,
     /// Whether the mod panes sit in a sideways scroll.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(super) scroll: bool,
     /// Rough widths in pixels, to size what a header can show.
     pub(super) mod_px: f32,
@@ -23,7 +48,6 @@ pub(super) fn pane_layout(width: f32, mods: usize, base: bool) -> PaneLayout {
     let flat_mod = (share - gaps) * 2.0 / portions as f32;
     if flat_mod >= MOD_PANE_MIN {
         return PaneLayout {
-            block: Length::FillPortion(portions as u16),
             mod_width: Length::FillPortion(2),
             base_width: Length::FillPortion(1),
             draft: Length::FillPortion(2),
@@ -36,7 +60,6 @@ pub(super) fn pane_layout(width: f32, mods: usize, base: bool) -> PaneLayout {
     let room = (width - draft - PANE_GAP).max(0.0);
     let scroll = MOD_PANE_MIN * panes as f32 + gaps > room;
     PaneLayout {
-        block: Fill,
         mod_width: if scroll { Length::Fixed(MOD_PANE_MIN) } else { Length::FillPortion(2) },
         base_width: if scroll { Length::Fixed(MOD_PANE_MIN) } else { Length::FillPortion(1) },
         draft: Length::Fixed(draft),
@@ -44,14 +67,6 @@ pub(super) fn pane_layout(width: f32, mods: usize, base: bool) -> PaneLayout {
         mod_px: if scroll { MOD_PANE_MIN } else { (room - gaps) * 2.0 / portions as f32 },
         draft_px: draft,
     }
-}
-
-/// The height of the row of change bars, with `preview` lines under the selected one.
-pub(super) fn bars_height(preview: usize) -> f32 {
-    if preview == 0 {
-        return BAR_HEIGHT;
-    }
-    BAR_HEIGHT + 6.0 + 16.0 + preview as f32 * PREVIEW_ROW + (preview - 1) as f32 * 2.0
 }
 
 /// What a pane's computed diff depends on. The merged text is the cache
@@ -66,6 +81,15 @@ pub(super) struct PaneKey {
     pub(super) ignore_spacing: bool,
 }
 
+/// Where a line in the editable merge draft originated relative to the sources.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum DraftOrigin {
+    Unchanged,
+    Winner,
+    OtherMod,
+    Edited,
+}
+
 /// Everything a version pane needs to draw, computed once per key.
 #[derive(Debug, Clone, Default)]
 pub(super) struct PaneData {
@@ -74,6 +98,7 @@ pub(super) struct PaneData {
     pub(super) differs: Vec<bool>,
     pub(super) from_base: Vec<bool>,
     pub(super) shared: Vec<bool>,
+    pub(super) draft_origins: Vec<DraftOrigin>,
     pub(super) diff: Diff,
     /// The merge against the base game, for the draft pane when the base
     /// game is shown: what its reference pane scrolls by.
@@ -94,6 +119,10 @@ pub(super) enum LineTint {
     Shared,
     /// A line this mod changed from the base game.
     FromBase,
+    /// A line merged from a non-winning mod into the draft.
+    MergedAddition,
+    /// A hand- or AI-synthesized line unique to the draft.
+    ManualEdit,
     /// A line in the currently selected difference, on either side.
     Change,
     /// The marker standing for a folded run of lines.
@@ -105,10 +134,12 @@ impl LineTint {
         match self {
             Self::Plain => None,
             Self::Folded => Some(alpha(p.outline, 0.25)),
-            Self::Differs => Some(alpha(p.error, 0.22)),
-            Self::Shared => Some(alpha(p.success, 0.22)),
-            Self::FromBase => Some(alpha(p.accent, 0.18)),
-            Self::Change => Some(alpha(p.warning, 0.34)),
+            Self::Differs => Some(alpha(p.error, 0.11)),
+            Self::Shared => Some(alpha(p.success, 0.16)),
+            Self::FromBase => Some(alpha(p.accent, 0.14)),
+            Self::MergedAddition => Some(alpha(p.success, 0.08)),
+            Self::ManualEdit => Some(alpha(p.accent, 0.08)),
+            Self::Change => Some(alpha(p.warning, 0.24)),
         }
     }
 }
@@ -129,6 +160,12 @@ pub(super) fn line_tints(data: &PaneData, base_mode: bool, lit: Range<usize>) ->
                 } else {
                     LineTint::Plain
                 }
+            } else if let Some(&origin) = data.draft_origins.get(k) {
+                match origin {
+                    DraftOrigin::Unchanged | DraftOrigin::Winner => LineTint::Plain,
+                    DraftOrigin::OtherMod => LineTint::MergedAddition,
+                    DraftOrigin::Edited => LineTint::ManualEdit,
+                }
             } else if data.differs.get(k).copied().unwrap_or(false) {
                 LineTint::Differs
             } else {
@@ -136,6 +173,67 @@ pub(super) fn line_tints(data: &PaneData, base_mode: bool, lit: Range<usize>) ->
             }
         })
         .collect()
+}
+
+/// Maps per-line diff/provenance state to left-gutter accent bars.
+pub(super) fn gutter_bars(data: &PaneData, base_mode: bool, lit: Range<usize>, p: &Palette) -> Vec<Option<Color>> {
+    (0..data.lines.len())
+        .map(|k| {
+            if lit.contains(&k) {
+                Some(c(p.warning))
+            } else if base_mode {
+                if data.shared.get(k).copied().unwrap_or(false) {
+                    Some(c(p.success))
+                } else if data.from_base.get(k).copied().unwrap_or(false) {
+                    Some(c(p.accent))
+                } else {
+                    None
+                }
+            } else if let Some(&origin) = data.draft_origins.get(k) {
+                match origin {
+                    DraftOrigin::Unchanged => None,
+                    DraftOrigin::Winner => Some(alpha(p.muted, 0.55)),
+                    DraftOrigin::OtherMod => Some(c(p.success)),
+                    DraftOrigin::Edited => Some(c(p.accent)),
+                }
+            } else if data.differs.get(k).copied().unwrap_or(false) {
+                Some(alpha(p.error, 0.85))
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
+/// Computes inline hunk pills (`+ Add` / `⇄ Use`) at the start line of each hunk
+/// in a read-only source pane.
+pub(super) fn source_inline_actions(data: &PaneData, base_mode: bool, p: &Palette) -> Vec<Option<code_editor::InlineAction>> {
+    let mut actions = vec![None; data.lines.len()];
+    if base_mode || !data.draft_origins.is_empty() {
+        return actions;
+    }
+    for h in &data.diff.hunks {
+        if h.right.is_empty() || h.right.start >= data.lines.len() {
+            continue;
+        }
+        let action = if h.left.is_empty() {
+            code_editor::InlineAction {
+                label: t!("+ Add"),
+                bg: c(p.container_high.mix(p.success, 0.24)),
+                fg: c(p.success),
+                border: c(p.container_high.mix(p.success, 0.55)),
+            }
+        } else {
+            code_editor::InlineAction {
+                label: t!("⇄ Use"),
+                bg: c(p.container_high.mix(p.accent, 0.24)),
+                fg: c(p.accent),
+                border: c(p.container_high.mix(p.accent, 0.55)),
+            }
+        };
+        actions[h.right.start] = Some(action);
+    }
+    actions
 }
 
 /// One line of the change preview: normal text on a tinted background.
@@ -482,13 +580,42 @@ pub(super) fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Co
     let as_str: Vec<&str> = lines.iter().map(String::as_str).collect();
     let mut block = vec![None; lines.len()];
     let mut differs = vec![false; lines.len()];
+    let mut draft_origins = Vec::new();
     if editable {
+        let mut in_hunk_by_source: Vec<Vec<bool>> = Vec::with_capacity(v.sources.len());
         for other in &v.sources {
             let theirs: Vec<&str> = other.text.lines().collect();
+            let mut in_hunk = vec![false; lines.len()];
             for h in hunks(&theirs, &merge, ignore_spacing) {
-                h.dst.for_each(|l| differs[l] = true);
+                for l in h.dst {
+                    differs[l] = true;
+                    in_hunk[l] = true;
+                }
             }
+            in_hunk_by_source.push(in_hunk);
         }
+        let winner = v.winner.map(|(w, _)| w);
+        draft_origins = (0..lines.len())
+            .map(|l| {
+                if !differs[l] {
+                    DraftOrigin::Unchanged
+                } else if let Some(w) = winner {
+                    let in_winner = !in_hunk_by_source.get(w).is_some_and(|h| h[l]);
+                    let in_other = in_hunk_by_source.iter().enumerate().any(|(i, h)| i != w && !h[l]);
+                    if in_other && !in_winner {
+                        DraftOrigin::OtherMod
+                    } else if in_winner {
+                        DraftOrigin::Winner
+                    } else {
+                        DraftOrigin::Edited
+                    }
+                } else if in_hunk_by_source.iter().any(|h| !h[l]) {
+                    DraftOrigin::Winner
+                } else {
+                    DraftOrigin::Edited
+                }
+            })
+            .collect();
     } else {
         for (k, h) in hunks(&as_str, &merge, ignore_spacing).iter().enumerate() {
             for line in h.src.clone() {
@@ -549,6 +676,7 @@ pub(super) fn compute_pane_data(v: &Versions, n: usize, merge: &str, compare: Co
         differs,
         from_base,
         shared,
+        draft_origins,
         diff,
         base_diff,
         fold_runs,

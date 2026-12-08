@@ -2057,3 +2057,91 @@ fn legacy_ignored_key_without_prints_is_seeded_then_tracks_updates() {
 
     std::fs::remove_dir_all(&root).unwrap();
 }
+
+#[test]
+fn change_from_block_and_block_from_change_round_trip_with_shifted_lines() {
+    let mut merge_lines: Vec<String> = (0..7).map(|i| format!("line_{i}")).collect();
+    merge_lines.push("target_merge".to_owned());
+    merge_lines.push("tail_line".to_owned());
+
+    let mut source_lines: Vec<String> = (0..12).map(|i| format!("extra_{i}")).collect();
+    source_lines.extend((0..7).map(|i| format!("line_{i}")));
+    source_lines.push("target_left".to_owned());
+    source_lines.push("tail_line".to_owned());
+
+    let versions = two_versions(&source_lines.join("\n"), &merge_lines.join("\n"));
+    let mut library = library_without_disk();
+    let mut state = State::new();
+    state.selected = Some(Item::Object(0));
+    let _ = state.update(&mut library, Message::Loaded(Arc::new(versions)));
+    let second_block = Block { version: 0, hunk: 1 };
+    let mapped_change = state.change_from_block(second_block);
+    assert_eq!(mapped_change, Some(Change { version: 0, hunk: 1 }));
+    assert_eq!(state.block_from_change(Change { version: 0, hunk: 1 }), Some(second_block));
+}
+
+#[test]
+fn inline_hunk_action_applies_source_hunk_respecting_folds() {
+    let left = "k = {\n\ta = 1\n\tb = 2\n\tc = 3\n\td = 4\n\te = 5\n\tx = 99\n}\n";
+    let right = "k = {\n\ta = 1\n\tb = 2\n\tc = 3\n\td = 4\n\te = 5\n\tx = 10\n}\n";
+    let versions = two_versions(left, right);
+    let mut library = library_without_disk();
+    let mut state = State::new();
+    state.selected = Some(Item::Object(0));
+    let _ = state.update(&mut library, Message::Loaded(Arc::new(versions)));
+    state.fold = true;
+    state.refresh_folds();
+
+    // Find the logical line containing `x = 99` and map it to its shown line under folding.
+    let logical_x = 6usize;
+    let shown_x = state.shown_line(0, logical_x);
+    let _ = state.update(&mut library, Message::InlineHunkAction(0, shown_x));
+
+    assert!(state.merge_lines().iter().any(|l| l.trim() == "x = 99"));
+}
+
+#[test]
+fn diff_layout_mode_expands_when_width_fits_all_panes() {
+    // 1320px window with 280px open queue leaves ~910px -> Focused 1A
+    assert_eq!(diff_layout_mode(910.0, 2, false), DiffLayoutMode::Focused);
+    // Collapsing queue (~1148px) or wide window -> Expanded 1B
+    assert_eq!(diff_layout_mode(1148.0, 2, false), DiffLayoutMode::Expanded);
+    assert_eq!(diff_layout_mode(1500.0, 2, false), DiffLayoutMode::Expanded);
+    // 3 mods needs wider monitor to expand cleanly
+    assert_eq!(diff_layout_mode(1148.0, 3, false), DiffLayoutMode::Focused);
+    assert_eq!(diff_layout_mode(1420.0, 3, false), DiffLayoutMode::Expanded);
+    // Base game column pushes threshold appropriately
+    assert_eq!(diff_layout_mode(1148.0, 2, true), DiffLayoutMode::Focused);
+    assert_eq!(diff_layout_mode(1400.0, 2, true), DiffLayoutMode::Expanded);
+}
+
+#[test]
+fn draft_origins_attribute_winner_other_mod_and_manual_edits() {
+    let mod_a = "head = 1\nfrom_a = 10\ntail = 1";
+    let mod_b = "head = 1\nfrom_b = 20\ntail = 1"; // Winner
+    let versions = two_versions(mod_a, mod_b);
+    let merge = "head = 1\nfrom_a = 10\nfrom_b = 20\nhand_edit = 42\ntail = 1";
+    let draft = compute_pane_data(&versions, editable_version(&versions), merge, Compare::Merge, false);
+
+    assert_eq!(
+        draft.draft_origins,
+        vec![
+            DraftOrigin::Unchanged, // head = 1
+            DraftOrigin::OtherMod,  // from_a = 10
+            DraftOrigin::Winner,    // from_b = 20
+            DraftOrigin::Edited,    // hand_edit = 42
+            DraftOrigin::Unchanged, // tail = 1
+        ]
+    );
+    let tints = line_tints(&draft, false, 0..0);
+    assert_eq!(
+        tints,
+        vec![
+            LineTint::Plain,
+            LineTint::MergedAddition,
+            LineTint::Plain,
+            LineTint::ManualEdit,
+            LineTint::Plain,
+        ]
+    );
+}

@@ -114,19 +114,19 @@ impl Folding {
     }
 
     /// One value per shown line: the version line's own, `fold` for a marker.
-    pub fn per_shown<T: Copy>(&self, per_line: &[T], fold: T) -> Vec<T> {
+    pub fn per_shown<T: Clone>(&self, per_line: &[T], fold: T) -> Vec<T> {
         let mut out = Vec::with_capacity(per_line.len());
         let mut runs = self.runs.iter().peekable();
         let mut at = 0;
         while at < per_line.len() {
             match runs.peek() {
                 Some(run) if run.start == at => {
-                    out.push(fold);
+                    out.push(fold.clone());
                     at = run.end;
                     runs.next();
                 }
                 _ => {
-                    out.push(per_line[at]);
+                    out.push(per_line[at].clone());
                     at += 1;
                 }
             }

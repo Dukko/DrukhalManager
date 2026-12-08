@@ -308,18 +308,29 @@ impl Settings {
         let mut moved = false;
         let mut moved_steam_key = None;
         let kind = crate::secrets::kind(&self.provider);
+        let is_openai = matches!(self.provider, Provider::OpenAiCompatible { .. });
         let key = api_key_mut(&mut self.provider);
         *key = key.trim().to_owned();
         if !key.is_empty() {
-            if crate::secrets::set(kind, key).is_ok() {
+            if crate::secrets::set(&kind, key).is_ok() {
                 self.key_in_keyring = true;
                 moved = true;
             }
-        } else if let Ok(found) = crate::secrets::get(kind) {
+        } else if let Ok(found) = crate::secrets::get(&kind) {
             // Reachable: keys saved from now on go there.
             self.key_in_keyring = true;
-            if let Some(found) = found {
-                *key = found.trim().to_owned();
+            if let Some(found) = found.map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()) {
+                *key = found;
+            } else if is_openai
+                && kind != "openai-compatible:invalid"
+                && let Ok(Some(legacy)) = crate::secrets::get(crate::secrets::LEGACY_OPENAI)
+            {
+                let legacy = legacy.trim().to_owned();
+                if !legacy.is_empty() && crate::secrets::set(&kind, &legacy).is_ok() {
+                    let _ = crate::secrets::set(crate::secrets::LEGACY_OPENAI, "");
+                    *key = legacy;
+                    moved = true;
+                }
             }
         }
         // A Steam key saved while there was no keyring moves there too.
@@ -348,7 +359,7 @@ impl Settings {
                 .map(|key| key.trim().to_owned())
                 .filter(|key| !key.is_empty())
                 .map(|api_key| Provider::Anthropic { api_key, model: model.clone() }),
-            Provider::OpenAiCompatible { base_url, model, .. } if base_url.trim().is_empty() || model.trim().is_empty() => None,
+            Provider::OpenAiCompatible { base_url, model, .. } if model.trim().is_empty() || crate::merge::ai::validate_base_url(base_url).is_err() => None,
             p => {
                 let mut p = p.clone();
                 *api_key_mut(&mut p) = api_key_mut(&mut p).trim().to_owned();

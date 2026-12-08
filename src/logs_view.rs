@@ -506,10 +506,8 @@ impl State {
                 Some((root, entry.file.clone()?))
             })
             .and_then(|(root, file)| {
-                if !error_log::is_inside(&file) {
-                    return None;
-                }
-                let text = String::from_utf8_lossy(&std::fs::read(root.join(&file)).ok()?).into_owned();
+                let path = drukhal_core::merge::source::contained(&root, &file)?;
+                let text = String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned();
                 let line = error_log::find_line(&message, &file);
                 Some((file, error_log::excerpt(&text, line, 15, 6000)))
             });
@@ -918,10 +916,9 @@ fn open_group_file(library: &Library, group: &Group, entry: &Entry) -> (String, 
     let Some(file) = &entry.file else {
         return (t!("This error doesn't name a file"), true);
     };
-    if !error_log::is_inside(file) {
+    let Some(path) = drukhal_core::merge::source::contained(&root, file) else {
         return (t!("This error names a file outside the mod"), true);
-    }
-    let path = root.join(file);
+    };
     if !path.is_file() {
         return (t!("This file isn't there any more"), true);
     }

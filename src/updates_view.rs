@@ -188,6 +188,18 @@ impl State {
         self.recompute_waiting(library, &times);
     }
 
+    /// Number of distinct mods that have either updated since the last session or have a newer Workshop version waiting.
+    pub fn workshop_update_count(&self) -> usize {
+        let mut seen = std::collections::HashSet::new();
+        for &(idx, _) in &self.since_last {
+            seen.insert(idx);
+        }
+        for &(idx, _) in &self.waiting {
+            seen.insert(idx);
+        }
+        seen.len()
+    }
+
     fn recompute_waiting(&mut self, library: &Library, times: &HashMap<u64, u64>) {
         let Some(Ok(published)) = &self.published else {
             self.waiting = Vec::new();

@@ -9,6 +9,67 @@ fn logs_only_the_host() {
     assert_eq!(host("https://openrouter.ai/api/v1"), "openrouter.ai");
     assert_eq!(host("http://localhost:11434/v1"), "localhost:11434");
     assert_eq!(host("https://user:secret@example.com/v1?key=x"), "example.com");
+    assert_eq!(host("https://evil.com#@openrouter.ai/api/v1"), "evil.com");
+}
+
+#[test]
+fn validates_base_url_https_for_remote_and_allows_loopback_http() {
+    assert_eq!(validate_base_url("https://OPENROUTER.AI:443/api/v1").unwrap(), "https://openrouter.ai");
+    assert!(is_openrouter("https://openrouter.ai/api/v1"));
+    assert!(is_openrouter("https://OPENROUTER.AI:443/api/v1"));
+    assert!(!is_openrouter("http://openrouter.ai/api/v1"));
+    assert!(!is_openrouter("https://evil.com#@openrouter.ai"));
+
+    for ok in [
+        "https://openrouter.ai/api/v1",
+        "http://localhost:11434/v1",
+        "http://127.0.0.1:8080/v1",
+        "http://[::1]:8080/v1",
+        "https://api.example.com:8443/v1",
+    ] {
+        assert!(validate_base_url(ok).is_ok(), "expected valid URL: {ok}");
+    }
+    assert_eq!(validate_base_url("https://api.example.com:8443/v1").unwrap(), "https://api.example.com:8443");
+
+    for bad in [
+        "",
+        "http://openrouter.ai/api/v1",
+        "http://example.com/v1",
+        "https://user:pass@openrouter.ai/api/v1",
+        "https://evil.com#@openrouter.ai",
+        "https://openrouter.ai/v1?foo=bar",
+        "file:///etc/passwd",
+    ] {
+        assert!(validate_base_url(bad).is_err(), "expected invalid URL: {bad}");
+    }
+
+    let err = merge_openai("http://example.com/v1", "m", "secret", "sys", "p", 1000, 1000, Reply::Merge, None, &mut |_| {}).unwrap_err();
+    assert!(err.contains("https://"), "{err}");
+}
+
+#[test]
+fn summarizes_provider_errors_for_logs_without_leaking_bodies() {
+    assert_eq!(
+        summarize_error_for_log("The AI provider error 500: echoed body sk-secret-123 and prompt script"),
+        "http error 500"
+    );
+    assert_eq!(
+        summarize_error_for_log("The AI provider rejected the API key (invalid bearer xyz)"),
+        "auth rejected (401/403)"
+    );
+    assert_eq!(
+        summarize_error_for_log("Rate limited by The AI provider, try again shortly (too many)"),
+        "rate limited (429)"
+    );
+    assert_eq!(summarize_error_for_log("Could not reach example.com: connection refused"), "network error");
+    assert_eq!(
+        summarize_error_for_log("The AI provider reported an error: long internal stack trace"),
+        "provider stream error"
+    );
+    let long = format!("unexpected {} {}", "sk-secret12345", "a".repeat(200));
+    let summary = summarize_error_for_log(&long);
+    assert!(!summary.contains("sk-secret12345"));
+    assert!(summary.len() <= 123);
 }
 
 /// Serves OpenAI-style streamed replies, one per request, and records

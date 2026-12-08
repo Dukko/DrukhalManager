@@ -278,6 +278,36 @@ impl State {
         self.report = None;
     }
 
+    /// Number of unignored live script problems from the last scan, if scanned.
+    pub fn issue_count(&self, library: &Library) -> Option<usize> {
+        let data = self.data.as_ref()?;
+        let mut count = 0;
+        for group in &data.groups {
+            let Some(mod_id) = data.ids.get(group.position).map(String::as_str) else {
+                continue;
+            };
+            if is_ignored(library, &mod_ignore_key(mod_id)) {
+                continue;
+            }
+            for object in &group.objects {
+                if !is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key)) && !library.merged(&object.category, &object.key) {
+                    count += object.findings.iter().filter(|f| !f.unused).count();
+                }
+            }
+            for f in &group.boms {
+                if !is_ignored(library, &finding_ignore_key(mod_id, f)) && !library.merged_file(&f.file) {
+                    count += 1;
+                }
+            }
+            for f in &group.loose {
+                if !is_ignored(library, &finding_ignore_key(mod_id, f)) {
+                    count += 1;
+                }
+            }
+        }
+        Some(count)
+    }
+
     /// Checks the enabled mods' scripts in the background, once per scan.
     pub fn load(&mut self, library: &mut Library, analysis: &Arc<Analysis>) -> Task<Message> {
         if self.loading || self.data.as_ref().is_some_and(|d| d.revision == analysis.revision) {

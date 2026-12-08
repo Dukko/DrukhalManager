@@ -338,13 +338,18 @@ fn write_zip(mod_dir: &Path, folder: &str, collection: &str, files: &Files, desc
     result
 }
 
+const MAX_MARKER_BYTES: u64 = 4096;
+
 /// The collection a zip at `path` is a merge of, if it is one.
 fn merged_zip_name(path: &Path) -> Option<String> {
     let mut zip = zip::ZipArchive::new(std::fs::File::open(path).ok()?).ok()?;
-    let mut marker = zip.by_name(MARKER).ok()?;
-    let mut name = String::new();
-    marker.read_to_string(&mut name).ok()?;
-    Some(name)
+    let marker = zip.by_name(MARKER).ok()?;
+    let mut buf = Vec::new();
+    marker.take(MAX_MARKER_BYTES + 1).read_to_end(&mut buf).ok()?;
+    if buf.len() as u64 > MAX_MARKER_BYTES {
+        return None;
+    }
+    String::from_utf8(buf).ok()
 }
 
 fn remove_if_present(path: &Path) -> io::Result<()> {
@@ -544,6 +549,22 @@ mod tests {
 
         std::fs::write(user.join("mod/drukhal_merged_other2.zip"), "not ours").unwrap();
         assert!(write(&user, &user.join("mod"), "Other2", "Other2", "*", &mods, Output::Zip).is_err());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn ignores_oversized_merged_zip_marker() {
+        let root = std::env::temp_dir().join(format!("drukhal-marker-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("oversized.zip");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+            zip.start_file(MARKER, zip::write::SimpleFileOptions::default()).unwrap();
+            io::Write::write_all(&mut zip, &vec![b'a'; (MAX_MARKER_BYTES as usize) + 128]).unwrap();
+            zip.finish().unwrap();
+        }
+        assert_eq!(merged_zip_name(&path), None);
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

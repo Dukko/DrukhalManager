@@ -76,8 +76,14 @@ fn export_zip(
             BundleKind::Irony => "",
         };
         for relative in &files {
+            let Some(full) = super::source::contained(&root, relative) else {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Refusing to export a path outside the patch folder"));
+            };
+            if std::fs::symlink_metadata(&full)?.file_type().is_symlink() {
+                return Err(io::Error::new(io::ErrorKind::InvalidData, "Refusing to export a symlink"));
+            }
             zip.start_file(format!("{prefix}{relative}"), options).map_err(io::Error::other)?;
-            io::copy(&mut std::fs::File::open(root.join(relative))?, &mut zip)?;
+            io::copy(&mut std::fs::File::open(full)?, &mut zip)?;
         }
         zip.finish().map_err(io::Error::other)?.sync_all()?;
         crate::platform::rename(&tmp, path)?;
@@ -89,13 +95,20 @@ fn export_zip(
     result
 }
 
-/// Every file under `dir`, relative to `root` with `/` separators.
+/// Every regular non-symlink file under `dir`, relative to `root` with `/` separators.
 fn list(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Result<()> {
     for entry in std::fs::read_dir(dir)? {
-        let path = entry?.path();
-        if path.is_dir() {
+        let entry = entry?;
+        let ft = entry.file_type()?;
+        if ft.is_symlink() {
+            continue;
+        }
+        let path = entry.path();
+        if ft.is_dir() {
             list(root, &path, out)?;
-        } else if let Ok(relative) = path.strip_prefix(root) {
+        } else if ft.is_file()
+            && let Ok(relative) = path.strip_prefix(root)
+        {
             out.push(crate::platform::game_path(relative));
         }
     }
@@ -139,15 +152,24 @@ pub struct Bundle {
     kind: BundleKind,
 }
 
+const MAX_BUNDLE_JSON_BYTES: u64 = 16 * 1024 * 1024;
+
 fn read_zip_text<R: io::Read + io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str) -> io::Result<Option<String>> {
-    let mut entry = match zip.by_name(name) {
+    read_zip_text_limited(zip, name, MAX_BUNDLE_JSON_BYTES)
+}
+
+fn read_zip_text_limited<R: io::Read + io::Seek>(zip: &mut zip::ZipArchive<R>, name: &str, max_bytes: u64) -> io::Result<Option<String>> {
+    let entry = match zip.by_name(name) {
         Ok(entry) => entry,
         Err(zip::result::ZipError::FileNotFound) => return Ok(None),
         Err(e) => return Err(io::Error::other(e)),
     };
-    let mut json = String::new();
-    entry.read_to_string(&mut json)?;
-    Ok(Some(json))
+    let mut buf = Vec::new();
+    entry.take(max_bytes + 1).read_to_end(&mut buf)?;
+    if buf.len() as u64 > max_bytes {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, format!("{name} exceeds the {max_bytes}-byte limit")));
+    }
+    String::from_utf8(buf).map(Some).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))
 }
 
 /// Reads the load order from the zip at `path`, if it is a DrukhalManager
@@ -425,6 +447,81 @@ mod tests {
         );
         assert!(!target.root(&user).join(IRONY_COLLECTION).exists());
         assert!(!target.root(&user).join(IRONY_MODS).exists());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn rejects_oversized_collection_json_in_zip() {
+        let root = std::env::temp_dir().join(format!("drukhal-bundle-limit-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+
+        let small_zip = root.join("small_limit.zip");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&small_zip).unwrap());
+            zip.start_file(COLLECTION, SimpleFileOptions::default()).unwrap();
+            zip.write_all(&vec![b' '; 2048]).unwrap();
+            zip.finish().unwrap();
+        }
+        let mut reader = zip::ZipArchive::new(std::fs::File::open(&small_zip).unwrap()).unwrap();
+        let err = read_zip_text_limited(&mut reader, COLLECTION, 1024).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        let bomb_zip = root.join("bomb.zip");
+        {
+            let mut zip = zip::ZipWriter::new(std::fs::File::create(&bomb_zip).unwrap());
+            zip.start_file(COLLECTION, SimpleFileOptions::default().compression_method(zip::CompressionMethod::Deflated))
+                .unwrap();
+            let spaces = vec![b' '; 64 * 1024];
+            let mut written = 0u64;
+            while written <= MAX_BUNDLE_JSON_BYTES {
+                zip.write_all(&spaces).unwrap();
+                written += spaces.len() as u64;
+            }
+            zip.finish().unwrap();
+        }
+        let err = match read(&bomb_zip) {
+            Ok(_) => panic!("expected oversized collection.json to fail"),
+            Err(e) => e,
+        };
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn skips_symlinks_and_symlink_cycles_when_exporting_bundle() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-bundle-symlink-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        let outside = root.join("outside-secret.txt");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(&outside, "TOP_SECRET_VALUE").unwrap();
+
+        let patch_root = patch::test_target().root(&user);
+        std::fs::create_dir_all(patch_root.join("common/buildings")).unwrap();
+        std::fs::write(patch_root.join("descriptor.mod"), "name=\"Patch\"\n").unwrap();
+        std::fs::write(patch_root.join("common/buildings/ok.txt"), "b = {}").unwrap();
+        symlink(&outside, patch_root.join("common/buildings/leak.txt")).unwrap();
+        symlink(&patch_root, patch_root.join("common/loop")).unwrap();
+
+        let shared = Shared {
+            format: 1,
+            name: "Main".into(),
+            mods: Vec::new(),
+        };
+        let zip_path = root.join("Export.zip");
+        let count = export(&zip_path, &shared, &user, &patch::test_target()).unwrap();
+        assert_eq!(count, 2, "only descriptor.mod and ok.txt are exported");
+
+        let zip = zip::ZipArchive::new(std::fs::File::open(&zip_path).unwrap()).unwrap();
+        let names: Vec<_> = zip.file_names().filter_map(Result::ok).collect();
+        assert!(!names.iter().any(|n| n.contains("leak.txt")));
+        assert!(!names.iter().any(|n| n.contains("loop")));
 
         std::fs::remove_dir_all(&root).unwrap();
     }
