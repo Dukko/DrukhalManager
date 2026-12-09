@@ -1828,7 +1828,16 @@ fn problems_for_model(findings: &[Finding]) -> Vec<String> {
                 Problem::WrongKind => format!("`{}` is {other}, used where {kind} belongs", f.name),
                 Problem::Elsewhere => format!("`{}` may come from another mod; leave it", f.name),
                 Problem::Unsure => format!("`{}` isn't a setting this kind of block takes in the base game (it may be fine)", f.name),
-                Problem::Capitalisation => format!("`{}` has the wrong capitalisation; the game's names are lowercase", f.name),
+                Problem::Capitalisation => {
+                    if f.siblings.is_empty() {
+                        format!(
+                            "`{}` has the wrong capitalisation; check the exact spelling (built-in names are lowercase)",
+                            f.name
+                        )
+                    } else {
+                        format!("`{}` has the wrong capitalisation; defined as {}", f.name, f.siblings.join(", "))
+                    }
+                }
                 Problem::NoEvent => format!(
                     "it fires the event `{}`, which neither the game nor any enabled mod defines, so nothing happens. Its namespace defines: {}. Fire the event that was meant if one clearly fits, otherwise remove the call",
                     f.name,
@@ -1911,7 +1920,16 @@ fn problem_text(f: &Finding) -> String {
         },
         Problem::Elsewhere => format!("`{}` looks like it comes from another mod, and no installed mod defines it", f.name),
         Problem::Unsure => format!("`{}` isn't a setting this kind of block takes in the base game, which may be fine", f.name),
-        Problem::Capitalisation => format!("`{}` has the wrong capitalisation; the game's names are lowercase", f.name),
+        Problem::Capitalisation => {
+            if f.siblings.is_empty() {
+                format!(
+                    "`{}` has the wrong capitalisation; check the exact spelling (built-in names are lowercase)",
+                    f.name
+                )
+            } else {
+                format!("`{}` has the wrong capitalisation; defined as {}", f.name, f.siblings.join(", "))
+            }
+        }
         Problem::Bom => "the file starts with a byte-order mark, which the game can't read".to_owned(),
         Problem::NoEvent => format!(
             "it fires the event `{}`, which neither the game nor an enabled mod defines, so nothing happens",

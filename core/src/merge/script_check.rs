@@ -101,6 +101,8 @@ pub struct Known {
     pub effect_iters: HashSet<String>,
     /// The documented triggers that start `any_` or `count_`.
     pub trigger_iters: HashSet<String>,
+    effects_lower: HashSet<String>,
+    triggers_lower: HashSet<String>,
 }
 
 #[derive(Clone, Debug)]
@@ -178,6 +180,25 @@ fn allowed_key(anchor: &str, ctx: Ctx) -> String {
 /// Where a file's entries start: the anchor and the context of the children
 /// of its top-level blocks. `None` for files that aren't checked.
 fn start(rel: &str) -> Option<(String, Option<Ctx>)> {
+    if conflicts::PATHS_CASE_SENSITIVE {
+        if !rel.ends_with(".txt") {
+            return None;
+        }
+        if rel.starts_with("events/") {
+            return Some(("<events>".to_owned(), None));
+        }
+        let rest = rel.strip_prefix("common/")?;
+        if rest.starts_with("inline_scripts/") {
+            return None;
+        }
+        let folder = rest.split_once('/').map_or("", |(folder, _)| folder);
+        let ctx = match folder {
+            "scripted_effects" => Some(Ctx::Effect),
+            "scripted_triggers" => Some(Ctx::Trigger),
+            _ => None,
+        };
+        return Some((format!("<common/{folder}>").replace("/>", ">"), ctx));
+    }
     let lower = rel.to_lowercase();
     if !lower.ends_with(".txt") {
         return None;
@@ -319,14 +340,24 @@ fn all_files(root: &Path) -> Vec<String> {
             let _ = conflicts::walk(root, &dir, &mut files);
         }
     }
-    files.retain(|f| f.to_lowercase().ends_with(".txt"));
+    files.retain(|f| {
+        if conflicts::PATHS_CASE_SENSITIVE {
+            f.ends_with(".txt")
+        } else {
+            f.to_lowercase().ends_with(".txt")
+        }
+    });
     files.sort();
     files
 }
 
 fn is_scripted_file(rel: &str) -> bool {
-    let lower = rel.to_lowercase();
-    lower.starts_with("common/scripted_effects/") || lower.starts_with("common/scripted_triggers/")
+    if conflicts::PATHS_CASE_SENSITIVE {
+        rel.starts_with("common/scripted_effects/") || rel.starts_with("common/scripted_triggers/")
+    } else {
+        let lower = rel.to_lowercase();
+        lower.starts_with("common/scripted_effects/") || lower.starts_with("common/scripted_triggers/")
+    }
 }
 
 fn add_used(known: &Known, nodes: &[Node], own: Option<&str>, out: &mut HashSet<String>) {
@@ -369,7 +400,13 @@ fn scripted_names(root: &Path, folder: &str, out: &mut HashSet<String>) {
     if dir.is_dir() {
         let _ = conflicts::walk(root, &dir, &mut files);
     }
-    for file in files.iter().filter(|f| f.to_lowercase().ends_with(".txt")) {
+    for file in files.iter().filter(|f| {
+        if conflicts::PATHS_CASE_SENSITIVE {
+            f.ends_with(".txt")
+        } else {
+            f.to_lowercase().ends_with(".txt")
+        }
+    }) {
         let Some(text) = read_text(&root.join(file)) else { continue };
         let Ok(entries) = script::parse(&text) else { continue };
         for entry in entries {
@@ -382,7 +419,9 @@ fn scripted_names(root: &Path, folder: &str, out: &mut HashSet<String>) {
     }
 }
 
-/// Scripted effect and trigger parameters by name: maps lowercased effect/trigger name -> set of lowercased parameter names ($PARAM$).
+/// Scripted effect and trigger parameters by name: maps exact-case
+/// effect/trigger name -> set of exact-case macro parameter names
+/// (`$PARAM$`, `[[PARAM]`, `[[!PARAM]`).
 pub type ScriptedParams = HashMap<String, HashSet<String>>;
 
 static CACHED_PARAMS: RwLock<Option<Arc<ScriptedParams>>> = RwLock::new(None);
@@ -391,6 +430,14 @@ static CACHED_PARAMS: RwLock<Option<Arc<ScriptedParams>>> = RwLock::new(None);
 pub struct UndeclaredBlock {
     pub effect: String,
     pub param: String,
+    pub line: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParamCaseMismatch {
+    pub effect: String,
+    pub param: String,
+    pub expected: String,
     pub line: usize,
 }
 
@@ -421,7 +468,8 @@ pub fn set_cached_scripted_params(params: ScriptedParams) {
     }
 }
 
-/// Extracts all `$PARAM$` parameter tokens from a definition body.
+/// Extracts all `$PARAM$` and `[[PARAM]` / `[[!PARAM]` macro parameter tokens
+/// from a definition body, preserving exact letter case.
 pub fn extract_dollar_params(text: &str, out: &mut HashSet<String>) {
     let bytes = text.as_bytes();
     let mut i = 0;
@@ -432,24 +480,44 @@ pub fn extract_dollar_params(text: &str, out: &mut HashSet<String>) {
                 let end = start + rel_end;
                 let token = &text[start..end];
                 if !token.is_empty() && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
-                    out.insert(token.to_ascii_lowercase());
+                    out.insert(token.to_owned());
+                    i = end + 1;
+                    continue;
                 }
-                i = end + 1;
-                continue;
+            }
+        } else if bytes[i] == b'[' && bytes.get(i + 1) == Some(&b'[') {
+            let mut start = i + 2;
+            if bytes.get(start) == Some(&b'!') {
+                start += 1;
+            }
+            if let Some(rel_end) = bytes[start..].iter().position(|&b| b == b']') {
+                let end = start + rel_end;
+                let token = &text[start..end];
+                if !token.is_empty() && token.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+                    out.insert(token.to_owned());
+                    i = end + 1;
+                    continue;
+                }
             }
         }
         i += 1;
     }
 }
 
-/// Reads the top-level scripted effects or triggers in `folder` of `root` and collects their declared `$PARAM$` parameters.
+/// Reads the top-level scripted effects or triggers in `folder` of `root` and collects their declared macro parameters.
 pub fn collect_scripted_params(root: &Path, folder: &str, out: &mut ScriptedParams) {
     let mut files = Vec::new();
     let dir = root.join("common").join(folder);
     if dir.is_dir() {
         let _ = conflicts::walk(root, &dir, &mut files);
     }
-    for file in files.iter().filter(|f| f.to_lowercase().ends_with(".txt")) {
+    for file in files.iter().filter(|f| {
+        if conflicts::PATHS_CASE_SENSITIVE {
+            f.ends_with(".txt")
+        } else {
+            f.to_lowercase().ends_with(".txt")
+        }
+    }) {
         let Some(text) = read_text(&root.join(file)) else { continue };
         let Ok(spans) = script::parse_with_spans(&text) else { continue };
         for (entry, range) in spans {
@@ -459,7 +527,7 @@ pub fn collect_scripted_params(root: &Path, folder: &str, out: &mut ScriptedPara
             {
                 let mut params = HashSet::new();
                 extract_dollar_params(&text[range], &mut params);
-                out.entry(key.to_ascii_lowercase()).or_default().extend(params);
+                out.entry(key).or_default().extend(params);
             }
         }
     }
@@ -504,30 +572,67 @@ fn check_nodes(nodes: &[Node], params: &ScriptedParams, is_definitions: bool, ou
     for node in nodes {
         // Only check for undeclared parameter blocks if this node is a CALL,
         // not a top-level scripted effect / trigger definition.
-        if !is_definitions && let Some(key) = &node.key {
-            let key_lower = key.to_ascii_lowercase();
-            if let Some(declared) = params.get(&key_lower)
-                && let Some(kids) = &node.kids
-            {
-                for kid in kids {
-                    if let Some(kid_key) = &kid.key
-                        && kid.kids.is_some()
-                    {
-                        let kid_lower = kid_key.to_ascii_lowercase();
-                        if !declared.contains(&kid_lower) {
-                            out.push(UndeclaredBlock {
-                                effect: key.clone(),
-                                param: kid_key.clone(),
-                                line: kid.line,
-                            });
-                        }
-                    }
+        if !is_definitions
+            && let Some(key) = &node.key
+            && let Some(declared) = params.get(key.as_str())
+            && let Some(kids) = &node.kids
+        {
+            for kid in kids {
+                if let Some(kid_key) = &kid.key
+                    && kid.kids.is_some()
+                    && !declared.contains(kid_key.as_str())
+                    && !declared.iter().any(|d| d.eq_ignore_ascii_case(kid_key))
+                {
+                    out.push(UndeclaredBlock {
+                        effect: key.clone(),
+                        param: kid_key.clone(),
+                        line: kid.line,
+                    });
                 }
             }
         }
         // Descendant nodes are inside a body, so any nested scripted effect is a call.
         if let Some(kids) = &node.kids {
             check_nodes(kids, params, false, out);
+        }
+    }
+}
+
+/// Finds macro arguments inside scripted effect/trigger calls whose spelling
+/// matches a declared parameter only when ignoring case (`FOO = bar` to `$foo$`).
+pub fn find_scripted_param_case_mismatches(text: &str, params: &ScriptedParams, is_definitions: bool) -> Vec<ParamCaseMismatch> {
+    if params.is_empty() {
+        return Vec::new();
+    }
+    let Ok(nodes) = script::parse_lines(text) else { return Vec::new() };
+    let mut mismatches = Vec::new();
+    check_param_case_nodes(&nodes, params, is_definitions, &mut mismatches);
+    mismatches
+}
+
+fn check_param_case_nodes(nodes: &[Node], params: &ScriptedParams, is_definitions: bool, out: &mut Vec<ParamCaseMismatch>) {
+    for node in nodes {
+        if !is_definitions
+            && let Some(key) = &node.key
+            && let Some(declared) = params.get(key.as_str())
+            && let Some(kids) = &node.kids
+        {
+            for kid in kids {
+                if let Some(kid_key) = &kid.key
+                    && !declared.contains(kid_key.as_str())
+                    && let Some(expected) = declared.iter().filter(|d| d.eq_ignore_ascii_case(kid_key)).min()
+                {
+                    out.push(ParamCaseMismatch {
+                        effect: key.clone(),
+                        param: kid_key.clone(),
+                        expected: expected.clone(),
+                        line: kid.line,
+                    });
+                }
+            }
+        }
+        if let Some(kids) = &node.kids {
+            check_param_case_nodes(kids, params, false, out);
         }
     }
 }
@@ -559,13 +664,12 @@ fn strip_block_at_line(text: &str, target_line: usize, key: &str) -> String {
     }
 
     let mut line_idx = target_line.saturating_sub(1).min(lines.len() - 1);
-    let key_lower = key.to_ascii_lowercase();
     let mut found_line = None;
     for offset in [0i32, -1, 1, -2, 2] {
         let check = line_idx as i32 + offset;
         if check >= 0 && (check as usize) < lines.len() {
             let l = check as usize;
-            if lines[l].to_ascii_lowercase().contains(&key_lower) {
+            if lines[l].contains(key) {
                 found_line = Some(l);
                 break;
             }
@@ -578,7 +682,7 @@ fn strip_block_at_line(text: &str, target_line: usize, key: &str) -> String {
     let line_start_offset: usize = lines[..line_idx].iter().map(|l| l.len()).sum();
     let current_line_text = lines[line_idx];
 
-    let Some(key_pos) = current_line_text.to_ascii_lowercase().find(&key_lower) else {
+    let Some(key_pos) = current_line_text.find(key) else {
         return text.to_owned();
     };
 
@@ -651,6 +755,8 @@ pub fn known(docs: &Docs, roots: &[&Path]) -> Known {
         scripted_names(root, "scripted_effects", &mut effects);
         scripted_names(root, "scripted_triggers", &mut triggers);
     }
+    let effects_lower = effects.iter().map(|n| n.to_lowercase()).collect();
+    let triggers_lower = triggers.iter().map(|n| n.to_lowercase()).collect();
     Known {
         effects,
         triggers,
@@ -658,6 +764,8 @@ pub fn known(docs: &Docs, roots: &[&Path]) -> Known {
         modifiers: docs.modifiers.clone(),
         effect_iters,
         trigger_iters,
+        effects_lower,
+        triggers_lower,
     }
 }
 
@@ -790,7 +898,7 @@ pub fn learn(game_dir: &Path, docs: &Docs, version: &str) -> Context {
 
 /// Part of the saved context's name. Bump whenever learn() or the Context
 /// layout changes, so a context learned by older rules isn't used.
-const CONTEXT_RULES: u32 = 3;
+const CONTEXT_RULES: u32 = 4;
 
 fn context_path(cache_dir: &Path, version: &str) -> PathBuf {
     let safe: String = version
@@ -846,9 +954,9 @@ fn judge(context: &Context, known: &Known, anchor: &str, key: &str, kind: Ctx) -
     if !plain(key) || is_scope(known, key) || is_logic(key) || is_flow(key) {
         return None;
     }
-    let (right, other) = match kind {
-        Ctx::Effect => (&known.effects, &known.triggers),
-        Ctx::Trigger => (&known.triggers, &known.effects),
+    let (right, right_lower, other) = match kind {
+        Ctx::Effect => (&known.effects, &known.effects_lower, &known.triggers),
+        Ctx::Trigger => (&known.triggers, &known.triggers_lower, &known.effects),
     };
     if is_iterator(known, key)
         || right.contains(key)
@@ -861,7 +969,7 @@ fn judge(context: &Context, known: &Known, anchor: &str, key: &str, kind: Ctx) -
     if other.contains(key) {
         return Some(Problem::WrongKind);
     }
-    if right.contains(&key.to_lowercase()) {
+    if right_lower.contains(&key.to_lowercase()) {
         return Some(Problem::Capitalisation);
     }
     if context.seen.contains(key) {
@@ -937,9 +1045,9 @@ fn check_shaped(context: &Context, known: &Known, rel_path: &str, nodes: &[Node]
 /// Checks every enabled mod's files. A file another mod loading later ships
 /// at the same path is skipped, and so are objects another mod's definition
 /// replaces, since the game never reads those.
-/// An event id as written, the way the game compares them: lowercase, and
-/// the number without leading zeros. `None` for parameters, variables and
-/// anything without a namespace.
+/// An event id as written, with leading zeros stripped from numeric ids while
+/// preserving exact letter case (event ids are case-sensitive in Stellaris).
+/// `None` for parameters, variables and anything without a namespace.
 fn event_id(raw: &str) -> Option<String> {
     let raw = raw.trim();
     if raw.contains(['$', '@']) {
@@ -953,7 +1061,7 @@ fn event_id(raw: &str) -> Option<String> {
         Ok(n) => n.to_string(),
         Err(_) => number.to_owned(),
     };
-    Some(format!("{}.{}", namespace.to_lowercase(), number.to_lowercase()))
+    Some(format!("{namespace}.{number}"))
 }
 
 fn namespace(id: &str) -> &str {
@@ -961,15 +1069,25 @@ fn namespace(id: &str) -> &str {
 }
 
 fn is_events_file(rel: &str) -> bool {
-    rel.to_lowercase().starts_with("events/")
+    if conflicts::PATHS_CASE_SENSITIVE {
+        rel.starts_with("events/")
+    } else {
+        rel.to_lowercase().starts_with("events/")
+    }
 }
 
 /// An inline script's path as `script = …` names it, from its file under
 /// `common/inline_scripts/`.
 fn inline_script_name(rel: &str) -> Option<String> {
-    let lower = rel.replace('\\', "/").to_lowercase();
-    let rest = lower.strip_prefix("common/inline_scripts/")?;
-    Some(rest.strip_suffix(".txt").unwrap_or(rest).to_owned())
+    let norm = rel.replace('\\', "/");
+    if conflicts::PATHS_CASE_SENSITIVE {
+        let rest = norm.strip_prefix("common/inline_scripts/")?;
+        Some(rest.strip_suffix(".txt").unwrap_or(rest).to_owned())
+    } else {
+        let lower = norm.to_lowercase();
+        let rest = lower.strip_prefix("common/inline_scripts/")?;
+        Some(rest.strip_suffix(".txt").unwrap_or(rest).to_owned())
+    }
 }
 
 /// The parameters an inline script uses as an event's `id`, as in
@@ -978,7 +1096,7 @@ fn id_parameters(nodes: &[Node], out: &mut Vec<String>) {
     for node in nodes {
         if node.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("id"))
             && let Some(param) = node.value.as_deref().and_then(|v| v.strip_prefix('$')?.strip_suffix('$'))
-            && !out.iter().any(|p| p.eq_ignore_ascii_case(param))
+            && !out.iter().any(|p| p == param)
         {
             out.push(param.to_owned());
         }
@@ -989,7 +1107,7 @@ fn id_parameters(nodes: &[Node], out: &mut Vec<String>) {
 }
 
 /// An inline script used at the top of an events file: its path and the
-/// parameters it's given, keys lowercased.
+/// parameters it's given, keeping exact parameter casing.
 type InlineUse = (String, HashMap<String, String>);
 
 /// The events an events file defines: each top-level block's `id`. Top-level
@@ -1011,9 +1129,16 @@ fn event_definitions(rel: &str, nodes: &[Node], ids: &mut HashSet<String>, inlin
                     continue;
                 };
                 if k.eq_ignore_ascii_case("script") {
-                    script = Some(v.replace('\\', "/").to_lowercase());
+                    let norm = v.replace('\\', "/");
+                    let trimmed = norm.trim_start_matches('/');
+                    let stripped = if conflicts::PATHS_CASE_SENSITIVE {
+                        trimmed.strip_suffix(".txt").unwrap_or(trimmed)
+                    } else {
+                        trimmed.strip_suffix(".txt").or_else(|| trimmed.strip_suffix(".TXT")).unwrap_or(trimmed)
+                    };
+                    script = Some(conflicts::vfs_path_key(stripped));
                 } else {
-                    params.insert(k.to_lowercase(), v.to_owned());
+                    params.insert(k.to_owned(), v.to_owned());
                 }
             }
             if let Some(script) = script {
@@ -1036,7 +1161,7 @@ fn event_definitions(rel: &str, nodes: &[Node], ids: &mut HashSet<String>, inlin
 fn resolve_inline(inline: &[InlineUse], templates: &HashMap<String, Vec<String>>, ids: &mut HashSet<String>) {
     for (script, params) in inline {
         for param in templates.get(script).into_iter().flatten() {
-            if let Some(id) = params.get(&param.to_lowercase()).and_then(|v| event_id(v)) {
+            if let Some(id) = params.get(param).and_then(|v| event_id(v)) {
                 ids.insert(id);
             }
         }
@@ -1163,8 +1288,12 @@ fn interface_files(root: &Path) -> Vec<String> {
         let _ = conflicts::walk(root, &dir, &mut files);
     }
     files.retain(|f| {
-        let lower = f.to_lowercase();
-        lower.ends_with(".gui") || lower.ends_with(".gfx")
+        if conflicts::PATHS_CASE_SENSITIVE {
+            f.ends_with(".gui") || f.ends_with(".gfx")
+        } else {
+            let lower = f.to_lowercase();
+            lower.ends_with(".gui") || lower.ends_with(".gfx")
+        }
     });
     files.sort();
     files
@@ -1181,7 +1310,7 @@ fn starts_with_bom(path: &Path) -> bool {
 /// Folders whose files the game fails to read when they start with a BOM.
 /// Elsewhere it reads them, so a BOM only counts once the game's error log
 /// reports it in the file's first entry.
-const STRICT_BOM_FOLDERS: [&str; 1] = ["common/decisions/"];
+const STRICT_BOM_FOLDERS: [&str; 1] = ["common/decisions"];
 
 /// The last line of the first top-level statement of `text`: after leading
 /// comments and blank lines, a plain assignment ends on its own line and a
@@ -1206,10 +1335,10 @@ fn first_entry_end(text: &str) -> usize {
 }
 
 fn game_fails_on_bom(root: &Path, file: &str, logged: &HashMap<String, Vec<usize>>) -> bool {
-    let lower = file.to_lowercase();
-    if STRICT_BOM_FOLDERS.iter().any(|folder| lower.starts_with(folder)) {
+    if STRICT_BOM_FOLDERS.iter().any(|folder| conflicts::is_under(file, folder)) {
         return true;
     }
+    let lower = file.to_lowercase();
     let Some(lines) = logged.get(&lower) else { return false };
     let Some(text) = read_text(&root.join(file)) else { return false };
     let end = first_entry_end(&text);
@@ -1320,7 +1449,7 @@ pub fn check_mods(
     if let Some(patch) = patch {
         let mut files = Vec::new();
         let _ = conflicts::walk(patch, patch, &mut files);
-        patched.extend(files.iter().map(|f| f.to_lowercase()));
+        patched.extend(files.iter().map(|f| conflicts::vfs_path_key(f)));
     }
     let bom_finding = |position: usize, file: &str| Finding {
         mod_position: position,
@@ -1338,7 +1467,7 @@ pub fn check_mods(
     let mut last: HashMap<String, usize> = HashMap::new();
     for (position, files) in files.iter().enumerate() {
         for file in files {
-            last.insert(file.to_lowercase(), position);
+            last.insert(conflicts::vfs_path_key(file), position);
         }
     }
     let mut work: Vec<(usize, &Path, &str)> = Vec::new();
@@ -1347,7 +1476,7 @@ pub fn check_mods(
         work.extend(
             files
                 .iter()
-                .filter(|file| last.get(&file.to_lowercase()) == Some(&position))
+                .filter(|file| last.get(&conflicts::vfs_path_key(file)) == Some(&position))
                 .map(|file| (position, root.as_path(), file.as_str())),
         );
     }
@@ -1393,7 +1522,10 @@ pub fn check_mods(
         templates.extend(result.template);
         fired.extend(result.fires.into_iter().map(|(line, id)| (position, file.to_owned(), line, id)));
         found.extend(result.found);
-        if result.bom && roots[position].as_deref().is_some_and(|root| game_fails_on_bom(root, file, logged_boms)) && !patched.contains(&file.to_lowercase()) {
+        if result.bom
+            && roots[position].as_deref().is_some_and(|root| game_fails_on_bom(root, file, logged_boms))
+            && !patched.contains(&conflicts::vfs_path_key(file))
+        {
             found.push(bom_finding(position, file));
         }
     }
@@ -1402,13 +1534,15 @@ pub fn check_mods(
     let mut last_interface: HashMap<String, usize> = HashMap::new();
     for (position, files) in interface.iter().enumerate() {
         for file in files {
-            last_interface.insert(file.to_lowercase(), position);
+            last_interface.insert(conflicts::vfs_path_key(file), position);
         }
     }
     for (position, (root, files)) in roots.iter().zip(&interface).enumerate() {
         let Some(root) = root else { continue };
         for file in files.iter().filter(|file| {
-            last_interface.get(&file.to_lowercase()) == Some(&position) && !patched.contains(&file.to_lowercase()) && game_fails_on_bom(root, file, logged_boms)
+            last_interface.get(&conflicts::vfs_path_key(file)) == Some(&position)
+                && !patched.contains(&conflicts::vfs_path_key(file))
+                && game_fails_on_bom(root, file, logged_boms)
         }) {
             if starts_with_bom(&root.join(file)) {
                 found.push(bom_finding(position, file));
@@ -1431,8 +1565,10 @@ pub fn check_mods(
     // that isn't installed, often on purpose for compatibility.
     resolve_inline(&inline, &templates, &mut events);
     let mut by_namespace: HashMap<&str, Vec<&str>> = HashMap::new();
+    let mut events_lower: HashMap<String, Vec<&str>> = HashMap::new();
     for id in &events {
         by_namespace.entry(namespace(id)).or_default().push(id);
+        events_lower.entry(id.to_lowercase()).or_default().push(id);
     }
     let mut texts: HashMap<(usize, String), (String, Objects)> = HashMap::new();
     for (position, file, line, id) in fired {
@@ -1446,13 +1582,20 @@ pub fn check_mods(
         let Some(object) = used_object(report, position, &file, text, line, objects) else {
             continue;
         };
-        let (problem, siblings) = match by_namespace.get(namespace(&id)) {
-            Some(ids) => {
-                let mut ids: Vec<&str> = ids.clone();
-                ids.sort_by_key(|i| (i.rsplit_once('.').and_then(|(_, n)| n.parse::<u64>().ok()), *i));
-                (Problem::NoEvent, ids.into_iter().map(str::to_owned).collect())
+        let (problem, siblings) = if let Some(exact) = events_lower.get(&id.to_lowercase()) {
+            let mut exact: Vec<&str> = exact.clone();
+            exact.sort();
+            exact.dedup();
+            (Problem::Capitalisation, exact.into_iter().map(str::to_owned).collect())
+        } else {
+            match by_namespace.get(namespace(&id)) {
+                Some(ids) => {
+                    let mut ids: Vec<&str> = ids.clone();
+                    ids.sort_by_key(|i| (i.rsplit_once('.').and_then(|(_, n)| n.parse::<u64>().ok()), *i));
+                    (Problem::NoEvent, ids.into_iter().map(str::to_owned).collect())
+                }
+                None => (Problem::Elsewhere, Vec::new()),
             }
-            None => (Problem::Elsewhere, Vec::new()),
         };
         found.push(Finding {
             mod_position: position,
@@ -1713,7 +1856,7 @@ mod tests {
 
     #[test]
     fn event_ids_compare_like_the_game() {
-        assert_eq!(event_id("Borigins.01").as_deref(), Some("borigins.1"));
+        assert_eq!(event_id("Borigins.01").as_deref(), Some("Borigins.1"));
         assert_eq!(event_id("\tmy_mod.10 ").as_deref(), Some("my_mod.10"));
         assert_eq!(event_id("$EVENT$"), None);
         assert_eq!(event_id("@ev"), None);
@@ -1733,9 +1876,20 @@ mod tests {
         let mut params = Vec::new();
         id_parameters(&template, &mut params);
         assert_eq!(params, ["EVENT_ID"]);
-        resolve_inline(&inline, &HashMap::from([("events/maker".to_owned(), params)]), &mut ids);
+        resolve_inline(&inline, &HashMap::from([("events/maker".to_owned(), params.clone())]), &mut ids);
         assert!(ids.contains("a.7"));
-        assert_eq!(inline_script_name("common/inline_scripts/Events/Maker.txt").as_deref(), Some("events/maker"));
+
+        // Mismatched macro parameter casing (`event_id` vs `$EVENT_ID$`) does not resolve.
+        let mut ids_bad_case = HashSet::new();
+        let wrong_param = vec![("events/maker".to_owned(), HashMap::from([("event_id".to_owned(), "a.9".to_owned())]))];
+        resolve_inline(&wrong_param, &HashMap::from([("events/maker".to_owned(), params)]), &mut ids_bad_case);
+        assert!(!ids_bad_case.contains("a.9"));
+
+        let expected_inline_name = if conflicts::PATHS_CASE_SENSITIVE { "Events/Maker" } else { "events/maker" };
+        assert_eq!(
+            inline_script_name("common/inline_scripts/Events/Maker.txt").as_deref(),
+            Some(expected_inline_name)
+        );
 
         let mut fired = Vec::new();
         event_references("events/a.txt", &nodes, &mut fired);
@@ -1744,7 +1898,7 @@ mod tests {
         let mut fired = Vec::new();
         event_references("common/on_actions/x.txt", &script::parse_lines(on_actions).unwrap(), &mut fired);
         let ids: Vec<&str> = fired.iter().map(|(_, id)| id.as_str()).collect();
-        assert_eq!(ids, ["a.1", "a.2", "a.5", "b.4"], "quoted code isn't read");
+        assert_eq!(ids, ["a.1", "A.2", "a.5", "b.4"], "quoted code isn't read and event id case is preserved");
     }
 
     #[test]
@@ -2081,6 +2235,8 @@ mod tests {
             modifiers: HashSet::new(),
             effect_iters: HashSet::new(),
             trigger_iters: HashSet::new(),
+            effects_lower: HashSet::new(),
+            triggers_lower: HashSet::new(),
         };
         let started = std::time::Instant::now();
         let log = std::fs::read(crate::paradox::error_log::path(&user))
@@ -2163,9 +2319,15 @@ mod tests {
 
         let found = check_mods(&context, &known, &roots, &Report::default(), Some(&patch), &logged);
 
-        assert_eq!(bom_files(&found), []);
-        let without_patch = check_mods(&context, &known, &roots, &Report::default(), None, &logged);
-        assert_eq!(bom_files(&without_patch), [(0, "common/decisions/99_b.txt")]);
+        if conflicts::PATHS_CASE_SENSITIVE {
+            assert_eq!(bom_files(&found), [(0, "common/decisions/99_a.txt")]);
+            let without_patch = check_mods(&context, &known, &roots, &Report::default(), None, &logged);
+            assert_eq!(bom_files(&without_patch), [(0, "common/decisions/99_a.txt"), (0, "common/decisions/99_b.txt")]);
+        } else {
+            assert_eq!(bom_files(&found), []);
+            let without_patch = check_mods(&context, &known, &roots, &Report::default(), None, &logged);
+            assert_eq!(bom_files(&without_patch), [(0, "common/decisions/99_b.txt")]);
+        }
         for dir in [game, first, second, patch] {
             let _ = std::fs::remove_dir_all(dir);
         }
@@ -2492,5 +2654,76 @@ mzilli_star_crisis_heat_planets = {
         assert_eq!(nested_violations.len(), 1);
         assert_eq!(nested_violations[0].effect, "add_district_and_planet_size_if_needed_effect_amount");
         assert_eq!(nested_violations[0].param, "stray_block");
+    }
+
+    #[test]
+    fn macro_parameters_and_identifiers_are_case_sensitive() {
+        let def = r#"
+        MyMod_Do_Thing = {
+            [[!SKIP]
+                add_district = {
+                    district = $foo$
+                    amount = $AMOUNT$
+                }
+            ]
+        }
+        "#;
+        let mut params = HashSet::new();
+        extract_dollar_params(def, &mut params);
+        assert!(params.contains("foo"));
+        assert!(params.contains("AMOUNT"));
+        assert!(params.contains("SKIP"));
+        assert!(!params.contains("FOO"));
+        assert!(!params.contains("amount"));
+
+        let mut map = HashMap::new();
+        map.insert("MyMod_Do_Thing".to_owned(), params);
+
+        let good_call = "immediate = { MyMod_Do_Thing = { foo = bar AMOUNT = 2 SKIP = yes } }";
+        assert!(find_scripted_param_case_mismatches(good_call, &map, false).is_empty());
+        assert!(find_undeclared_scripted_effect_blocks(good_call, &map, false).is_empty());
+
+        // Passing FOO = bar to $foo$ fails case check.
+        let bad_call = "immediate = { MyMod_Do_Thing = { FOO = bar amount = 2 } }";
+        let mismatches = find_scripted_param_case_mismatches(bad_call, &map, false);
+        assert_eq!(mismatches.len(), 2);
+        assert_eq!(mismatches[0].param, "FOO");
+        assert_eq!(mismatches[0].expected, "foo");
+        assert_eq!(mismatches[1].param, "amount");
+        assert_eq!(mismatches[1].expected, "AMOUNT");
+
+        // Block param with wrong case reports CaseMismatch, not UndeclaredBlock.
+        let bad_block_call = "immediate = { MyMod_Do_Thing = { FOO = { nested = 1 } } }";
+        assert!(find_undeclared_scripted_effect_blocks(bad_block_call, &map, false).is_empty());
+        assert_eq!(find_scripted_param_case_mismatches(bad_block_call, &map, false).len(), 1);
+    }
+
+    #[test]
+    fn detects_case_mismatches_in_event_ids_and_mixed_case_scripted_effects() {
+        let game = game("case-events");
+        write(&game, &[("events/g.txt", "namespace = Borigins\ncountry_event = { id = Borigins.1 }")]);
+        let docs = docs();
+        let context = learn(&game, &docs, "test");
+        let mod_root = temp("case-events-mod");
+        write(
+            &mod_root,
+            &[
+                ("common/scripted_effects/fx.txt", "MyMod_Do_Thing = { set_flag = x }"),
+                (
+                    "events/m.txt",
+                    "namespace = m\ncountry_event = { id = m.1 immediate = { country_event = { id = borigins.1 } mymod_do_thing = yes } }",
+                ),
+            ],
+        );
+        let known = known(&docs, &[&game, &mod_root]);
+        let found = check_mods(&context, &known, &[Some(mod_root.clone())], &Report::default(), None, &HashMap::new());
+        let cap: Vec<(&str, Vec<String>)> = found
+            .iter()
+            .filter(|f| f.problem == Problem::Capitalisation)
+            .map(|f| (f.name.as_str(), f.siblings.clone()))
+            .collect();
+        assert_eq!(cap, [("mymod_do_thing", vec![]), ("borigins.1", vec!["Borigins.1".to_owned()]),]);
+        let _ = std::fs::remove_dir_all(game);
+        let _ = std::fs::remove_dir_all(mod_root);
     }
 }

@@ -3,16 +3,17 @@
 
 use std::path::PathBuf;
 
-use drukhal_core::merge::patch::{self, PatchReport};
+use drukhal_core::merge::patch::{self, FindingKind, PatchFinding, PatchReport, StaleReason, ValidationContext};
 use drukhal_core::paradox::crash::{self, CrashReport};
 use iced::widget::{button, column, container, row, scrollable, space, text};
 use iced::{Border, Element, Fill, Task};
 
 use crate::library::Library;
 use crate::palette::{Palette, Rgb};
-use crate::style::{DISPLAY, MONO, alpha, c, card, centered, chip, filled_chip, ghost, icon, icons, pill, surface};
+use crate::style::{DISPLAY, MONO, alpha, c, card, centered, chip, filled_chip, filter_chip, ghost, icon, icons, pill, surface};
 
 const TOTAL_STEPS: usize = 7;
+const INITIAL_FINDING_LIMIT: usize = 24;
 
 #[derive(Debug, Clone)]
 pub struct Summary<'a> {
@@ -30,12 +31,21 @@ pub struct Summary<'a> {
     pub patch_exists: bool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     SnapshotCollection,
     OpenOutdatedMods,
     OpenUpdates,
     OpenPatch,
+    OpenPatchOutdated,
+    OpenPatchFinding { object: Option<(String, String)>, file: String },
+    OpenPatchFile(String),
+    OpenPatchFolder,
+    PinPatchLast,
+    FixPatchPrefixes,
+    PruneRedundant(Vec<(Option<(String, String)>, String)>),
+    RemovePatchFinding { object: Option<(String, String)>, file: String },
+    UndoPatchChange,
     OpenBehind,
     OpenScriptCheck,
     OpenLogs,
@@ -46,8 +56,11 @@ pub enum Action {
 #[derive(Debug, Clone)]
 pub enum Message {
     RunPatchCheck,
-    PatchChecked(Result<PatchReport, String>),
+    PatchChecked(u64, Result<PatchReport, String>),
     TogglePatchDetails,
+    FilterPatchFindings(Option<FindingKind>),
+    ShowAllPatchFindings,
+    TogglePatchOverrides,
     RefreshCrash,
     CrashLoaded(Option<CrashReport>),
     Act(Action),
@@ -55,8 +68,13 @@ pub enum Message {
 
 pub struct State {
     patch_checking: bool,
+    patch_run: u64,
     patch_report: Option<Result<PatchReport, String>>,
     patch_details_open: bool,
+    patch_show_all: bool,
+    patch_kind_filter: Option<FindingKind>,
+    patch_overrides_open: bool,
+    patch_undo_available: bool,
     crash_loading: bool,
     latest_crash: Option<CrashReport>,
     snapshotted: bool,
@@ -72,8 +90,13 @@ impl State {
     pub fn new() -> Self {
         Self {
             patch_checking: false,
+            patch_run: 0,
             patch_report: None,
             patch_details_open: false,
+            patch_show_all: false,
+            patch_kind_filter: None,
+            patch_overrides_open: false,
+            patch_undo_available: false,
             crash_loading: false,
             latest_crash: None,
             snapshotted: false,
@@ -84,18 +107,31 @@ impl State {
         self.snapshotted = true;
     }
 
+    pub fn set_patch_undo_available(&mut self, available: bool) {
+        self.patch_undo_available = available;
+    }
+
+    pub fn run_patch_check(&mut self, library: &mut Library) -> Task<Message> {
+        let root = library.patch_target().root(&library.user_dir);
+        if !root.is_dir() {
+            self.patch_checking = false;
+            self.patch_report = None;
+            return Task::none();
+        }
+        self.patch_run = self.patch_run.wrapping_add(1);
+        self.patch_checking = true;
+        let ctx = library.validation_context();
+        validate_patch_task(self.patch_run, root, ctx)
+    }
+
     pub fn refresh(&mut self, library: &mut Library) -> Task<Message> {
         let mut tasks = Vec::new();
         if !self.crash_loading {
             self.crash_loading = true;
             tasks.push(load_crash_task(library.user_dir.clone()));
         }
-        let target = library.patch_target();
-        let root = target.root(&library.user_dir);
-        if root.is_dir() && !self.patch_checking {
-            self.patch_checking = true;
-            let roots = library.stale_roots();
-            tasks.push(validate_patch_task(root, roots));
+        if !self.patch_checking {
+            tasks.push(self.run_patch_check(library));
         }
         Task::batch(tasks)
     }
@@ -106,22 +142,41 @@ impl State {
                 if self.patch_checking {
                     return (Task::none(), None);
                 }
-                let root = library.patch_target().root(&library.user_dir);
-                if !root.is_dir() {
-                    self.patch_report = None;
+                (self.run_patch_check(library), None)
+            }
+            Message::PatchChecked(run, result) => {
+                if run != self.patch_run {
                     return (Task::none(), None);
                 }
-                self.patch_checking = true;
-                let roots = library.stale_roots();
-                (validate_patch_task(root, roots), None)
-            }
-            Message::PatchChecked(result) => {
                 self.patch_checking = false;
+                self.patch_show_all = false;
+                if let Ok(report) = &result {
+                    if let Some(kind) = self.patch_kind_filter
+                        && !report.findings.iter().any(|f| f.kind == kind && f.kind != FindingKind::SingleSourceOverride)
+                    {
+                        self.patch_kind_filter = None;
+                    }
+                } else {
+                    self.patch_kind_filter = None;
+                }
                 self.patch_report = Some(result);
                 (Task::none(), None)
             }
             Message::TogglePatchDetails => {
                 self.patch_details_open = !self.patch_details_open;
+                (Task::none(), None)
+            }
+            Message::FilterPatchFindings(kind) => {
+                self.patch_kind_filter = if self.patch_kind_filter == kind { None } else { kind };
+                self.patch_show_all = false;
+                (Task::none(), None)
+            }
+            Message::ShowAllPatchFindings => {
+                self.patch_show_all = true;
+                (Task::none(), None)
+            }
+            Message::TogglePatchOverrides => {
+                self.patch_overrides_open = !self.patch_overrides_open;
                 (Task::none(), None)
             }
             Message::RefreshCrash => {
@@ -449,36 +504,93 @@ impl State {
     }
 
     fn patch_health_card<'a>(&'a self, summary: &Summary<'a>, p: &'a Palette) -> Element<'a, Message> {
-        let issues: Vec<(String, String)> = match &self.patch_report {
-            Some(Ok(report)) => collect_patch_issues(report),
-            _ => Vec::new(),
-        };
+        let report_ok = self.patch_report.as_ref().and_then(|r| r.as_ref().ok());
+        let actionable: Vec<&PatchFinding> = report_ok
+            .map(|r| r.findings.iter().filter(|f| f.kind != FindingKind::SingleSourceOverride).collect())
+            .unwrap_or_default();
+        let overrides: Vec<&PatchFinding> = report_ok
+            .map(|r| r.findings.iter().filter(|f| f.kind == FindingKind::SingleSourceOverride).collect())
+            .unwrap_or_default();
+        let prunable = report_ok.map(PatchReport::prunable_redundant_entries).unwrap_or_default();
+        let structural_count = report_ok.map_or(0, PatchReport::structural_error_count);
+        let redundant_count = report_ok.map_or(0, |r| r.redundant_merges.len());
+        let overrides_count = overrides.len();
+
         let (tone, detail) = if self.patch_checking {
             (StepTone::Info, t!("Validating merged patch braces, duplicates, and prefixes…"))
         } else if !summary.patch_exists {
             (StepTone::Clear, t!("No merged patch folder on disk yet."))
         } else {
             match &self.patch_report {
-                Some(Ok(report)) if report.is_ok() && summary.pinned_last => (
+                Some(Ok(report)) if structural_count > 0 => {
+                    let mut parts = vec![tnf!(
+                        "{count} structural issue found",
+                        "{count} structural issues found",
+                        count = structural_count
+                    )];
+                    if redundant_count > 0 {
+                        parts.push(tnf!("{count} redundant merge", "{count} redundant merges", count = redundant_count));
+                    }
+                    if overrides_count > 0 {
+                        parts.push(tnf!("{count} single-mod override", "{count} single-mod overrides", count = overrides_count));
+                    }
+                    parts.push(if summary.pinned_last {
+                        t!("patch pinned last")
+                    } else {
+                        t!("patch not pinned last")
+                    });
+                    (StepTone::Error, parts.join(" · "))
+                }
+                Some(Ok(_)) if !summary.pinned_last => {
+                    let mut parts = vec![t!("No structural errors, but the patch is not pinned last in load order")];
+                    if redundant_count > 0 {
+                        parts.push(tnf!(
+                            "{count} redundant merge can be pruned",
+                            "{count} redundant merges can be pruned",
+                            count = redundant_count
+                        ));
+                    }
+                    if overrides_count > 0 {
+                        parts.push(tnf!(
+                            "{count} single-mod override kept",
+                            "{count} single-mod overrides kept",
+                            count = overrides_count
+                        ));
+                    }
+                    (StepTone::Warn, parts.join(" · "))
+                }
+                Some(Ok(_)) if redundant_count > 0 => {
+                    let mut parts = vec![tnf!(
+                        "{count} merge already wins without the patch and can be pruned",
+                        "{count} merges already win without the patch and can be pruned",
+                        count = redundant_count
+                    )];
+                    if overrides_count > 0 {
+                        parts.push(tnf!(
+                            "{count} single-mod override kept to win load order",
+                            "{count} single-mod overrides kept to win load order",
+                            count = overrides_count
+                        ));
+                    }
+                    (StepTone::Warn, parts.join(" · "))
+                }
+                Some(Ok(report)) => (
                     StepTone::Clear,
-                    tf!(
-                        "Checked {files} files and {merges} merges: zero brace errors, duplicates, or stale prints; patch is pinned last.",
-                        files = report.files_checked,
-                        merges = report.merges_checked
-                    ),
-                ),
-                Some(Ok(_)) => (
-                    StepTone::Error,
-                    tnf!(
-                        "{count} structural issue found · {order}",
-                        "{count} structural issues found · {order}",
-                        count = issues.len(),
-                        order = if summary.pinned_last {
-                            t!("patch pinned last")
-                        } else {
-                            t!("patch not pinned last")
-                        }
-                    ),
+                    if overrides_count == 0 {
+                        tf!(
+                            "Checked {files} files and {merges} merges: zero errors, duplicates, or stale prints; patch is pinned last.",
+                            files = report.files_checked,
+                            merges = report.merges_checked
+                        )
+                    } else {
+                        tnf!(
+                            "Checked {files} files and {merges} merges: patch healthy and pinned last · {count} single-mod override kept for load order.",
+                            "Checked {files} files and {merges} merges: patch healthy and pinned last · {count} single-mod overrides kept for load order.",
+                            count = overrides_count,
+                            files = report.files_checked,
+                            merges = report.merges_checked
+                        )
+                    },
                 ),
                 Some(Err(err)) => (StepTone::Error, tf!("Validation failed: {error}", error = err.as_str())),
                 None => (
@@ -503,7 +615,57 @@ impl State {
             .style(move |_| surface(badge_bg, badge_fg, 999.0));
 
         let mut actions_row = row![].spacing(8).align_y(iced::Center);
-        if !issues.is_empty() {
+        if summary.patch_exists {
+            if !summary.pinned_last {
+                actions_row = actions_row.push(
+                    button(centered(text(t!("Pin Patch Last")).size(13).color(c(p.on_accent)), 34.0))
+                        .padding([0, 14])
+                        .on_press(Message::Act(Action::PinPatchLast))
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                );
+            } else if report_ok.is_some_and(|r| !r.misplaced_prefixes.is_empty()) {
+                actions_row = actions_row.push(
+                    button(centered(text(t!("Fix Prefixes")).size(13).color(c(p.on_accent)), 34.0))
+                        .padding([0, 14])
+                        .on_press(Message::Act(Action::FixPatchPrefixes))
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                );
+            } else if structural_count == 0 && !prunable.is_empty() {
+                let count = prunable.len();
+                actions_row = actions_row.push(
+                    button(centered(
+                        text(tf!("Prune Redundant ({count})", count = count)).size(13).color(c(p.on_accent)),
+                        34.0,
+                    ))
+                    .padding([0, 14])
+                    .on_press(Message::Act(Action::PruneRedundant(prunable.clone())))
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                );
+            } else if report_ok.is_some_and(|r| !r.stale_prints.is_empty()) {
+                actions_row = actions_row.push(
+                    button(centered(text(t!("Review Stale Merges")).size(13), 34.0))
+                        .padding([0, 14])
+                        .on_press(Message::Act(Action::OpenPatchOutdated))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                );
+            } else {
+                actions_row = actions_row.push(
+                    button(centered(text(t!("Review Patch")).size(13), 34.0))
+                        .padding([0, 14])
+                        .on_press(Message::Act(Action::OpenPatch))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                );
+            }
+        }
+        if self.patch_undo_available {
+            actions_row = actions_row.push(
+                button(centered(text(t!("Undo")).size(13), 34.0))
+                    .padding([0, 12])
+                    .on_press(Message::Act(Action::UndoPatchChange))
+                    .style(move |_, s| ghost(p.on_window, s)),
+            );
+        }
+        if !actionable.is_empty() {
             actions_row = actions_row.push(
                 button(centered(
                     text(if self.patch_details_open { t!("Hide details ▴") } else { t!("Details ▾") }).size(13),
@@ -512,6 +674,18 @@ impl State {
                 .padding([0, 12])
                 .on_press(Message::TogglePatchDetails)
                 .style(move |_, s| ghost(p.on_window, s)),
+            );
+        } else if !overrides.is_empty() {
+            let label = if self.patch_details_open {
+                t!("Hide overrides ▴")
+            } else {
+                tf!("Overrides ({count}) ▾", count = overrides.len())
+            };
+            actions_row = actions_row.push(
+                button(centered(text(label).size(13), 34.0))
+                    .padding([0, 12])
+                    .on_press(Message::TogglePatchDetails)
+                    .style(move |_, s| ghost(p.on_window, s)),
             );
         }
         actions_row = actions_row.push(
@@ -549,21 +723,56 @@ impl State {
         ]
         .spacing(10);
 
-        if self.patch_details_open && !issues.is_empty() {
-            let mut list = column![].spacing(4);
-            for (kind, item) in issues.iter().take(24) {
-                list = list.push(
-                    container(
-                        row![chip(kind.clone(), p.error), text(item.clone()).font(MONO).size(11).width(Fill),]
-                            .spacing(8)
-                            .align_y(iced::Center),
-                    )
-                    .padding([6, 10])
-                    .width(Fill)
-                    .style(move |_| surface(p.container_high, p.on_window, 10.0)),
+        if self.patch_details_open && (!actionable.is_empty() || !overrides.is_empty()) {
+            let mut details = column![].spacing(8);
+
+            if !actionable.is_empty() {
+                if let Some(report) = report_ok {
+                    details = details.push(self.patch_bulk_actions(summary, report, &prunable, p));
+                }
+                if let Some(filter_bar) = self.patch_filter_chips(&actionable, p) {
+                    details = details.push(filter_bar);
+                }
+                let filtered: Vec<&PatchFinding> = actionable
+                    .iter()
+                    .copied()
+                    .filter(|f| self.patch_kind_filter.is_none_or(|k| f.kind == k))
+                    .collect();
+                details = details.push(self.finding_list(&filtered, p));
+
+                if !overrides.is_empty() {
+                    let count = overrides.len();
+                    let arrow = if self.patch_overrides_open { "▾" } else { "▸" };
+                    let ov_label = format!(
+                        "{} {arrow}",
+                        tnf!(
+                            "{count} single-mod override kept to win load order",
+                            "{count} single-mod overrides kept to win load order",
+                            count = count
+                        )
+                    );
+                    details = details.push(
+                        button(text(ov_label).size(12).color(c(p.muted)))
+                            .padding([4, 8])
+                            .on_press(Message::TogglePatchOverrides)
+                            .style(move |_, s| ghost(p.muted, s)),
+                    );
+                    if self.patch_overrides_open {
+                        details = details.push(self.finding_list(&overrides, p));
+                    }
+                }
+            } else if !overrides.is_empty() {
+                details = details.push(
+                    text(t!(
+                        "These single-mod copies are kept so the chosen mod beats another mod in load order. No action is needed."
+                    ))
+                    .size(12)
+                    .color(c(p.muted)),
                 );
+                details = details.push(self.finding_list(&overrides, p));
             }
-            card_col = card_col.push(list);
+
+            card_col = card_col.push(details);
         }
 
         container(card_col)
@@ -571,6 +780,198 @@ impl State {
             .width(Fill)
             .style(move |_| surface(p.container, p.on_window, 18.0))
             .into()
+    }
+
+    fn patch_bulk_actions<'a>(
+        &self,
+        summary: &Summary<'a>,
+        report: &PatchReport,
+        prunable: &[(Option<(String, String)>, String)],
+        p: &'a Palette,
+    ) -> Element<'a, Message> {
+        let mut strip = row![].spacing(8).align_y(iced::Center);
+        if summary.patch_exists && !summary.pinned_last {
+            strip = strip.push(
+                button(text(t!("Pin Patch Last")).size(12).color(c(p.on_accent)))
+                    .padding([5, 11])
+                    .on_press(Message::Act(Action::PinPatchLast))
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
+            );
+        }
+        if !report.misplaced_prefixes.is_empty() {
+            strip = strip.push(
+                button(text(tf!("Fix Prefixes ({count})", count = report.misplaced_prefixes.len())).size(12))
+                    .padding([5, 11])
+                    .on_press(Message::Act(Action::FixPatchPrefixes))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            );
+        }
+        if !report.stale_prints.is_empty() {
+            strip = strip.push(
+                button(text(tf!("Review Stale Merges ({count})", count = report.stale_prints.len())).size(12))
+                    .padding([5, 11])
+                    .on_press(Message::Act(Action::OpenPatchOutdated))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            );
+        }
+        if !prunable.is_empty() {
+            strip = strip.push(
+                button(text(tf!("Prune Redundant ({count})", count = prunable.len())).size(12))
+                    .padding([5, 11])
+                    .on_press(Message::Act(Action::PruneRedundant(prunable.to_vec())))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            );
+        }
+        strip = strip.push(
+            button(text(t!("Review Patch")).size(12))
+                .padding([5, 11])
+                .on_press(Message::Act(Action::OpenPatch))
+                .style(move |_, s| ghost(p.on_window, s)),
+        );
+        strip = strip.push(
+            button(text(t!("Open Patch Folder")).size(12))
+                .padding([5, 11])
+                .on_press(Message::Act(Action::OpenPatchFolder))
+                .style(move |_, s| ghost(p.on_window, s)),
+        );
+        strip.wrap().into()
+    }
+
+    fn patch_filter_chips<'a>(&self, actionable: &[&PatchFinding], p: &'a Palette) -> Option<Element<'a, Message>> {
+        let kinds = [
+            FindingKind::BraceError,
+            FindingKind::CrossFileDuplicate,
+            FindingKind::MisplacedPrefix,
+            FindingKind::StaleSource,
+            FindingKind::RedundantMerge,
+        ];
+        let counts: Vec<(FindingKind, usize)> = kinds
+            .into_iter()
+            .filter_map(|k| {
+                let c = actionable.iter().filter(|f| f.kind == k).count();
+                (c > 0).then_some((k, c))
+            })
+            .collect();
+        if counts.len() <= 1 {
+            return None;
+        }
+        let all_active = self.patch_kind_filter.is_none();
+        let mut chips = row![
+            button(
+                text(tf!("All ({count})", count = actionable.len()))
+                    .size(11)
+                    .color(c(if all_active { p.on_window } else { p.muted }))
+            )
+            .padding([3, 10])
+            .on_press(Message::FilterPatchFindings(None))
+            .style(move |_, s| filter_chip(p, all_active, s)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center);
+        for (kind, count) in counts {
+            let active = self.patch_kind_filter == Some(kind);
+            let label = format!("{} ({})", finding_kind_label(kind), count);
+            chips = chips.push(
+                button(text(label).size(11).color(c(if active { p.on_window } else { p.muted })))
+                    .padding([3, 10])
+                    .on_press(Message::FilterPatchFindings(Some(kind)))
+                    .style(move |_, s| filter_chip(p, active, s)),
+            );
+        }
+        Some(chips.wrap().into())
+    }
+
+    fn finding_list<'a>(&self, findings: &[&PatchFinding], p: &'a Palette) -> Element<'a, Message> {
+        let limit = if self.patch_show_all { findings.len() } else { INITIAL_FINDING_LIMIT };
+        let mut list = column![].spacing(4);
+        for f in findings.iter().copied().take(limit) {
+            list = list.push(self.finding_row(f, p));
+        }
+        if findings.len() > limit {
+            let hidden = findings.len() - limit;
+            list = list.push(
+                button(
+                    text(tf!("Show all ({total}) · {hidden} more", total = findings.len(), hidden = hidden))
+                        .size(12)
+                        .color(c(p.accent)),
+                )
+                .padding([6, 10])
+                .on_press(Message::ShowAllPatchFindings)
+                .style(move |_, s| ghost(p.accent, s)),
+            );
+        }
+        list.into()
+    }
+
+    fn finding_row<'a>(&self, f: &PatchFinding, p: &'a Palette) -> Element<'a, Message> {
+        let (badge_label, badge_color, headline, explanation) = format_finding(f, p);
+        let mut row_actions = row![].spacing(4).align_y(iced::Center);
+
+        if f.tracked {
+            row_actions = row_actions.push(
+                button(text(t!("Open")).size(11))
+                    .padding([4, 8])
+                    .on_press(Message::Act(Action::OpenPatchFinding {
+                        object: f.object.clone(),
+                        file: f.file.clone(),
+                    }))
+                    .style(move |_, s| ghost(p.on_window, s)),
+            );
+        } else if f.kind == FindingKind::CrossFileDuplicate {
+            row_actions = row_actions.push(
+                button(text(t!("Open Folder")).size(11))
+                    .padding([4, 8])
+                    .on_press(Message::Act(Action::OpenPatchFolder))
+                    .style(move |_, s| ghost(p.on_window, s)),
+            );
+        } else {
+            row_actions = row_actions.push(
+                button(text(t!("Open File")).size(11))
+                    .padding([4, 8])
+                    .on_press(Message::Act(Action::OpenPatchFile(f.file.clone())))
+                    .style(move |_, s| ghost(p.on_window, s)),
+            );
+        }
+
+        if f.tracked && f.kind == FindingKind::CrossFileDuplicate {
+            row_actions = row_actions.push(
+                button(text(t!("Open Folder")).size(11))
+                    .padding([4, 8])
+                    .on_press(Message::Act(Action::OpenPatchFolder))
+                    .style(move |_, s| ghost(p.on_window, s)),
+            );
+        }
+
+        if f.tracked && matches!(f.kind, FindingKind::BraceError | FindingKind::StaleSource | FindingKind::RedundantMerge) {
+            row_actions = row_actions.push(
+                button(text(t!("Remove")).size(11).color(c(p.error)))
+                    .padding([4, 8])
+                    .on_press(Message::Act(Action::RemovePatchFinding {
+                        object: f.object.clone(),
+                        file: f.file.clone(),
+                    }))
+                    .style(move |_, s| ghost(p.error, s)),
+            );
+        }
+
+        container(
+            row![
+                chip(badge_label, badge_color),
+                column![
+                    text(headline).font(MONO).size(11).wrapping(text::Wrapping::WordOrGlyph),
+                    text(explanation).size(11).color(c(p.muted)).wrapping(text::Wrapping::WordOrGlyph),
+                ]
+                .spacing(2)
+                .width(Fill),
+                row_actions,
+            ]
+            .spacing(10)
+            .align_y(iced::Center),
+        )
+        .padding([7, 10])
+        .width(Fill)
+        .style(move |_| surface(p.container_high, p.on_window, 10.0))
+        .into()
     }
 
     fn crash_card<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
@@ -727,14 +1128,14 @@ fn load_crash_task(user_dir: PathBuf) -> Task<Message> {
     )
 }
 
-fn validate_patch_task(root: PathBuf, roots: std::collections::HashMap<String, PathBuf>) -> Task<Message> {
+fn validate_patch_task(run: u64, root: PathBuf, ctx: ValidationContext) -> Task<Message> {
     Task::perform(
         async move {
-            tokio::task::spawn_blocking(move || patch::validate_dir(&root, Some(&roots)).map_err(|e| e.to_string()))
+            tokio::task::spawn_blocking(move || patch::validate_dir_with_context(&root, &ctx).map_err(|e| e.to_string()))
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()))
         },
-        Message::PatchChecked,
+        move |res| Message::PatchChecked(run, res),
     )
 }
 
@@ -758,30 +1159,120 @@ pub(crate) fn completed_steps(state: &State, summary: &Summary<'_>) -> usize {
     if summary.script_issues_count == Some(0) {
         done += 1;
     }
-    if !summary.patch_exists || (summary.pinned_last && matches!(&state.patch_report, Some(Ok(r)) if r.is_ok())) {
+    if !summary.patch_exists
+        || (summary.pinned_last && matches!(&state.patch_report, Some(Ok(r)) if !r.has_structural_errors() && r.redundant_merges.is_empty()))
+    {
         done += 1;
     }
     done
 }
 
-pub(crate) fn collect_patch_issues(report: &PatchReport) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for item in &report.brace_errors {
-        out.push((t!("Braces"), item.clone()));
+fn finding_kind_label(kind: FindingKind) -> String {
+    match kind {
+        FindingKind::BraceError => t!("Braces"),
+        FindingKind::CrossFileDuplicate => t!("Duplicate key"),
+        FindingKind::MisplacedPrefix => t!("Load order prefix"),
+        FindingKind::StaleSource => t!("Stale source"),
+        FindingKind::RedundantMerge => t!("Redundant merge"),
+        FindingKind::SingleSourceOverride => t!("Override"),
     }
-    for item in &report.cross_file_duplicates {
-        out.push((t!("Duplicate key"), item.clone()));
+}
+
+fn format_finding(f: &PatchFinding, p: &Palette) -> (String, Rgb, String, String) {
+    let object_or_file = || match &f.object {
+        Some((cat, key)) => format!("{cat}/{key}"),
+        None => f.file.clone(),
+    };
+    let label = finding_kind_label(f.kind);
+    match f.kind {
+        FindingKind::BraceError => {
+            let headline = match &f.object {
+                Some((cat, key)) => format!("{cat}/{key} · {}", f.file),
+                None => f.file.clone(),
+            };
+            (label, p.error, headline, f.detail.clone())
+        }
+        FindingKind::CrossFileDuplicate => (
+            label,
+            p.error,
+            object_or_file(),
+            tf!("Defined in multiple patch files: {files}", files = f.related_files.join(", ")),
+        ),
+        FindingKind::MisplacedPrefix => {
+            let headline = match &f.object {
+                Some((cat, key)) => format!("{} ({cat}/{key})", f.file),
+                None => f.file.clone(),
+            };
+            let explanation = tf!(
+                "Filename prefix won't sort properly in {category} (expected {prefix}).",
+                category = f.detail.as_str(),
+                prefix = f.expected_prefix.as_deref().unwrap_or("")
+            );
+            (label, p.error, headline, explanation)
+        }
+        FindingKind::StaleSource => {
+            let mod_name = f.source_mod.as_deref().unwrap_or("");
+            let src_file = f.source_file.as_deref().unwrap_or("");
+            let explanation = match f.stale_reason {
+                Some(StaleReason::Untracked) => t!("Saved before source tracking; open in Patch to keep or re-merge."),
+                Some(StaleReason::SourceUnavailable) => tf!(
+                    "Source mod “{mod_name}” ({id}) is disabled or not installed.",
+                    mod_name = mod_name,
+                    id = f.detail.as_str()
+                ),
+                Some(StaleReason::DefinitionRemoved) => tf!(
+                    "“{mod_name}” no longer defines {key} in {source_file}.",
+                    mod_name = mod_name,
+                    key = f.detail.as_str(),
+                    source_file = src_file
+                ),
+                Some(StaleReason::FileRemoved) => tf!("“{mod_name}” no longer ships {source_file}.", mod_name = mod_name, source_file = src_file),
+                Some(StaleReason::Drifted) | None => tf!(
+                    "“{mod_name}” ({source_file}) changed since this merge was saved.",
+                    mod_name = mod_name,
+                    source_file = src_file
+                ),
+            };
+            (label, p.warning, object_or_file(), explanation)
+        }
+        FindingKind::RedundantMerge => {
+            let mod_name = f.source_mod.as_deref().unwrap_or("");
+            let src_file = f.source_file.as_deref().unwrap_or("");
+            let explanation = if f.safe_to_prune {
+                tf!(
+                    "Matches “{mod_name}” ({source_file}), which already wins load order without this patch entry.",
+                    mod_name = mod_name,
+                    source_file = src_file
+                )
+            } else {
+                tf!(
+                    "Matches “{mod_name}” ({source_file}), which already wins load order (review stale source before removing).",
+                    mod_name = mod_name,
+                    source_file = src_file
+                )
+            };
+            (label, p.warning, object_or_file(), explanation)
+        }
+        FindingKind::SingleSourceOverride => {
+            let mod_name = f.source_mod.as_deref().unwrap_or("");
+            let src_file = f.source_file.as_deref().unwrap_or("");
+            let explanation = if f.detail.is_empty() {
+                tf!(
+                    "Keeps “{mod_name}” ({source_file}) active over earlier/later load order.",
+                    mod_name = mod_name,
+                    source_file = src_file
+                )
+            } else {
+                tf!(
+                    "Keeps “{mod_name}” ({source_file}) winning over “{other}” in load order.",
+                    mod_name = mod_name,
+                    source_file = src_file,
+                    other = f.detail.as_str()
+                )
+            };
+            (label, p.muted, object_or_file(), explanation)
+        }
     }
-    for item in &report.misplaced_prefixes {
-        out.push((t!("Load order prefix"), item.clone()));
-    }
-    for item in &report.redundant_merges {
-        out.push((t!("Redundant merge"), item.clone()));
-    }
-    for item in &report.stale_prints {
-        out.push((t!("Stale source"), item.clone()));
-    }
-    out
 }
 
 pub(crate) fn format_duration(seconds: f64) -> String {
@@ -834,6 +1325,32 @@ mod tests {
 
         state.patch_report = Some(Ok(PatchReport::default()));
         assert_eq!(completed_steps(&state, &summary), 7);
+
+        // Single-source load-order overrides do not fail Step 7.
+        state.patch_report = Some(Ok(PatchReport {
+            single_source_overrides: vec!["events/!!!!!!_drukhal_dpe.1.txt".into()],
+            ..Default::default()
+        }));
+        assert_eq!(completed_steps(&state, &summary), 7);
+
+        // Truly redundant merges keep Step 7 open for optional cleanup.
+        state.patch_report = Some(Ok(PatchReport {
+            redundant_merges: vec!["events/!!!!!!_drukhal_dpe.2.txt".into()],
+            ..Default::default()
+        }));
+        assert_eq!(completed_steps(&state, &summary), 6);
+
+        // Brace errors keep Step 7 incomplete.
+        state.patch_report = Some(Ok(PatchReport {
+            brace_errors: vec!["common/buildings/bad.txt: unclosed `{`".into()],
+            ..Default::default()
+        }));
+        assert_eq!(completed_steps(&state, &summary), 6);
+
+        // Unpinned patch keeps Step 7 incomplete even with a clean report.
+        state.patch_report = Some(Ok(PatchReport::default()));
+        summary.pinned_last = false;
+        assert_eq!(completed_steps(&state, &summary), 6);
     }
 
     #[test]

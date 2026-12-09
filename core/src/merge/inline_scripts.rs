@@ -85,24 +85,28 @@ pub struct ObjectContext<'a> {
 fn normalize_name(raw: &str) -> String {
     let s = raw.trim().trim_matches('"').replace('\\', "/");
     let s = s.trim_start_matches('/');
-    let s = s.strip_suffix(".txt").or_else(|| s.strip_suffix(".TXT")).unwrap_or(s);
+    let s = if super::conflicts::PATHS_CASE_SENSITIVE {
+        s.strip_suffix(".txt").unwrap_or(s)
+    } else {
+        s.strip_suffix(".txt").or_else(|| s.strip_suffix(".TXT")).unwrap_or(s)
+    };
     s.to_owned()
 }
 
 /// Extracts `inline_script` names referenced anywhere in `text`, in order
-/// of appearance (deduplicated case-insensitively).
+/// of appearance (deduplicated per OS VFS rules).
 pub fn extract_calls(text: &str) -> Vec<String> {
     extract_call_details(text).into_iter().map(|(name, _)| name).collect()
 }
 
 /// Extracts `inline_script` names and their call-site `PARAM = value`
-/// arguments, in order of appearance (deduplicated case-insensitively).
+/// arguments, in order of appearance (deduplicated per OS VFS rules).
 pub fn extract_call_details(text: &str) -> Vec<(String, Vec<(String, String)>)> {
     let mut out = Vec::new();
     let mut seen = HashSet::new();
     let mut push = |raw: &str, params: Vec<(String, String)>| {
         let name = normalize_name(raw);
-        if !name.is_empty() && seen.insert(name.to_ascii_lowercase()) {
+        if !name.is_empty() && seen.insert(super::conflicts::vfs_path_key(&name)) {
             out.push((name, params));
         }
     };
@@ -212,7 +216,8 @@ fn collect_from_entries(entries: &[Entry], push: &mut impl FnMut(&str, Vec<(Stri
     }
 }
 
-/// Resolves a relative path inside `root` case-insensitively.
+/// Resolves a relative path inside `root` case-insensitively (Windows).
+#[cfg(windows)]
 fn resolve_case_insensitive(root: &Path, parts: &[&str]) -> Option<PathBuf> {
     let mut current = root.to_path_buf();
     for &part in parts {
@@ -229,18 +234,31 @@ fn resolve_case_insensitive(root: &Path, parts: &[&str]) -> Option<PathBuf> {
 }
 
 /// Reads `common/inline_scripts/<script_name>.txt` from the first matching
-/// root in `roots` (in priority order).
+/// root in `roots` (in priority order). Strictly case-sensitive on Unix.
 pub fn read_inline_script(roots: &[(&str, &Path)], script_name: &str) -> Option<InlineScriptFile> {
     let name = normalize_name(script_name);
     let _ = file_path(&name)?;
     let rel_file = format!("common/inline_scripts/{name}.txt");
-    let mut parts = vec!["common", "inline_scripts"];
-    let file_part = format!("{name}.txt");
-    let sub_parts: Vec<&str> = file_part.split('/').filter(|s| !s.is_empty()).collect();
-    parts.extend(sub_parts);
+    #[cfg(windows)]
+    let parts = {
+        let mut parts = vec!["common", "inline_scripts"];
+        let file_part = format!("{name}.txt");
+        parts.extend(file_part.split('/').filter(|s| !s.is_empty()));
+        parts.into_iter().map(str::to_owned).collect::<Vec<_>>()
+    };
 
     for &(label, root) in roots {
-        if let Some(path) = resolve_case_insensitive(root, &parts)
+        #[cfg(not(windows))]
+        let found = {
+            let path = root.join(&rel_file);
+            path.is_file().then_some(path)
+        };
+        #[cfg(windows)]
+        let found = {
+            let part_refs: Vec<&str> = parts.iter().map(String::as_str).collect();
+            resolve_case_insensitive(root, &part_refs)
+        };
+        if let Some(path) = found
             && let Ok(bytes) = std::fs::read(&path)
         {
             let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned();
@@ -279,11 +297,11 @@ fn pair_score(left: &str, right: &str, li: usize, ri: usize) -> usize {
 pub fn find_comparisons(left_text: &str, left_roots: &[(&str, &Path)], right_text: &str, right_roots: &[(&str, &Path)]) -> Vec<InlineScriptComparison> {
     let left_calls = extract_calls(left_text);
     let right_details = extract_call_details(right_text);
-    let right_set: HashSet<String> = right_details.iter().map(|(s, _)| s.to_ascii_lowercase()).collect();
+    let right_set: HashSet<String> = right_details.iter().map(|(s, _)| super::conflicts::vfs_path_key(s)).collect();
     let params_for = |name: &str| -> Vec<(String, String)> {
         right_details
             .iter()
-            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+            .find(|(n, _)| super::conflicts::vfs_paths_equal(n, name))
             .map(|(_, p)| p.clone())
             .unwrap_or_default()
     };
@@ -292,7 +310,7 @@ pub fn find_comparisons(left_text: &str, left_roots: &[(&str, &Path)], right_tex
 
     // 1. Same script name on both sides, but different file contents on disk.
     for name in &left_calls {
-        if right_set.contains(&name.to_ascii_lowercase())
+        if right_set.contains(&super::conflicts::vfs_path_key(name))
             && let (Some(l), Some(r)) = (read_inline_script(left_roots, name), read_inline_script(right_roots, name))
             && l.text.trim() != r.text.trim()
         {
@@ -331,14 +349,14 @@ pub fn find_unmatched_scripts(
     already_paired: &[InlineScriptComparison],
     include_shared: bool,
 ) -> Vec<InlineScriptComparison> {
-    let left_set: HashSet<String> = extract_calls(left_ctx.text).into_iter().map(|s| s.to_ascii_lowercase()).collect();
-    let paired_set: HashSet<String> = already_paired.iter().map(|c| c.right.name.to_ascii_lowercase()).collect();
+    let left_set: HashSet<String> = extract_calls(left_ctx.text).into_iter().map(|s| super::conflicts::vfs_path_key(&s)).collect();
+    let paired_set: HashSet<String> = already_paired.iter().map(|c| super::conflicts::vfs_path_key(&c.right.name)).collect();
 
     let mut out = Vec::new();
     for (name, params) in extract_call_details(right_text) {
-        let lower = name.to_ascii_lowercase();
-        let in_left = left_set.contains(&lower);
-        if paired_set.contains(&lower) || (in_left && !include_shared) {
+        let key = super::conflicts::vfs_path_key(&name);
+        let in_left = left_set.contains(&key);
+        if paired_set.contains(&key) || (in_left && !include_shared) {
             continue;
         }
         let Some(right) = read_inline_script(right_roots, &name).or_else(|| read_inline_script(fallback_roots, &name)) else {
@@ -374,16 +392,16 @@ pub fn find_unmatched_scripts(
 pub fn replaced_call_pairs(left_text: &str, right_text: &str) -> Vec<(String, String)> {
     let left_calls = extract_calls(left_text);
     let right_calls = extract_calls(right_text);
-    let left_set: HashSet<String> = left_calls.iter().map(|s| s.to_ascii_lowercase()).collect();
-    let right_set: HashSet<String> = right_calls.iter().map(|s| s.to_ascii_lowercase()).collect();
+    let left_set: HashSet<String> = left_calls.iter().map(|s| super::conflicts::vfs_path_key(s)).collect();
+    let right_set: HashSet<String> = right_calls.iter().map(|s| super::conflicts::vfs_path_key(s)).collect();
     let left_only: Vec<&str> = left_calls
         .iter()
-        .filter(|s| !right_set.contains(&s.to_ascii_lowercase()))
+        .filter(|s| !right_set.contains(&super::conflicts::vfs_path_key(s)))
         .map(String::as_str)
         .collect();
     let right_only: Vec<&str> = right_calls
         .iter()
-        .filter(|s| !left_set.contains(&s.to_ascii_lowercase()))
+        .filter(|s| !left_set.contains(&super::conflicts::vfs_path_key(s)))
         .map(String::as_str)
         .collect();
     if left_only.is_empty() || right_only.is_empty() {
@@ -448,10 +466,10 @@ pub fn replacement_groups(vanilla_object: Option<&str>, versions: &[(String, Str
         };
         let right_roots = [(root.label.as_str(), root.root.as_path()), ("Vanilla", game_dir)];
         for pair in find_comparisons(vanilla_object, &game_roots, text, &right_roots) {
-            if pair.left.name.eq_ignore_ascii_case(&pair.right.name) {
+            if super::conflicts::vfs_paths_equal(&pair.left.name, &pair.right.name) {
                 continue;
             }
-            let key = pair.left.name.to_ascii_lowercase();
+            let key = super::conflicts::vfs_path_key(&pair.left.name);
             let draft = drafts.entry(key).or_insert_with(|| GroupDraft {
                 vanilla_name: pair.left.name.clone(),
                 target: pair.right.name.clone(),
@@ -459,7 +477,7 @@ pub fn replacement_groups(vanilla_object: Option<&str>, versions: &[(String, Str
             });
             // The highest load-order replacement names the merged script.
             draft.target = pair.right.name.clone();
-            if !draft.replacement_names.iter().any(|n| n.eq_ignore_ascii_case(&pair.right.name)) {
+            if !draft.replacement_names.iter().any(|n| super::conflicts::vfs_paths_equal(n, &pair.right.name)) {
                 draft.replacement_names.push(pair.right.name.clone());
             }
         }
@@ -475,7 +493,7 @@ pub fn replacement_groups(vanilla_object: Option<&str>, versions: &[(String, Str
         });
         let mut names = vec![draft.vanilla_name.clone()];
         for name in &draft.replacement_names {
-            if !names.iter().any(|n| n.eq_ignore_ascii_case(name)) {
+            if !names.iter().any(|n| super::conflicts::vfs_paths_equal(n, name)) {
                 names.push(name.clone());
             }
         }
@@ -618,7 +636,7 @@ pub fn rewrite_calls(text: &str, names: &[(String, String)]) -> String {
             }
             let raw = &value[..value_len];
             let name = normalize_name(raw);
-            let Some((_, target)) = names.iter().find(|(n, _)| n.eq_ignore_ascii_case(&name)) else {
+            let Some((_, target)) = names.iter().find(|(n, _)| super::conflicts::vfs_paths_equal(n, &name)) else {
                 continue;
             };
             // For inline_script, include the whole `inline_script = ` key in
@@ -680,7 +698,7 @@ imperialist = {
     }
 
     #[test]
-    fn pairs_replaced_inline_scripts_and_reads_files_case_insensitively() {
+    fn pairs_replaced_inline_scripts_respecting_path_case() {
         let mod_dir = temp("mod");
         let game_dir = temp("game");
         write(
@@ -706,8 +724,8 @@ imperialist = {
 
         let left_obj = r#"
 imperialist = {
-    inline_script = { script = MECR/factions/imperialist_460 }
-    inline_script = { script = MECR/factions/imperialist_actions }
+    inline_script = { script = MECR/Factions/imperialist_460 }
+    inline_script = { script = MECR/Factions/imperialist_actions }
 }
 "#;
         let right_obj = r#"
@@ -718,10 +736,14 @@ imperialist = {
 "#;
         let found = find_comparisons(left_obj, &[("MECR", &mod_dir), ("Vanilla", &game_dir)], right_obj, &[("Vanilla", &game_dir)]);
         assert_eq!(found.len(), 2);
-        assert_eq!(found[0].left.name, "MECR/factions/imperialist_460");
+        assert_eq!(found[0].left.name, "MECR/Factions/imperialist_460");
         assert_eq!(found[0].right.name, "pop_faction_types/demands/imperialist");
-        assert_eq!(found[1].left.name, "MECR/factions/imperialist_actions");
+        assert_eq!(found[1].left.name, "MECR/Factions/imperialist_actions");
         assert_eq!(found[1].right.name, "pop_faction_types/actions/imperialist");
+
+        // Mismatched folder casing does NOT resolve on case-sensitive platforms (Linux/macOS).
+        let wrong_case = read_inline_script(&[("MECR", &mod_dir)], "MECR/factions/imperialist_460");
+        assert_eq!(wrong_case.is_some(), !super::super::conflicts::PATHS_CASE_SENSITIVE);
 
         let _ = std::fs::remove_dir_all(&mod_dir);
         let _ = std::fs::remove_dir_all(&game_dir);

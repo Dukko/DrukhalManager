@@ -230,7 +230,7 @@ impl Pick {
     pub fn matches(&self, stale: &Stale) -> bool {
         match (&self.object, &stale.object) {
             (Some(a), Some(b)) => a == b,
-            (None, None) => self.path.eq_ignore_ascii_case(&stale.path),
+            (None, None) => conflicts::vfs_paths_equal(&self.path, &stale.path),
             _ => false,
         }
     }
@@ -345,7 +345,7 @@ impl Manifest {
 
 /// Whether `path` is relative and stays inside the folder it is joined to,
 /// whichever separator it uses.
-fn is_inside(path: &str) -> bool {
+pub fn is_inside(path: &str) -> bool {
     super::source::is_inside(path)
 }
 
@@ -376,6 +376,56 @@ pub fn render_merge(category: &str, key: &str, script: &str) -> String {
     render(category, key, script)
 }
 
+/// Category of a finding produced by [`validate_dir_with_context`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum FindingKind {
+    BraceError,
+    CrossFileDuplicate,
+    MisplacedPrefix,
+    StaleSource,
+    RedundantMerge,
+    SingleSourceOverride,
+}
+
+/// Why a tracked patch entry's source print check flagged it as stale.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StaleReason {
+    Untracked,
+    SourceUnavailable,
+    DefinitionRemoved,
+    FileRemoved,
+    Drifted,
+}
+
+/// Structured diagnostic entry emitted by [`validate_dir_with_context`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PatchFinding {
+    pub kind: FindingKind,
+    pub file: String,
+    pub object: Option<(String, String)>,
+    pub tracked: bool,
+    pub source_mod: Option<String>,
+    pub source_file: Option<String>,
+    pub related_files: Vec<String>,
+    pub expected_prefix: Option<String>,
+    pub stale_reason: Option<StaleReason>,
+    pub detail: String,
+    pub safe_to_prune: bool,
+}
+
+/// Definitions `(mod_id, file)` indexed by `(category, key)` from a conflict scan.
+pub type DefinitionMap = HashMap<(String, String), Vec<(String, String)>>;
+
+/// Optional load-order and scan context supplied to [`validate_dir_with_context`].
+#[derive(Debug, Default, Clone)]
+pub struct ValidationContext {
+    pub roots: Option<HashMap<String, PathBuf>>,
+    /// Enabled non-patch mod IDs in load order (earliest first).
+    pub load_order: Option<Vec<String>>,
+    /// Optional definitions `(mod_id, file)` by `(category, key)` from a fresh scan.
+    pub extra_definitions: Option<DefinitionMap>,
+}
+
 /// Result of validating a patch directory for brace balance, intra-patch
 /// duplicate keys, misplaced FIOS/LIOS prefixes, redundant single-source merges,
 /// and stale source prints.
@@ -388,19 +438,45 @@ pub struct PatchReport {
     pub misplaced_prefixes: Vec<String>,
     pub intra_file_duplicates: Vec<String>,
     pub redundant_merges: Vec<String>,
+    pub single_source_overrides: Vec<String>,
     pub stale_prints: Vec<String>,
+    pub findings: Vec<PatchFinding>,
 }
 
 impl PatchReport {
     /// Whether all blocking checks passed (no brace errors, cross-file
     /// duplicate keys, misplaced FIOS/LIOS prefixes, redundant single-source
-    /// merges, or stale prints).
+    /// merges, or stale prints). Intentional single-source load-order
+    /// overrides do not fail validation.
     pub fn is_ok(&self) -> bool {
         self.brace_errors.is_empty()
             && self.cross_file_duplicates.is_empty()
             && self.misplaced_prefixes.is_empty()
             && self.redundant_merges.is_empty()
             && self.stale_prints.is_empty()
+    }
+
+    /// Whether the patch has structural or freshness errors (`brace_errors`,
+    /// `cross_file_duplicates`, `misplaced_prefixes`, or `stale_prints`),
+    /// excluding optional single-source cleanup candidates.
+    pub fn has_structural_errors(&self) -> bool {
+        !self.brace_errors.is_empty() || !self.cross_file_duplicates.is_empty() || !self.misplaced_prefixes.is_empty() || !self.stale_prints.is_empty()
+    }
+
+    /// Number of structural or freshness findings across `brace_errors`,
+    /// `cross_file_duplicates`, `misplaced_prefixes`, and `stale_prints`.
+    pub fn structural_error_count(&self) -> usize {
+        self.brace_errors.len() + self.cross_file_duplicates.len() + self.misplaced_prefixes.len() + self.stale_prints.len()
+    }
+
+    /// Patch entries for redundant merges that are safe to bulk-prune (their
+    /// natural load-order winner matches verbatim and no source is stale).
+    pub fn prunable_redundant_entries(&self) -> Vec<(Option<(String, String)>, String)> {
+        self.findings
+            .iter()
+            .filter(|f| f.kind == FindingKind::RedundantMerge && f.safe_to_prune)
+            .map(|f| (f.object.clone(), f.file.clone()))
+            .collect()
     }
 
     pub fn error_summary(&self) -> Option<String> {
@@ -446,7 +522,13 @@ fn collect_txt_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Resu
         if ft.is_dir() {
             collect_txt_files(root, &path, out)?;
         } else if ft.is_file()
-            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt"))
+            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+                if conflicts::PATHS_CASE_SENSITIVE {
+                    e == "txt"
+                } else {
+                    e.eq_ignore_ascii_case("txt")
+                }
+            })
             && let Ok(rel) = path.strip_prefix(root)
         {
             out.push(crate::platform::game_path(rel));
@@ -456,11 +538,101 @@ fn collect_txt_files(root: &Path, dir: &Path, out: &mut Vec<String>) -> io::Resu
     Ok(())
 }
 
+struct WinnerCandidate {
+    order_pos: usize,
+    orig_idx: usize,
+    mod_id: String,
+    name: String,
+    file: String,
+    hash: Option<String>,
+}
+
+fn natural_winner_for_merge(m: &Merge, ctx: &ValidationContext) -> Option<WinnerCandidate> {
+    let mut candidates = Vec::new();
+    match &ctx.load_order {
+        Some(order) => {
+            let pos_map: HashMap<&str, usize> = order.iter().enumerate().map(|(i, id)| (id.as_str(), i + 1)).collect();
+            let mut seen: HashSet<(String, String)> = HashSet::new();
+            for (idx, p) in m.prints.iter().enumerate() {
+                let order_pos = if p.mod_id == VANILLA {
+                    0
+                } else if let Some(&pos) = pos_map.get(p.mod_id.as_str()) {
+                    pos
+                } else {
+                    continue;
+                };
+                seen.insert((p.mod_id.clone(), conflicts::vfs_path_key(&p.file)));
+                candidates.push(WinnerCandidate {
+                    order_pos,
+                    orig_idx: idx,
+                    mod_id: p.mod_id.clone(),
+                    name: p.name.clone(),
+                    file: p.file.clone(),
+                    hash: Some(p.hash.clone()),
+                });
+            }
+            if let Some(extra_map) = &ctx.extra_definitions
+                && let Some(defs) = extra_map.get(&(m.category.clone(), m.key.clone()))
+            {
+                for (extra_idx, (mod_id, file)) in defs.iter().enumerate() {
+                    if let Some(&pos) = pos_map.get(mod_id.as_str())
+                        && seen.insert((mod_id.clone(), conflicts::vfs_path_key(file)))
+                    {
+                        candidates.push(WinnerCandidate {
+                            order_pos: pos,
+                            orig_idx: m.prints.len() + extra_idx,
+                            mod_id: mod_id.clone(),
+                            name: mod_id.clone(),
+                            file: file.clone(),
+                            hash: None,
+                        });
+                    }
+                }
+            }
+        }
+        None => {
+            for (idx, p) in m.prints.iter().enumerate() {
+                candidates.push(WinnerCandidate {
+                    order_pos: if p.mod_id == VANILLA { 0 } else { idx + 1 },
+                    orig_idx: idx,
+                    mod_id: p.mod_id.clone(),
+                    name: p.name.clone(),
+                    file: p.file.clone(),
+                    hash: Some(p.hash.clone()),
+                });
+            }
+        }
+    }
+    candidates.sort_by_key(|c| (c.order_pos, c.orig_idx));
+    let sources: Vec<Source> = candidates
+        .iter()
+        .map(|c| Source {
+            label: c.name.clone(),
+            file: c.file.clone(),
+            text: String::new(),
+        })
+        .collect();
+    let idx = super::validate::winner_index(&m.category, &sources)?;
+    candidates.into_iter().nth(idx)
+}
+
 /// Validates a patch folder on disk: brace balance, intra-patch duplicate keys
 /// (both cross-file top-level collisions and intra-file sub-block duplicates),
-/// redundant single-source merges, and (when `roots` is provided) source-print
-/// freshness.
+/// single-source merges, and (when `roots` is provided) source-print freshness.
 pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io::Result<PatchReport> {
+    validate_dir_with_context(
+        root,
+        &ValidationContext {
+            roots: roots.cloned(),
+            ..Default::default()
+        },
+    )
+}
+
+/// Validates a patch folder on disk with optional active load order and scan
+/// definitions to distinguish truly redundant merges from intentional
+/// single-source overrides.
+pub fn validate_dir_with_context(root: &Path, ctx: &ValidationContext) -> io::Result<PatchReport> {
     let mut report = PatchReport::default();
     if !root.is_dir() {
         return Ok(report);
@@ -471,24 +643,61 @@ pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io
         Err(e) => return Err(e),
     };
 
+    let file_to_object: HashMap<String, (String, String)> = manifest
+        .merges
+        .iter()
+        .map(|m| (conflicts::vfs_path_key(&m.file), (m.category.clone(), m.key.clone())))
+        .collect();
+    let tracked_files: HashSet<String> = manifest.files.iter().map(|f| conflicts::vfs_path_key(&f.path)).collect();
+    let tracked_objects: HashSet<(String, String)> = manifest.merges.iter().map(|m| (m.category.clone(), m.key.clone())).collect();
+
     let mut txt_files = Vec::new();
     collect_txt_files(root, root, &mut txt_files)?;
     report.files_checked = txt_files.len();
 
     let mut by_key: HashMap<(String, String), Vec<String>> = HashMap::new();
     for rel in &txt_files {
+        let rel_key = conflicts::vfs_path_key(rel);
+        let obj = file_to_object.get(&rel_key).cloned();
+        let tracked = obj.is_some() || tracked_files.contains(&rel_key);
         let category = super::file_merge::category(rel);
         let text = match std::fs::read_to_string(root.join(rel)) {
             Ok(t) => t,
             Err(e) => {
                 report.brace_errors.push(format!("{rel}: {e}"));
+                report.findings.push(PatchFinding {
+                    kind: FindingKind::BraceError,
+                    file: rel.clone(),
+                    object: obj,
+                    tracked,
+                    source_mod: None,
+                    source_file: None,
+                    related_files: Vec::new(),
+                    expected_prefix: None,
+                    stale_reason: None,
+                    detail: e.to_string(),
+                    safe_to_prune: false,
+                });
                 continue;
             }
         };
         for p in super::validate::script_file_problems(&category, &text) {
             match p.kind {
-                super::validate::ProblemKind::Syntax | super::validate::ProblemKind::ScriptedEffectBlock => {
+                super::validate::ProblemKind::Syntax | super::validate::ProblemKind::ScriptedEffectBlock | super::validate::ProblemKind::CaseMismatch => {
                     report.brace_errors.push(format!("{rel}: {}", p.message));
+                    report.findings.push(PatchFinding {
+                        kind: FindingKind::BraceError,
+                        file: rel.clone(),
+                        object: obj.clone(),
+                        tracked,
+                        source_mod: None,
+                        source_file: None,
+                        related_files: Vec::new(),
+                        expected_prefix: None,
+                        stale_reason: None,
+                        detail: p.message,
+                        safe_to_prune: false,
+                    });
                 }
                 super::validate::ProblemKind::DuplicateScalarKey | super::validate::ProblemKind::DuplicateNamedBlock => {
                     report.intra_file_duplicates.push(format!("{rel}: {}", p.message));
@@ -504,9 +713,29 @@ pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io
     let mut dup_keys: Vec<_> = by_key.into_iter().filter(|(_, files)| files.len() >= 2).collect();
     dup_keys.sort_by(|a, b| a.0.cmp(&b.0));
     for ((category, key), files) in dup_keys {
+        let joined = files.join(", ");
         report
             .cross_file_duplicates
-            .push(format!("{category}/{key} defined in multiple patch files: {}", files.join(", ")));
+            .push(format!("{category}/{key} defined in multiple patch files: {joined}"));
+        let primary_file = files
+            .iter()
+            .find(|f| file_to_object.contains_key(&conflicts::vfs_path_key(f)))
+            .unwrap_or(&files[0])
+            .clone();
+        let tracked = tracked_objects.contains(&(category.clone(), key.clone()));
+        report.findings.push(PatchFinding {
+            kind: FindingKind::CrossFileDuplicate,
+            file: primary_file,
+            object: Some((category, key)),
+            tracked,
+            source_mod: None,
+            source_file: None,
+            related_files: files,
+            expected_prefix: None,
+            stale_reason: None,
+            detail: joined,
+            safe_to_prune: false,
+        });
     }
 
     let mut checked_prefix_files: HashSet<String> = HashSet::new();
@@ -521,77 +750,240 @@ pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io
                 "{} ({}/{}): FIOS folder uses last-wins prefix (expected `{SORT_FIRST}`)",
                 m.file, m.category, m.key
             ));
-            checked_prefix_files.insert(m.file.to_ascii_lowercase());
+            report.findings.push(PatchFinding {
+                kind: FindingKind::MisplacedPrefix,
+                file: m.file.clone(),
+                object: Some((m.category.clone(), m.key.clone())),
+                tracked: true,
+                source_mod: None,
+                source_file: None,
+                related_files: Vec::new(),
+                expected_prefix: Some(SORT_FIRST.to_owned()),
+                stale_reason: None,
+                detail: m.category.clone(),
+                safe_to_prune: false,
+            });
+            checked_prefix_files.insert(conflicts::vfs_path_key(&m.file));
         } else if !fios && base.starts_with("!!!!!!") {
             report.misplaced_prefixes.push(format!(
                 "{} ({}/{}): LIOS folder uses first-wins prefix (expected `{SORT_LAST}`)",
                 m.file, m.category, m.key
             ));
-            checked_prefix_files.insert(m.file.to_ascii_lowercase());
+            report.findings.push(PatchFinding {
+                kind: FindingKind::MisplacedPrefix,
+                file: m.file.clone(),
+                object: Some((m.category.clone(), m.key.clone())),
+                tracked: true,
+                source_mod: None,
+                source_file: None,
+                related_files: Vec::new(),
+                expected_prefix: Some(SORT_LAST.to_owned()),
+                stale_reason: None,
+                detail: m.category.clone(),
+                safe_to_prune: false,
+            });
+            checked_prefix_files.insert(conflicts::vfs_path_key(&m.file));
         }
     }
     for rel in &txt_files {
-        if checked_prefix_files.contains(&rel.to_ascii_lowercase()) {
+        let rel_key = conflicts::vfs_path_key(rel);
+        if checked_prefix_files.contains(&rel_key) {
             continue;
         }
         let category = super::file_merge::category(rel);
         let base = rel.rsplit('/').next().unwrap_or(rel);
         let fios = conflicts::is_fios(&category);
+        let tracked = tracked_files.contains(&rel_key);
         if fios && base.starts_with("伞") {
             report
                 .misplaced_prefixes
                 .push(format!("{rel} ({category}): FIOS folder uses last-wins prefix (expected `{SORT_FIRST}`)"));
+            report.findings.push(PatchFinding {
+                kind: FindingKind::MisplacedPrefix,
+                file: rel.clone(),
+                object: None,
+                tracked,
+                source_mod: None,
+                source_file: None,
+                related_files: Vec::new(),
+                expected_prefix: Some(SORT_FIRST.to_owned()),
+                stale_reason: None,
+                detail: category,
+                safe_to_prune: false,
+            });
         } else if !fios && base.starts_with("!!!!!!") {
             report
                 .misplaced_prefixes
                 .push(format!("{rel} ({category}): LIOS folder uses first-wins prefix (expected `{SORT_LAST}`)"));
+            report.findings.push(PatchFinding {
+                kind: FindingKind::MisplacedPrefix,
+                file: rel.clone(),
+                object: None,
+                tracked,
+                source_mod: None,
+                source_file: None,
+                related_files: Vec::new(),
+                expected_prefix: Some(SORT_LAST.to_owned()),
+                stale_reason: None,
+                detail: category,
+                safe_to_prune: false,
+            });
         }
     }
 
     report.merges_checked = manifest.merges.len() + manifest.files.len();
     for m in &manifest.merges {
-        let hash = fingerprint(&m.script);
-        let mod_prints: Vec<&Print> = m.prints.iter().filter(|p| p.mod_id != VANILLA).collect();
-        let matching = mod_prints.iter().filter(|p| p.hash == hash).count();
-        if (mod_prints.len() >= 2 && matching == 1) || (mod_prints.len() == 1 && matching == 1) {
-            let matched = mod_prints.iter().find(|p| p.hash == hash).unwrap();
-            report.redundant_merges.push(format!(
-                "{} ({}/{}): output hash matches single input print `{}` ({})",
-                m.file, m.category, m.key, matched.name, matched.file
-            ));
-        }
-        if let Some(roots) = roots {
+        let mut merge_is_stale = false;
+        if let Some(roots) = &ctx.roots {
             if m.prints.is_empty() {
+                merge_is_stale = true;
                 report.stale_prints.push(format!("{}: untracked (no source prints)", m.file));
+                report.findings.push(PatchFinding {
+                    kind: FindingKind::StaleSource,
+                    file: m.file.clone(),
+                    object: Some((m.category.clone(), m.key.clone())),
+                    tracked: true,
+                    source_mod: None,
+                    source_file: None,
+                    related_files: Vec::new(),
+                    expected_prefix: None,
+                    stale_reason: Some(StaleReason::Untracked),
+                    detail: String::new(),
+                    safe_to_prune: false,
+                });
             } else {
                 for p in &m.prints {
                     let Some(mod_root) = roots.get(&p.mod_id) else {
+                        merge_is_stale = true;
                         report
                             .stale_prints
                             .push(format!("{}: source `{}` ({}) is not available", m.file, p.name, p.mod_id));
+                        report.findings.push(PatchFinding {
+                            kind: FindingKind::StaleSource,
+                            file: m.file.clone(),
+                            object: Some((m.category.clone(), m.key.clone())),
+                            tracked: true,
+                            source_mod: Some(p.name.clone()),
+                            source_file: Some(p.file.clone()),
+                            related_files: Vec::new(),
+                            expected_prefix: None,
+                            stale_reason: Some(StaleReason::SourceUnavailable),
+                            detail: p.mod_id.clone(),
+                            safe_to_prune: false,
+                        });
                         continue;
                     };
                     let now = super::source::contained(mod_root, &p.file)
                         .and_then(|path| std::fs::read_to_string(path).ok())
                         .and_then(|t| super::source::extract(&m.category, &m.key, &t));
                     match now {
-                        None => report
-                            .stale_prints
-                            .push(format!("{}: `{}` no longer defines {} in {}", m.file, p.name, m.key, p.file)),
+                        None => {
+                            merge_is_stale = true;
+                            report
+                                .stale_prints
+                                .push(format!("{}: `{}` no longer defines {} in {}", m.file, p.name, m.key, p.file));
+                            report.findings.push(PatchFinding {
+                                kind: FindingKind::StaleSource,
+                                file: m.file.clone(),
+                                object: Some((m.category.clone(), m.key.clone())),
+                                tracked: true,
+                                source_mod: Some(p.name.clone()),
+                                source_file: Some(p.file.clone()),
+                                related_files: Vec::new(),
+                                expected_prefix: None,
+                                stale_reason: Some(StaleReason::DefinitionRemoved),
+                                detail: m.key.clone(),
+                                safe_to_prune: false,
+                            });
+                        }
                         Some(text) if fingerprint(&text) != p.hash => {
-                            report.stale_prints.push(format!("{}: `{}` ({}) drifted since merge", m.file, p.name, p.file))
+                            merge_is_stale = true;
+                            report.stale_prints.push(format!("{}: `{}` ({}) drifted since merge", m.file, p.name, p.file));
+                            report.findings.push(PatchFinding {
+                                kind: FindingKind::StaleSource,
+                                file: m.file.clone(),
+                                object: Some((m.category.clone(), m.key.clone())),
+                                tracked: true,
+                                source_mod: Some(p.name.clone()),
+                                source_file: Some(p.file.clone()),
+                                related_files: Vec::new(),
+                                expected_prefix: None,
+                                stale_reason: Some(StaleReason::Drifted),
+                                detail: String::new(),
+                                safe_to_prune: false,
+                            });
                         }
                         Some(_) => {}
                     }
                 }
             }
         }
+
+        let hash = fingerprint(&m.script);
+        let mod_prints: Vec<&Print> = m.prints.iter().filter(|p| p.mod_id != VANILLA).collect();
+        if let Some(matched) = mod_prints.iter().copied().find(|p| p.hash == hash) {
+            let natural = natural_winner_for_merge(m, ctx);
+            let natural_matches = natural
+                .as_ref()
+                .is_some_and(|w| w.mod_id != VANILLA && w.hash.as_deref() == Some(hash.as_str()));
+            if natural_matches {
+                let winner = natural.unwrap();
+                report.redundant_merges.push(format!(
+                    "{} ({}/{}): output hash matches single input print `{}` ({})",
+                    m.file, m.category, m.key, winner.name, winner.file
+                ));
+                report.findings.push(PatchFinding {
+                    kind: FindingKind::RedundantMerge,
+                    file: m.file.clone(),
+                    object: Some((m.category.clone(), m.key.clone())),
+                    tracked: true,
+                    source_mod: Some(winner.name),
+                    source_file: Some(winner.file),
+                    related_files: Vec::new(),
+                    expected_prefix: None,
+                    stale_reason: None,
+                    detail: m.category.clone(),
+                    safe_to_prune: !merge_is_stale,
+                });
+            } else {
+                report.single_source_overrides.push(format!(
+                    "{} ({}/{}): keeps `{}` ({}) over load order",
+                    m.file, m.category, m.key, matched.name, matched.file
+                ));
+                report.findings.push(PatchFinding {
+                    kind: FindingKind::SingleSourceOverride,
+                    file: m.file.clone(),
+                    object: Some((m.category.clone(), m.key.clone())),
+                    tracked: true,
+                    source_mod: Some(matched.name.clone()),
+                    source_file: Some(matched.file.clone()),
+                    related_files: Vec::new(),
+                    expected_prefix: None,
+                    stale_reason: None,
+                    detail: natural.map(|w| w.name).unwrap_or_default(),
+                    safe_to_prune: false,
+                });
+            }
+        }
     }
 
-    if let Some(roots) = roots {
+    if let Some(roots) = &ctx.roots {
         for f in &manifest.files {
             if f.prints.is_empty() {
                 report.stale_prints.push(format!("{}: untracked (no source prints)", f.path));
+                report.findings.push(PatchFinding {
+                    kind: FindingKind::StaleSource,
+                    file: f.path.clone(),
+                    object: None,
+                    tracked: true,
+                    source_mod: None,
+                    source_file: None,
+                    related_files: Vec::new(),
+                    expected_prefix: None,
+                    stale_reason: Some(StaleReason::Untracked),
+                    detail: String::new(),
+                    safe_to_prune: false,
+                });
                 continue;
             }
             for p in &f.prints {
@@ -599,12 +991,53 @@ pub fn validate_dir(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> io
                     report
                         .stale_prints
                         .push(format!("{}: source `{}` ({}) is not available", f.path, p.name, p.mod_id));
+                    report.findings.push(PatchFinding {
+                        kind: FindingKind::StaleSource,
+                        file: f.path.clone(),
+                        object: None,
+                        tracked: true,
+                        source_mod: Some(p.name.clone()),
+                        source_file: Some(p.file.clone()),
+                        related_files: Vec::new(),
+                        expected_prefix: None,
+                        stale_reason: Some(StaleReason::SourceUnavailable),
+                        detail: p.mod_id.clone(),
+                        safe_to_prune: false,
+                    });
                     continue;
                 };
                 match super::source::contained(mod_root, &p.file).map(std::fs::read_to_string) {
-                    None | Some(Err(_)) => report.stale_prints.push(format!("{}: `{}` no longer ships {}", f.path, p.name, p.file)),
+                    None | Some(Err(_)) => {
+                        report.stale_prints.push(format!("{}: `{}` no longer ships {}", f.path, p.name, p.file));
+                        report.findings.push(PatchFinding {
+                            kind: FindingKind::StaleSource,
+                            file: f.path.clone(),
+                            object: None,
+                            tracked: true,
+                            source_mod: Some(p.name.clone()),
+                            source_file: Some(p.file.clone()),
+                            related_files: Vec::new(),
+                            expected_prefix: None,
+                            stale_reason: Some(StaleReason::FileRemoved),
+                            detail: String::new(),
+                            safe_to_prune: false,
+                        });
+                    }
                     Some(Ok(text)) if fingerprint(&text) != p.hash => {
-                        report.stale_prints.push(format!("{}: `{}` ({}) drifted since merge", f.path, p.name, p.file))
+                        report.stale_prints.push(format!("{}: `{}` ({}) drifted since merge", f.path, p.name, p.file));
+                        report.findings.push(PatchFinding {
+                            kind: FindingKind::StaleSource,
+                            file: f.path.clone(),
+                            object: None,
+                            tracked: true,
+                            source_mod: Some(p.name.clone()),
+                            source_file: Some(p.file.clone()),
+                            related_files: Vec::new(),
+                            expected_prefix: None,
+                            stale_reason: Some(StaleReason::Drifted),
+                            detail: String::new(),
+                            safe_to_prune: false,
+                        });
                     }
                     Some(Ok(_)) => {}
                 }
@@ -640,12 +1073,72 @@ impl Patch {
         Ok(patch)
     }
 
+    /// Renames any tracked or untracked `.txt` files carrying a misplaced
+    /// FIOS/LIOS prefix so Stellaris reads them in the intended order.
+    pub fn fix_misplaced_prefixes(&mut self, game_dir: Option<&Path>) -> io::Result<usize> {
+        let mut fixed = self.rename_misplaced()?;
+        if let Some(dir) = game_dir {
+            fixed += self.relocate_base_events(dir)?;
+        }
+        if !self.root.is_dir() {
+            return Ok(fixed);
+        }
+        let tracked_merges: HashSet<String> = self.manifest.merges.iter().map(|m| conflicts::vfs_path_key(&m.file)).collect();
+        let tracked_files: HashSet<String> = self.manifest.files.iter().map(|f| conflicts::vfs_path_key(&f.path)).collect();
+        let mut txt_files = Vec::new();
+        collect_txt_files(&self.root, &self.root, &mut txt_files)?;
+        for rel in txt_files {
+            let rel_key = conflicts::vfs_path_key(&rel);
+            if tracked_merges.contains(&rel_key) || tracked_files.contains(&rel_key) {
+                continue;
+            }
+            let category = super::file_merge::category(&rel);
+            if category == "localisation" {
+                continue;
+            }
+            let (parent, base) = match rel.rsplit_once('/') {
+                Some((dir, name)) => (Some(dir), name),
+                None => (None, rel.as_str()),
+            };
+            let fios = conflicts::is_fios(&category);
+            let new_base = if fios && base.starts_with("伞") {
+                let rest = base
+                    .strip_prefix(SORT_LAST)
+                    .unwrap_or_else(|| base.trim_start_matches('伞').trim_start_matches('_'));
+                format!("{SORT_FIRST}{rest}")
+            } else if !fios && base.starts_with("!!!!!!") {
+                let rest = base
+                    .strip_prefix(SORT_FIRST)
+                    .unwrap_or_else(|| base.trim_start_matches('!').trim_start_matches('_'));
+                format!("{SORT_LAST}{rest}")
+            } else {
+                continue;
+            };
+            let new_rel = match parent {
+                Some(dir) => format!("{dir}/{new_base}"),
+                None => new_base,
+            };
+            if !is_inside(&rel) || !is_inside(&new_rel) {
+                continue;
+            }
+            let (from, to) = (self.root.join(&rel), self.root.join(&new_rel));
+            if from.is_file() && !to.exists() {
+                if let Some(dir) = to.parent() {
+                    std::fs::create_dir_all(dir)?;
+                }
+                crate::platform::rename(&from, &to)?;
+                fixed += 1;
+            }
+        }
+        Ok(fixed)
+    }
+
     /// Moves merges saved under a name that no longer sorts where it must,
     /// as older versions did for some first-wins folders. Events using
     /// `base =` are left to [`Patch::relocate_base_events`], which knows
     /// where the event they inherit from is defined.
-    fn rename_misplaced(&mut self) -> io::Result<()> {
-        let mut moved = false;
+    fn rename_misplaced(&mut self) -> io::Result<usize> {
+        let mut moved = 0;
         for merge in &mut self.manifest.merges {
             if merge.category == "events"
                 && merge.script.contains("base")
@@ -660,20 +1153,26 @@ impl Patch {
             }
             let (from, to) = (self.root.join(&merge.file), self.root.join(&wanted));
             if from.is_file() {
+                if to.exists() {
+                    continue;
+                }
                 std::fs::create_dir_all(to.parent().unwrap())?;
                 crate::platform::rename(&from, &to)?;
             }
             merge.file = wanted;
-            moved = true;
+            moved += 1;
         }
-        if moved { self.write_manifest() } else { Ok(()) }
+        if moved > 0 {
+            self.write_manifest()?;
+        }
+        Ok(moved)
     }
 
     /// Moves merged events that inherit with `base =` to a file that loads
     /// after the event they inherit from. Existing patches saved before
     /// this rule get fixed here, without merging them again.
-    fn relocate_base_events(&mut self, game_dir: &Path) -> io::Result<()> {
-        let mut moved = false;
+    fn relocate_base_events(&mut self, game_dir: &Path) -> io::Result<usize> {
+        let mut moved = 0;
         for merge in &mut self.manifest.merges {
             if merge.category != "events" || merge.prints.is_empty() || !merge.script.contains("base") {
                 continue;
@@ -684,13 +1183,19 @@ impl Patch {
             }
             let (from, to) = (self.root.join(&merge.file), self.root.join(&wanted));
             if from.is_file() {
+                if to.exists() {
+                    continue;
+                }
                 std::fs::create_dir_all(to.parent().unwrap())?;
                 crate::platform::rename(&from, &to)?;
             }
             merge.file = wanted;
-            moved = true;
+            moved += 1;
         }
-        if moved { self.write_manifest() } else { Ok(()) }
+        if moved > 0 {
+            self.write_manifest()?;
+        }
+        Ok(moved)
     }
 
     pub fn target(&self) -> &Target {
@@ -712,7 +1217,7 @@ impl Patch {
     }
 
     pub fn get_file(&self, path: &str) -> Option<&FileMerge> {
-        self.manifest.files.iter().find(|f| f.path.eq_ignore_ascii_case(path))
+        self.manifest.files.iter().find(|f| conflicts::vfs_paths_equal(&f.path, path))
     }
 
     /// Reads the saved file from the patch at `path`, if it exists.
@@ -739,7 +1244,12 @@ impl Patch {
             return Err(io::Error::new(io::ErrorKind::InvalidInput, format!("{path} is outside the patch folder")));
         }
         let category = super::file_merge::category(path);
-        if path.to_ascii_lowercase().ends_with(".txt") {
+        let is_txt = if conflicts::PATHS_CASE_SENSITIVE {
+            path.ends_with(".txt")
+        } else {
+            path.to_ascii_lowercase().ends_with(".txt")
+        };
+        if is_txt {
             let text = String::from_utf8_lossy(contents.as_ref());
             let file_keys = super::source::index(&category, &text);
             let mut redundant_keys = Vec::new();
@@ -773,7 +1283,7 @@ impl Patch {
             .manifest
             .files
             .iter()
-            .find(|f| f.path.eq_ignore_ascii_case(path))
+            .find(|f| conflicts::vfs_paths_equal(&f.path, path))
             .map(|f| f.scripts.clone())
             .unwrap_or_default();
         let merge = FileMerge {
@@ -783,7 +1293,7 @@ impl Patch {
             game_version: game_version.map(str::to_owned),
             scripts,
         };
-        match self.manifest.files.iter_mut().find(|f| f.path.eq_ignore_ascii_case(path)) {
+        match self.manifest.files.iter_mut().find(|f| conflicts::vfs_paths_equal(&f.path, path)) {
             Some(existing) => *existing = merge,
             None => self.manifest.files.push(merge),
         }
@@ -805,8 +1315,16 @@ impl Patch {
             let merge = self.manifest.merges.remove(at);
             remove_if_present(&self.root.join(&merge.file))?;
             for name in &merge.scripts {
-                let shared = self.manifest.merges.iter().any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)))
-                    || self.manifest.files.iter().any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)));
+                let shared = self
+                    .manifest
+                    .merges
+                    .iter()
+                    .any(|m| m.scripts.iter().any(|n| conflicts::vfs_paths_equal(n, name)))
+                    || self
+                        .manifest
+                        .files
+                        .iter()
+                        .any(|f| f.scripts.iter().any(|n| conflicts::vfs_paths_equal(n, name)));
                 if !shared {
                     self.remove_script(name)?;
                 }
@@ -822,7 +1340,7 @@ impl Patch {
         if let Some(at) = self.manifest.merges.iter().position(|m| m.category == category && m.key == key) {
             let old = self.manifest.merges[at].scripts.clone();
             for name in old {
-                if safe.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                if safe.iter().any(|n| conflicts::vfs_paths_equal(n, &name)) {
                     continue;
                 }
                 let shared = self
@@ -830,8 +1348,12 @@ impl Patch {
                     .merges
                     .iter()
                     .enumerate()
-                    .any(|(i, m)| i != at && m.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)))
-                    || self.manifest.files.iter().any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)));
+                    .any(|(i, m)| i != at && m.scripts.iter().any(|n| conflicts::vfs_paths_equal(n, &name)))
+                    || self
+                        .manifest
+                        .files
+                        .iter()
+                        .any(|f| f.scripts.iter().any(|n| conflicts::vfs_paths_equal(n, &name)));
                 if !shared {
                     self.remove_script(&name)?;
                 }
@@ -846,10 +1368,10 @@ impl Patch {
             return Ok(());
         };
         remove_if_present(&self.root.join(&path))?;
-        self.manifest.files.retain(|f| !f.path.eq_ignore_ascii_case(&path));
+        self.manifest.files.retain(|f| !conflicts::vfs_paths_equal(&f.path, &path));
         for file in &mut self.manifest.files {
             file.scripts
-                .retain(|n| !super::inline_scripts::file_path(n).is_some_and(|script| script.eq_ignore_ascii_case(&path)));
+                .retain(|n| !super::inline_scripts::file_path(n).is_some_and(|script| conflicts::vfs_paths_equal(&script, &path)));
         }
         Ok(())
     }
@@ -857,19 +1379,23 @@ impl Patch {
     /// Records the inline scripts merged with objects in a file.
     pub fn set_file_scripts(&mut self, path: &str, scripts: Vec<String>) -> io::Result<()> {
         let safe: Vec<String> = scripts.into_iter().filter(|name| super::inline_scripts::file_path(name).is_some()).collect();
-        if let Some(at) = self.manifest.files.iter().position(|f| f.path.eq_ignore_ascii_case(path)) {
+        if let Some(at) = self.manifest.files.iter().position(|f| conflicts::vfs_paths_equal(&f.path, path)) {
             let old = self.manifest.files[at].scripts.clone();
             for name in old {
-                if safe.iter().any(|n| n.eq_ignore_ascii_case(&name)) {
+                if safe.iter().any(|n| conflicts::vfs_paths_equal(n, &name)) {
                     continue;
                 }
-                let shared = self.manifest.merges.iter().any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)))
+                let shared = self
+                    .manifest
+                    .merges
+                    .iter()
+                    .any(|m| m.scripts.iter().any(|n| conflicts::vfs_paths_equal(n, &name)))
                     || self
                         .manifest
                         .files
                         .iter()
                         .enumerate()
-                        .any(|(i, f)| i != at && f.scripts.iter().any(|n| n.eq_ignore_ascii_case(&name)));
+                        .any(|(i, f)| i != at && f.scripts.iter().any(|n| conflicts::vfs_paths_equal(n, &name)));
                 if !shared {
                     self.remove_script(&name)?;
                 }
@@ -886,12 +1412,20 @@ impl Patch {
     }
 
     fn remove_file_unlogged(&mut self, path: &str) -> io::Result<()> {
-        if let Some(at) = self.manifest.files.iter().position(|f| f.path.eq_ignore_ascii_case(path)) {
+        if let Some(at) = self.manifest.files.iter().position(|f| conflicts::vfs_paths_equal(&f.path, path)) {
             let merge = self.manifest.files.remove(at);
             remove_if_present(&self.root.join(&merge.path))?;
             for name in &merge.scripts {
-                let shared = self.manifest.merges.iter().any(|m| m.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)))
-                    || self.manifest.files.iter().any(|f| f.scripts.iter().any(|n| n.eq_ignore_ascii_case(name)));
+                let shared = self
+                    .manifest
+                    .merges
+                    .iter()
+                    .any(|m| m.scripts.iter().any(|n| conflicts::vfs_paths_equal(n, name)))
+                    || self
+                        .manifest
+                        .files
+                        .iter()
+                        .any(|f| f.scripts.iter().any(|n| conflicts::vfs_paths_equal(n, name)));
                 if !shared {
                     self.remove_script(name)?;
                 }
@@ -900,7 +1434,7 @@ impl Patch {
         for merge in &mut self.manifest.merges {
             merge
                 .scripts
-                .retain(|name| !super::inline_scripts::file_path(name).is_some_and(|script| script.eq_ignore_ascii_case(path)));
+                .retain(|name| !super::inline_scripts::file_path(name).is_some_and(|script| conflicts::vfs_paths_equal(&script, path)));
         }
         self.write_manifest()
     }
@@ -1312,7 +1846,7 @@ impl Patch {
                 merge.accepted = Some(fingerprint(&merge.script));
             }
             None => {
-                let Some(merge) = self.manifest.files.iter_mut().find(|f| f.path.eq_ignore_ascii_case(path)) else {
+                let Some(merge) = self.manifest.files.iter_mut().find(|f| conflicts::vfs_paths_equal(&f.path, path)) else {
                     return Err(io::Error::new(io::ErrorKind::NotFound, t!("It is no longer in the patch")));
                 };
                 merge.prints = prints;
@@ -1381,8 +1915,13 @@ impl Patch {
         prints: Vec<Print>,
     ) -> io::Result<()> {
         for f in &self.manifest.files {
+            let is_txt = if conflicts::PATHS_CASE_SENSITIVE {
+                f.path.ends_with(".txt")
+            } else {
+                f.path.to_ascii_lowercase().ends_with(".txt")
+            };
             if super::file_merge::category(&f.path) == category
-                && f.path.to_ascii_lowercase().ends_with(".txt")
+                && is_txt
                 && let Ok(text) = std::fs::read_to_string(self.root.join(&f.path))
                 && let Some(in_file) = super::source::extract(category, key, &text)
             {
@@ -1735,23 +2274,20 @@ fn file_for_script(category: &str, key: &str, script: &str, prints: &[Print], ga
         return default;
     };
     // The copy has to sort before every definition it replaces.
-    let Some(target) = prints.iter().map(|p| p.file.as_str()).min_by_key(|f| f.to_ascii_lowercase()) else {
+    let Some(target) = prints.iter().map(|p| p.file.as_str()).min_by_key(|f| conflicts::file_stem(f)) else {
         return default;
     };
     let base_file = base_source.file;
-    if base_file.to_ascii_lowercase() >= target.to_ascii_lowercase() {
+    let base_stem = conflicts::file_stem(&base_file);
+    let target_stem = conflicts::file_stem(target);
+    if base_stem >= target_stem {
         // The inherited event is defined at or after the event being
         // replaced, so no name can be both after the base and before it.
         return default;
     }
-    let stem = base_file
-        .rsplit_once('/')
-        .map_or(base_file.as_str(), |(_, name)| name)
-        .strip_suffix(".txt")
-        .unwrap_or(base_file.rsplit_once('/').map_or(base_file.as_str(), |(_, name)| name));
-    let candidate = format!("events/{stem}_drukhal_{}.txt", safe_name(key));
-    let (candidate_lower, target_lower) = (candidate.to_ascii_lowercase(), target.to_ascii_lowercase());
-    if candidate_lower > base_file.to_ascii_lowercase() && candidate_lower < target_lower {
+    let candidate = format!("events/{base_stem}_drukhal_{}.txt", safe_name(key));
+    let candidate_stem = conflicts::file_stem(&candidate);
+    if candidate_stem > base_stem && candidate_stem < target_stem {
         candidate
     } else {
         default
@@ -2870,7 +3406,8 @@ mod tests {
             .unwrap();
         let patch = Patch::open(&user, &test_target()).unwrap();
         assert!(patch.get("events", "ns.1").is_some(), "object merges survive");
-        assert_eq!(patch.get_file("common/buildings/00_X.txt").unwrap().sources, ["A", "B"]);
+        assert_eq!(patch.get_file("common/buildings/00_x.txt").unwrap().sources, ["A", "B"]);
+        assert_eq!(patch.get_file("common/buildings/00_X.txt").is_some(), !conflicts::PATHS_CASE_SENSITIVE);
         assert_eq!(
             std::fs::read_to_string(test_target().root(&user).join("common/buildings/00_x.txt")).unwrap(),
             "a = {}\n"
@@ -3637,6 +4174,216 @@ mod tests {
         let report = validate_dir(&patch_root, Some(&roots)).unwrap();
         assert!(!report.is_ok(), "symlink outside mod_root must not satisfy print check");
         assert_eq!(report.stale_prints.len(), 1);
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn file_for_script_sorts_stems_in_ascii_order() {
+        let root = std::env::temp_dir().join(format!("drukhal-file-for-script-ascii-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let game = root.join("game");
+        std::fs::create_dir_all(game.join("events")).unwrap();
+        std::fs::write(game.join("events/a_base.txt"), "country_event = { id = base.1 }").unwrap();
+
+        let script = "country_event = { id = child.1 base = base.1 }";
+        // `ZZ_override` sorts BEFORE `a_base` in ASCII (`Z` = 90 < `a` = 97), so placing the
+        // merged file after `a_base` would lose to `ZZ_override`; must fall back to SORT_FIRST.
+        let prints = vec![Print::new("mod/a.mod", "A", "events/ZZ_override.txt", script)];
+        assert_eq!(
+            file_for_script("events", "child.1", script, &prints, Some(&game)),
+            "events/!!!!!!_drukhal_child.1.txt"
+        );
+
+        // `zz_override` sorts AFTER `a_base` in ASCII, so `a_base_drukhal_child.1` sits in between.
+        let lower_prints = vec![Print::new("mod/a.mod", "A", "events/zz_override.txt", script)];
+        assert_eq!(
+            file_for_script("events", "child.1", script, &lower_prints, Some(&game)),
+            "events/a_base_drukhal_child.1.txt"
+        );
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn validate_dir_distinguishes_fios_overrides_from_redundant_merges() {
+        let root = std::env::temp_dir().join(format!("drukhal-validate-ctx-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, mod_base, mod_fix, mod_third) = (root.join("user"), root.join("mod_base"), root.join("mod_fix"), root.join("mod_third"));
+        std::fs::create_dir_all(mod_base.join("events")).unwrap();
+        std::fs::create_dir_all(mod_fix.join("events")).unwrap();
+        std::fs::create_dir_all(mod_third.join("events")).unwrap();
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+
+        let base_ev = "country_event = { id = dpe.1 hide_window = no }";
+        let fix_ev = "country_event = { id = dpe.1 hide_window = yes }";
+        std::fs::write(mod_base.join("events/dpe_events.txt"), base_ev).unwrap();
+        std::fs::write(mod_fix.join("events/zz_dpe_fix.txt"), fix_ev).unwrap();
+
+        let mut patch = Patch::open(&user, &test_target()).unwrap();
+        patch
+            .save(
+                &user,
+                None,
+                "events",
+                "dpe.1",
+                fix_ev,
+                vec![
+                    Print::new("mod/base.mod", "DPE Base", "events/dpe_events.txt", base_ev),
+                    Print::new("mod/fix.mod", "DPE Bug Fix", "events/zz_dpe_fix.txt", fix_ev),
+                ],
+            )
+            .unwrap();
+
+        // FIOS: `dpe_events` beats `zz_dpe_fix`, so picking `DPE Bug Fix` is a needed override.
+        let roots: HashMap<String, PathBuf> = [
+            ("mod/base.mod".into(), mod_base.clone()),
+            ("mod/fix.mod".into(), mod_fix.clone()),
+            ("mod/third.mod".into(), mod_third),
+        ]
+        .into();
+        let report = validate_dir_with_context(
+            &test_target().root(&user),
+            &ValidationContext {
+                roots: Some(roots.clone()),
+                load_order: Some(vec!["mod/base.mod".into(), "mod/fix.mod".into()]),
+                extra_definitions: None,
+            },
+        )
+        .unwrap();
+        assert!(report.is_ok(), "{report:?}");
+        assert!(!report.has_structural_errors());
+        assert!(report.redundant_merges.is_empty());
+        assert_eq!(report.single_source_overrides.len(), 1);
+        assert_eq!(report.findings.len(), 1);
+        assert_eq!(report.findings[0].kind, FindingKind::SingleSourceOverride);
+        assert!(!report.findings[0].safe_to_prune);
+
+        // Same-path VFS shadowing: later mod in load order wins -> truly redundant when `fix` loads after `base`.
+        std::fs::write(mod_fix.join("events/dpe_vfs.txt"), fix_ev).unwrap();
+        std::fs::write(mod_base.join("events/dpe_vfs.txt"), base_ev).unwrap();
+        patch
+            .save(
+                &user,
+                None,
+                "events",
+                "dpe.2",
+                "country_event = { id = dpe.2 hide_window = yes }",
+                vec![
+                    Print::new(
+                        "mod/base.mod",
+                        "DPE Base",
+                        "events/dpe_vfs.txt",
+                        "country_event = { id = dpe.2 hide_window = no }",
+                    ),
+                    Print::new(
+                        "mod/fix.mod",
+                        "DPE Bug Fix",
+                        "events/dpe_vfs.txt",
+                        "country_event = { id = dpe.2 hide_window = yes }",
+                    ),
+                ],
+            )
+            .unwrap();
+        // Need the file on disk matching dpe.2 so stale check succeeds.
+        std::fs::write(mod_base.join("events/dpe_vfs.txt"), "country_event = { id = dpe.2 hide_window = no }").unwrap();
+        std::fs::write(mod_fix.join("events/dpe_vfs.txt"), "country_event = { id = dpe.2 hide_window = yes }").unwrap();
+
+        let later_wins = validate_dir_with_context(
+            &test_target().root(&user),
+            &ValidationContext {
+                roots: Some(roots.clone()),
+                load_order: Some(vec!["mod/base.mod".into(), "mod/fix.mod".into()]),
+                extra_definitions: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(later_wins.redundant_merges.len(), 1, "{later_wins:?}");
+        let red = later_wins.findings.iter().find(|f| f.kind == FindingKind::RedundantMerge).unwrap();
+        assert!(red.safe_to_prune);
+        assert_eq!(later_wins.prunable_redundant_entries().len(), 1);
+
+        // Reversed load order (`fix` before `base`): `base` wins VFS, so picking `fix` is an override.
+        let earlier_override = validate_dir_with_context(
+            &test_target().root(&user),
+            &ValidationContext {
+                roots: Some(roots.clone()),
+                load_order: Some(vec!["mod/fix.mod".into(), "mod/base.mod".into()]),
+                extra_definitions: None,
+            },
+        )
+        .unwrap();
+        assert!(earlier_override.redundant_merges.is_empty(), "{earlier_override:?}");
+        assert_eq!(earlier_override.single_source_overrides.len(), 2);
+
+        // Extra scan definition beating the chosen mod prevents marking as redundant.
+        let extra = HashMap::from([(
+            ("events".to_owned(), "dpe.2".to_owned()),
+            vec![("mod/third.mod".to_owned(), "events/00_winner.txt".to_owned())],
+        )]);
+        let blocked_by_extra = validate_dir_with_context(
+            &test_target().root(&user),
+            &ValidationContext {
+                roots: Some(roots.clone()),
+                load_order: Some(vec!["mod/base.mod".into(), "mod/fix.mod".into(), "mod/third.mod".into()]),
+                extra_definitions: Some(extra),
+            },
+        )
+        .unwrap();
+        assert!(blocked_by_extra.redundant_merges.is_empty(), "{blocked_by_extra:?}");
+        assert_eq!(blocked_by_extra.single_source_overrides.len(), 2);
+
+        // Drifting `mod_fix` removes `safe_to_prune` even when classified in `redundant_merges`.
+        std::fs::write(mod_fix.join("events/dpe_vfs.txt"), "country_event = { id = dpe.2 hide_window = no }").unwrap();
+        let drifted = validate_dir_with_context(
+            &test_target().root(&user),
+            &ValidationContext {
+                roots: Some(roots),
+                load_order: Some(vec!["mod/base.mod".into(), "mod/fix.mod".into()]),
+                extra_definitions: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(drifted.redundant_merges.len(), 1);
+        assert!(drifted.has_structural_errors());
+        assert!(drifted.prunable_redundant_entries().is_empty());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn fix_misplaced_prefixes_renames_tracked_and_untracked_without_clobber() {
+        let root = std::env::temp_dir().join(format!("drukhal-fix-prefix-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        let patch_root = test_target().root(&user);
+        std::fs::create_dir_all(patch_root.join("common/traits")).unwrap();
+        std::fs::create_dir_all(patch_root.join("events")).unwrap();
+
+        // Untracked FIOS prefix in LIOS folder and untracked LIOS prefix in FIOS folder.
+        let bad_lios = "common/traits/!!!!!!_drukhal_untracked.txt";
+        let good_lios = "common/traits/伞伞伞_drukhal_untracked.txt";
+        let bad_fios = "events/伞伞伞_drukhal_untracked.txt";
+        let good_fios = "events/!!!!!!_drukhal_untracked.txt";
+        std::fs::write(patch_root.join(bad_lios), "t1 = {}\n").unwrap();
+        std::fs::write(patch_root.join(bad_fios), "country_event = { id = x.1 }\n").unwrap();
+
+        // Target already exists -> must not overwrite existing target file.
+        let conflict_bad = "events/伞伞伞_drukhal_taken.txt";
+        let conflict_existing = "events/!!!!!!_drukhal_taken.txt";
+        std::fs::write(patch_root.join(conflict_bad), "country_event = { id = x.2 }\n").unwrap();
+        std::fs::write(patch_root.join(conflict_existing), "country_event = { id = x.3 }\n").unwrap();
+
+        let mut patch = Patch::open(&user, &test_target()).unwrap();
+        let fixed = patch.fix_misplaced_prefixes(None).unwrap();
+        assert_eq!(fixed, 2);
+        assert!(patch_root.join(good_lios).is_file() && !patch_root.join(bad_lios).exists());
+        assert!(patch_root.join(good_fios).is_file() && !patch_root.join(bad_fios).exists());
+        assert!(patch_root.join(conflict_bad).is_file());
+        assert_eq!(
+            std::fs::read_to_string(patch_root.join(conflict_existing)).unwrap(),
+            "country_event = { id = x.3 }\n"
+        );
 
         std::fs::remove_dir_all(root).unwrap();
     }

@@ -484,7 +484,7 @@ fn collect_cross_file_conflicts(root: &Path) -> std::io::Result<Vec<CrossFileCon
         if files.len() < 2 {
             continue;
         }
-        files.sort();
+        files.sort_by(|a, b| conflicts::file_stem(a).cmp(conflicts::file_stem(b)).then_with(|| a.cmp(b)));
         let fios = conflicts::is_fios(&category);
         let sort_order_winner = if fios {
             files.first().cloned().unwrap_or_default()

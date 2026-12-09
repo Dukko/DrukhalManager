@@ -24,40 +24,48 @@ use super::ai::MergedScript;
 use super::patch::Print;
 use super::source::Source;
 use super::validate::{Severity, script_file_problems};
-use crate::paradox::script::{self, Entries, Entry, Value};
+use crate::paradox::script::{self, Entries, Entry};
 
 /// Whether `path` is a file this module can split into objects.
 pub fn can_split(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    let Some((dir, _)) = lower.rsplit_once('/') else { return false };
-    if super::conflicts::FRAGMENT_FOLDERS.iter().any(|f| lower.starts_with(&format!("{f}/"))) {
+    if super::conflicts::FRAGMENT_FOLDERS.iter().any(|f| super::conflicts::is_under(path, f)) {
         return false;
     }
-    (lower.ends_with(".txt") && (dir.starts_with("common/") || dir == "events"))
-        || ((lower.starts_with("localisation/") || lower.starts_with("localization/")) && lower.ends_with(".yml"))
-        || wrapped(&lower)
+    mergeable(path)
 }
 
 /// Whether `path` is a file that can be merged (either split into objects or merged as a whole file).
 pub fn mergeable(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    let Some((dir, _)) = lower.rsplit_once('/') else { return false };
-    (lower.ends_with(".txt") && (dir.starts_with("common/") || dir == "events"))
-        || ((lower.starts_with("localisation/") || lower.starts_with("localization/")) && lower.ends_with(".yml"))
-        || wrapped(&lower)
+    let Some((dir, file)) = path.rsplit_once('/') else { return false };
+    if super::conflicts::PATHS_CASE_SENSITIVE {
+        (file.ends_with(".txt") && (dir.starts_with("common/") || dir == "events"))
+            || ((path.starts_with("localisation/") || path.starts_with("localization/")) && file.ends_with(".yml"))
+            || file.ends_with(".asset")
+            || wrapped(path)
+    } else {
+        let lower = path.to_lowercase();
+        let Some((dir, _)) = lower.rsplit_once('/') else { return false };
+        (lower.ends_with(".txt") && (dir.starts_with("common/") || dir == "events"))
+            || ((lower.starts_with("localisation/") || lower.starts_with("localization/")) && lower.ends_with(".yml"))
+            || lower.ends_with(".asset")
+            || wrapped(&lower)
+    }
 }
 
 /// `.gui` and `.gfx` files, whose objects sit inside top-level blocks.
 fn wrapped(path: &str) -> bool {
-    let lower = path.to_lowercase();
-    lower.ends_with(".gui") || lower.ends_with(".gfx")
+    if super::conflicts::PATHS_CASE_SENSITIVE {
+        path.ends_with(".gui") || path.ends_with(".gfx")
+    } else {
+        let lower = path.to_lowercase();
+        lower.ends_with(".gui") || lower.ends_with(".gfx")
+    }
 }
 
 /// The object category of a mergeable file's path, as used for object
 /// conflicts (and for prompting).
 pub fn category(path: &str) -> String {
-    let lower = path.to_lowercase();
-    if lower.starts_with("localisation/") || lower.starts_with("localization/") {
+    if super::conflicts::is_under(path, "localisation") || super::conflicts::is_under(path, "localization") {
         return "localisation".into();
     }
     path.rsplit_once('/').map_or(String::new(), |(dir, _)| dir.to_owned())
@@ -66,8 +74,7 @@ pub fn category(path: &str) -> String {
 /// Whether `category` is a scripted-variables folder, where each top-level
 /// `@variable` is an object rather than file preamble.
 fn is_scripted_variables(category: &str) -> bool {
-    let lower = category.to_ascii_lowercase();
-    lower == "common/scripted_variables" || lower.starts_with("common/scripted_variables/")
+    super::conflicts::vfs_paths_equal(category, "common/scripted_variables") || super::conflicts::is_under(category, "common/scripted_variables")
 }
 
 /// One mod's copy of the file.
@@ -149,12 +156,12 @@ impl Plan {
         // Wrappers in order of first use, spelled as first seen.
         let mut groups: Vec<&Option<String>> = Vec::new();
         for item in &self.items {
-            if !groups.iter().any(|g| lower(g) == lower(&item.group)) {
+            if !groups.iter().any(|g| **g == item.group) {
                 groups.push(&item.group);
             }
         }
         for group in groups {
-            let items = self.items.iter().filter(|i| lower(&i.group) == lower(group));
+            let items = self.items.iter().filter(|i| &i.group == group);
             match group {
                 None => {
                     for item in items {
@@ -187,11 +194,14 @@ impl Plan {
     pub fn validate_item(&self, index: usize, text: &str) -> Result<String, String> {
         let item = &self.items[index];
         if self.category == "localisation" {
-            let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
-            let name = item.key.split_once(':').map_or(item.key.as_str(), |(_, k)| k);
-            return match lines[..] {
-                [line] if line.split_once(':').is_some_and(|(k, _)| k == name) => Ok(line.to_owned()),
-                _ => Err(tf!("A localisation merge must be a single line starting with `{name}:`", name = name)),
+            let (vanilla, sources) = match &item.status {
+                Status::Conflict { sources, vanilla } => (vanilla.as_ref(), sources.as_slice()),
+                _ => (None, &[][..]),
+            };
+            let validation = super::validate::validate_object_gated("localisation", &item.key, text, vanilla, &[], sources, None, None);
+            return match validation.error_summary() {
+                Some(err) => Err(err),
+                None => Ok(validation.normalized),
             };
         }
         let entries = script::parse(text).map_err(|e| tf!("The merged script has a syntax error at {error}", error = e))?;
@@ -233,12 +243,8 @@ struct Object {
 
 impl Object {
     fn is(&self, group: &Option<String>, key: &str) -> bool {
-        lower(&self.group) == lower(group) && self.key == key
+        self.group == *group && self.key == key
     }
-}
-
-fn lower(group: &Option<String>) -> Option<String> {
-    group.as_ref().map(|g| g.to_lowercase())
 }
 
 /// A file's objects in order, plus its preamble lines by key.
@@ -277,7 +283,7 @@ fn parse_lists(wrapped: bool, scripted_variables: bool, src: &str) -> Result<(Ve
                     list.push((child, inner[range].to_owned()));
                 }
                 // A file may repeat a wrapper; its contents join the first.
-                match lists.iter_mut().find(|(g, _)| g.as_deref().is_some_and(|g| g.eq_ignore_ascii_case(key))) {
+                match lists.iter_mut().find(|(g, _)| g.as_ref() == Some(key)) {
                     Some((_, existing)) => existing.extend(list),
                     None => lists.push((Some(key.clone()), list)),
                 }
@@ -298,9 +304,9 @@ fn repeated_in(lists: &Lists, out: &mut Repeated) {
         let mut seen = HashSet::new();
         for (entry, _) in entries {
             if let Entry::Assign { key, .. } = entry
-                && !seen.insert(key.to_lowercase())
+                && !seen.insert(key.clone())
             {
-                out.insert((lower(group), key.to_lowercase()));
+                out.insert((group.clone(), key.clone()));
             }
         }
     }
@@ -314,7 +320,7 @@ fn object_key(category: &str, group: &Option<String>, entry: &Entry, repeated: &
     if category == "events" && group.is_none() {
         return Ok(value.as_block().and_then(|b| b.scalar("id")).map_or(key.clone(), str::to_owned));
     }
-    if !repeated.contains(&(lower(group), key.to_lowercase())) {
+    if !repeated.contains(&(group.clone(), key.clone())) {
         return Ok(key.clone());
     }
     let block = value.as_block();
@@ -383,7 +389,7 @@ fn split(category: &str, wrapped: bool, src: &str, repeated: &Repeated) -> Resul
 fn check_unique(split: Split) -> Result<Split, String> {
     let mut seen = HashSet::new();
     for o in &split.objects {
-        if !seen.insert((lower(&o.group), o.key.as_str())) {
+        if !seen.insert((&o.group, o.key.as_str())) {
             return Err(format!("defines `{}` more than once, so it can't be merged object by object yet", o.key));
         }
     }
@@ -391,30 +397,11 @@ fn check_unique(split: Split) -> Result<Split, String> {
 }
 
 /// Compares two versions of an object: parsed when possible, so formatting
-/// and comments don't count as changes.
+/// and comments don't count as changes. Keys and values compare case-sensitively.
 fn same(a: &Object, b: &Object) -> bool {
     match (&a.entry, &b.entry) {
-        (Some(x), Some(y)) => normalized(x) == normalized(y),
+        (Some(x), Some(y)) => x == y,
         _ => a.text.split_whitespace().eq(b.text.split_whitespace()),
-    }
-}
-
-/// Keys of nested objects are case-insensitive in the game.
-fn normalized(e: &Entry) -> Entry {
-    match e {
-        Entry::Assign { key, op, value } => Entry::Assign {
-            key: key.to_lowercase(),
-            op: *op,
-            value: normalized_value(value),
-        },
-        Entry::Item(v) => Entry::Item(normalized_value(v)),
-    }
-}
-
-fn normalized_value(v: &Value) -> Value {
-    match v {
-        Value::Scalar(s) => Value::Scalar(s.clone()),
-        Value::Block(b) => Value::Block(b.iter().map(normalized).collect()),
     }
 }
 
@@ -573,12 +560,12 @@ impl StagedScripts {
         self.by_item.remove(&item_index);
     }
 
-    /// Deduplicated staged scripts in item order (case-insensitive by name,
+    /// Deduplicated staged scripts in item order (by VFS path matching,
     /// keeping the latest version if two items touch the same script).
     pub fn scripts(&self) -> Vec<MergedScript> {
         let mut out: Vec<MergedScript> = Vec::new();
         for script in self.by_item.values().flatten() {
-            if let Some(existing) = out.iter_mut().find(|s| s.name.eq_ignore_ascii_case(&script.name)) {
+            if let Some(existing) = out.iter_mut().find(|s| super::conflicts::vfs_paths_equal(&s.name, &script.name)) {
                 *existing = script.clone();
             } else {
                 out.push(script.clone());
@@ -1014,5 +1001,39 @@ mod tests {
         )
         .unwrap();
         assert!(!set_called);
+    }
+
+    #[test]
+    fn nested_keys_and_values_compare_case_sensitively_and_asset_files_split() {
+        // Nested key/value case differences are treated as real edits, not Status::Same.
+        let vanilla = "my_fx = {\n\tfoo = bar\n\tmyeffect = yes\n}";
+        let mod_a = v("Mod A", "my_fx = {\n\tFOO = bar\n\tMyEffect = yes\n}");
+        let mod_b = v("Mod B", vanilla);
+        let p = plan("common/scripted_effects/a.txt", Some(vanilla), &[mod_a.clone(), mod_b]).unwrap();
+        assert_eq!(p.items.len(), 1);
+        assert_eq!(p.items[0].status, Status::OneChange("Mod A".into()), "{:?}", p.items[0].status);
+
+        let mod_c = v("Mod C", "my_fx = {\n\tfoo = baz\n\tmyeffect = yes\n}");
+        let p_conflict = plan("common/scripted_effects/a.txt", Some(vanilla), &[mod_a, mod_c]).unwrap();
+        assert_eq!(p_conflict.items.len(), 1);
+        assert!(
+            matches!(p_conflict.items[0].status, Status::Conflict { .. }),
+            "{:?}",
+            p_conflict.items[0].status
+        );
+
+        // `.asset` files are mergeable/splittable and distinct-cased entities do not collapse.
+        assert!(mergeable("gfx/models/ships/test.asset"));
+        assert!(can_split("gfx/models/ships/test.asset"));
+        let asset_text = "entity = { name = \"my_entity\" }\nentity = { name = \"MY_ENTITY\" }";
+        let asset_plan = plan("gfx/models/ships/test.asset", None, &[v("A", asset_text), v("B", asset_text)]).unwrap();
+        let keys: Vec<&str> = asset_plan.items.iter().map(|i| i.key.as_str()).collect();
+        assert_eq!(keys, ["entity my_entity", "entity MY_ENTITY"]);
+
+        // Two top-level keys differing only in case do not falsely collide.
+        let traits_text = "my_trait = { cost = 1 }\nMY_TRAIT = { cost = 2 }";
+        let traits_plan = plan("common/traits/t.txt", None, &[v("A", traits_text), v("B", traits_text)]).unwrap();
+        let trait_keys: Vec<&str> = traits_plan.items.iter().map(|i| i.key.as_str()).collect();
+        assert_eq!(trait_keys, ["my_trait", "MY_TRAIT"]);
     }
 }

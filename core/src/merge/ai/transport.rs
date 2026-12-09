@@ -93,9 +93,30 @@ fn is_loopback_host(host: &str) -> bool {
     bare.parse::<std::net::IpAddr>().is_ok_and(|ip| ip.is_loopback())
 }
 
+fn is_tailscale_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let [a, b, _, _] = ip.octets();
+    a == 100 && (64..=127).contains(&b)
+}
+
+fn is_tailscale_host(host: &str) -> bool {
+    let bare = host.strip_prefix('[').and_then(|s| s.strip_suffix(']')).unwrap_or(host);
+    if let Ok(ip) = bare.parse::<std::net::IpAddr>() {
+        return match ip {
+            std::net::IpAddr::V4(v4) => is_tailscale_ipv4(v4),
+            std::net::IpAddr::V6(v6) => {
+                let segs = v6.segments();
+                (segs[0] == 0xfd7a && segs[1] == 0x115c && segs[2] == 0xa1e0) || v6.to_ipv4_mapped().is_some_and(is_tailscale_ipv4)
+            }
+        };
+    }
+    let lower = bare.trim_end_matches('.').to_ascii_lowercase();
+    lower.ends_with(".ts.net") && lower.len() > ".ts.net".len() && !lower.starts_with('.') && !lower.contains("..")
+}
+
 /// Validates an OpenAI-compatible `base_url` and returns its canonical
 /// `scheme://host[:port]` origin. Remote hosts must use `https://`; plain
-/// `http://` is restricted to loopback addresses (`localhost`, `127.0.0.1`, `[::1]`).
+/// `http://` is restricted to loopback (`localhost`, `127.0.0.1`, `[::1]`) and
+/// Tailscale endpoints (`*.ts.net`, `100.64.0.0/10`, `fd7a:115c:a1e0::/48`).
 pub fn validate_base_url(base_url: &str) -> Result<String, String> {
     let trimmed = base_url.trim();
     if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) || trimmed.contains('#') || trimmed.contains('?') {
@@ -119,8 +140,10 @@ pub fn validate_base_url(base_url: &str) -> Result<String, String> {
     if host_str.is_empty() {
         return Err(t!("Enter a valid http:// or https:// base URL."));
     }
-    if scheme == "http" && !is_loopback_host(host_str) {
-        return Err(t!("Remote AI endpoints must use https:// (plain http:// is only allowed for localhost)."));
+    if scheme == "http" && !is_loopback_host(host_str) && !is_tailscale_host(host_str) {
+        return Err(t!(
+            "Remote AI endpoints must use https:// (plain http:// is only allowed for localhost and Tailscale)."
+        ));
     }
     let host_lower = host_str.to_ascii_lowercase();
     let default_port = if scheme == "https" { 443 } else { 80 };

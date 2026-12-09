@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.2.0" date="2026-12-09">
+      <description>
+        <p>Stellaris capitalization and ASCII load-order rules in conflict resolution, Stellaris 4.6.2 support, interactive Health tab patch fixes, and Tailscale HTTP support for self-hosted AI endpoints.</p>
+        <ul>
+          <li>Stellaris capitalization &amp; ASCII load-order rules: strictly case-sensitive localisation keys, color codes, language headers, and <code>_l_&lt;language&gt;.yml</code> suffixes; case-sensitive scripted macro parameters (<code>$PARAM$</code>, <code>[[PARAM]</code>), flags, variables, event IDs, event targets, object keys, and UI/graphics identifiers (including <code>.asset</code> file merging); platform-accurate VFS path matching; and ASCII byte-order filename sorting (<code>A-Z &lt; _ &lt; a-z</code>) across FIOS/LIOS conflict resolution, validation, and AI merge prompts</li>
+          <li>Stellaris 4.6.2 (Corona Borealis) support: re-verified FIOS loader rules against the v4.6.2 binary and updated AI scripting notes for 4.6.2 changes including <code>create_starbase</code> mobile-starbase restrictions, <code>can_demolish</code> colony triggers, <code>additional_ai_weight</code> script values, government <code>country_trigger</code>/<code>show_if_met</code> requirements, <code>change_government</code> <code>add_civic</code>, and new triggers, effects, and defines</li>
+          <li>Interactive Health tab patch diagnostics &amp; fixes: distinguish truly redundant merges from intentional single-source load-order overrides, filter findings by category, jump straight to patch entries or open files, and apply backed-up one-click fixes (Pin Patch Last, Fix Misplaced Prefixes, Prune Safe Redundant Merges, Remove Finding, and Undo)</li>
+          <li>Tailscale HTTP AI endpoints: allow plain <code>http://</code> OpenAI-compatible AI endpoints on Tailscale hosts (<code>*.ts.net</code>, <code>100.64.0.0/10</code>, <code>fd7a:115c:a1e0::/48</code>) alongside localhost while keeping HTTPS required for public hosts</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.1.0" date="2026-12-08">
       <description>
         <p>Live AI thinking across fix and update tools, inline hunk controls in Script Check and Behind the Game, and reliable AI API key persistence across edits and updates.</p>

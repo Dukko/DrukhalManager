@@ -26,6 +26,7 @@ pub enum ProblemKind {
     UnknownScriptName,
     ManyDefinitions,
     DanglingReference,
+    CaseMismatch,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -126,7 +127,34 @@ pub fn validate_object_gated(
         let lines: Vec<&str> = text.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#')).collect();
         let name = key.split_once(':').map_or(key, |(_, k)| k);
         let normalized = match lines[..] {
-            [line] if line.split_once(':').is_some_and(|(k, _)| k == name) => line.to_owned(),
+            [line] => {
+                let code = localisation_without_comment(line).trim();
+                match code.split_once(':') {
+                    Some((k, _)) if k == name => {
+                        if let Some(problem) = localisation_entry_problem(code, "") {
+                            problems.push(Problem::error(ProblemKind::Structure, problem));
+                        }
+                        if !sources.is_empty() {
+                            check_localisation_color_codes(line, vanilla, previous, sources, &mut problems);
+                        }
+                        line.to_owned()
+                    }
+                    Some((k, _)) if k.eq_ignore_ascii_case(name) => {
+                        problems.push(Problem::error(
+                            ProblemKind::CaseMismatch,
+                            tf!("Localisation key `{got}` has wrong capitalisation (expected `{name}`)", got = k, name = name),
+                        ));
+                        line.to_owned()
+                    }
+                    _ => {
+                        problems.push(Problem::error(
+                            ProblemKind::Structure,
+                            tf!("A localisation merge must be a single line starting with `{name}:`", name = name),
+                        ));
+                        text.trim().to_owned()
+                    }
+                }
+            }
             _ => {
                 problems.push(Problem::error(
                     ProblemKind::Structure,
@@ -155,7 +183,7 @@ pub fn validate_object_gated(
     let objects = entries
         .iter()
         .filter(|entry| match entry {
-            Entry::Assign { key: entry_key, .. } => !entry_key.starts_with('@') || entry_key.as_str() == key,
+            Entry::Assign { key: entry_key, .. } => !entry_key.starts_with('@') || (key.starts_with('@') && entry_key.eq_ignore_ascii_case(key)),
             _ => false,
         })
         .count();
@@ -181,11 +209,23 @@ pub fn validate_object_gated(
             ),
         ));
     }
+    for v in script_check::find_scripted_param_case_mismatches(text, &params, is_definitions) {
+        problems.push(Problem::error(
+            ProblemKind::CaseMismatch,
+            tf!(
+                "Parameter `{param}` in `{effect}` has wrong capitalisation (expected `{expected}`)",
+                param = &v.param,
+                effect = &v.effect,
+                expected = &v.expected
+            ),
+        ));
+    }
 
     check_duplicate_single_valued_keys(category, &entries, &mut problems);
     check_duplicate_named_blocks(&entries, &mut problems);
     if !sources.is_empty() && objects == 1 {
         check_source_coverage(&entries, vanilla, previous, sources, modern, &mut problems);
+        check_case_mismatches(text, &entries, vanilla, previous, sources, &mut problems);
         check_dangling_references(&entries, vanilla, sources, &mut problems);
         let patch_file = super::patch::file_for(category, key);
         if let Some(warning) = check_many_definitions(key, sources, Some(&patch_file)) {
@@ -238,6 +278,22 @@ pub fn validate_file_gated(
     if category == "localisation" {
         for problem in localisation_problems(text) {
             problems.push(Problem::error(ProblemKind::Structure, problem));
+        }
+        if !sources.is_empty() {
+            check_localisation_key_cases(text, vanilla, sources, &mut problems);
+            check_localisation_color_codes(text, vanilla, &[], sources, &mut problems);
+        }
+        if (path.ends_with(".yml") || path.to_ascii_lowercase().ends_with(".yml"))
+            && super::conflicts::file_language(path).is_none()
+            && super::conflicts::file_language(&path.to_ascii_lowercase()).is_some()
+        {
+            problems.push(Problem::warning(
+                ProblemKind::CaseMismatch,
+                tf!(
+                    "Localisation file `{path}` has wrong language suffix capitalisation (expected lowercase `_l_<language>.yml`)",
+                    path = path
+                ),
+            ));
         }
         return Validation {
             normalized: trimmed.to_owned(),
@@ -322,10 +378,22 @@ fn check_script_text(
                     ),
                 ));
             }
+            for v in script_check::find_scripted_param_case_mismatches(text, &params, is_definitions) {
+                problems.push(Problem::error(
+                    ProblemKind::CaseMismatch,
+                    tf!(
+                        "Parameter `{param}` in `{effect}` has wrong capitalisation (expected `{expected}`)",
+                        param = &v.param,
+                        effect = &v.effect,
+                        expected = &v.expected
+                    ),
+                ));
+            }
             check_duplicate_single_valued_keys(category, &entries, problems);
             check_duplicate_named_blocks(&entries, problems);
             if !sources.is_empty() {
                 check_source_coverage(&entries, vanilla, &[], sources, modern, problems);
+                check_case_mismatches(text, &entries, vanilla, &[], sources, problems);
                 check_dangling_references(&entries, vanilla, sources, problems);
             }
             if let Some((ctx, known)) = script_ctx {
@@ -360,6 +428,135 @@ pub fn localisation_without_comment(line: &str) -> &str {
     line
 }
 
+fn localisation_entry_problem(trimmed: &str, line_prefix: &str) -> Option<String> {
+    let Some((key, rest)) = trimmed.split_once(':') else {
+        return Some(format!("{line_prefix}missing `key:version \"text\"`"));
+    };
+    if key.is_empty() || key.contains([' ', '"']) {
+        return Some(format!("{line_prefix}invalid localisation key `{key}`"));
+    }
+    let rest = rest.trim_start();
+    let (version, quoted) = if rest.starts_with('"') {
+        ("", rest)
+    } else {
+        match rest.split_once(char::is_whitespace) {
+            Some((version, quoted)) => (version, quoted.trim_start()),
+            None => ("", rest),
+        }
+    };
+    if !version.is_empty() && !version.bytes().all(|b| b.is_ascii_digit()) {
+        return Some(format!("{line_prefix}`{version}` is not a version number"));
+    }
+    if !quoted.starts_with('"') || !quoted.ends_with('"') || quoted.len() < 2 {
+        return Some(format!("{line_prefix}text must be quoted"));
+    }
+    let inner = &quoted[1..quoted.len() - 1];
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        match c {
+            '\\' => drop(chars.next()),
+            '"' => {
+                return Some(format!("{line_prefix}unescaped `\"` in text"));
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+fn collect_color_codes(text: &str, out: &mut Vec<char>) {
+    for raw in text.lines() {
+        let code = localisation_without_comment(raw);
+        let mut chars = code.chars();
+        while let Some(c) = chars.next() {
+            if c == '§'
+                && let Some(next) = chars.next()
+            {
+                out.push(next);
+            }
+        }
+    }
+}
+
+fn check_localisation_key_cases(text: &str, vanilla: Option<&Source>, sources: &[Source], problems: &mut Vec<Problem>) {
+    let mut source_keys = HashSet::new();
+    let mut source_keys_ci: HashMap<(String, String), String> = HashMap::new();
+    for src in vanilla.into_iter().chain(sources) {
+        for full_key in super::source::index("localisation", &src.text).into_keys() {
+            if let Some((lang, key)) = full_key.split_once(':') {
+                source_keys_ci
+                    .entry((lang.to_owned(), key.to_ascii_lowercase()))
+                    .or_insert_with(|| key.to_owned());
+            }
+            source_keys.insert(full_key);
+        }
+    }
+    if source_keys.is_empty() {
+        return;
+    }
+    let mut current = "";
+    let mut reported: HashSet<(String, String)> = HashSet::new();
+    for raw in text.lines() {
+        let line = raw.trim_start_matches('\u{feff}');
+        let code = localisation_without_comment(line).trim();
+        if code.is_empty() {
+            continue;
+        }
+        if !line.starts_with([' ', '\t']) && code.ends_with(':') {
+            let header = code.trim_end_matches(':');
+            current = if super::conflicts::is_language_header(header) { header } else { "" };
+            continue;
+        }
+        if !current.is_empty()
+            && let Some((k, _)) = code.split_once(':')
+            && !k.is_empty()
+            && !k.contains([' ', '"'])
+            && !source_keys.contains(&format!("{current}:{k}"))
+            && let Some(expected) = source_keys_ci.get(&(current.to_owned(), k.to_ascii_lowercase()))
+            && reported.insert((current.to_owned(), k.to_owned()))
+        {
+            problems.push(Problem::error(
+                ProblemKind::CaseMismatch,
+                tf!(
+                    "Localisation key `{got}` has wrong capitalisation (expected `{name}`)",
+                    got = k,
+                    name = expected
+                ),
+            ));
+        }
+    }
+}
+
+fn check_localisation_color_codes(text: &str, vanilla: Option<&Source>, previous: &[Source], sources: &[Source], problems: &mut Vec<Problem>) {
+    let mut source_codes_vec = Vec::new();
+    for src in vanilla.into_iter().chain(previous).chain(sources) {
+        collect_color_codes(&src.text, &mut source_codes_vec);
+    }
+    if source_codes_vec.is_empty() {
+        return;
+    }
+    let source_codes: HashSet<char> = source_codes_vec.iter().copied().collect();
+    let mut found = Vec::new();
+    collect_color_codes(text, &mut found);
+    let mut reported: HashSet<char> = HashSet::new();
+    for c in found {
+        if c.is_ascii_alphabetic()
+            && !source_codes.contains(&c)
+            && let Some(&expected) = source_codes_vec.iter().find(|&&s| s.eq_ignore_ascii_case(&c))
+            && reported.insert(c)
+        {
+            problems.push(Problem::error(
+                ProblemKind::CaseMismatch,
+                tf!(
+                    "Localisation color code `§{got}` has wrong capitalisation (expected `§{expected}`)",
+                    got = c,
+                    expected = expected
+                ),
+            ));
+        }
+    }
+}
+
 /// Problems in a whole localisation file: language headers and
 /// `key:version "text"` lines, with closed quotes.
 pub fn localisation_problems(text: &str) -> Vec<String> {
@@ -385,42 +582,8 @@ pub fn localisation_problems(text: &str) -> Vec<String> {
             problems.push(format!("Line {number}: entry before any language header"));
             continue;
         }
-        let Some((key, rest)) = trimmed.split_once(':') else {
-            problems.push(format!("Line {number}: missing `key:version \"text\"`"));
-            continue;
-        };
-        if key.is_empty() || key.contains([' ', '"']) {
-            problems.push(format!("Line {number}: invalid localisation key `{key}`"));
-            continue;
-        }
-        let rest = rest.trim_start();
-        let (version, quoted) = if rest.starts_with('"') {
-            ("", rest)
-        } else {
-            match rest.split_once(char::is_whitespace) {
-                Some((version, quoted)) => (version, quoted.trim_start()),
-                None => ("", rest),
-            }
-        };
-        if !version.is_empty() && !version.bytes().all(|b| b.is_ascii_digit()) {
-            problems.push(format!("Line {number}: `{version}` is not a version number"));
-            continue;
-        }
-        if !quoted.starts_with('"') || !quoted.ends_with('"') || quoted.len() < 2 {
-            problems.push(format!("Line {number}: text must be quoted"));
-            continue;
-        }
-        let inner = &quoted[1..quoted.len() - 1];
-        let mut chars = inner.chars();
-        while let Some(c) = chars.next() {
-            match c {
-                '\\' => drop(chars.next()),
-                '"' => {
-                    problems.push(format!("Line {number}: unescaped `\"` in text"));
-                    break;
-                }
-                _ => {}
-            }
+        if let Some(problem) = localisation_entry_problem(trimmed, &format!("Line {number}: ")) {
+            problems.push(problem);
         }
     }
     if !in_language && problems.is_empty() {
@@ -616,21 +779,30 @@ fn join_path(prefix: &str, key: &str) -> String {
 }
 
 fn normalized_scalar(value: &str) -> String {
-    value.trim().trim_matches('"').to_ascii_lowercase()
+    value.trim().trim_matches('"').to_owned()
 }
 
 fn leaves_at(prefix: &str, entries: &[Entry], out: &mut Vec<String>) {
     for entry in entries {
         match entry {
             Entry::Assign { key, value, .. } => {
-                let lk = key.trim_end_matches('?').to_ascii_lowercase();
-                let path = join_path(prefix, &lk);
+                let raw = key.trim_end_matches('?');
                 match value {
-                    Value::Scalar(v) => out.push(format!("{path}={}", normalized_scalar(v))),
+                    Value::Scalar(v) => {
+                        let path = join_path(prefix, raw);
+                        out.push(format!("{path}={}", normalized_scalar(v)));
+                    }
                     Value::Block(inner) => {
-                        if matches!(lk.as_str(), "and" | "or") {
+                        let lower = raw.to_ascii_lowercase();
+                        if matches!(lower.as_str(), "and" | "or") {
                             leaves_at(prefix, inner, out);
                         } else {
+                            let segment = if matches!(lower.as_str(), "not" | "nor" | "nand") {
+                                lower.as_str()
+                            } else {
+                                raw
+                            };
+                            let path = join_path(prefix, segment);
                             out.push(format!("{path}={{}}"));
                             leaves_at(&path, inner, out);
                         }
@@ -869,7 +1041,12 @@ fn check_unknown_script_names(
     let found = script_check::check_text(ctx, known, &rel_path, text);
     let mut flagged = Vec::new();
     for (_, name, _, problem) in found {
-        if matches!(problem, script_check::Problem::Unknown | script_check::Problem::WrongKind) && !allowed.contains(&name) && !flagged.contains(&name) {
+        if matches!(
+            problem,
+            script_check::Problem::Unknown | script_check::Problem::WrongKind | script_check::Problem::Capitalisation
+        ) && !allowed.contains(&name)
+            && !flagged.contains(&name)
+        {
             flagged.push(name);
         }
     }
@@ -879,6 +1056,172 @@ fn check_unknown_script_names(
             tf!("Unknown or misplaced script names introduced: {names}", names = flagged.join(", ")),
         ));
     }
+}
+
+fn strip_script_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        out.push_str(localisation_without_comment(line));
+    }
+    out
+}
+
+fn collect_case_reference(
+    entries: &[Entry],
+    keys: &mut HashSet<String>,
+    keys_ci: &mut HashMap<String, String>,
+    values: &mut HashSet<String>,
+    values_ci: &mut HashMap<String, String>,
+) {
+    for entry in entries {
+        match entry {
+            Entry::Assign { key, value, .. } => {
+                let k = key.trim_end_matches('?');
+                let is_logic_block = matches!(value, Value::Block(_)) && matches!(k.to_ascii_lowercase().as_str(), "and" | "or" | "not" | "nor" | "nand");
+                if !is_logic_block && !k.is_empty() {
+                    keys.insert(k.to_owned());
+                    keys_ci.entry(k.to_ascii_lowercase()).or_insert_with(|| k.to_owned());
+                }
+                match value {
+                    Value::Scalar(v) => {
+                        let clean = v.trim().trim_matches('"');
+                        if !clean.is_empty() {
+                            values.insert(clean.to_owned());
+                            values_ci.entry(clean.to_ascii_lowercase()).or_insert_with(|| clean.to_owned());
+                        }
+                    }
+                    Value::Block(inner) => collect_case_reference(inner, keys, keys_ci, values, values_ci),
+                }
+            }
+            Entry::Item(Value::Scalar(v)) => {
+                let clean = v.trim().trim_matches('"');
+                if !clean.is_empty() {
+                    values.insert(clean.to_owned());
+                    values_ci.entry(clean.to_ascii_lowercase()).or_insert_with(|| clean.to_owned());
+                }
+            }
+            Entry::Item(Value::Block(inner)) => collect_case_reference(inner, keys, keys_ci, values, values_ci),
+        }
+    }
+}
+
+struct CaseRefs<'a> {
+    keys: &'a HashSet<String>,
+    keys_ci: &'a HashMap<String, String>,
+    values: &'a HashSet<String>,
+    values_ci: &'a HashMap<String, String>,
+}
+
+fn check_entries_case_mismatches(
+    entries: &[Entry],
+    refs: &CaseRefs<'_>,
+    in_inline_script: bool,
+    reported: &mut HashSet<(&'static str, String)>,
+    problems: &mut Vec<Problem>,
+) {
+    let check_value = |v: &str, in_inline: bool, reported: &mut HashSet<(&'static str, String)>, problems: &mut Vec<Problem>| {
+        let clean = v.trim().trim_matches('"');
+        if clean.is_empty() {
+            return;
+        }
+        if !in_inline && (clean.eq_ignore_ascii_case("yes") || clean.eq_ignore_ascii_case("no")) {
+            return;
+        }
+        if !refs.values.contains(clean)
+            && let Some(expected) = refs.values_ci.get(&clean.to_ascii_lowercase())
+            && reported.insert(("value", clean.to_owned()))
+        {
+            problems.push(Problem::error(
+                ProblemKind::CaseMismatch,
+                tf!(
+                    "Identifier `{got}` has wrong capitalisation (expected `{expected}`)",
+                    got = clean,
+                    expected = expected
+                ),
+            ));
+        }
+    };
+    for entry in entries {
+        match entry {
+            Entry::Assign { key, value, .. } => {
+                let k = key.trim_end_matches('?');
+                let is_logic_block = matches!(value, Value::Block(_)) && matches!(k.to_ascii_lowercase().as_str(), "and" | "or" | "not" | "nor" | "nand");
+                if !is_logic_block
+                    && !k.is_empty()
+                    && !refs.keys.contains(k)
+                    && let Some(expected) = refs.keys_ci.get(&k.to_ascii_lowercase())
+                    && reported.insert(("key", k.to_owned()))
+                {
+                    problems.push(Problem::error(
+                        ProblemKind::CaseMismatch,
+                        tf!("Key `{got}` has wrong capitalisation (expected `{expected}`)", got = k, expected = expected),
+                    ));
+                }
+                match value {
+                    Value::Scalar(v) => check_value(v, in_inline_script, reported, problems),
+                    Value::Block(inner) => {
+                        let nested_inline = in_inline_script || k.eq_ignore_ascii_case("inline_script");
+                        check_entries_case_mismatches(inner, refs, nested_inline, reported, problems);
+                    }
+                }
+            }
+            Entry::Item(Value::Scalar(v)) => check_value(v, in_inline_script, reported, problems),
+            Entry::Item(Value::Block(inner)) => check_entries_case_mismatches(inner, refs, in_inline_script, reported, problems),
+        }
+    }
+}
+
+/// Checks that merged script keys, identifiers, paths, and macro placeholders
+/// do not introduce a different letter case for any name present in the source
+/// scripts (`vanilla`, `previous`, and `sources`).
+fn check_case_mismatches(text: &str, entries: &[Entry], vanilla: Option<&Source>, previous: &[Source], sources: &[Source], problems: &mut Vec<Problem>) {
+    let mut source_macros = HashSet::new();
+    let mut source_macros_ci: HashMap<String, String> = HashMap::new();
+    let mut source_keys = HashSet::new();
+    let mut source_keys_ci: HashMap<String, String> = HashMap::new();
+    let mut source_values = HashSet::new();
+    let mut source_values_ci: HashMap<String, String> = HashMap::new();
+
+    for src in vanilla.into_iter().chain(previous).chain(sources) {
+        let mut macros = HashSet::new();
+        script_check::extract_dollar_params(&strip_script_comments(&src.text), &mut macros);
+        for m in macros {
+            source_macros_ci.entry(m.to_ascii_lowercase()).or_insert_with(|| m.clone());
+            source_macros.insert(m);
+        }
+        if let Ok(parsed) = script::parse(&src.text) {
+            collect_case_reference(&parsed, &mut source_keys, &mut source_keys_ci, &mut source_values, &mut source_values_ci);
+        }
+    }
+
+    let mut reported: HashSet<(&'static str, String)> = HashSet::new();
+    let mut result_macros = HashSet::new();
+    script_check::extract_dollar_params(&strip_script_comments(text), &mut result_macros);
+    let mut result_macros_sorted: Vec<String> = result_macros.into_iter().collect();
+    result_macros_sorted.sort();
+    for p in result_macros_sorted {
+        if !source_macros.contains(&p)
+            && let Some(expected) = source_macros_ci.get(&p.to_ascii_lowercase())
+            && reported.insert(("macro", p.clone()))
+        {
+            problems.push(Problem::error(
+                ProblemKind::CaseMismatch,
+                tf!(
+                    "Macro parameter `{got}` has wrong capitalisation (expected `{expected}`)",
+                    got = p,
+                    expected = expected
+                ),
+            ));
+        }
+    }
+
+    let refs = CaseRefs {
+        keys: &source_keys,
+        keys_ci: &source_keys_ci,
+        values: &source_values,
+        values_ci: &source_values_ci,
+    };
+    check_entries_case_mismatches(entries, &refs, false, &mut reported, problems);
 }
 
 /// Whether two Paradox scripts are byte-identical (trimmed) or AST-identical
@@ -894,19 +1237,15 @@ pub fn scripts_equivalent(a: &str, b: &str) -> bool {
 }
 
 /// Returns the winning source index in `sources` (in load order) according to
-/// the folder's LIOS/FIOS, VFS path-shadowing, and file-name-stem precedence rules.
+/// the folder's LIOS/FIOS, VFS path-shadowing, and ASCII file-stem precedence rules.
 pub fn winner_index(category: &str, sources: &[Source]) -> Option<usize> {
     if sources.is_empty() {
         return None;
     }
     let fios = super::conflicts::is_fios(category);
-    let stem = |file: &str| {
-        let name = file.rsplit('/').next().unwrap_or(file);
-        name.rsplit_once('.').map_or(name, |(s, _)| s).to_ascii_lowercase()
-    };
     let mut candidates: Vec<usize> = (0..sources.len()).collect();
     if category == "localisation" {
-        let in_replace = |file: &str| file.split('/').rev().skip(1).any(|part| part.eq_ignore_ascii_case("replace"));
+        let in_replace = |file: &str| file.split('/').rev().skip(1).any(|part| super::conflicts::vfs_paths_equal(part, "replace"));
         let replacing: Vec<usize> = candidates.iter().copied().filter(|&i| in_replace(&sources[i].file)).collect();
         if !replacing.is_empty() && replacing.len() < candidates.len() {
             candidates = replacing;
@@ -918,24 +1257,24 @@ pub fn winner_index(category: &str, sources: &[Source]) -> Option<usize> {
     for &i in &candidates {
         let file = &sources[i].file;
         if !file.is_empty() {
-            latest_for_path.insert(file.to_ascii_lowercase(), i);
+            latest_for_path.insert(super::conflicts::vfs_path_key(file), i);
         }
     }
     let surviving: Vec<usize> = candidates
         .into_iter()
         .filter(|&i| {
             let file = &sources[i].file;
-            file.is_empty() || latest_for_path.get(&file.to_ascii_lowercase()).copied() == Some(i)
+            file.is_empty() || latest_for_path.get(&super::conflicts::vfs_path_key(file)).copied() == Some(i)
         })
         .collect();
     if fios {
         surviving
             .into_iter()
-            .min_by(|&a, &b| (stem(&sources[a].file), a).cmp(&(stem(&sources[b].file), b)))
+            .min_by(|&a, &b| (super::conflicts::file_stem(&sources[a].file), a).cmp(&(super::conflicts::file_stem(&sources[b].file), b)))
     } else {
         surviving
             .into_iter()
-            .max_by(|&a, &b| (stem(&sources[a].file), a).cmp(&(stem(&sources[b].file), b)))
+            .max_by(|&a, &b| (super::conflicts::file_stem(&sources[a].file), a).cmp(&(super::conflicts::file_stem(&sources[b].file), b)))
     }
 }
 
@@ -1499,6 +1838,392 @@ mod tests {
                 ]
             ),
             Some(1)
+        );
+        // ASCII stem order even on Windows: uppercase ZZ_ (90) sorts BEFORE lowercase a_ (97).
+        assert_eq!(
+            winner_index(
+                "common/buildings",
+                &[
+                    mod_src("M0", "common/buildings/ZZ_override.txt"),
+                    mod_src("M1", "common/buildings/a_vanilla.txt")
+                ]
+            ),
+            Some(1)
+        );
+        assert_eq!(
+            winner_index("events", &[mod_src("M0", "events/a_vanilla.txt"), mod_src("M1", "events/ZZ_override.txt")]),
+            Some(1)
+        );
+        assert_eq!(
+            winner_index(
+                "common/buildings",
+                &[
+                    mod_src("M0", "common/buildings/zz_override.txt"),
+                    mod_src("M1", "common/buildings/a_vanilla.txt")
+                ]
+            ),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn validates_localisation_case_headers_color_codes_and_suffixes() {
+        let loc_src = Source {
+            label: "Mod".into(),
+            file: "localisation/english/my_mod_l_english.yml".into(),
+            text: "l_english:\n my_mod_event.1.desc:0 \"§RRed§! §gGrey§! §GGreen§!\"".into(),
+        };
+        let obj_src = Source {
+            label: "Mod".into(),
+            file: "localisation/english/my_mod_l_english.yml".into(),
+            text: "my_mod_event.1.desc:0 \"§RRed§! §gGrey§! §GGreen§!\"".into(),
+        };
+
+        // Exact key and exact color code casing pass.
+        let ok = validate_object(
+            "localisation",
+            "l_english:my_mod_event.1.desc",
+            "my_mod_event.1.desc:0 \"§RRed§! §gGrey§!\"",
+            None,
+            std::slice::from_ref(&obj_src),
+            None,
+        );
+        assert!(ok.is_ok(), "{:?}", ok.problems);
+
+        // Wrong-case localisation key triggers CaseMismatch in both object and file validation.
+        let bad_obj_key = validate_object(
+            "localisation",
+            "l_english:my_mod_event.1.desc",
+            "MY_MOD_EVENT.1.DESC:0 \"§RRed§!\"",
+            None,
+            std::slice::from_ref(&obj_src),
+            None,
+        );
+        assert!(
+            bad_obj_key.problems.iter().any(|p| p.kind == ProblemKind::CaseMismatch),
+            "{:?}",
+            bad_obj_key.problems
+        );
+
+        let bad_file_key = validate_file(
+            "localisation/english/my_mod_l_english.yml",
+            "l_english:\n MY_MOD_EVENT.1.DESC:0 \"§RRed§!\"",
+            None,
+            std::slice::from_ref(&loc_src),
+            None,
+        );
+        assert!(
+            bad_file_key
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("MY_MOD_EVENT.1.DESC")),
+            "{:?}",
+            bad_file_key.problems
+        );
+
+        // Wrong-case color code §r (source had §R) fails, while §g (present in source) passes.
+        let bad_color_obj = validate_object(
+            "localisation",
+            "l_english:my_mod_event.1.desc",
+            "my_mod_event.1.desc:0 \"§rRed§!\"",
+            None,
+            std::slice::from_ref(&obj_src),
+            None,
+        );
+        assert!(
+            bad_color_obj
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("§r")),
+            "{:?}",
+            bad_color_obj.problems
+        );
+
+        let bad_color_file = validate_file(
+            "localisation/english/my_mod_l_english.yml",
+            "l_english:\n my_mod_event.1.desc:0 \"§rRed§! §gGrey§!\"",
+            None,
+            std::slice::from_ref(&loc_src),
+            None,
+        );
+        assert!(
+            bad_color_file
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("§r")),
+            "{:?}",
+            bad_color_file.problems
+        );
+        assert!(
+            !bad_color_file.problems.iter().any(|p| p.message.contains("§g")),
+            "{:?}",
+            bad_color_file.problems
+        );
+
+        // Previous-version sources are also checked for valid color codes.
+        let prev = Source {
+            label: "Old".into(),
+            file: String::new(),
+            text: "my_mod_event.1.desc:0 \"§BBlue§!\"".into(),
+        };
+        let prev_ok = validate_object_since(
+            "localisation",
+            "l_english:my_mod_event.1.desc",
+            "my_mod_event.1.desc:0 \"§BBlue§!\"",
+            None,
+            &[prev],
+            &[obj_src],
+            None,
+        );
+        assert!(prev_ok.is_ok(), "{:?}", prev_ok.problems);
+
+        // Case-mismatched language headers L_english: / l_English: are errors.
+        for bad_hdr in ["L_english:\n k:0 \"Hi\"", "l_English:\n k:0 \"Hi\""] {
+            let res = validate_file("localisation/english/my_mod_l_english.yml", bad_hdr, None, &[], None);
+            assert!(
+                res.problems.iter().any(|p| p.kind == ProblemKind::Structure),
+                "expected Structure error for {bad_hdr:?}: {:?}",
+                res.problems
+            );
+        }
+
+        // Wrong-case _L_ENGLISH.yml / .YML suffix produces a CaseMismatch warning.
+        for bad_path in ["localisation/english/my_mod_L_ENGLISH.yml", "localisation/english/my_mod_l_english.YML"] {
+            let warn = validate_file(bad_path, "l_english:\n k:0 \"Hi\"", None, &[], None);
+            assert!(warn.is_ok(), "suffix issue should be a warning: {:?}", warn.problems);
+            assert!(
+                warn.problems
+                    .iter()
+                    .any(|p| p.severity == Severity::Warning && p.kind == ProblemKind::CaseMismatch),
+                "expected CaseMismatch warning for {bad_path}: {:?}",
+                warn.problems
+            );
+        }
+        let clean = validate_file("localisation/english/my_mod_l_english.yml", "l_english:\n k:0 \"Hi\"", None, &[], None);
+        assert!(clean.problems.is_empty(), "{:?}", clean.problems);
+    }
+
+    #[test]
+    fn detects_case_mismatches_in_macros_identifiers_keys_ui_and_paths() {
+        // Scripted macro parameter call mismatch (DISTRICT vs declared `district` in default_params).
+        let macro_call = validate_object(
+            "common/scripted_effects",
+            "test_fx",
+            "test_fx = { add_district_and_planet_size_if_needed_effect_amount = { DISTRICT = district_city amount = 1 } }",
+            None,
+            &[],
+            None,
+        );
+        assert!(
+            macro_call
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("DISTRICT")),
+            "{:?}",
+            macro_call.problems
+        );
+
+        // Macro placeholders ($PARAM$, [[PARAM]), flags, variables, event IDs, event targets, and keys.
+        let s_var = src(
+            "Mod",
+            "@MyVar = 2\nmy_trait = {\n\t[[PARAM] set_country_flag = MyFlag ]\n\tset_variable = { which = MyVar value = @MyVar }\n\tsave_event_target_as = MyTarget\n\tamount = $PARAM$\n}",
+        );
+        let bad_merged = "@MyVar = 2\nMY_TRAIT = {\n\t[[param] set_country_flag = myflag ]\n\tset_variable = { which = myvar value = @myvar }\n\tsave_event_target_as = mytarget\n\tamount = $param$\n}";
+        let res = validate_object("common/traits", "my_trait", bad_merged, None, &[s_var], None);
+        let msgs: Vec<&str> = res
+            .problems
+            .iter()
+            .filter(|p| p.kind == ProblemKind::CaseMismatch)
+            .map(|p| p.message.as_str())
+            .collect();
+        for expected_fragment in ["`MY_TRAIT`", "`param`", "`myflag`", "`myvar`", "`@myvar`", "`mytarget`"] {
+            assert!(msgs.iter().any(|m| m.contains(expected_fragment)), "missing {expected_fragment} in {msgs:?}");
+        }
+
+        // Case-mismatched top-level @variable definition fails with CaseMismatch as well as Structure.
+        let var_src = src("Mod", "@MyVar = 5");
+        let bad_var_obj = validate_object("common/scripted_variables", "@MyVar", "@myvar = 5", None, &[var_src], None);
+        assert!(
+            bad_var_obj
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("@myvar")),
+            "{:?}",
+            bad_var_obj.problems
+        );
+
+        // Event ID case mismatch in object merge.
+        let ev_src = Source {
+            label: "Mod".into(),
+            file: "events/e.txt".into(),
+            text: "country_event = { id = MyMod.1 is_triggered_only = yes }".into(),
+        };
+        let bad_ev = validate_object(
+            "events",
+            "MyMod.1",
+            "country_event = { id = mymod.1 is_triggered_only = yes }",
+            None,
+            &[ev_src],
+            None,
+        );
+        assert!(
+            bad_ev
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("mymod.1")),
+            "{:?}",
+            bad_ev.problems
+        );
+
+        // Logic blocks (AND/OR/NOT) and yes/no outside inline_script must not false-positive.
+        let logic_src = src("Mod", "x = { if = { limit = { AND = { is_ai = no } NOT = { has_ethic = ethic_fanatic } } } }");
+        let logic_merged = "x = { if = { limit = { and = { is_ai = NO } not = { has_ethic = ethic_fanatic } } } }";
+        let logic_ok = validate_object("common/buildings", "x", logic_merged, None, &[logic_src], None);
+        assert!(
+            !logic_ok.problems.iter().any(|p| p.kind == ProblemKind::CaseMismatch),
+            "logic blocks and non-inline yes/no must not trigger CaseMismatch: {:?}",
+            logic_ok.problems
+        );
+
+        // UI / graphics identifiers (.gfx, .gui, .asset) and file paths / inline_script params.
+        let gfx_src = Source {
+            label: "Mod".into(),
+            file: "interface/test.gfx".into(),
+            text: "spriteTypes = { spriteType = { name = \"GFX_MySprite\" texturefile = \"gfx/Interface/Icon.dds\" } }".into(),
+        };
+        let gfx_bad = validate_file(
+            "interface/test.gfx",
+            "spriteTypes = { spriteType = { name = \"GFX_mysprite\" texturefile = \"gfx/interface/icon.dds\" } }",
+            None,
+            &[gfx_src],
+            None,
+        );
+        assert!(
+            gfx_bad
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("GFX_mysprite")),
+            "{:?}",
+            gfx_bad.problems
+        );
+        assert!(
+            gfx_bad
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("gfx/interface/icon.dds")),
+            "{:?}",
+            gfx_bad.problems
+        );
+
+        let gui_src = Source {
+            label: "Mod".into(),
+            file: "interface/test.gui".into(),
+            text: "guiTypes = { containerWindowType = { name = \"My_Window\" } }".into(),
+        };
+        let gui_bad = validate_file(
+            "interface/test.gui",
+            "guiTypes = { containerWindowType = { name = \"my_window\" } }",
+            None,
+            &[gui_src],
+            None,
+        );
+        assert!(
+            gui_bad
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("my_window")),
+            "{:?}",
+            gui_bad.problems
+        );
+
+        let asset_src = Source {
+            label: "Mod".into(),
+            file: "gfx/models/test.asset".into(),
+            text: "entity = { name = \"My_Entity\" }".into(),
+        };
+        let asset_bad = validate_file("gfx/models/test.asset", "entity = { name = \"my_entity\" }", None, &[asset_src], None);
+        assert!(
+            asset_bad
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("my_entity")),
+            "{:?}",
+            asset_bad.problems
+        );
+
+        let inline_src = Source {
+            label: "Mod".into(),
+            file: "common/pop_factions/f.txt".into(),
+            text: "imperialist = { inline_script = { script = MECR/Factions/x YES = YES } }".into(),
+        };
+        let inline_bad = validate_object(
+            "common/pop_factions",
+            "imperialist",
+            "imperialist = { inline_script = { script = MECR/factions/x YES = yes } }",
+            None,
+            &[inline_src],
+            None,
+        );
+        assert!(
+            inline_bad
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("MECR/factions/x")),
+            "{:?}",
+            inline_bad.problems
+        );
+        assert!(
+            inline_bad
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("`yes`")),
+            "{:?}",
+            inline_bad.problems
+        );
+    }
+
+    #[test]
+    fn validates_4_6_2_building_trigger_and_script_value_syntax() {
+        let s = Source {
+            label: "Mod".into(),
+            file: "common/buildings/00_b.txt".into(),
+            text: "b = {\n\tcan_demolish = { owner? = { has_country_flag = MyFlag } }\n\tadditional_ai_weight = value:my_ai_weight\n}".into(),
+        };
+
+        let ok = validate_object("common/buildings", "b", &s.text, None, std::slice::from_ref(&s), None);
+        assert!(ok.is_ok(), "{:?}", ok.problems);
+
+        let dup = validate_object(
+            "common/buildings",
+            "b",
+            "b = {\n\tcan_demolish = no\n\tcan_demolish = { owner? = { has_country_flag = MyFlag } }\n\tadditional_ai_weight = value:my_ai_weight\n}",
+            None,
+            std::slice::from_ref(&s),
+            None,
+        );
+        assert!(
+            dup.problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::DuplicateScalarKey && p.message.contains("can_demolish")),
+            "{:?}",
+            dup.problems
+        );
+
+        let bad_case = validate_object(
+            "common/buildings",
+            "b",
+            "b = {\n\tcan_demolish = { owner? = { has_country_flag = MyFlag } }\n\tadditional_ai_weight = value:MY_AI_WEIGHT\n}",
+            None,
+            &[s],
+            None,
+        );
+        assert!(
+            bad_case
+                .problems
+                .iter()
+                .any(|p| p.kind == ProblemKind::CaseMismatch && p.message.contains("value:MY_AI_WEIGHT")),
+            "{:?}",
+            bad_case.problems
         );
     }
 }

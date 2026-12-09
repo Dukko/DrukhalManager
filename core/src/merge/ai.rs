@@ -406,6 +406,12 @@ How to merge:
   - Single-valued keys (must appear at most once per block; apply the priority rule on conflict and note it): any object (`category`, `icon`, `picture`, `show_sound`, `potential`, `allow`, `trigger`), buildings (`cost`, `base_buildtime`, `base_cap_amount`, `can_build`, `can_demolish`, `can_be_ruined`, `can_be_disabled`, `is_capped_by_modifier`, `exempt_from_ai_planet_specialization`, `position_priority`), jobs (`condition_string`, `building_icon`, `clothes_texture_index`, `exempt_from_ai_economy_specialization`, `is_capped_by_modifier`, `count_as_available_for_ai`), technologies (`area`, `tier`, `cost`, `is_rare`, `is_dangerous`, `is_reverse_engineerable`, `start_tech`), events (`id`, `title`, `is_triggered_only`, `hide_window`, `fire_only_once`, `mean_time_to_happen`).
 - When mods set the same single-valued key differently, apply the folder's priority rule from the merge brief (for normal folders, later mod / last file wins; for FIOS folders, first file / earlier mod wins; the brief names the current winner) and say so in the notes.
 - Don't invent changes that no mod made, and don't drop vanilla content that no mod removed. If a mod's `replace_path` covers this category, do not re-add base-game content.
+- Preserve exact capitalization everywhere it matters in Stellaris:
+  - Localisation (`.yml`): keys, color codes (`§R`, `§G`, `§!`), and `l_<language>:` headers are strictly case-sensitive.
+  - Scripted macro parameters (`$PARAM$`, `[[PARAM]`, and call arguments to `scripted_effects`, `scripted_triggers`, and `inline_script`): strictly case-sensitive (literal text substitution before parsing).
+  - Custom keys, flags (`has_country_flag`), variables (`@my_var`, `set_variable`), event IDs, event targets, and object keys (modifiers, traits, civics, techs, scripted effect/trigger names): strictly case-sensitive.
+  - UI / graphics identifiers (`GFX_...` sprite names, `.gui` element names, `.asset`/entity names): strictly case-sensitive.
+  - File & folder paths in `.gfx`, `.gui`, `inline_script`, and mod folders (`common/`, `gfx/`, `localisation/`): strictly case-sensitive on Linux/macOS; preserve exact casing.
 - NEVER emit an `X = { ... }` child block inside a scripted-effect or scripted-trigger call unless `X` is an explicitly declared parameter (`$X$`) of that effect/trigger. Scripted effect calls only pass parameter assignments (e.g. `amount = var`, `district = type`), never synthetic constraint blocks (such as `var = { min = 1 }`), nested conditions, or invented sub-blocks.
 - Keep the original formatting style and keep useful comments. Add a short `# merged:` comment only where you made a judgement call.
 
@@ -431,6 +437,12 @@ How to merge:
   - Keep all distinct entries, trigger blocks, conditions, and effects added by each mod.
   - When mods modify the same entry or block differently, apply the folder's priority rule from the merge brief (later mod wins for normal folders, earlier/first wins for FIOS folders) and mention it in the notes.
 - Do NOT abbreviate, summarize, or truncate lines (never output placeholders like `# ... rest of file ...`). Output the COMPLETE, full merged file text.
+- Preserve exact capitalization everywhere it matters in Stellaris:
+  - Localisation (`.yml`): keys, color codes (`§R`, `§G`, `§!`), and `l_<language>:` headers are strictly case-sensitive.
+  - Scripted macro parameters (`$PARAM$`, `[[PARAM]`, and call arguments to `scripted_effects`, `scripted_triggers`, and `inline_script`): strictly case-sensitive (literal text substitution before parsing).
+  - Custom keys, flags (`has_country_flag`), variables (`@my_var`, `set_variable`), event IDs, event targets, and object keys (modifiers, traits, civics, techs, scripted effect/trigger names): strictly case-sensitive.
+  - UI / graphics identifiers (`GFX_...` sprite names, `.gui` element names, `.asset`/entity names): strictly case-sensitive.
+  - File & folder paths in `.gfx`, `.gui`, `inline_script`, and mod folders (`common/`, `gfx/`, `localisation/`): strictly case-sensitive on Linux/macOS; preserve exact casing.
 - NEVER emit an `X = { ... }` child block inside a scripted-effect or scripted-trigger call unless `X` is an explicitly declared parameter (`$X$`) of that effect/trigger. Scripted effect calls only pass parameter assignments (e.g. `amount = var`, `district = type`), never synthetic constraint blocks (such as `var = { min = 1 }`), nested conditions, or invented sub-blocks.
 - Don't invent changes that no mod made, and don't drop vanilla content that no mod removed. If a mod's `replace_path` covers this category, do not re-add base-game content.
 - Keep the original formatting style and useful comments. Add a short `# merged:` comment only where you made a judgement call.

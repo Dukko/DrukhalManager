@@ -508,8 +508,7 @@ impl Library {
         let shippers = |path: &str| -> Vec<(String, String)> {
             let Some(a) = &analysis else { return Vec::new() };
             a.report
-                .shippers
-                .get(&path.to_lowercase())
+                .shippers_for(path)
                 .map(|mods| {
                     mods.iter()
                         .filter_map(|(position, _)| Some((a.ids.get(*position)?.clone(), a.name(*position).to_owned())))
@@ -521,6 +520,77 @@ impl Library {
             Some(patch) => patch.check_with(&roots, version.as_deref(), &definitions, &shippers),
             None => Vec::new(),
         };
+    }
+
+    /// Build validation context carrying source roots, active non-patch load order,
+    /// and any fresh scan definitions so single-source overrides are distinguished
+    /// accurately from truly redundant merges.
+    pub fn validation_context(&self) -> patch::ValidationContext {
+        let load_order: Vec<String> = self
+            .state
+            .enabled
+            .iter()
+            .map(|&i| self.state.mods[i].id.clone())
+            .filter(|id| !patch::is_patch(id))
+            .collect();
+        let extra_definitions = self.analysis.as_ref().filter(|a| a.revision == self.state.revision).map(|a| {
+            a.report
+                .defined
+                .iter()
+                .map(|(k, defs)| {
+                    let list = defs.iter().filter_map(|d| Some((a.ids.get(d.mod_position)?.clone(), d.file.clone()))).collect();
+                    (k.clone(), list)
+                })
+                .collect()
+        });
+        patch::ValidationContext {
+            roots: Some(self.stale_roots()),
+            load_order: Some(load_order),
+            extra_definitions,
+        }
+    }
+
+    /// Ensures the active collection's patch exists in the load order and is
+    /// pinned last, then saves the load order and rechecks requirements.
+    pub fn pin_patch_last(&mut self) -> Result<String, String> {
+        let target = self.patch_target();
+        if !target.root(&self.user_dir).is_dir() && !self.state.mods.iter().any(|m| m.id == target.id()) {
+            return Err(t!("No merged patch yet"));
+        }
+        let index = self.ensure_patch_mod_index(&target);
+        if !self.state.enabled.contains(&index) {
+            self.state.set_enabled(index, true);
+        }
+        self.state.pin_patch();
+        self.save()?;
+        self.recheck();
+        Ok(tf!("Pinned “{name}” last in load order", name = target.name.as_str()))
+    }
+
+    /// Backs up the merged patch and renames any tracked or untracked `.txt`
+    /// files whose FIOS/LIOS prefix puts them at the wrong end of their folder.
+    pub fn fix_patch_prefixes(&mut self) -> Result<usize, String> {
+        if self.moving_patch() {
+            return Err(t!("The merged patch is moving…"));
+        }
+        let target = self.patch_target();
+        let root = target.root(&self.user_dir);
+        if !root.is_dir() {
+            return Err(t!("No merged patch yet"));
+        }
+        let before_misplaced = patch::validate_dir(&root, None).map(|r| r.misplaced_prefixes.len()).unwrap_or(0);
+        self.backup_patch("Before fixing prefixes")?;
+        if self.patch.is_none() {
+            self.patch = Some(Patch::open(&self.user_dir, &target).map_err(|e| tf!("Could not open the merged patch: {error}", error = e))?);
+        }
+        let game_dir = self.game_dir();
+        let moved = self
+            .writable_patch()?
+            .fix_misplaced_prefixes(game_dir.as_deref())
+            .map_err(|e| tf!("Could not rename patch files: {error}", error = e))?;
+        let after_misplaced = patch::validate_dir(&root, None).map(|r| r.misplaced_prefixes.len()).unwrap_or(0);
+        self.check_stale();
+        Ok(moved.max(before_misplaced.saturating_sub(after_misplaced)))
     }
 
     /// Copies the active collection's merged patch into its backups, for
@@ -819,11 +889,8 @@ impl Library {
         Ok(message)
     }
 
-    /// Makes sure the patch is in the load order, last, once it has
-    /// content, and saves the load order if it had to be added.
-    fn patch_saved(&mut self) -> Result<String, String> {
-        let target = self.patch_target();
-        let index = match self.state.mods.iter().position(|m| m.id == target.id()) {
+    fn ensure_patch_mod_index(&mut self, target: &Target) -> usize {
+        match self.state.mods.iter().position(|m| m.id == target.id()) {
             Some(i) => i,
             None => {
                 let descriptor = std::fs::read_to_string(self.user_dir.join(target.id()))
@@ -842,7 +909,14 @@ impl Library {
                 });
                 self.state.mods.len() - 1
             }
-        };
+        }
+    }
+
+    /// Makes sure the patch is in the load order, last, once it has
+    /// content, and saves the load order if it had to be added.
+    fn patch_saved(&mut self) -> Result<String, String> {
+        let target = self.patch_target();
+        let index = self.ensure_patch_mod_index(&target);
         if self.state.enabled.contains(&index) {
             return Ok(tf!("Saved to {name}", name = target.name.as_str()));
         }
@@ -1931,6 +2005,50 @@ mod tests {
         assert_eq!(library.settings.ignored.len(), 1);
         assert!(library.settings.ignored.contains("script-check:finding:id:file.txt:1:missing_loc"));
         assert!(library.settings.ignored_prints.is_empty());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn pin_patch_last_and_fix_patch_prefixes_update_state_and_files() {
+        let (root, mut library) = with_patch("health-helpers");
+        let patch_target = library.patch_target();
+        let patch_root = patch_target.root(&library.user_dir);
+
+        // Save a valid merge first so patch exists on disk and in load order.
+        library.save_merge("events", "ev.1", "country_event = { id = ev.1 }", vec![]).unwrap();
+        // Add another enabled mod after the patch to simulate out-of-order placement.
+        library.state.mods.push(Mod {
+            id: "mod/late.mod".into(),
+            descriptor: mods::Descriptor {
+                name: "Late Mod".into(),
+                ..Default::default()
+            },
+            content: Some(root.join("late")),
+            source: mods::Source::Local,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        });
+        let late_idx = library.state.mods.len() - 1;
+        library.state.enabled.push(late_idx);
+        assert_eq!(library.state.enabled.last().copied(), Some(late_idx));
+
+        library.pin_patch_last().unwrap();
+        assert_eq!(library.state.mods[*library.state.enabled.last().unwrap()].id, patch_target.id());
+
+        // Create an untracked misplaced FIOS file and fix it with backup.
+        std::fs::create_dir_all(patch_root.join("events")).unwrap();
+        std::fs::write(patch_root.join("events/伞伞伞_drukhal_bad.txt"), "country_event = { id = ev.9 }\n").unwrap();
+        let fixed = library.fix_patch_prefixes().unwrap();
+        assert_eq!(fixed, 1);
+        assert!(patch_root.join("events/!!!!!!_drukhal_bad.txt").is_file());
+        assert!(!patch_root.join("events/伞伞伞_drukhal_bad.txt").exists());
+        assert!(!snapshot::list(&library.backup_dir, &patch_target).is_empty());
+
+        let ctx = library.validation_context();
+        assert_eq!(ctx.load_order.as_deref(), Some(&["mod/late.mod".to_owned()][..]));
 
         std::fs::remove_dir_all(&root).unwrap();
     }

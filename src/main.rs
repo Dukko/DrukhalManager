@@ -153,9 +153,20 @@ fn run_validate_cli(args: &[String]) -> i32 {
     }
 
     let (mut library, _) = Library::load();
+    let custom_patch = patch_dir.is_some();
     let root = patch_dir.unwrap_or_else(|| library.patch_target().root(&library.user_dir));
-    let roots = check_freshness.then(|| library.stale_roots());
-    let report = match drukhal_core::merge::patch::validate_dir(&root, roots.as_ref()) {
+    let mut ctx = if custom_patch {
+        drukhal_core::merge::patch::ValidationContext {
+            roots: check_freshness.then(|| library.stale_roots()),
+            ..Default::default()
+        }
+    } else {
+        library.validation_context()
+    };
+    if !check_freshness {
+        ctx.roots = None;
+    }
+    let report = match drukhal_core::merge::patch::validate_dir_with_context(&root, &ctx) {
         Ok(r) => r,
         Err(e) => {
             eprintln!("validate: failed to inspect {}: {e}", root.display());
@@ -174,6 +185,7 @@ fn run_validate_cli(args: &[String]) -> i32 {
         ("Cross-file duplicate keys", &report.cross_file_duplicates),
         ("Misplaced FIOS/LIOS prefixes", &report.misplaced_prefixes),
         ("Redundant single-source merges", &report.redundant_merges),
+        ("Single-mod overrides (info)", &report.single_source_overrides),
         ("Stale/drifted prints", &report.stale_prints),
         ("Intra-file duplicate keys (info)", &report.intra_file_duplicates),
     ] {
@@ -766,6 +778,99 @@ impl App {
                             .open_view(&mut self.library, conflicts_view::View::Patches)
                             .map(Message::Conflicts)
                     }
+                    Some(health_view::Action::OpenPatchOutdated) => {
+                        self.mode = Mode::Conflicts;
+                        self.conflicts.open_patch_outdated(&mut self.library).map(Message::Conflicts)
+                    }
+                    Some(health_view::Action::OpenPatchFinding { object, file }) => {
+                        self.mode = Mode::Conflicts;
+                        self.conflicts.open_patch_entry(&mut self.library, object, file).map(Message::Conflicts)
+                    }
+                    Some(health_view::Action::OpenPatchFile(rel)) => {
+                        if !drukhal_core::merge::patch::is_inside(&rel) {
+                            self.say(t!("Cannot open a path outside the merged patch folder"), true);
+                        } else {
+                            let path = self.library.patch_target().root(&self.library.user_dir).join(&rel);
+                            if let Err(e) = drukhal_core::platform::open(&path.to_string_lossy()) {
+                                self.say(tf!("Could not open {file}: {error}", file = rel, error = e), true);
+                            }
+                        }
+                        Task::none()
+                    }
+                    Some(health_view::Action::OpenPatchFolder) => {
+                        let dir = self.library.patch_target().root(&self.library.user_dir);
+                        if !dir.is_dir() {
+                            self.say(t!("No merged patch yet"), true);
+                        } else if let Err(e) = drukhal_core::platform::open(&dir.to_string_lossy()) {
+                            self.say(tf!("Could not open the patch folder: {error}", error = e), true);
+                        }
+                        Task::none()
+                    }
+                    Some(health_view::Action::PinPatchLast) => match self.library.pin_patch_last() {
+                        Ok(msg) => {
+                            self.mods.settings_changed(&self.library);
+                            self.say(msg, false);
+                            self.health.run_patch_check(&mut self.library).map(Message::Health)
+                        }
+                        Err(e) => {
+                            self.say(e, true);
+                            Task::none()
+                        }
+                    },
+                    Some(health_view::Action::FixPatchPrefixes) => match self.library.fix_patch_prefixes() {
+                        Ok(n) => {
+                            if n > 0 {
+                                self.health.set_patch_undo_available(true);
+                                self.conflicts.mark_patch_undo_available();
+                            }
+                            let msg = if n == 0 {
+                                t!("No misplaced prefixes needed renaming")
+                            } else {
+                                tnf!("Fixed {count} misplaced patch prefix", "Fixed {count} misplaced patch prefixes", count = n)
+                            };
+                            self.say(msg, false);
+                            self.health.run_patch_check(&mut self.library).map(Message::Health)
+                        }
+                        Err(e) => {
+                            self.say(e, true);
+                            Task::none()
+                        }
+                    },
+                    Some(health_view::Action::PruneRedundant(entries)) => match self.library.remove_entries(&entries) {
+                        Ok(msg) => {
+                            self.health.set_patch_undo_available(true);
+                            self.conflicts.mark_patch_undo_available();
+                            self.say(msg, false);
+                            self.health.run_patch_check(&mut self.library).map(Message::Health)
+                        }
+                        Err(e) => {
+                            self.say(e, true);
+                            Task::none()
+                        }
+                    },
+                    Some(health_view::Action::RemovePatchFinding { object, file }) => match self.library.remove_merge(object.as_ref(), &file) {
+                        Ok(msg) => {
+                            self.health.set_patch_undo_available(true);
+                            self.conflicts.mark_patch_undo_available();
+                            self.say(msg, false);
+                            self.health.run_patch_check(&mut self.library).map(Message::Health)
+                        }
+                        Err(e) => {
+                            self.say(e, true);
+                            Task::none()
+                        }
+                    },
+                    Some(health_view::Action::UndoPatchChange) => match self.library.restore_latest_backup() {
+                        Ok(msg) => {
+                            self.health.set_patch_undo_available(false);
+                            self.say(msg, false);
+                            self.health.run_patch_check(&mut self.library).map(Message::Health)
+                        }
+                        Err(e) => {
+                            self.say(e, true);
+                            Task::none()
+                        }
+                    },
                     Some(health_view::Action::OpenBehind) => {
                         self.mode = Mode::Conflicts;
                         self.conflicts

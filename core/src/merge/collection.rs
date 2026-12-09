@@ -14,7 +14,7 @@ use std::collections::BTreeMap;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
 
-use super::conflicts::{is_under, walk};
+use super::conflicts::{is_under, vfs_path_key, vfs_paths_equal, walk};
 
 /// Marks a folder as a merged collection, so re-merging may replace it
 /// and nothing else is ever deleted.
@@ -99,7 +99,7 @@ fn other_merges(dir: &Path, name: &str, collection: &str) -> bool {
     merged_zip_name(&dir.join(format!("{name}.zip"))).is_some_and(|s| s.trim() != collection.trim())
 }
 
-/// Lowercased path -> (path as spelled by the winning mod, source file).
+/// VFS path key (exact on Unix, lowercased on Windows) -> (path as spelled by the winning mod, source file).
 type Files = BTreeMap<String, (String, PathBuf)>;
 
 /// Which copy of each file ends up in the merged mod, by relative path,
@@ -113,10 +113,10 @@ fn plan(mods: &[Input]) -> io::Result<(Files, Vec<String>)> {
         // A later `replace_path` makes the game ignore earlier mods' files.
         files.retain(|path, _| !m.replace_path.iter().any(|r| is_under(path, r)));
         for path in found {
-            files.insert(path.to_lowercase(), (path.clone(), m.root.join(&path)));
+            files.insert(vfs_path_key(&path), (path.clone(), m.root.join(&path)));
         }
         for r in &m.replace_path {
-            if !replace_paths.iter().any(|p| p.eq_ignore_ascii_case(r)) {
+            if !replace_paths.iter().any(|p| vfs_paths_equal(p, r)) {
                 replace_paths.push(r.clone());
             }
         }
@@ -466,7 +466,7 @@ mod tests {
             merged,
             Merged {
                 id: "mod/drukhal_merged_my_game.mod".into(),
-                files: 5
+                files: if crate::merge::conflicts::PATHS_CASE_SENSITIVE { 6 } else { 5 }
             }
         );
         let out = user.join("mod/drukhal_merged_my_game");
@@ -476,6 +476,9 @@ mod tests {
             Some("b"),
             "the last copy wins, spelled as it spells it"
         );
+        if crate::merge::conflicts::PATHS_CASE_SENSITIVE {
+            assert_eq!(read("common/buildings/x.txt").as_deref(), Some("a"));
+        }
         assert_eq!(read("common/ethics/e.txt"), None, "dropped by a later replace_path");
         assert_eq!(read("common/ethics/mine.txt").as_deref(), Some("c"));
         assert_eq!(read("flags/colors.txt").as_deref(), Some("a"));
@@ -511,7 +514,7 @@ mod tests {
 
         // As a zip, which replaces the folder, and is read like any zipped mod.
         let merged = write(&user, &user.join("mod"), "My Game!", &mod_name("My Game!", None), "v4.5.*", &mods, Output::Zip).unwrap();
-        assert_eq!(merged.files, 5);
+        assert_eq!(merged.files, if crate::merge::conflicts::PATHS_CASE_SENSITIVE { 6 } else { 5 });
         assert!(!out.exists(), "the folder form is removed");
         let descriptor = crate::mods::Descriptor::parse(&std::fs::read_to_string(user.join(&merged.id)).unwrap()).unwrap();
         assert!(descriptor.is_archive);

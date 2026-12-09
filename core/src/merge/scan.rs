@@ -147,13 +147,13 @@ fn run_inner(
 // Keys for ignored conflicts, stored in the settings' `ignored` set. Kept
 // as the GTK app wrote them, so existing settings still apply.
 pub fn file_key(path: &str) -> String {
-    format!("file:{}", path.to_lowercase())
+    format!("file:{}", conflicts::vfs_path_key(path))
 }
 pub fn object_key(category: &str, key: &str) -> String {
     format!("object:{category}:{key}")
 }
 pub fn files_folder_key(folder: &str) -> String {
-    format!("files-in:{}", folder.to_lowercase())
+    format!("files-in:{}", conflicts::vfs_path_key(folder))
 }
 pub fn objects_folder_key(category: &str) -> String {
     format!("objects-in:{category}")
@@ -170,7 +170,7 @@ pub fn file_folder(path: &str) -> &str {
 }
 
 fn file_conflict_prints_with(analysis: &Analysis, conflict: &FileConflict, hash_file: &mut impl FnMut(&Path) -> Option<String>) -> Vec<Print> {
-    let shippers = analysis.report.shippers.get(&conflict.path.to_lowercase());
+    let shippers = analysis.report.shippers_for(&conflict.path);
     let mut prints = Vec::with_capacity(conflict.mods.len());
     for &pos in &conflict.mods {
         let (Some(id), Some(name), Some(Some(root))) = (analysis.ids.get(pos), analysis.names.get(pos), analysis.roots.get(pos)) else {
@@ -414,7 +414,7 @@ fn diff_conflict_prints(category: Option<&str>, base: &[Print], curr: &[Print], 
             let Some(base_prints) = base_by_mod.get(mod_id) else {
                 return false;
             };
-            sorted_lower_files(base_prints) != sorted_lower_files(&curr_by_mod[mod_id])
+            sorted_files(base_prints) != sorted_files(&curr_by_mod[mod_id])
         });
         if files_moved {
             let base_restricted: Vec<&Print> = base.iter().filter(|p| curr_by_mod.contains_key(p.mod_id.as_str())).collect();
@@ -431,10 +431,10 @@ fn diff_conflict_prints(category: Option<&str>, base: &[Print], curr: &[Print], 
                         continue;
                     };
                     let curr_prints = &curr_by_mod[mod_id];
-                    if sorted_lower_files(base_prints) != sorted_lower_files(curr_prints) {
+                    if sorted_files(base_prints) != sorted_files(curr_prints) {
                         let moved = curr_prints
                             .iter()
-                            .find(|cp| !base_prints.iter().any(|bp| bp.file.eq_ignore_ascii_case(&cp.file)))
+                            .find(|cp| !base_prints.iter().any(|bp| bp.file == cp.file))
                             .unwrap_or(&curr_prints[0]);
                         push_unique(
                             &mut reasons,
@@ -489,8 +489,8 @@ fn make_object_conflict<'a>(category: &str, prints: &[&'a Print], pos_by_id: &Ha
     ))
 }
 
-fn sorted_lower_files(prints: &[&Print]) -> Vec<String> {
-    let mut files: Vec<String> = prints.iter().map(|p| p.file.to_ascii_lowercase()).collect();
+fn sorted_files(prints: &[&Print]) -> Vec<String> {
+    let mut files: Vec<String> = prints.iter().map(|p| p.file.clone()).collect();
     files.sort();
     files
 }
@@ -711,7 +711,8 @@ mod tests {
             &[
                 ("gfx/icon.dds", b"\x00\x01\xffA"),
                 ("gfx/other.dds", b"other-a"),
-                ("interface/Panel.gui", b"gui_a"),
+                ("interface/panel.gui", b"gui_a"),
+                ("interface/CaseOnly.gui", b"case_a"),
             ],
         );
         write_mod_files(
@@ -720,6 +721,7 @@ mod tests {
                 ("gfx/icon.dds", b"\x00\x01\xffB"),
                 ("gfx/other.dds", b"other-b"),
                 ("interface/panel.gui", b"gui_b"),
+                ("interface/caseonly.gui", b"case_b"),
             ],
         );
         write_mod_files(&c, &[("common/traits/00.txt", b"t = {}")]);
@@ -730,10 +732,12 @@ mod tests {
         let ignored: BTreeSet<String> = [icon_key.clone(), panel_key.clone(), other_key.clone()].into();
 
         let a1 = scan_roots(&[("mod/a.mod", "Mod A", a.clone()), ("mod/b.mod", "Mod B", b.clone())]);
+        let has_case_conflict = a1.report.files.iter().any(|f| f.path.eq_ignore_ascii_case("interface/caseonly.gui"));
+        assert_eq!(has_case_conflict, !conflicts::PATHS_CASE_SENSITIVE);
         let baseline = collect_ignored_prints(&a1, &ignored);
         assert!(diff_ignored(&a1, &ignored, &baseline, &baseline).is_empty());
 
-        // Edit an unrelated file and Mod B's binary icon, plus case-variant path in Panel.gui.
+        // Edit an unrelated file and Mod B's binary icon.
         write_mod_files(&a, &[("gfx/unrelated.dds", b"new-unrelated")]);
         write_mod_files(&b, &[("gfx/icon.dds", b"\x00\x01\xffB-v2")]);
         let a2 = scan_roots(&[("mod/a.mod", "Mod A", a.clone()), ("mod/b.mod", "Mod B", b.clone())]);
@@ -741,7 +745,7 @@ mod tests {
         let diff2 = diff_ignored(&a2, &ignored, &baseline, &curr2);
         assert_eq!(diff2.get(&icon_key), Some(&vec!["Mod B changed it".to_owned()]));
         assert!(!diff2.contains_key(&other_key), "unrelated file did not touch other.dds");
-        assert!(!diff2.contains_key(&panel_key), "case-different paths hashed consistently");
+        assert!(!diff2.contains_key(&panel_key), "unchanged panel.gui is quiet");
 
         // Third mod starts shipping gfx/other.dds.
         write_mod_files(&c, &[("gfx/other.dds", b"other-c")]);
@@ -754,8 +758,8 @@ mod tests {
         let diff3 = diff_ignored(&a3, &ignored, &baseline, &curr3);
         assert_eq!(diff3.get(&other_key), Some(&vec!["Mod C now ships this file".to_owned()]));
 
-        // Enabled Mod A removes interface/Panel.gui while Mod B and Mod C still conflict over gfx/other.dds.
-        std::fs::remove_file(a.join("interface/Panel.gui")).unwrap();
+        // Enabled Mod A removes interface/panel.gui while Mod B and Mod C still conflict over gfx/other.dds.
+        std::fs::remove_file(a.join("interface/panel.gui")).unwrap();
         write_mod_files(&c, &[("interface/panel.gui", b"gui_c")]);
         let a4 = scan_roots(&[
             ("mod/a.mod", "Mod A", a.clone()),
@@ -871,6 +875,32 @@ mod tests {
             diff4.get(&farm_key),
             Some(&vec!["Mod A moved it to common/buildings/99_buildings.txt".to_owned()])
         );
+
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn case_only_rename_detects_ascii_winner_flip() {
+        let dir = std::env::temp_dir().join(format!("drukhal-scan-ascii-flip-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let a = dir.join("a");
+        let b = dir.join("b");
+        write_mod_files(&a, &[("common/buildings/zz_override.txt", b"lab = {\n\tcost = 100\n}\n")]);
+        write_mod_files(&b, &[("common/buildings/a_vanilla.txt", b"lab = {\n\tcost = 200\n}\n")]);
+
+        let lab_key = object_key("common/buildings", "lab");
+        let ignored: BTreeSet<String> = [lab_key.clone()].into();
+        let a1 = scan_roots(&[("mod/a.mod", "Mod A", a.clone()), ("mod/b.mod", "Mod B", b.clone())]);
+        let baseline = collect_ignored_prints(&a1, &ignored);
+
+        // Renaming `zz_override.txt` -> `ZZ_override.txt` moves it before `a_vanilla.txt` in ASCII order,
+        // flipping the LIOS winner from Mod A to Mod B!
+        std::fs::remove_file(a.join("common/buildings/zz_override.txt")).unwrap();
+        write_mod_files(&a, &[("common/buildings/ZZ_override.txt", b"lab = {\n\tcost = 100\n}\n")]);
+        let a2 = scan_roots(&[("mod/a.mod", "Mod A", a.clone()), ("mod/b.mod", "Mod B", b.clone())]);
+        let curr2 = collect_ignored_prints(&a2, &ignored);
+        let diff = diff_ignored(&a2, &ignored, &baseline, &curr2);
+        assert_eq!(diff.get(&lab_key), Some(&vec!["Mod A moved it to common/buildings/ZZ_override.txt".to_owned()]));
 
         std::fs::remove_dir_all(&dir).unwrap();
     }

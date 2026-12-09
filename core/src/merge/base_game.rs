@@ -177,7 +177,12 @@ fn collect(game_dir: &Path, version: &str) -> Taken {
                     continue;
                 };
                 let name = file.strip_prefix("common/inline_scripts/").unwrap_or(&file);
-                let name = name.strip_suffix(".txt").or_else(|| name.strip_suffix(".TXT")).unwrap_or(name).to_owned();
+                let name = if conflicts::PATHS_CASE_SENSITIVE {
+                    name.strip_suffix(".txt").unwrap_or(name)
+                } else {
+                    name.strip_suffix(".txt").or_else(|| name.strip_suffix(".TXT")).unwrap_or(name)
+                }
+                .to_owned();
                 let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned();
                 objects.entry(id("common/inline_scripts", &name)).or_insert(Saved { file, text });
                 read += 1;
@@ -361,7 +366,7 @@ pub fn behind_counting(
         // same path replaces the game's file completely.
         let game_file = now.unwrap_or(was).file.clone();
         let mut all = Vec::new();
-        if !definitions.iter().any(|d| d.file.eq_ignore_ascii_case(&game_file)) {
+        if !definitions.iter().any(|d| conflicts::vfs_paths_equal(&d.file, &game_file)) {
             all.push(Definition {
                 mod_position: 0,
                 file: game_file,
@@ -964,7 +969,7 @@ mod tests {
                 "listed: a mod's copy is the one used and differs from the new game".to_owned()
             } else {
                 let mut all = Vec::new();
-                if !definitions.iter().any(|d| d.file.eq_ignore_ascii_case(&game_file)) {
+                if !definitions.iter().any(|d| conflicts::vfs_paths_equal(&d.file, &game_file)) {
                     all.push(Definition {
                         mod_position: 0,
                         file: game_file.clone(),

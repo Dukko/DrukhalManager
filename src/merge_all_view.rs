@@ -1178,7 +1178,10 @@ fn input(analysis: &Analysis, library: &Library, pick: Pick) -> Option<Input> {
         }
         Pick::File(i) => {
             let file = analysis.report.files.get(i)?;
-            let stale = library.stale.iter().any(|s| s.object.is_none() && s.path.eq_ignore_ascii_case(&file.path));
+            let stale = library
+                .stale
+                .iter()
+                .any(|s| s.object.is_none() && conflicts::vfs_paths_equal(&s.path, &file.path));
             let origins = file
                 .mods
                 .iter()

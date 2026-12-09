@@ -67,6 +67,7 @@ impl State {
             (View::Behind, _) => self.behind.view(library, p).map(Message::Behind),
             (View::Order, _) => self.order.view(library, p).map(Message::Order),
             (View::Script, _) => self.script.view(library, p).map(Message::Script),
+            (View::Patches, _) => self.patches(library, p),
             (_, None) => placeholder(
                 p,
                 if self.scanning { t!("Scanning your mods…") } else { t!("Not scanned yet") },
@@ -77,7 +78,6 @@ impl State {
                 },
             ),
             (View::Ignored, Some(_)) => self.ignored(library, p),
-            (View::Patches, Some(_)) => self.patches(library, p),
             (View::Lookup, Some(a)) => self.lookup_view(p, a),
             (View::Queue, Some(a)) => row![self.queue_pane(library, p, a), self.detail(library, p, a)].spacing(12).into(),
         };
@@ -2164,7 +2164,7 @@ impl State {
             library
                 .stale
                 .iter()
-                .position(|s| s.object.as_ref() == object && (object.is_some() || s.path.eq_ignore_ascii_case(path)))
+                .position(|s| s.object.as_ref() == object && (object.is_some() || conflicts::vfs_paths_equal(&s.path, path)))
         };
         let rank_of = move |object: Option<&(String, String)>, path: &str| -> u8 {
             match stale_of(object, path) {
@@ -3021,7 +3021,10 @@ fn stale_index(library: &Library, analysis: Option<&Analysis>, item: Item) -> Op
         }
         Item::File(i) => {
             let file = a.report.files.get(i)?;
-            library.stale.iter().position(|s| s.object.is_none() && s.path.eq_ignore_ascii_case(&file.path))
+            library
+                .stale
+                .iter()
+                .position(|s| s.object.is_none() && conflicts::vfs_paths_equal(&s.path, &file.path))
         }
     }
 }

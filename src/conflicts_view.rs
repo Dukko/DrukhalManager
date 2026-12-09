@@ -1027,6 +1027,32 @@ impl State {
         if self.stale(library) { self.scan(library) } else { self.load_tool(library) }
     }
 
+    /// Switches to the Patch view filtered to outdated merges.
+    pub fn open_patch_outdated(&mut self, library: &mut Library) -> Task<Message> {
+        self.patch_filter = PatchFilter::Outdated;
+        self.patch_search.clear();
+        self.patch_peek = None;
+        self.open_view(library, View::Patches)
+    }
+
+    /// Switches to the Patch view focused and peeking at a specific patch entry.
+    pub fn open_patch_entry(&mut self, library: &mut Library, object: Option<(String, String)>, file: String) -> Task<Message> {
+        self.patch_filter = PatchFilter::All;
+        self.patch_search = object.as_ref().map(|(_, k)| k.clone()).unwrap_or_else(|| file.clone());
+        self.patch_up_to_date_open = true;
+        let id = match object {
+            Some((c, k)) => PatchEntryId::Object(c, k, file),
+            None => PatchEntryId::File(file),
+        };
+        self.patch_focus = Some(id.clone());
+        self.patch_peek = Some(id);
+        self.open_view(library, View::Patches)
+    }
+
+    pub fn mark_patch_undo_available(&mut self) {
+        self.patch_undo_available = true;
+    }
+
     /// Whether the last scan no longer describes the load order.
     pub fn stale(&self, library: &Library) -> bool {
         !self.scanning && self.analysis.as_ref().is_none_or(|a| a.revision != library.state.revision)
@@ -2187,33 +2213,45 @@ impl State {
                 }
                 Task::none()
             }
-            Message::OpenMerge(object, path) => {
-                let Some(a) = self.analysis.clone() else { return (Task::none(), None) };
-                let item = match &object {
-                    Some((category, key)) => a.report.objects.iter().position(|c| &c.category == category && &c.key == key).map(Item::Object),
-                    None => a.report.files.iter().position(|f| f.path.eq_ignore_ascii_case(&path)).map(Item::File),
-                };
-                match item {
-                    Some(item) => {
-                        self.view = View::Queue;
-                        self.filter = Filter::All;
-                        self.mod_filter = None;
-                        self.search.clear();
-                        self.regroup();
-                        if !self.queue.contains(&item) {
-                            notice = Some((t!("This conflict is ignored; it's shown anyway"), false));
+            Message::OpenMerge(object, path) => match self.analysis.clone() {
+                None => {
+                    notice = Some((
+                        if self.scanning {
+                            t!("Scanning conflicts… try again once the scan finishes")
+                        } else {
+                            t!("Scan the load order first")
+                        },
+                        false,
+                    ));
+                    Task::none()
+                }
+                Some(a) => {
+                    let item = match &object {
+                        Some((category, key)) => a.report.objects.iter().position(|c| &c.category == category && &c.key == key).map(Item::Object),
+                        None => a.report.files.iter().position(|f| f.path.eq_ignore_ascii_case(&path)).map(Item::File),
+                    };
+                    match item {
+                        Some(item) => {
+                            self.view = View::Queue;
+                            self.filter = Filter::All;
+                            self.mod_filter = None;
+                            self.search.clear();
+                            self.regroup();
+                            if !self.queue.contains(&item) {
+                                notice = Some((t!("This conflict is ignored; it's shown anyway"), false));
+                            }
+                            self.select(library, item)
                         }
-                        self.select(library, item)
-                    }
-                    None => {
-                        notice = Some((
-                            t!("Its mods don't conflict over it any more. Remove it from the patch, or enable them and rescan."),
-                            true,
-                        ));
-                        Task::none()
+                        None => {
+                            notice = Some((
+                                t!("Its mods don't conflict over it any more. Remove it from the patch, or enable them and rescan."),
+                                true,
+                            ));
+                            Task::none()
+                        }
                     }
                 }
-            }
+            },
         };
         (task, notice)
     }

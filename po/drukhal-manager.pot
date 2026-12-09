@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 4.1.0\n"
+"Project-Id-Version: DrukhalManager 4.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-08 20:41+0000\n"
+"POT-Creation-Date: 2026-12-09 14:20+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -40,7 +40,7 @@ msgid "Do not embed credentials in the AI base URL."
 msgstr ""
 
 #: core/src/merge/ai/transport.rs
-msgid "Remote AI endpoints must use https:// (plain http:// is only allowed for localhost)."
+msgid "Remote AI endpoints must use https:// (plain http:// is only allowed for localhost and Tailscale)."
 msgstr ""
 
 #: core/src/merge/ai/transport.rs
@@ -110,10 +110,6 @@ msgstr ""
 
 #: core/src/merge/external.rs
 msgid "No merge tool is set"
-msgstr ""
-
-#: core/src/merge/file_merge.rs core/src/merge/validate.rs
-msgid "A localisation merge must be a single line starting with `{name}:`"
 msgstr ""
 
 #: core/src/merge/file_merge.rs core/src/merge/validate.rs core/src/merge/validate.rs
@@ -260,6 +256,14 @@ msgstr ""
 msgid "{name} includes all changes from the other mods"
 msgstr ""
 
+#: core/src/merge/validate.rs core/src/merge/validate.rs
+msgid "Localisation key `{got}` has wrong capitalisation (expected `{name}`)"
+msgstr ""
+
+#: core/src/merge/validate.rs core/src/merge/validate.rs
+msgid "A localisation merge must be a single line starting with `{name}:`"
+msgstr ""
+
 #: core/src/merge/validate.rs
 msgid "The merged script must define `{key}`"
 msgstr ""
@@ -268,8 +272,16 @@ msgstr ""
 msgid "Invalid child block `{param} = {{ ... }}` inside scripted effect/trigger `{effect}` near line {line}"
 msgstr ""
 
+#: core/src/merge/validate.rs core/src/merge/validate.rs
+msgid "Parameter `{param}` in `{effect}` has wrong capitalisation (expected `{expected}`)"
+msgstr ""
+
 #: core/src/merge/validate.rs
 msgid "The merged script is empty"
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "Localisation file `{path}` has wrong language suffix capitalisation (expected lowercase `_l_<language>.yml`)"
 msgstr ""
 
 #: core/src/merge/validate.rs
@@ -278,6 +290,10 @@ msgstr ""
 
 #: core/src/merge/validate.rs
 msgid "The merged script is missing {depth} closing brace `}}`"
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "Localisation color code `§{got}` has wrong capitalisation (expected `§{expected}`)"
 msgstr ""
 
 #: core/src/merge/validate.rs
@@ -294,6 +310,18 @@ msgstr ""
 
 #: core/src/merge/validate.rs
 msgid "Unknown or misplaced script names introduced: {names}"
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "Identifier `{got}` has wrong capitalisation (expected `{expected}`)"
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "Key `{got}` has wrong capitalisation (expected `{expected}`)"
+msgstr ""
+
+#: core/src/merge/validate.rs
+msgid "Macro parameter `{got}` has wrong capitalisation (expected `{expected}`)"
 msgstr ""
 
 #: core/src/merge/validate.rs
@@ -998,7 +1026,7 @@ msgstr ""
 msgid "In patch"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/logs_view.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/health_view.rs src/logs_view.rs
 msgid "Open"
 msgstr ""
 
@@ -2098,7 +2126,7 @@ msgstr ""
 msgid "Open on the Steam Workshop to subscribe"
 msgstr ""
 
-#: src/collections_view.rs src/conflicts_view/views.rs src/housekeeping_view.rs
+#: src/collections_view.rs src/conflicts_view/views.rs src/health_view.rs src/housekeeping_view.rs
 msgid "Remove"
 msgstr ""
 
@@ -2298,7 +2326,7 @@ msgid_plural "{count} patches for your enabled mods have not been updated within
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
+#: src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/health_view.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
 msgid "Undo"
 msgstr ""
 
@@ -3014,7 +3042,7 @@ msgstr ""
 msgid "building_research_lab_1, tech_lasers, l_english:…"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/library.rs
+#: src/conflicts_view/views.rs src/library.rs src/library.rs src/library.rs src/main.rs
 msgid "No merged patch yet"
 msgstr ""
 
@@ -3094,7 +3122,7 @@ msgstr ""
 msgid "Clear"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/health_view.rs
 msgid "All ({count})"
 msgstr ""
 
@@ -3337,6 +3365,14 @@ msgid "Merged {count} simple conflict into the patch"
 msgid_plural "Merged {count} simple conflicts into the patch"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/conflicts_view.rs
+msgid "Scanning conflicts… try again once the scan finishes"
+msgstr ""
+
+#: src/conflicts_view.rs src/main.rs
+msgid "Scan the load order first"
+msgstr ""
 
 #: src/conflicts_view.rs
 msgid "This conflict is ignored; it's shown anyway"
@@ -3853,7 +3889,7 @@ msgstr ""
 msgid "Files the game will misread, and mods that couldn't be scanned"
 msgstr ""
 
-#: src/fix_view.rs src/mods_view.rs
+#: src/fix_view.rs src/health_view.rs src/health_view.rs src/mods_view.rs
 msgid "Open Folder"
 msgstr ""
 
@@ -4147,7 +4183,7 @@ msgid_plural "{count} saved merges are out of date after mod updates."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/health_view.rs
+#: src/health_view.rs src/health_view.rs src/health_view.rs
 msgid "Review Patch"
 msgstr ""
 
@@ -4248,12 +4284,20 @@ msgid "No merged patch folder on disk yet."
 msgstr ""
 
 #: src/health_view.rs
-msgid "Checked {files} files and {merges} merges: zero brace errors, duplicates, or stale prints; patch is pinned last."
-msgstr ""
+msgid "{count} structural issue found"
+msgid_plural "{count} structural issues found"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/health_view.rs
-msgid "{count} structural issue found · {order}"
-msgid_plural "{count} structural issues found · {order}"
+msgid "{count} redundant merge"
+msgid_plural "{count} redundant merges"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/health_view.rs
+msgid "{count} single-mod override"
+msgid_plural "{count} single-mod overrides"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -4264,6 +4308,44 @@ msgstr ""
 #: src/health_view.rs
 msgid "patch not pinned last"
 msgstr ""
+
+#: src/health_view.rs
+msgid "No structural errors, but the patch is not pinned last in load order"
+msgstr ""
+
+#: src/health_view.rs
+msgid "{count} redundant merge can be pruned"
+msgid_plural "{count} redundant merges can be pruned"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/health_view.rs
+msgid "{count} single-mod override kept"
+msgid_plural "{count} single-mod overrides kept"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/health_view.rs
+msgid "{count} merge already wins without the patch and can be pruned"
+msgid_plural "{count} merges already win without the patch and can be pruned"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/health_view.rs src/health_view.rs
+msgid "{count} single-mod override kept to win load order"
+msgid_plural "{count} single-mod overrides kept to win load order"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/health_view.rs
+msgid "Checked {files} files and {merges} merges: zero errors, duplicates, or stale prints; patch is pinned last."
+msgstr ""
+
+#: src/health_view.rs
+msgid "Checked {files} files and {merges} merges: patch healthy and pinned last · {count} single-mod override kept for load order."
+msgid_plural "Checked {files} files and {merges} merges: patch healthy and pinned last · {count} single-mod overrides kept for load order."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/health_view.rs
 msgid "Validation failed: {error}"
@@ -4277,6 +4359,22 @@ msgstr ""
 msgid "Patch is not last in load order. Run Health Check to inspect structural integrity."
 msgstr ""
 
+#: src/health_view.rs src/health_view.rs
+msgid "Pin Patch Last"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Fix Prefixes"
+msgstr ""
+
+#: src/health_view.rs src/health_view.rs
+msgid "Prune Redundant ({count})"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Review Stale Merges"
+msgstr ""
+
 #: src/health_view.rs
 msgid "Hide details ▴"
 msgstr ""
@@ -4286,11 +4384,43 @@ msgid "Details ▾"
 msgstr ""
 
 #: src/health_view.rs
+msgid "Hide overrides ▴"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Overrides ({count}) ▾"
+msgstr ""
+
+#: src/health_view.rs
 msgid "Verify Patch Health"
 msgstr ""
 
 #: src/health_view.rs
 msgid "Not pinned last"
+msgstr ""
+
+#: src/health_view.rs
+msgid "These single-mod copies are kept so the chosen mod beats another mod in load order. No action is needed."
+msgstr ""
+
+#: src/health_view.rs
+msgid "Fix Prefixes ({count})"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Review Stale Merges ({count})"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Open Patch Folder"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Show all ({total}) · {hidden} more"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Open File"
 msgstr ""
 
 #: src/health_view.rs
@@ -4372,11 +4502,59 @@ msgid "Load order prefix"
 msgstr ""
 
 #: src/health_view.rs
+msgid "Stale source"
+msgstr ""
+
+#: src/health_view.rs
 msgid "Redundant merge"
 msgstr ""
 
 #: src/health_view.rs
-msgid "Stale source"
+msgid "Override"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Defined in multiple patch files: {files}"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Filename prefix won't sort properly in {category} (expected {prefix})."
+msgstr ""
+
+#: src/health_view.rs
+msgid "Saved before source tracking; open in Patch to keep or re-merge."
+msgstr ""
+
+#: src/health_view.rs
+msgid "Source mod “{mod_name}” ({id}) is disabled or not installed."
+msgstr ""
+
+#: src/health_view.rs
+msgid "“{mod_name}” no longer defines {key} in {source_file}."
+msgstr ""
+
+#: src/health_view.rs
+msgid "“{mod_name}” no longer ships {source_file}."
+msgstr ""
+
+#: src/health_view.rs
+msgid "“{mod_name}” ({source_file}) changed since this merge was saved."
+msgstr ""
+
+#: src/health_view.rs
+msgid "Matches “{mod_name}” ({source_file}), which already wins load order without this patch entry."
+msgstr ""
+
+#: src/health_view.rs
+msgid "Matches “{mod_name}” ({source_file}), which already wins load order (review stale source before removing)."
+msgstr ""
+
+#: src/health_view.rs
+msgid "Keeps “{mod_name}” ({source_file}) active over earlier/later load order."
+msgstr ""
+
+#: src/health_view.rs
+msgid "Keeps “{mod_name}” ({source_file}) winning over “{other}” in load order."
 msgstr ""
 
 #: src/health_view.rs
@@ -4913,7 +5091,7 @@ msgid_plural "shows {count} conflicts again"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/library.rs src/library.rs src/library.rs
+#: src/library.rs src/library.rs src/library.rs src/library.rs
 msgid "The merged patch is moving…"
 msgstr ""
 
@@ -4963,6 +5141,18 @@ msgstr ""
 
 #: src/library.rs src/library.rs src/library.rs src/library.rs
 msgid "Could not start Stellaris: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "Pinned “{name}” last in load order"
+msgstr ""
+
+#: src/library.rs
+msgid "Could not open the merged patch: {error}"
+msgstr ""
+
+#: src/library.rs
+msgid "Could not rename patch files: {error}"
 msgstr ""
 
 #: src/library.rs
@@ -7571,11 +7761,29 @@ msgid "Saved collection snapshot “{name}”"
 msgstr ""
 
 #: src/main.rs
-msgid "No file the game will misread was found"
+msgid "Cannot open a path outside the merged patch folder"
 msgstr ""
 
 #: src/main.rs
-msgid "Scan the load order first"
+msgid "Could not open {file}: {error}"
+msgstr ""
+
+#: src/main.rs
+msgid "Could not open the patch folder: {error}"
+msgstr ""
+
+#: src/main.rs
+msgid "No misplaced prefixes needed renaming"
+msgstr ""
+
+#: src/main.rs
+msgid "Fixed {count} misplaced patch prefix"
+msgid_plural "Fixed {count} misplaced patch prefixes"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/main.rs
+msgid "No file the game will misread was found"
 msgstr ""
 
 #: src/main.rs

@@ -395,4 +395,16 @@ mod tests {
         // With replace_path, vanilla is ignored so A vs B is a real conflict.
         assert_eq!(resolve_for("common/buildings", Some(&v), &[a, b], true), None);
     }
+
+    #[test]
+    fn superset_resolution_respects_identifier_case() {
+        let v = src("Vanilla", "fx = { cost = 100 }");
+        let a = src("Mod A", "fx = { cost = 50 has_country_flag = MyFlag }");
+        let b = src("Mod B", "fx = { cost = 50 has_country_flag = myflag tier = 2 }");
+        assert_eq!(
+            resolve_for("common/buildings", Some(&v), &[a, b], false),
+            None,
+            "myflag must not be treated as a superset of MyFlag"
+        );
+    }
 }

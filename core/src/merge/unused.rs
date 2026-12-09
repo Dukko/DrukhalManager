@@ -180,9 +180,13 @@ mod tests {
     #[cfg_attr(windows, ignore = "a case-insensitive filesystem holds one file for both names")]
     fn counts_case_variant_paths_of_one_mod_each_when_replaced() {
         let a = vec![("gfx/A.dds", "a1"), ("gfx/a.dds", "a2")];
-        let b = vec![("gfx/a.dds", "b")];
+        let b_one = vec![("gfx/a.dds", "b")];
+        // On Unix, gfx/A.dds is a distinct path, so replacing only gfx/a.dds leaves A unused-free.
+        assert!(run("case-replaced-one", &[a.clone(), b_one], &[], &[], &[]).is_empty());
+        // Replacing both case-variant paths leaves Mod 0 completely shadowed.
+        let b_both = vec![("gfx/A.dds", "b1"), ("gfx/a.dds", "b2")];
         assert_eq!(
-            run("case-replaced", &[a, b], &[], &[], &[]),
+            run("case-replaced-both", &[a, b_both], &[], &[], &[]),
             vec![Unused {
                 mod_position: 0,
                 by: vec![(1, 2)]

@@ -39,6 +39,11 @@
 * `add_building = <key>` now picks the zone with a free slot and the highest `ai_priority`; capital buildings go to the government zone; queued constructions and zones replaced by queued swaps are skipped; if no zone has room it adds one district; the block form falls back to `<key>` and logs; a district/zone that cannot hold the building logs an error; a negative `ai_priority` logs an error and counts as 0. Accepts optional `district` and `zone`.
 * Docked hull/armor repair speed is now hull/armor regen speed and multiplies regeneration instead of adding a flat amount; old `ship_hull_regen_*` and `ship_armor_regen_*` values may need rebalancing.
 * Pop faction `name`, `desc`, `icon` and `visual_ethic` now live in `swappable_data.default`; move old top-level values there.
+* `create_starbase` logs an error and creates nothing when passed a mobile starbase size (such as a Juggernaut or Arkship); use `create_ship` instead. Country type `custom_starbase` and megastructure starbase levels also reject mobile starbase sizes with an error.
+* `can_demolish` on buildings accepts a trigger block in colony scope (e.g. `can_demolish = { owner? = { ... } }`) in addition to `yes`/`no`; `add_building` checks `can_demolish` when clearing a full government zone.
+* `additional_ai_weight` on buildings, districts, and zones accepts a script value in colony scope (e.g. `value:my_script_value`) in addition to static numbers.
+* `check_variable_arithmetic` without a `which` operand now starts from `0` instead of `1`.
+* `count_species_on_council` now includes the ruler and accepts standard comparison operators (`<=>`).
 
 ## Pop Group Rework Patterns
 
@@ -65,3 +70,12 @@ every_owned_pop_group = {
 | Megastructures | `modules`, host-planet modifiers, and a `fromfrom` megastructure scope in `on_dismantle_complete` |
 | Triggered modifiers | `should_mult_desc`, `show_potential_if_true`, `mult`; `triggered_planet_modifier` on councilor positions; triggered planet/country modifiers for civics and origins |
 | Other | variables can use targets in names (`variable@this`); timed flag effects accept `random`; `add_building` accepts optional `district`/`zone`; seven AI market defines; eight leader-post game rules |
+
+## Other 4.6.2 additions
+
+| Area | New in 4.6.2 |
+| --- | --- |
+| Effects | `change_government` accepts `add_civic = <key>` (with optional `authority = <key>`; keeps existing civics, drops removable conflicting civics and lowest AI-weighted removable civics while over budget; cannot combine with `civics`, random authority, or `remove_invalid_civics`); `switch_to_ideology = { from = <ideology> to = <ideology> amount/percentage = ... }`; `convert_to_ideology` accepts `percentage = <0-1>`; `every_ideological_rival_country`, `random_ideological_rival_country`, `ordered_ideological_rival_country` |
+| Triggers | `has_free_slot_for_building = <building>` (colony scope, normal owner type buildings only); `has_pop_category = yes/no` (pop group scope); `any_ideological_rival_country`, `count_ideological_rival_country`; `combined_emitter_reach_score = { ideology = <ideology> limit = { ... } value = <value> }`; `is_under_colonization = no` works again on uncolonized planets |
+| Government requirements | `country_trigger = { ... }` (country scope), `show_if_trigger_false = no`, and `show_trigger_if_true = no` on requirement blocks (in an `OR` containing a `country_trigger` block, put each sibling option in its own `AND` block); `show_if_met = no` and `show_at_empire_creation = no` on requirement lists |
+| Data & Defines | `on_forced_species_integration` (`common/on_actions`); `prevents_army_landing = yes/no` on starbase levels (`common/starbase_levels`, default `yes`); `require_usable_edict = yes` on AI budgets (`common/ai_budget`); defines `NGameplay.AUTO_SELL_SURPLUS_POLICY_FLAG`, `NGameplay.FORCE_OF_WILL_UNIFICATION_WAR`, `NAI.AI_MARKET_BUY_PRIORITY_MONTHS_OF_COVER`, `NAI.AI_MARKET_PLAN_SURPLUS_SHARE`, `NAI.AI_MARKET_SURPLUS_BUY_STEPS`, `NAI.AI_MARKET_SURPLUS_CURRENCY_FULFILLMENT` |

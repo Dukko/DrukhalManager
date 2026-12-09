@@ -42,7 +42,7 @@ pub struct Report {
     /// How many files the scan read from each mod, by scanned position;
     /// 0 for skipped mods.
     pub shipped: Vec<usize>,
-    /// Every file the scan read, by lowercased relative path, with the mods
+    /// Every file the scan read, by `vfs_path_key(path)`, with the mods
     /// that ship it in load order and the path as spelled in each mod.
     pub shippers: BTreeMap<String, Vec<(usize, String)>>,
     /// For each scanned mod, by scanned position, how many of its files each
@@ -159,40 +159,64 @@ impl Reason {
 /// Folders where the game keeps the first definition of an object it
 /// reads rather than the last (FIOS = first in, only served), tagged
 /// with the Stellaris version checked.
-/// Verified against the Stellaris v4.6.1 binary loaders (`stellaris`).
+/// Verified against the Stellaris v4.6.2 binary loaders (`stellaris`).
 const FIOS_RULES: &[(&str, &str)] = &[
-    ("4.6.1", "common/component_sets"),
-    ("4.6.1", "common/component_templates"),
-    ("4.6.1", "common/global_ship_designs"),
-    ("4.6.1", "common/scripted_variables"),
-    ("4.6.1", "common/section_templates"),
-    ("4.6.1", "common/solar_system_initializers"),
-    ("4.6.1", "common/special_projects"),
-    ("4.6.1", "events"),
+    ("4.6.2", "common/component_sets"),
+    ("4.6.2", "common/component_templates"),
+    ("4.6.2", "common/global_ship_designs"),
+    ("4.6.2", "common/scripted_variables"),
+    ("4.6.2", "common/section_templates"),
+    ("4.6.2", "common/solar_system_initializers"),
+    ("4.6.2", "common/special_projects"),
+    ("4.6.2", "events"),
 ];
+
+/// Whether relative game/mod VFS paths are compared case-sensitively.
+/// Linux and standard macOS volumes are case-sensitive; Windows is not.
+pub const PATHS_CASE_SENSITIVE: bool = cfg!(not(windows));
+
+/// Normalized VFS lookup key for `path`: exact case on Unix, lowercased on
+/// Windows.
+pub fn vfs_path_key(path: &str) -> String {
+    if PATHS_CASE_SENSITIVE { path.to_owned() } else { path.to_ascii_lowercase() }
+}
+
+/// Whether two VFS relative paths refer to the same file on this OS.
+pub fn vfs_paths_equal(a: &str, b: &str) -> bool {
+    if PATHS_CASE_SENSITIVE { a == b } else { a.eq_ignore_ascii_case(b) }
+}
+
+/// File stem for FIOS/LIOS folder sorting: strips directory prefix and final
+/// extension without changing letter case, matching Stellaris's ASCII byte
+/// sort (`A-Z` < `_` < `a-z` even on Windows).
+pub fn file_stem(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.rsplit_once('.').map_or(name, |(stem, _)| stem)
+}
 
 /// Whether objects in `category` follow first-in-only-served rules.
 pub fn is_fios(category: &str) -> bool {
-    FIOS_RULES.iter().any(|(_, f)| category.eq_ignore_ascii_case(f) || is_under(category, f))
+    FIOS_RULES.iter().any(|(_, f)| vfs_paths_equal(category, f) || is_under(category, f))
 }
 
 /// Whether `category` is the game's defines folder, whose keys are the single
 /// assignments inside blocks like `NGameplay = { ... }`.
 pub fn is_defines(category: &str) -> bool {
-    category.eq_ignore_ascii_case("common/defines") || is_under(category, "common/defines")
+    vfs_paths_equal(category, "common/defines") || is_under(category, "common/defines")
 }
 
 impl Report {
+    /// Load positions and original spellings of every mod shipping `path`.
+    pub fn shippers_for(&self, path: &str) -> Option<&[(usize, String)]> {
+        self.shippers.get(&vfs_path_key(path)).map(Vec::as_slice)
+    }
+
     /// Load positions of mods whose `replace_path` covers `category`.
     pub fn replace_path_mods(&self, category: &str) -> Vec<usize> {
         self.replace_paths
             .iter()
             .enumerate()
-            .filter(|(_, paths)| {
-                paths
-                    .iter()
-                    .any(|r| r.trim_matches('/').eq_ignore_ascii_case(category) || is_under(category, r))
-            })
+            .filter(|(_, paths)| paths.iter().any(|r| vfs_paths_equal(r.trim_matches('/'), category) || is_under(category, r)))
             .map(|(pos, _)| pos)
             .collect()
     }
@@ -200,20 +224,18 @@ impl Report {
 
 impl ObjectConflict {
     /// The definition the game uses, as an index into `definitions`, and
-    /// why. The game reads a folder's files sorted by name (case-insensitively),
-    /// whichever mod they come from; same-named files in different paths are
-    /// decided by load order, while identical relative paths shadow earlier
-    /// mods' copies at the VFS layer so the later mod's file is the one read.
+    /// why. Stellaris sorts a folder's file stems in ASCII byte order even on
+    /// Windows (`A-Z` before `_` before `a-z`), whichever mod they come from;
+    /// same-named stems in different paths are decided by load order, while
+    /// identical relative paths shadow earlier mods' copies at the VFS layer
+    /// (case-sensitively on Linux/macOS, case-insensitively on Windows) so the
+    /// later mod's file is the one read.
     pub fn winner(&self) -> Option<(usize, Reason)> {
         let fios = is_fios(&self.category);
-        fn stem(d: &Definition) -> String {
-            let name = d.file.rsplit('/').next().unwrap_or(&d.file);
-            name.rsplit_once('.').map_or(name, |(stem, _)| stem).to_ascii_lowercase()
-        }
         let mut candidates: Vec<usize> = (0..self.definitions.len()).collect();
         let mut replaced = false;
         if self.category == "localisation" {
-            let in_replace = |d: &Definition| d.file.split('/').rev().skip(1).any(|part| part.eq_ignore_ascii_case("replace"));
+            let in_replace = |d: &Definition| d.file.split('/').rev().skip(1).any(|part| vfs_paths_equal(part, "replace"));
             let replacing: Vec<usize> = candidates.iter().copied().filter(|&i| in_replace(&self.definitions[i])).collect();
             if !replacing.is_empty() && replacing.len() < candidates.len() {
                 candidates = replacing;
@@ -229,11 +251,11 @@ impl ObjectConflict {
             if file.is_empty() {
                 continue;
             }
-            let lower = file.to_ascii_lowercase();
+            let key = vfs_path_key(file);
             let pos = self.definitions[i].mod_position;
-            path_mods.entry(lower.clone()).or_default().insert(pos);
+            path_mods.entry(key.clone()).or_default().insert(pos);
             latest_for_path
-                .entry(lower)
+                .entry(key)
                 .and_modify(|best| {
                     if (pos, i) > (best.1, best.0) {
                         *best = (i, pos);
@@ -246,11 +268,11 @@ impl ObjectConflict {
             .into_iter()
             .filter(|&i| {
                 let file = &self.definitions[i].file;
-                file.is_empty() || latest_for_path.get(&file.to_ascii_lowercase()).is_some_and(|&(best_idx, _)| best_idx == i)
+                file.is_empty() || latest_for_path.get(&vfs_path_key(file)).is_some_and(|&(best_idx, _)| best_idx == i)
             })
             .collect();
-        // By file name, then load position.
-        let key = |i: usize| (stem(&self.definitions[i]), self.definitions[i].mod_position);
+        // By ASCII file stem, then load position.
+        let key = |i: usize| (file_stem(&self.definitions[i].file), self.definitions[i].mod_position);
         let best = if fios {
             surviving.iter().copied().min_by(|&a, &b| key(a).cmp(&key(b)))?
         } else {
@@ -259,9 +281,9 @@ impl ObjectConflict {
         let w = &self.definitions[best];
         let tied_different_path = surviving.iter().any(|&i| {
             let d = &self.definitions[i];
-            d.mod_position != w.mod_position && stem(d) == stem(w)
+            d.mod_position != w.mod_position && file_stem(&d.file) == file_stem(&w.file)
         });
-        let vfs_replaced = !w.file.is_empty() && shadowed_paths.contains(&w.file.to_ascii_lowercase());
+        let vfs_replaced = !w.file.is_empty() && shadowed_paths.contains(&vfs_path_key(&w.file));
         let reason = if tied_different_path {
             Reason::LoadOrder
         } else if surviving.len() == 1 && vfs_replaced {
@@ -383,14 +405,14 @@ pub const LANGUAGES: &[(&str, &str)] = &[
 ];
 
 /// The language a localisation file is for, from its `_l_<language>.yml`
-/// name, if it's one the game knows.
+/// name (strictly case-sensitive, as Stellaris requires).
 pub fn file_language(path: &str) -> Option<&'static str> {
-    let name = path.rsplit('/').next()?.to_lowercase();
+    let name = path.rsplit('/').next()?;
     let stem = name.strip_suffix(".yml")?;
     LANGUAGES
         .iter()
         .map(|(id, _)| *id)
-        .find(|id| stem.strip_suffix(id).is_some_and(|rest| rest.ends_with("l_")))
+        .find(|id| stem.strip_suffix(id).is_some_and(|rest| rest == "l_" || rest.ends_with("_l_")))
 }
 
 /// Whether the scan reads `path`, given the languages it reads (`None` for
@@ -399,11 +421,15 @@ fn reads(path: &str, languages: Option<&BTreeSet<String>>) -> bool {
     let Some(languages) = languages else {
         return true;
     };
-    let lower = path.to_lowercase();
-    if !(lower.starts_with("localisation/") || lower.starts_with("localization/")) {
+    if !(is_under(path, "localisation") || is_under(path, "localization")) {
         return true;
     }
-    !lower.ends_with(".yml") || file_language(path).is_none_or(|l| languages.contains(l))
+    let is_yml = if PATHS_CASE_SENSITIVE {
+        path.ends_with(".yml")
+    } else {
+        path.to_ascii_lowercase().ends_with(".yml")
+    };
+    !is_yml || file_language(path).is_none_or(|l| languages.contains(l))
 }
 
 /// Folders whose objects the game merges rather than overrides.
@@ -438,7 +464,7 @@ pub const ADDITIVE_BLOCKS: &[(&str, &str)] = &[("common/governments/authorities"
 pub fn is_addition(category: &str, body: &[Entry]) -> bool {
     let blocks: Vec<&str> = ADDITIVE_BLOCKS
         .iter()
-        .filter(|(f, _)| category.eq_ignore_ascii_case(f) || is_under(category, f))
+        .filter(|(f, _)| vfs_paths_equal(category, f) || is_under(category, f))
         .map(|(_, b)| *b)
         .collect();
     !body.is_empty()
@@ -469,8 +495,8 @@ pub fn analyze_cached(mods: &[ModInput], languages: Option<&BTreeSet<String>>, c
         ..Report::default()
     };
 
-    // Lowercased relative path -> (load position, path as spelled in that
-    // mod) for every mod shipping it.
+    // VFS relative path key (exact on Unix, lowercased on Windows) ->
+    // (load position, path as spelled in that mod) for every mod shipping it.
     let mut files: BTreeMap<String, Vec<(usize, String)>> = BTreeMap::new();
     for (position, m) in mods.iter().enumerate() {
         let Some(root) = &m.root else {
@@ -502,7 +528,7 @@ pub fn analyze_cached(mods: &[ModInput], languages: Option<&BTreeSet<String>>, c
         }
         for path in found.into_iter().filter(|p| reads(p, languages)) {
             report.shipped[position] += 1;
-            files.entry(path.to_lowercase()).or_default().push((position, path));
+            files.entry(vfs_path_key(&path)).or_default().push((position, path));
         }
     }
 
@@ -551,7 +577,7 @@ pub fn analyze_cached(mods: &[ModInput], languages: Option<&BTreeSet<String>>, c
                     message: e.message,
                     line: e.line,
                 });
-                keys_by_file.insert((path.to_lowercase(), mod_pos), None);
+                keys_by_file.insert((vfs_path_key(path), mod_pos), None);
                 continue;
             }
         };
@@ -569,7 +595,7 @@ pub fn analyze_cached(mods: &[ModInput], languages: Option<&BTreeSet<String>>, c
                     })
             })
             .collect();
-        keys_by_file.insert((path.to_lowercase(), mod_pos), Some(keys.iter().cloned().collect()));
+        keys_by_file.insert((vfs_path_key(path), mod_pos), Some(keys.iter().cloned().collect()));
         for key in keys {
             objects.entry((category.clone(), key)).or_default().push(Definition {
                 mod_position: mod_pos,
@@ -579,10 +605,10 @@ pub fn analyze_cached(mods: &[ModInput], languages: Option<&BTreeSet<String>>, c
     }
 
     for (winner, path, mods_list) in object_file_candidates {
-        let lower = path.to_lowercase();
-        let winner_keys = keys_by_file.get(&(lower.clone(), winner)).and_then(Option::as_ref);
+        let key = vfs_path_key(&path);
+        let winner_keys = keys_by_file.get(&(key.clone(), winner)).and_then(Option::as_ref);
         let has_trapped_or_unparsed = mods_list.iter().filter(|&&m| m != winner).any(|&m| {
-            let Some(Some(loser_keys)) = keys_by_file.get(&(lower.clone(), m)) else {
+            let Some(Some(loser_keys)) = keys_by_file.get(&(key.clone(), m)) else {
                 return true;
             };
             let Some(winner_keys) = winner_keys else {
@@ -637,12 +663,41 @@ pub fn is_under(path: &str, folder: &str) -> bool {
     let folder = folder.trim_matches('/');
     // By bytes: paths can hold any characters, and slicing a `str` inside one panics.
     let (path, folder) = (path.as_bytes(), folder.as_bytes());
-    path.len() > folder.len() && path[..folder.len()].eq_ignore_ascii_case(folder) && path[folder.len()] == b'/'
+    if path.len() <= folder.len() || path[folder.len()] != b'/' {
+        return false;
+    }
+    if PATHS_CASE_SENSITIVE {
+        path[..folder.len()] == *folder
+    } else {
+        path[..folder.len()].eq_ignore_ascii_case(folder)
+    }
 }
 
 /// The folder whose objects share a namespace, if the file defines objects
 /// this module understands.
 pub fn object_category(path: &str) -> Option<String> {
+    if PATHS_CASE_SENSITIVE {
+        let (dir, file) = path.rsplit_once('/')?;
+        if path.starts_with("localisation/") || path.starts_with("localization/") {
+            return file.ends_with(".yml").then(|| "localisation".to_owned());
+        }
+        if !file.ends_with(".txt") {
+            return None;
+        }
+        if dir == "events" {
+            return Some("events".to_owned());
+        }
+        if dir.starts_with("common/")
+            && !MERGED_FOLDERS
+                .iter()
+                .chain(DUPLICATE_FOLDERS)
+                .chain(FRAGMENT_FOLDERS)
+                .any(|m| dir == *m || is_under(dir, m))
+        {
+            return Some(dir.to_owned());
+        }
+        return None;
+    }
     let lower = path.to_lowercase();
     let (dir, file) = lower.rsplit_once('/')?;
     if lower.starts_with("localisation/") || lower.starts_with("localization/") {
@@ -687,7 +742,7 @@ pub fn object_key_for_entry(category: &str, entry: &Entry) -> Option<String> {
         return None;
     }
     if key.starts_with('@') {
-        return (category.eq_ignore_ascii_case("common/scripted_variables") || is_under(category, "common/scripted_variables")).then(|| key.clone());
+        return (vfs_paths_equal(category, "common/scripted_variables") || is_under(category, "common/scripted_variables")).then(|| key.clone());
     }
     let block = value.as_block();
     if let Some(b) = block
@@ -710,24 +765,21 @@ pub fn object_key_for_entry(category: &str, entry: &Entry) -> Option<String> {
             .unwrap_or_default();
         return (defines.len() == 1).then(|| format!("{key}.{}", defines[0]));
     }
-    if category == "events" || key.ends_with("_event") {
+    if vfs_paths_equal(category, "events") || key.ends_with("_event") {
         return block.and_then(|b| b.scalar("id")).map(str::to_owned);
     }
-    if category.eq_ignore_ascii_case("common/ambient_objects") || is_under(category, "common/ambient_objects") || key.eq_ignore_ascii_case("ambient_object") {
+    if vfs_paths_equal(category, "common/ambient_objects") || is_under(category, "common/ambient_objects") || key.eq_ignore_ascii_case("ambient_object") {
         return block.and_then(|b| b.scalar("name")).map(str::to_owned);
     }
-    if category.eq_ignore_ascii_case("common/ship_behaviors") || is_under(category, "common/ship_behaviors") || key.eq_ignore_ascii_case("ship_behavior") {
+    if vfs_paths_equal(category, "common/ship_behaviors") || is_under(category, "common/ship_behaviors") || key.eq_ignore_ascii_case("ship_behavior") {
         return block.and_then(|b| b.scalar("name")).map(str::to_owned);
     }
     // Scripted localisation blocks are named by their inner `name`, not by
     // the `defined_text` wrapper every one of them shares.
-    if category.eq_ignore_ascii_case("common/scripted_loc") || is_under(category, "common/scripted_loc") || key.eq_ignore_ascii_case("defined_text") {
+    if vfs_paths_equal(category, "common/scripted_loc") || is_under(category, "common/scripted_loc") || key.eq_ignore_ascii_case("defined_text") {
         return block.and_then(|b| b.scalar("name")).map(str::to_owned);
     }
-    if category.eq_ignore_ascii_case("common/global_ship_designs")
-        || is_under(category, "common/global_ship_designs")
-        || key.eq_ignore_ascii_case("ship_design")
-    {
+    if vfs_paths_equal(category, "common/global_ship_designs") || is_under(category, "common/global_ship_designs") || key.eq_ignore_ascii_case("ship_design") {
         return block.and_then(|b| b.scalar("name")).map(str::to_owned);
     }
     if key.eq_ignore_ascii_case("random_list") {
@@ -1338,8 +1390,12 @@ mod tests {
         assert_eq!(not_only.objects.len(), 1);
         let elsewhere = run("5", ("common/governments/civics/x.txt", swap), ("common/governments/civics/y.txt", swap));
         assert_eq!(elsewhere.objects.len(), 1);
+        assert_eq!(
+            is_addition("Common/Governments/Authorities", &script::parse("ADVANCED_AUTHORITY_SWAP = {}").unwrap()),
+            !PATHS_CASE_SENSITIVE
+        );
         assert!(is_addition(
-            "Common/Governments/Authorities",
+            "common/governments/authorities",
             &script::parse("ADVANCED_AUTHORITY_SWAP = {}").unwrap()
         ));
         assert!(!is_addition("common/governments/authorities", &[]));
@@ -1348,7 +1404,10 @@ mod tests {
     #[test]
     fn reads_only_the_chosen_languages() {
         assert_eq!(file_language("localisation/english/mod_l_english.yml"), Some("english"));
-        assert_eq!(file_language("localisation/replace/x_L_SIMP_CHINESE.yml"), Some("simp_chinese"));
+        assert_eq!(file_language("localisation/replace/x_L_SIMP_CHINESE.yml"), None);
+        assert_eq!(file_language("localisation/replace/x_l_simp_chinese.yml"), Some("simp_chinese"));
+        assert_eq!(file_language("localisation/english/x_l_English.yml"), None);
+        assert_eq!(file_language("localisation/english/x_l_english.YML"), None);
         assert_eq!(file_language("localisation/notes.yml"), None);
         assert_eq!(file_language("localisation/l_german.yml"), Some("german"));
 
@@ -1446,13 +1505,12 @@ mod tests {
             &[(0, "common/buildings/zz_mine.txt"), (1, "common/buildings/00_theirs.txt")],
         );
         assert_eq!(c.winner(), Some((0, Reason::LastFile)));
-        // Names compare without the extension, case-sensitively like the game.
-        // Names compare without the extension, case-insensitively.
+        // Names compare without the extension, in ASCII byte order (`A-Z` < `_` < `a-z`).
         let c = conflict(
             "common/buildings",
             &[(0, "common/buildings/a_x.txt"), (1, "common/buildings/a.txt"), (2, "common/buildings/B.txt")],
         );
-        assert_eq!(c.winner(), Some((2, Reason::LastFile)));
+        assert_eq!(c.winner(), Some((0, Reason::LastFile)));
         // Events keep the first definition read.
         let c = conflict("events", &[(0, "events/zz.txt"), (1, "events/aa.txt")]);
         assert_eq!(c.winner(), Some((1, Reason::FirstFile)));
@@ -1530,7 +1588,8 @@ mod tests {
         assert_eq!(object_category("common/inline_scripts/x/y.txt"), None);
         assert_eq!(object_category("localisation/replace/x_l_english.yml").as_deref(), Some("localisation"));
         assert_eq!(object_category("gfx/x.dds"), None);
-        assert!(is_under("Common/Ethics/x.txt", "common/ethics/"));
+        assert_eq!(is_under("Common/Ethics/x.txt", "common/ethics/"), !PATHS_CASE_SENSITIVE);
+        assert!(is_under("common/ethics/x.txt", "common/ethics/"));
         assert!(!is_under("common/ethics_extra/x.txt", "common/ethics"));
         // Non-ASCII names, where byte offsets fall inside characters.
         assert!(!is_under("common/需要的/x.txt", "common/ethics"));
@@ -1808,7 +1867,57 @@ mod tests {
     }
 
     #[test]
-    fn compares_file_stems_case_insensitively() {
+    fn compares_file_stems_in_ascii_order() {
+        // ASCII order even on Windows: uppercase `ZZ_` (90) sorts BEFORE lowercase `a_` (97) and `zz_` (122).
+        let lios = ObjectConflict {
+            category: "common/buildings".into(),
+            key: "x".into(),
+            definitions: vec![
+                Definition {
+                    mod_position: 0,
+                    file: "common/buildings/ZZ_override.txt".into(),
+                },
+                Definition {
+                    mod_position: 1,
+                    file: "common/buildings/a_vanilla.txt".into(),
+                },
+            ],
+        };
+        assert_eq!(lios.winner(), Some((1, Reason::LastFile)), "ZZ_ sorts before a_ in ASCII");
+
+        let lios_lower = ObjectConflict {
+            category: "common/buildings".into(),
+            key: "x".into(),
+            definitions: vec![
+                Definition {
+                    mod_position: 0,
+                    file: "common/buildings/zz_override.txt".into(),
+                },
+                Definition {
+                    mod_position: 1,
+                    file: "common/buildings/a_vanilla.txt".into(),
+                },
+            ],
+        };
+        assert_eq!(lios_lower.winner(), Some((0, Reason::LastFile)), "lowercase zz_ sorts after a_");
+
+        let fios = ObjectConflict {
+            category: "events".into(),
+            key: "x".into(),
+            definitions: vec![
+                Definition {
+                    mod_position: 0,
+                    file: "events/a_vanilla.txt".into(),
+                },
+                Definition {
+                    mod_position: 1,
+                    file: "events/ZZ_override.txt".into(),
+                },
+            ],
+        };
+        assert_eq!(fios.winner(), Some((1, Reason::FirstFile)), "FIOS picks ZZ_ before a_ in ASCII");
+
+        // Same path modulo case: distinct files on Unix (LastFile), VFS replacement on Windows.
         let c = ObjectConflict {
             category: "common/buildings".into(),
             key: "x".into(),
@@ -1823,8 +1932,10 @@ mod tests {
                 },
             ],
         };
-        assert_eq!(c.winner(), Some((1, Reason::FileReplace)));
+        let expected_reason = if PATHS_CASE_SENSITIVE { Reason::LastFile } else { Reason::FileReplace };
+        assert_eq!(c.winner(), Some((1, expected_reason)));
 
+        // Different subfolders: ASCII puts `Foo` before `foo`, so `foo` wins in LIOS on all platforms.
         let c = ObjectConflict {
             category: "common/buildings".into(),
             key: "x".into(),
@@ -1839,7 +1950,7 @@ mod tests {
                 },
             ],
         };
-        assert_eq!(c.winner(), Some((1, Reason::LoadOrder)));
+        assert_eq!(c.winner(), Some((1, Reason::LastFile)));
     }
 
     #[test]

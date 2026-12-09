@@ -217,14 +217,20 @@ pub fn index(category: &str, src: &str) -> HashMap<String, String> {
         for line in src.lines() {
             let line = line.trim_start_matches('\u{feff}');
             let trimmed = line.trim();
-            if trimmed.starts_with('#') {
+            let code = super::validate::localisation_without_comment(line).trim();
+            if code.is_empty() {
                 continue;
             }
-            if !line.starts_with([' ', '\t']) && trimmed.ends_with(':') {
-                current = trimmed.trim_end_matches(':');
+            if !line.starts_with([' ', '\t']) && code.ends_with(':') {
+                let header = code.trim_end_matches(':');
+                current = if super::conflicts::is_language_header(header) { header } else { "" };
                 continue;
             }
-            if let Some((key, _)) = trimmed.split_once(':') {
+            if !current.is_empty()
+                && let Some((key, _)) = code.split_once(':')
+                && !key.is_empty()
+                && !key.contains([' ', '"'])
+            {
                 found.entry(format!("{current}:{key}")).or_insert_with(|| trimmed.to_owned());
             }
         }
@@ -270,14 +276,20 @@ fn localisation_lines(src: &str, wanted: &std::collections::HashSet<&str>, mut f
     for line in src.lines() {
         let line = line.trim_start_matches('\u{feff}');
         let trimmed = line.trim();
-        if trimmed.starts_with('#') {
+        let code = super::validate::localisation_without_comment(line).trim();
+        if code.is_empty() {
             continue;
         }
-        if !line.starts_with([' ', '\t']) && trimmed.ends_with(':') {
-            current = trimmed.trim_end_matches(':');
+        if !line.starts_with([' ', '\t']) && code.ends_with(':') {
+            let header = code.trim_end_matches(':');
+            current = if super::conflicts::is_language_header(header) { header } else { "" };
             continue;
         }
-        if let Some((key, _)) = trimmed.split_once(':') {
+        if !current.is_empty()
+            && let Some((key, _)) = code.split_once(':')
+            && !key.is_empty()
+            && !key.contains([' ', '"'])
+        {
             buffer.clear();
             buffer.push_str(current);
             buffer.push(':');
@@ -308,7 +320,8 @@ fn localisation_line(key: &str, src: &str) -> Option<String> {
             continue;
         }
         if !line.starts_with([' ', '\t']) && code.ends_with(':') {
-            current = code.trim_end_matches(':');
+            let header = code.trim_end_matches(':');
+            current = if super::conflicts::is_language_header(header) { header } else { "" };
             continue;
         }
         if current == language && code.split_once(':').is_some_and(|(k, _)| k == key) {
@@ -476,13 +489,13 @@ pub fn vanilla_many(game_dir: &Path, category: &str, keys: &[String]) -> std::co
     files.sort();
     if category == "localisation" {
         // Only the languages asked for; the game ships a dozen.
-        let languages: std::collections::HashSet<String> = keys
-            .iter()
-            .filter_map(|k| Some(format!("_{}.yml", k.split_once(':')?.0.to_lowercase())))
-            .collect();
+        let languages: std::collections::HashSet<String> = keys.iter().filter_map(|k| Some(format!("{}.yml", k.split_once(':')?.0))).collect();
         files.retain(|f| {
-            f.file_name()
-                .is_some_and(|n| languages.iter().any(|l| n.to_string_lossy().to_lowercase().ends_with(l.as_str())))
+            f.file_name().and_then(|n| n.to_str()).is_some_and(|name| {
+                languages
+                    .iter()
+                    .any(|l| name == l || name.strip_suffix(l.as_str()).is_some_and(|prefix| prefix.ends_with('_')))
+            })
         });
     }
     let wanted: std::collections::HashSet<&str> = keys.iter().map(String::as_str).collect();
@@ -540,7 +553,13 @@ fn collect(dir: &Path, recursive: bool, extension: &str, out: &mut Vec<std::path
             if recursive {
                 collect(&path, recursive, extension, out);
             }
-        } else if path.extension().is_some_and(|e| e.eq_ignore_ascii_case(extension)) {
+        } else if path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+            if super::conflicts::PATHS_CASE_SENSITIVE {
+                e == extension
+            } else {
+                e.eq_ignore_ascii_case(extension)
+            }
+        }) {
             out.push(path);
         }
     }

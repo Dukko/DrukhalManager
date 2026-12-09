@@ -96,16 +96,19 @@ fn differ(a: &Path, b: &Path, path: &str) -> bool {
     }
 }
 
-/// The file at `path` in `root`, found even if the mod spells some of its
-/// folders or the file with other letter case. Never leaves `root`.
+/// The file at `path` in `root`, found case-sensitively on Unix and
+/// case-insensitively on Windows. Never leaves `root`.
 fn locate(root: &Path, path: &str) -> Option<PathBuf> {
     let relative = Path::new(path);
     if relative.components().any(|c| !matches!(c, Component::Normal(_))) {
         return None;
     }
     let direct = root.join(relative);
-    if direct.exists() {
+    if direct.is_file() {
         return Some(direct);
+    }
+    if super::conflicts::PATHS_CASE_SENSITIVE {
+        return None;
     }
     let mut current = root.to_path_buf();
     for component in relative.components() {
@@ -116,7 +119,7 @@ fn locate(root: &Path, path: &str) -> Option<PathBuf> {
             .find(|e| e.file_name().to_string_lossy().to_lowercase() == wanted)?;
         current = entry.path();
     }
-    Some(current)
+    current.is_file().then_some(current)
 }
 
 /// Whether two files hold the same bytes; `None` if either can't be read.
@@ -274,20 +277,24 @@ mod tests {
     }
 
     #[test]
-    fn matches_paths_regardless_of_letter_case() {
+    fn matches_paths_per_platform_case_rules() {
         let small: Vec<(String, String)> = (0..4).map(|n| (format!("gfx/models/s{n}.dds"), "small".to_string())).collect();
         let mut big = files("b", 10, "big");
         big.extend((0..3).map(|n| (format!("GFX/models/s{n}.dds"), "big".to_string())));
         let found = run("case", &[small, big], &[]);
-        assert_eq!(
-            found,
-            vec![Relation {
-                patch: 0,
-                target: 1,
-                replaced: 3,
-                of: 4
-            }]
-        );
+        if super::super::conflicts::PATHS_CASE_SENSITIVE {
+            assert!(found.is_empty(), "case-different paths do not collide on Unix: {found:?}");
+        } else {
+            assert_eq!(
+                found,
+                vec![Relation {
+                    patch: 0,
+                    target: 1,
+                    replaced: 3,
+                    of: 4
+                }]
+            );
+        }
     }
 
     #[test]

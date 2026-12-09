@@ -25,16 +25,34 @@ fn validates_base_url_https_for_remote_and_allows_loopback_http() {
         "http://localhost:11434/v1",
         "http://127.0.0.1:8080/v1",
         "http://[::1]:8080/v1",
+        "http://gpu-box.tail1234.ts.net:11434/v1",
+        "http://GPU-BOX.TAIL1234.TS.NET.:11434/v1",
+        "http://100.64.0.1:11434/v1",
+        "http://100.127.255.254:8080/v1",
+        "http://[fd7a:115c:a1e0::1]:11434/v1",
+        "http://[::ffff:100.64.0.1]:11434/v1",
         "https://api.example.com:8443/v1",
     ] {
         assert!(validate_base_url(ok).is_ok(), "expected valid URL: {ok}");
     }
     assert_eq!(validate_base_url("https://api.example.com:8443/v1").unwrap(), "https://api.example.com:8443");
+    assert_eq!(
+        validate_base_url("http://GPU-Box.tail1234.ts.net:11434/v1").unwrap(),
+        "http://gpu-box.tail1234.ts.net:11434"
+    );
 
     for bad in [
         "",
         "http://openrouter.ai/api/v1",
         "http://example.com/v1",
+        "http://ts.net/v1",
+        "http://evilts.net/v1",
+        "http://.ts.net/v1",
+        "http://bad..ts.net/v1",
+        "http://100.63.255.255:11434/v1",
+        "http://100.128.0.0:11434/v1",
+        "http://[fd7a:115c:a1e1::1]:11434/v1",
+        "http://[::ffff:100.128.0.1]:11434/v1",
         "https://user:pass@openrouter.ai/api/v1",
         "https://evil.com#@openrouter.ai",
         "https://openrouter.ai/v1?foo=bar",
@@ -691,6 +709,20 @@ fn prompts_carry_the_notes() {
     assert!(with_notes(UPDATE_SYSTEM).contains("every_system_planet_colony"));
     assert!(with_notes(EXPLAIN_SYSTEM).contains("every_owned_pop_group"));
     assert!(with_notes(EXPLAIN_SYSTEM).contains("skill_scientist_colony_governor"));
+    for needle in [
+        "create_starbase",
+        "can_demolish",
+        "additional_ai_weight",
+        "country_trigger",
+        "show_if_met",
+        "has_free_slot_for_building",
+        "switch_to_ideology",
+        "add_civic",
+    ] {
+        assert!(with_notes(SYSTEM).contains(needle), "SYSTEM missing {needle}");
+        assert!(with_notes(EXPLAIN_SYSTEM).contains(needle), "EXPLAIN_SYSTEM missing {needle}");
+        assert!(with_notes(REPAIR_SYSTEM).contains(needle), "REPAIR_SYSTEM missing {needle}");
+    }
 }
 
 /// Checks the shipped notes against an installed game. Set
@@ -1778,4 +1810,35 @@ fn cancelling_a_stalled_stream_returns_promptly_and_reads_nothing_more() {
     assert_eq!(err, "Cancelled");
     assert!(waited < Duration::from_millis(500), "returned {waited:?} after the cancel");
     assert_eq!(thinking, ["first"]);
+}
+
+#[test]
+fn prompts_document_stellaris_capitalisation_and_ascii_load_order() {
+    for sys in [SYSTEM, FILE_SYSTEM] {
+        assert!(sys.contains("Localisation (`.yml`)"), "{sys}");
+        assert!(sys.contains("Scripted macro parameters"), "{sys}");
+        assert!(sys.contains("Custom keys, flags"), "{sys}");
+        assert!(sys.contains("UI / graphics identifiers"), "{sys}");
+        assert!(sys.contains("File & folder paths"), "{sys}");
+    }
+    let ctx = MergeContext {
+        category: "common/buildings".into(),
+        key: "b".into(),
+        ..Default::default()
+    };
+    let sources = vec![
+        Source {
+            label: "A".into(),
+            file: "common/buildings/ZZ_override.txt".into(),
+            text: "b = {}".into(),
+        },
+        Source {
+            label: "B".into(),
+            file: "common/buildings/a_vanilla.txt".into(),
+            text: "b = {}".into(),
+        },
+    ];
+    let p = prompt_with_nonce(&ctx, None, &sources, "nonce123");
+    assert!(p.contains("ASCII"), "{p}");
+    assert!(p.contains("A-Z") && p.contains("a-z"), "{p}");
 }
