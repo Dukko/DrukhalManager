@@ -542,8 +542,14 @@ pub fn replacement_groups(vanilla_object: Option<&str>, versions: &[(String, Str
 /// Splits a line into its code and its `#` comment, ignoring `#` in quotes.
 fn split_comment(line: &str) -> (&str, &str) {
     let mut quoted = false;
+    let mut escaped = false;
     for (i, c) in line.char_indices() {
+        if escaped {
+            escaped = false;
+            continue;
+        }
         match c {
+            '\\' if quoted => escaped = true,
             '"' => quoted = !quoted,
             '#' if !quoted => return (&line[..i], &line[i..]),
             _ => {}
@@ -599,7 +605,7 @@ pub fn rewrite_calls(text: &str, names: &[(String, String)]) -> String {
             }
             // Determine whether this is `inline_script` (scalar form) or
             // bare `script` (block-interior key form).
-            let is_inline = at >= 7 && &code[at - 7..at] == "inline_" && !(at >= 8 && code[..at - 7].chars().next_back().is_some_and(word));
+            let is_inline = at >= 7 && code.get(at - 7..at) == Some("inline_") && !code[..at - 7].chars().next_back().is_some_and(word);
             if !is_inline {
                 // Bare `script` — reject if preceded or followed by a word char.
                 if at > 0 && code[..at].chars().next_back().is_some_and(word) {
@@ -625,7 +631,14 @@ pub fn rewrite_calls(text: &str, names: &[(String, String)]) -> String {
                 continue;
             }
             let (value_len, quoted) = if let Some(text) = value.strip_prefix('"') {
-                let Some(end) = text.find('"') else { continue };
+                let mut escaped = false;
+                let Some(end) = text.char_indices().find_map(|(i, c)| {
+                    let closes = !escaped && c == '"';
+                    escaped = !escaped && c == '\\';
+                    closes.then_some(i)
+                }) else {
+                    continue;
+                };
                 (end + 2, true)
             } else {
                 let end = value.find(|c: char| c.is_whitespace() || c == '}' || c == ',').unwrap_or(value.len());
@@ -856,6 +869,51 @@ imperialist = {
         let input = "not_inline_script = pop_faction_types/demands/imperialist";
         let result = rewrite_calls(input, &names);
         assert_eq!(result, input);
+    }
+
+    fn names_foo_bar() -> Vec<(String, String)> {
+        vec![("foo".into(), "bar".into())]
+    }
+
+    #[test]
+    fn rewrite_calls_non_ascii_before_script_does_not_panic() {
+        let names = names_foo_bar();
+        assert_eq!(rewrite_calls("é script = foo", &names), "é script = bar");
+        assert_eq!(rewrite_calls("xé_inline_script = foo", &names), "xé_inline_script = foo");
+        assert_eq!(rewrite_calls("名inline_script = foo", &names), "名inline_script = foo");
+        assert_eq!(rewrite_calls("伞伞inline_script = foo", &names), "伞伞inline_script = foo");
+        assert_eq!(rewrite_calls("é inline_script = foo", &names), "é inline_script = bar");
+    }
+
+    #[test]
+    fn rewrite_calls_non_ascii_in_comments_and_strings() {
+        let names = names_foo_bar();
+        let input = "desc = \"é伞 script = foo\" # привет script = foo\ninline_script = foo # é";
+        let expected = "desc = \"é伞 script = foo\" # привет script = foo\ninline_script = bar # é";
+        assert_eq!(rewrite_calls(input, &names), expected);
+    }
+
+    #[test]
+    fn rewrite_calls_quoted_value_with_escaped_quote_is_not_truncated() {
+        let names = names_foo_bar();
+        let input = r#"inline_script = { script = "a\"b" }"#;
+        assert_eq!(rewrite_calls(input, &names), input);
+        let input = r#"script = "foo\"x" other = 1"#;
+        assert_eq!(rewrite_calls(input, &names), input);
+    }
+
+    #[test]
+    fn rewrite_calls_hash_after_escaped_quote_is_not_a_comment() {
+        let names = names_foo_bar();
+        let input = r#"desc = "a\" # b" script = foo"#;
+        assert_eq!(rewrite_calls(input, &names), r#"desc = "a\" # b" script = bar"#);
+    }
+
+    #[test]
+    fn rewrite_calls_quote_in_comment_does_not_hide_later_lines() {
+        let names = names_foo_bar();
+        let input = "# comment with \"quote\nscript = foo";
+        assert_eq!(rewrite_calls(input, &names), "# comment with \"quote\nscript = bar");
     }
 
     #[test]
