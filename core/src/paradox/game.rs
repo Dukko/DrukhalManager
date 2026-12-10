@@ -7,8 +7,11 @@
 
 use std::ffi::OsString;
 use std::io;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::Duration;
 
 use serde::Deserialize;
 
@@ -86,14 +89,25 @@ impl GameInstall {
     /// `options.args` follow the launcher's; `options.env` and
     /// `options.wrapper` apply as in Steam's launch options.
     pub fn launch(&self, options: &LaunchOptions) -> io::Result<std::process::Child> {
-        self.launch_command(options, crate::platform::is_flatpak()).spawn()
+        let flatpak = crate::platform::is_flatpak();
+        let display_env = if flatpak { host_display_env() } else { Vec::new() };
+        if flatpak {
+            let names: Vec<&str> = display_env.iter().map(|(name, _)| name.as_str()).collect();
+            crate::diagnostics::log!("game", "Forwarding host display variables: {}", names.join(", "));
+        }
+        self.launch_command(options, flatpak, &display_env).spawn()
     }
 
-    fn launch_command(&self, options: &LaunchOptions, flatpak: bool) -> Command {
+    /// `display_env` is forwarded only in the Flatpak, before `options.env`
+    /// so the player's own variables win.
+    fn launch_command(&self, options: &LaunchOptions, flatpak: bool, display_env: &[(String, String)]) -> Command {
         let mut env = vec![
             ("SteamAppId".to_owned(), STELLARIS_APP_ID.to_string()),
             ("SteamGameId".to_owned(), STELLARIS_APP_ID.to_string()),
         ];
+        if flatpak {
+            env.extend(display_env.iter().cloned());
+        }
         env.extend(options.env.iter().cloned());
 
         if flatpak {
@@ -118,6 +132,94 @@ impl GameInstall {
         cmd.args(&self.args).args(&options.args).current_dir(&self.dir).envs(env);
         cmd
     }
+}
+
+const DISPLAY_VARS: [&str; 5] = ["DISPLAY", "WAYLAND_DISPLAY", "XAUTHORITY", "XDG_SESSION_TYPE", "XDG_CURRENT_DESKTOP"];
+
+/// The host session's display variables. A process started through
+/// `flatpak-spawn --host` inherits the host's `flatpak-session-helper`
+/// environment, which can predate the compositor exporting these.
+/// The sandbox's own `DISPLAY` is remapped and never valid on the host.
+pub fn host_display_env() -> Vec<(String, String)> {
+    parse_show_environment(&query_host_environment(Duration::from_secs(2)).unwrap_or_default())
+}
+
+fn query_host_environment(timeout: Duration) -> Option<String> {
+    let mut child = Command::new("flatpak-spawn")
+        .args(["--host", "systemctl", "--user", "show-environment"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let mut stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = stdout.read_to_string(&mut text);
+        let _ = tx.send(text);
+    });
+    let text = rx.recv_timeout(timeout);
+    if text.is_err() {
+        let _ = child.kill();
+    }
+    let status = child.wait().ok()?;
+    status.success().then_some(text.ok()?)
+}
+
+/// The display variables in `systemctl show-environment` output
+/// (`KEY=value` lines; values with special characters are `$'...'`-quoted).
+pub fn parse_show_environment(output: &str) -> Vec<(String, String)> {
+    output
+        .lines()
+        .filter_map(|line| {
+            let (name, value) = line.split_once('=')?;
+            if !DISPLAY_VARS.contains(&name) {
+                return None;
+            }
+            let value = match value.strip_prefix("$'").and_then(|v| v.strip_suffix('\'')) {
+                Some(quoted) => unescape_c(quoted),
+                None => value.to_owned(),
+            };
+            (!value.is_empty()).then(|| (name.to_owned(), value))
+        })
+        .collect()
+}
+
+fn unescape_c(s: &str) -> String {
+    let mut bytes = Vec::with_capacity(s.len());
+    let mut chars = s.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c != '\\' {
+            let mut buf = [0; 4];
+            bytes.extend_from_slice(c.encode_utf8(&mut buf).as_bytes());
+            continue;
+        }
+        match chars.next() {
+            Some('n') => bytes.push(b'\n'),
+            Some('t') => bytes.push(b'\t'),
+            Some('r') => bytes.push(b'\r'),
+            Some('x') => {
+                let hex: String = std::iter::from_fn(|| chars.next_if(char::is_ascii_hexdigit)).take(2).collect();
+                bytes.push(u8::from_str_radix(&hex, 16).unwrap_or(b'?'));
+            }
+            Some(d @ '0'..='7') => {
+                let mut oct = d.to_string();
+                while oct.len() < 3 {
+                    match chars.next_if(|c| ('0'..='7').contains(c)) {
+                        Some(c) => oct.push(c),
+                        None => break,
+                    }
+                }
+                bytes.push(u8::from_str_radix(&oct, 8).unwrap_or(b'?'));
+            }
+            Some(other) => {
+                let mut buf = [0; 4];
+                bytes.extend_from_slice(other.encode_utf8(&mut buf).as_bytes());
+            }
+            None => bytes.push(b'\\'),
+        }
+    }
+    String::from_utf8_lossy(&bytes).into_owned()
 }
 
 /// The game's argument to continue the last save.
@@ -290,13 +392,13 @@ mod tests {
             ..LaunchOptions::default()
         };
 
-        let native = game.launch_command(&options, false);
+        let native = game.launch_command(&options, false, &[]);
         assert_eq!(native.get_program(), "/games/Stellaris/stellaris");
         assert_eq!(native.get_current_dir(), Some(Path::new("/games/Stellaris")));
         let native_args: Vec<_> = native.get_args().collect();
         assert_eq!(native_args, ["-gdpr-compliant", "--continuelastsave"]);
 
-        let flatpak = game.launch_command(&options, true);
+        let flatpak = game.launch_command(&options, true, &[]);
         assert_eq!(flatpak.get_program(), "flatpak-spawn");
         let flatpak_args: Vec<_> = flatpak.get_args().collect();
         assert_eq!(
@@ -311,6 +413,77 @@ mod tests {
                 "--continuelastsave",
             ]
         );
+    }
+
+    #[test]
+    fn flatpak_launch_forwards_display_env_before_user_env() {
+        let game = GameInstall {
+            dir: PathBuf::from("/games/Stellaris"),
+            exe: PathBuf::from("/games/Stellaris/stellaris"),
+            args: vec![],
+            version: None,
+        };
+        let options = LaunchOptions::parse("MY_VAR=1 %command%").unwrap();
+        let display = vec![("DISPLAY".to_owned(), ":0".to_owned()), ("WAYLAND_DISPLAY".to_owned(), "wayland-1".to_owned())];
+
+        let flatpak = game.launch_command(&options, true, &display);
+        let args: Vec<_> = flatpak.get_args().collect();
+        assert_eq!(
+            args,
+            [
+                "--host",
+                "--directory=/games/Stellaris",
+                "--env=SteamAppId=281990",
+                "--env=SteamGameId=281990",
+                "--env=DISPLAY=:0",
+                "--env=WAYLAND_DISPLAY=wayland-1",
+                "--env=MY_VAR=1",
+                "/games/Stellaris/stellaris",
+            ]
+        );
+
+        let native = game.launch_command(&options, false, &display);
+        assert!(native.get_envs().all(|(name, _)| name != "DISPLAY"));
+    }
+
+    #[test]
+    fn show_environment_keeps_only_display_variables() {
+        let output = "PATH=/usr/bin\nDISPLAY=:0\nWAYLAND_DISPLAY=wayland-1\nXDG_SESSION_TYPE=wayland\nXDG_CURRENT_DESKTOP=niri\nnot a variable\nXAUTHORITY=\n";
+        assert_eq!(
+            parse_show_environment(output),
+            [
+                ("DISPLAY".to_owned(), ":0".to_owned()),
+                ("WAYLAND_DISPLAY".to_owned(), "wayland-1".to_owned()),
+                ("XDG_SESSION_TYPE".to_owned(), "wayland".to_owned()),
+                ("XDG_CURRENT_DESKTOP".to_owned(), "niri".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn show_environment_decodes_dollar_quoted_values() {
+        let output = "XAUTHORITY=$'/run/user/1000/caf\\xc3\\xa9 x\\'y\\\\z'\nXDG_CURRENT_DESKTOP=$'a\\nb'\n";
+        assert_eq!(
+            parse_show_environment(output),
+            [
+                ("XAUTHORITY".to_owned(), "/run/user/1000/café x'y\\z".to_owned()),
+                ("XDG_CURRENT_DESKTOP".to_owned(), "a\nb".to_owned()),
+            ]
+        );
+    }
+
+    #[test]
+    fn show_environment_decodes_octal_escapes() {
+        assert_eq!(
+            parse_show_environment("XDG_CURRENT_DESKTOP=$'caf\\303\\251'\n"),
+            [("XDG_CURRENT_DESKTOP".to_owned(), "café".to_owned())]
+        );
+    }
+
+    #[test]
+    fn show_environment_without_display_variables_is_empty() {
+        assert_eq!(parse_show_environment("HOME=/home/a\n=\njunk"), []);
+        assert_eq!(parse_show_environment(""), []);
     }
 
     fn strings(items: &[&str]) -> Vec<String> {
@@ -362,7 +535,7 @@ mod tests {
         };
         let options = LaunchOptions::parse("MY_VAR=1 prime-run -v %command% -debug").unwrap();
 
-        let native = game.launch_command(&options, false);
+        let native = game.launch_command(&options, false, &[]);
         assert_eq!(native.get_program(), "prime-run");
         let native_args: Vec<_> = native.get_args().collect();
         assert_eq!(native_args, ["-v", "/games/Stellaris/stellaris", "-gdpr-compliant", "-debug"]);
@@ -370,7 +543,7 @@ mod tests {
         assert!(envs.contains(&(OsStr::new("MY_VAR"), Some(OsStr::new("1")))));
         assert!(envs.contains(&(OsStr::new("SteamAppId"), Some(OsStr::new("281990")))));
 
-        let flatpak = game.launch_command(&options, true);
+        let flatpak = game.launch_command(&options, true, &[]);
         assert_eq!(flatpak.get_program(), "flatpak-spawn");
         let flatpak_args: Vec<_> = flatpak.get_args().collect();
         assert_eq!(
