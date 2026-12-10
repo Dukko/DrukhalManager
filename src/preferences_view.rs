@@ -829,6 +829,7 @@ impl Draft {
             vec![
                 self.label(p, t!("Game launch options")),
                 self.input(p, "-debug".to_owned(), &self.launch_args, Message::LaunchArgs),
+                self.label(p, tf!("Steam syntax works too, for example {example}", example = "prime-run %command% -debug")),
                 self.toggle(
                     p,
                     t!("Refresh descriptors before playing"),

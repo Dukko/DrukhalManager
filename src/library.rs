@@ -276,12 +276,12 @@ impl Library {
             diagnostics::log!("game", "Windows build detected on Unix; launching through Steam");
             return launch_through_steam(resume);
         }
-        let mut extra = game::parse_launch_args(&self.settings.game.launch_args)
+        let mut options = game::LaunchOptions::parse(&self.settings.game.launch_args)
             .map_err(|error| tf!("Check the game launch options in Preferences: {error}", error = error))?;
         if resume {
-            extra.push(game::CONTINUE.to_owned());
+            options.args.push(game::CONTINUE.to_owned());
         }
-        match game.launch(&extra) {
+        match game.launch(&options) {
             Ok(mut child) => {
                 // Reaped when the game exits.
                 std::thread::spawn(move || drop(child.wait()));

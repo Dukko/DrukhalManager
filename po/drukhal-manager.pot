@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-09 14:20+0000\n"
+"POT-Creation-Date: 2026-12-10 17:00+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -6643,6 +6643,10 @@ msgstr ""
 
 #: src/preferences_view.rs
 msgid "Game launch options"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Steam syntax works too, for example {example}"
 msgstr ""
 
 #: src/preferences_view.rs

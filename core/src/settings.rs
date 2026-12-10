@@ -103,7 +103,8 @@ pub struct GameOptions {
     pub executable: Option<PathBuf>,
     /// Replaces `~/.local/share/Paradox Interactive/Stellaris`.
     pub data_dir: Option<PathBuf>,
-    /// Added to the arguments from `launcher-settings.json`.
+    /// Steam launch-option syntax (`ENV=1 wrapper %command% args`); without
+    /// `%command%`, game arguments added to those from `launcher-settings.json`.
     pub launch_args: String,
     /// Fix descriptors whose paths went stale before launching.
     pub refresh_descriptors: bool,

@@ -83,31 +83,39 @@ impl GameInstall {
     /// Starts the game and returns its process; wait on it to know when
     /// the game exits (and so it doesn't linger as a zombie). Steam must be
     /// running.
-    /// `extra` arguments follow the launcher's.
-    pub fn launch(&self, extra: &[String]) -> io::Result<std::process::Child> {
-        self.launch_command(extra, crate::platform::is_flatpak()).spawn()
+    /// `options.args` follow the launcher's; `options.env` and
+    /// `options.wrapper` apply as in Steam's launch options.
+    pub fn launch(&self, options: &LaunchOptions) -> io::Result<std::process::Child> {
+        self.launch_command(options, crate::platform::is_flatpak()).spawn()
     }
 
-    fn launch_command(&self, extra: &[String], flatpak: bool) -> Command {
+    fn launch_command(&self, options: &LaunchOptions, flatpak: bool) -> Command {
+        let mut env = vec![
+            ("SteamAppId".to_owned(), STELLARIS_APP_ID.to_string()),
+            ("SteamGameId".to_owned(), STELLARIS_APP_ID.to_string()),
+        ];
+        env.extend(options.env.iter().cloned());
+
         if flatpak {
             let mut dir_arg = OsString::from("--directory=");
             dir_arg.push(&self.dir);
             let mut cmd = Command::new("flatpak-spawn");
-            cmd.arg("--host")
-                .arg(dir_arg)
-                .arg(format!("--env=SteamAppId={STELLARIS_APP_ID}"))
-                .arg(format!("--env=SteamGameId={STELLARIS_APP_ID}"))
-                .arg(&self.exe)
-                .args(&self.args)
-                .args(extra);
+            cmd.arg("--host").arg(dir_arg);
+            for (name, value) in &env {
+                cmd.arg(format!("--env={name}={value}"));
+            }
+            cmd.args(&options.wrapper).arg(&self.exe).args(&self.args).args(&options.args);
             return cmd;
         }
-        let mut cmd = Command::new(&self.exe);
-        cmd.args(&self.args)
-            .args(extra)
-            .current_dir(&self.dir)
-            .env("SteamAppId", STELLARIS_APP_ID.to_string())
-            .env("SteamGameId", STELLARIS_APP_ID.to_string());
+        let mut cmd = match options.wrapper.split_first() {
+            Some((program, rest)) => {
+                let mut cmd = Command::new(program);
+                cmd.args(rest).arg(&self.exe);
+                cmd
+            }
+            None => Command::new(&self.exe),
+        };
+        cmd.args(&self.args).args(&options.args).current_dir(&self.dir).envs(env);
         cmd
     }
 }
@@ -115,9 +123,50 @@ impl GameInstall {
 /// The game's argument to continue the last save.
 pub const CONTINUE: &str = "--continuelastsave";
 
-/// The game launch options from Preferences as arguments, split the way
-/// the platform's shell would.
-pub fn parse_launch_args(text: &str) -> Result<Vec<String>, String> {
+/// The game launch options from Preferences, in Steam's syntax:
+/// `[NAME=value ...] [wrapper args ...] %command% [game args ...]`.
+///
+/// Without `%command%` every token is a game argument, so a plain
+/// `-debug` keeps working. With it, leading `NAME=value` tokens are
+/// environment variables, the rest before it is a wrapper command the game
+/// runs under (e.g. `prime-run`), and the rest after it are game arguments.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchOptions {
+    pub env: Vec<(String, String)>,
+    pub wrapper: Vec<String>,
+    pub args: Vec<String>,
+}
+
+const COMMAND_PLACEHOLDER: &str = "%command%";
+
+impl LaunchOptions {
+    /// Splits `text` the way the platform's shell would, then reads Steam's
+    /// syntax from the tokens.
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut tokens = split_args(text)?;
+        let Some(at) = tokens.iter().position(|t| t == COMMAND_PLACEHOLDER) else {
+            return Ok(Self {
+                args: tokens,
+                ..Self::default()
+            });
+        };
+        let args = tokens.split_off(at + 1);
+        tokens.pop();
+        let env_len = tokens.iter().take_while(|t| env_assignment(t).is_some()).count();
+        let wrapper = tokens.split_off(env_len);
+        let env = tokens.iter().filter_map(|t| env_assignment(t)).collect();
+        Ok(Self { env, wrapper, args })
+    }
+}
+
+fn env_assignment(token: &str) -> Option<(String, String)> {
+    let (name, value) = token.split_once('=')?;
+    let mut chars = name.chars();
+    let valid = chars.next().is_some_and(|c| c.is_ascii_alphabetic() || c == '_') && chars.all(|c| c.is_ascii_alphanumeric() || c == '_');
+    valid.then(|| (name.to_owned(), value.to_owned()))
+}
+
+fn split_args(text: &str) -> Result<Vec<String>, String> {
     #[cfg(not(windows))]
     {
         shlex::split(text).ok_or_else(|| "a quote isn't closed".to_owned())
@@ -189,6 +238,8 @@ fn windows_args(text: &str) -> Vec<String> {
 
 #[cfg(test)]
 mod tests {
+    use std::ffi::OsStr;
+
     use super::*;
 
     #[test]
@@ -234,15 +285,18 @@ mod tests {
             args: vec!["-gdpr-compliant".to_owned()],
             version: None,
         };
-        let extra = vec!["--continuelastsave".to_owned()];
+        let options = LaunchOptions {
+            args: vec!["--continuelastsave".to_owned()],
+            ..LaunchOptions::default()
+        };
 
-        let native = game.launch_command(&extra, false);
+        let native = game.launch_command(&options, false);
         assert_eq!(native.get_program(), "/games/Stellaris/stellaris");
         assert_eq!(native.get_current_dir(), Some(Path::new("/games/Stellaris")));
         let native_args: Vec<_> = native.get_args().collect();
         assert_eq!(native_args, ["-gdpr-compliant", "--continuelastsave"]);
 
-        let flatpak = game.launch_command(&extra, true);
+        let flatpak = game.launch_command(&options, true);
         assert_eq!(flatpak.get_program(), "flatpak-spawn");
         let flatpak_args: Vec<_> = flatpak.get_args().collect();
         assert_eq!(
@@ -255,6 +309,83 @@ mod tests {
                 "/games/Stellaris/stellaris",
                 "-gdpr-compliant",
                 "--continuelastsave",
+            ]
+        );
+    }
+
+    fn strings(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn plain_launch_options_are_all_game_arguments() {
+        let options = LaunchOptions::parse("-debug FOO=bar").unwrap();
+        assert_eq!(
+            options,
+            LaunchOptions {
+                args: strings(&["-debug", "FOO=bar"]),
+                ..LaunchOptions::default()
+            }
+        );
+    }
+
+    #[test]
+    fn steam_launch_options_split_env_wrapper_and_args() {
+        let env_only = LaunchOptions::parse("__NV_PRIME_RENDER_OFFLOAD=1 %command% -debug").unwrap();
+        assert_eq!(
+            env_only,
+            LaunchOptions {
+                env: vec![("__NV_PRIME_RENDER_OFFLOAD".to_owned(), "1".to_owned())],
+                wrapper: vec![],
+                args: strings(&["-debug"]),
+            }
+        );
+
+        let wrapper = LaunchOptions::parse("gamemoderun mangohud --dlsym %command% -debug -x").unwrap();
+        assert_eq!(wrapper.env, []);
+        assert_eq!(wrapper.wrapper, ["gamemoderun", "mangohud", "--dlsym"]);
+        assert_eq!(wrapper.args, ["-debug", "-x"]);
+
+        let both = LaunchOptions::parse("A=1 B='two words' prime-run %command%").unwrap();
+        assert_eq!(both.env, [("A".to_owned(), "1".to_owned()), ("B".to_owned(), "two words".to_owned())]);
+        assert_eq!(both.wrapper, ["prime-run"]);
+        assert_eq!(both.args, Vec::<String>::new());
+    }
+
+    #[test]
+    fn launch_command_applies_env_and_wrapper() {
+        let game = GameInstall {
+            dir: PathBuf::from("/games/Stellaris"),
+            exe: PathBuf::from("/games/Stellaris/stellaris"),
+            args: vec!["-gdpr-compliant".to_owned()],
+            version: None,
+        };
+        let options = LaunchOptions::parse("MY_VAR=1 prime-run -v %command% -debug").unwrap();
+
+        let native = game.launch_command(&options, false);
+        assert_eq!(native.get_program(), "prime-run");
+        let native_args: Vec<_> = native.get_args().collect();
+        assert_eq!(native_args, ["-v", "/games/Stellaris/stellaris", "-gdpr-compliant", "-debug"]);
+        let envs: Vec<_> = native.get_envs().collect();
+        assert!(envs.contains(&(OsStr::new("MY_VAR"), Some(OsStr::new("1")))));
+        assert!(envs.contains(&(OsStr::new("SteamAppId"), Some(OsStr::new("281990")))));
+
+        let flatpak = game.launch_command(&options, true);
+        assert_eq!(flatpak.get_program(), "flatpak-spawn");
+        let flatpak_args: Vec<_> = flatpak.get_args().collect();
+        assert_eq!(
+            flatpak_args,
+            [
+                "--host",
+                "--directory=/games/Stellaris",
+                "--env=SteamAppId=281990",
+                "--env=SteamGameId=281990",
+                "--env=MY_VAR=1",
+                "prime-run",
+                "-v",
+                "/games/Stellaris/stellaris",
+                "-gdpr-compliant",
+                "-debug",
             ]
         );
     }
