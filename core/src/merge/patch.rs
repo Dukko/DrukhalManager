@@ -661,8 +661,8 @@ pub fn validate_dir_with_context(root: &Path, ctx: &ValidationContext) -> io::Re
         let obj = file_to_object.get(&rel_key).cloned();
         let tracked = obj.is_some() || tracked_files.contains(&rel_key);
         let category = super::file_merge::category(rel);
-        let text = match std::fs::read_to_string(root.join(rel)) {
-            Ok(t) => t,
+        let text = match std::fs::read(root.join(rel)) {
+            Ok(b) => String::from_utf8_lossy(&b).trim_start_matches('\u{feff}').to_owned(),
             Err(e) => {
                 report.brace_errors.push(format!("{rel}: {e}"));
                 report.findings.push(PatchFinding {
@@ -704,6 +704,9 @@ pub fn validate_dir_with_context(root: &Path, ctx: &ValidationContext) -> io::Re
                 }
                 _ => {}
             }
+        }
+        if conflicts::repeats_across_files(&category) {
+            continue;
         }
         for key in super::source::index(&category, &text).into_keys() {
             by_key.entry((category.clone(), key)).or_default().push(rel.clone());
@@ -4058,6 +4061,52 @@ mod tests {
         assert!(!report.stale_prints.is_empty(), "{report:?}");
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    fn patch_root_with(files: &[(&str, &[u8])]) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!("drukhal-validate-{}-{}", std::process::id(), files[0].0.replace('/', "_")));
+        let _ = std::fs::remove_dir_all(&root);
+        for (rel, bytes) in files {
+            let path = root.join(rel);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, bytes).unwrap();
+        }
+        (root.clone(), root)
+    }
+
+    #[test]
+    fn validate_dir_accepts_non_utf8_script_files() {
+        let (root, cleanup) = patch_root_with(&[("common/scripted_effects/legacy.txt", b"# caf\xe9\npd_eff = { a = 1 }\n")]);
+
+        let report = validate_dir(&root, None).unwrap();
+
+        assert!(report.brace_errors.is_empty(), "{report:?}");
+        std::fs::remove_dir_all(cleanup).unwrap();
+    }
+
+    #[test]
+    fn validate_dir_ignores_bom_in_script_files() {
+        let (root, cleanup) = patch_root_with(&[("common/scripted_effects/bom.txt", b"\xef\xbb\xbfpd_eff = { a = 1 }\n")]);
+
+        let report = validate_dir(&root, None).unwrap();
+
+        assert!(report.is_ok(), "{report:?}");
+        std::fs::remove_dir_all(cleanup).unwrap();
+    }
+
+    #[test]
+    fn validate_dir_allows_same_name_in_append_and_fragment_folders() {
+        let (root, cleanup) = patch_root_with(&[
+            ("common/on_actions/a.txt", b"on_game_start = { events = { a.1 } }\n"),
+            ("common/on_actions/b.txt", b"on_game_start = { events = { b.1 } }\n"),
+            ("common/inline_scripts/x/a.txt", b"value = 1\n"),
+            ("common/inline_scripts/x/b.txt", b"value = 2\n"),
+        ]);
+
+        let report = validate_dir(&root, None).unwrap();
+
+        assert!(report.cross_file_duplicates.is_empty(), "{report:?}");
+        std::fs::remove_dir_all(cleanup).unwrap();
     }
 
     #[test]

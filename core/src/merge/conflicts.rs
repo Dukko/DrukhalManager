@@ -477,6 +477,16 @@ pub fn is_addition(category: &str, body: &[Entry]) -> bool {
 /// Folders of script fragments pasted into other scripts, not objects.
 pub const FRAGMENT_FOLDERS: &[&str] = &["common/inline_scripts"];
 
+/// Whether `category` is a folder whose same-named top-level keys legitimately
+/// repeat across files: merged by the game, kept as duplicates, or fragments.
+pub fn repeats_across_files(category: &str) -> bool {
+    MERGED_FOLDERS
+        .iter()
+        .chain(DUPLICATE_FOLDERS)
+        .chain(FRAGMENT_FOLDERS)
+        .any(|f| vfs_paths_equal(category, f) || is_under(category, f))
+}
+
 /// Finds the files and objects more than one of `mods` defines. Only the
 /// localisation of `languages` is read; `None` reads every language, and an
 /// empty set none.
