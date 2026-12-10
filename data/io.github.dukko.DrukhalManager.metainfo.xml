@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.2.1" date="2026-12-10">
+      <description>
+        <p>Fixes the game starting without a window from the Flatpak, adds Steam-style game launch options, and fixes inline script rewriting and patch validation.</p>
+        <ul>
+          <li>Launching from the Flatpak passes the desktop session's display to the game, so it no longer runs without a window when the host's Flatpak helper started before the desktop</li>
+          <li>Game launch options accept Steam's syntax when launching directly, such as <code>prime-run %command% -debug</code> or <code>NAME=value %command%</code>, so GPU offload and wrapper tools apply</li>
+          <li>Inline script call rewriting no longer crashes on non-ASCII text and keeps escaped quotes in values</li>
+          <li>Patch validation no longer rejects legacy-encoded script files or flags on_actions and inline scripts split across files as duplicates</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.2.0" date="2026-12-09">
       <description>
         <p>Stellaris capitalization and ASCII load-order rules in conflict resolution, Stellaris 4.6.2 support, interactive Health tab patch fixes, and Tailscale HTTP support for self-hosted AI endpoints.</p>
