@@ -42,12 +42,39 @@ impl Relation {
 /// different version. `roots` are the scanned mods' folders and `depends_on`
 /// what each declares it builds on, both by scanned position.
 pub fn relations(report: &Report, roots: &[Option<PathBuf>], depends_on: &[BTreeSet<usize>]) -> Vec<Relation> {
-    // The conflicts each pair of mods has, with `a < b`.
-    let mut shared: BTreeMap<(usize, usize), Vec<usize>> = BTreeMap::new();
-    for (index, conflict) in report.files.iter().enumerate() {
-        for (i, &a) in conflict.mods.iter().enumerate() {
-            for &b in &conflict.mods[i + 1..] {
-                shared.entry((a.min(b), a.max(b))).or_default().push(index);
+    // The shared same-path files each pair of mods has, with `a < b`.
+    // Object-folder same-path overrides are omitted from `report.files` once
+    // unified into `report.objects`, so inspect `report.shippers` when present.
+    let mut shared: BTreeMap<(usize, usize), Vec<(&str, &str)>> = BTreeMap::new();
+    if !report.shippers.is_empty() {
+        for shippers in report.shippers.values() {
+            if shippers.len() < 2 {
+                continue;
+            }
+            for (i, (a, pa)) in shippers.iter().enumerate() {
+                for (b, pb) in &shippers[i + 1..] {
+                    if a == b {
+                        continue;
+                    }
+                    let (pair, paths) = if a < b {
+                        ((*a, *b), (pa.as_str(), pb.as_str()))
+                    } else {
+                        ((*b, *a), (pb.as_str(), pa.as_str()))
+                    };
+                    shared.entry(pair).or_default().push(paths);
+                }
+            }
+        }
+    } else {
+        for conflict in &report.files {
+            for (i, &a) in conflict.mods.iter().enumerate() {
+                for &b in &conflict.mods[i + 1..] {
+                    if a == b {
+                        continue;
+                    }
+                    let path = conflict.path.as_str();
+                    shared.entry((a.min(b), a.max(b))).or_default().push((path, path));
+                }
             }
         }
     }
@@ -71,7 +98,7 @@ pub fn relations(report: &Report, roots: &[Option<PathBuf>], depends_on: &[BTree
                 let (Some(Some(ra)), Some(Some(rb))) = (roots.get(a), roots.get(b)) else {
                     return 0;
                 };
-                conflicts.iter().filter(|&&c| differ(ra, rb, &report.files[c].path)).count()
+                conflicts.iter().filter(|&&(pa, pb)| differ_paths(ra, pa, rb, pb)).count()
             });
             if replaced >= MIN_FILES && replaced * 100 >= sx * SHARE_PERCENT {
                 found.push(Relation {
@@ -87,10 +114,10 @@ pub fn relations(report: &Report, roots: &[Option<PathBuf>], depends_on: &[BTree
     found
 }
 
-/// Whether the two mods' copies of `path` exist and differ. Unreadable files
-/// don't count as different.
-fn differ(a: &Path, b: &Path, path: &str) -> bool {
-    match (locate(a, path), locate(b, path)) {
+/// Whether the two mods' copies of `(path_a, path_b)` exist and differ.
+/// Unreadable files don't count as different.
+fn differ_paths(a: &Path, path_a: &str, b: &Path, path_b: &str) -> bool {
+    match (locate(a, path_a), locate(b, path_b)) {
         (Some(a), Some(b)) => same_bytes(&a, &b) == Some(false),
         _ => false,
     }
@@ -304,6 +331,59 @@ mod tests {
         std::fs::create_dir_all(root.join("mod")).unwrap();
         std::fs::write(root.join("outside.txt"), "x").unwrap();
         assert!(locate(&root.join("mod"), "../outside.txt").is_none());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn flags_a_patch_that_only_unifies_into_object_conflicts() {
+        let root = std::env::temp_dir().join(format!("drukhal-order-unified-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let small: Files = (0..4)
+            .map(|n| (format!("common/buildings/00_s{n}.txt"), format!("b_{n} = {{ cost = 100 }}")))
+            .collect();
+        let mut big: Files = (0..10)
+            .map(|n| (format!("common/buildings/00_b{n}.txt"), format!("big_{n} = {{ cost = 50 }}")))
+            .collect();
+        for n in 0..3 {
+            big.push((format!("common/buildings/00_s{n}.txt"), format!("b_{n} = {{ cost = 200 }}")));
+        }
+
+        for (tag, mods, expected_patch, expected_target, expected_misplaced) in [
+            ("above", vec![small.clone(), big.clone()], 0, 1, true),
+            ("below", vec![big, small], 1, 0, false),
+        ] {
+            let mut inputs = Vec::new();
+            for (i, mod_files) in mods.iter().enumerate() {
+                let dir = root.join(format!("{tag}/m{i}"));
+                std::fs::create_dir_all(&dir).unwrap();
+                for (path, contents) in mod_files {
+                    let full = dir.join(path);
+                    std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+                    std::fs::write(full, contents).unwrap();
+                }
+                inputs.push(ModInput {
+                    root: Some(dir),
+                    replace_path: vec![],
+                });
+            }
+            let report = conflicts::analyze(&inputs, None);
+            assert!(report.files.is_empty(), "same-path object files unify: {:?}", report.files);
+            let roots: Vec<_> = inputs.iter().map(|m| m.root.clone()).collect();
+            let deps = vec![BTreeSet::new(); mods.len()];
+            let found = relations(&report, &roots, &deps);
+            assert_eq!(
+                found,
+                vec![Relation {
+                    patch: expected_patch,
+                    target: expected_target,
+                    replaced: 3,
+                    of: 4,
+                }]
+            );
+            assert_eq!(found[0].misplaced(), expected_misplaced);
+        }
+
         std::fs::remove_dir_all(root).unwrap();
     }
 

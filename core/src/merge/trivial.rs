@@ -2,14 +2,14 @@
 //! version, or only one version differs from the base game, so taking it
 //! keeps every mod's changes.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use super::conflicts::Report;
 use super::patch::fingerprint;
 use super::scan_cache::ScanCache;
 use super::source::{self, Source};
-use super::validate;
+use crate::paradox::script::{self, Entry, Op, Value};
 
 /// A version that can be used as the merge as it is.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -59,35 +59,36 @@ pub fn resolve_for(category: &str, vanilla: Option<&Source>, sources: &[Source],
         };
         return Some(Resolved { index: newest, reason });
     }
-    superset_resolution(vanilla, sources, &changed)
+    superset_resolution(vanilla, sources, &prints, &changed)
 }
 
-/// Resolves without AI when one changed mod includes all additions/edits of the
-/// other changed mods relative to `vanilla`, plus strictly more changes.
-fn superset_resolution(vanilla: Option<&Source>, sources: &[Source], changed: &[usize]) -> Option<Resolved> {
+/// Resolves without AI when one changed mod includes all additions, edits, and
+/// deletions of the other changed mods relative to `vanilla`, plus strictly
+/// more changes.
+fn superset_resolution(vanilla: Option<&Source>, sources: &[Source], prints: &[String], changed: &[usize]) -> Option<Resolved> {
     if changed.len() < 2 {
         return None;
     }
-    let vanilla_entries = crate::paradox::script::parse(&vanilla?.text).ok()?;
-    let mut vanilla_leaves = Vec::new();
-    validate::leaf_signatures(&vanilla_entries, &mut vanilla_leaves);
-    let vanilla_set: HashSet<String> = vanilla_leaves.into_iter().collect();
+    let vanilla_entries = script::parse(&vanilla?.text).ok()?;
+    let vanilla_leaves = strict_leaves(&vanilla_entries);
 
     let mut deltas = Vec::with_capacity(changed.len());
     for &idx in changed {
-        let entries = crate::paradox::script::parse(&sources[idx].text).ok()?;
-        let mut leaves = Vec::new();
-        validate::leaf_signatures(&entries, &mut leaves);
-        let delta: HashSet<String> = leaves.into_iter().filter(|l| !vanilla_set.contains(l)).collect();
-        if delta.is_empty() {
+        let entries = script::parse(&sources[idx].text).ok()?;
+        let leaves = strict_leaves(&entries);
+        let delta = Delta::between(&vanilla_leaves, &leaves);
+        if delta.size == 0 {
             return None;
         }
         deltas.push(delta);
     }
 
     for cand in (0..changed.len()).rev() {
-        let is_superset_of_all = deltas.iter().enumerate().all(|(j, d)| j == cand || d.is_subset(&deltas[cand]));
-        let strictly_larger = deltas.iter().enumerate().any(|(j, d)| j != cand && d.len() < deltas[cand].len());
+        let is_superset_of_all = deltas
+            .iter()
+            .enumerate()
+            .all(|(j, d)| j == cand || (d.is_subset_of(&deltas[cand]) && (d.size < deltas[cand].size || prints[changed[j]] == prints[changed[cand]])));
+        let strictly_larger = deltas.iter().enumerate().any(|(j, d)| j != cand && d.size < deltas[cand].size);
         if is_superset_of_all && strictly_larger {
             let idx = changed[cand];
             return Some(Resolved {
@@ -97,6 +98,100 @@ fn superset_resolution(vanilla: Option<&Source>, sources: &[Source], changed: &[
         }
     }
     None
+}
+
+struct Delta {
+    added: HashMap<String, usize>,
+    removed: HashMap<String, usize>,
+    size: usize,
+}
+
+impl Delta {
+    fn between(vanilla: &HashMap<String, usize>, mod_leaves: &HashMap<String, usize>) -> Self {
+        let mut added = HashMap::new();
+        let mut removed = HashMap::new();
+        let mut size = 0usize;
+        for (k, &m_count) in mod_leaves {
+            let v_count = vanilla.get(k).copied().unwrap_or(0);
+            if m_count > v_count {
+                let diff = m_count - v_count;
+                added.insert(k.clone(), diff);
+                size += diff;
+            }
+        }
+        for (k, &v_count) in vanilla {
+            let m_count = mod_leaves.get(k).copied().unwrap_or(0);
+            if v_count > m_count {
+                let diff = v_count - m_count;
+                removed.insert(k.clone(), diff);
+                size += diff;
+            }
+        }
+        Self { added, removed, size }
+    }
+
+    fn is_subset_of(&self, other: &Self) -> bool {
+        let sub = |a: &HashMap<String, usize>, b: &HashMap<String, usize>| a.iter().all(|(k, &count)| b.get(k).copied().unwrap_or(0) >= count);
+        sub(&self.added, &other.added) && sub(&self.removed, &other.removed)
+    }
+}
+
+fn op_str(op: Op) -> &'static str {
+    match op {
+        Op::Eq => "=",
+        Op::Lt => "<",
+        Op::Gt => ">",
+        Op::Le => "<=",
+        Op::Ge => ">=",
+        Op::Ne => "!=",
+        Op::SafeEq => "?=",
+    }
+}
+
+fn strict_leaves(entries: &[Entry]) -> HashMap<String, usize> {
+    let mut out = HashMap::new();
+    strict_leaves_at("", entries, &mut out);
+    out
+}
+
+fn strict_leaves_at(prefix: &str, entries: &[Entry], out: &mut HashMap<String, usize>) {
+    let join = |key: &str| {
+        if prefix.is_empty() { key.to_owned() } else { format!("{prefix}/{key}") }
+    };
+    for entry in entries {
+        match entry {
+            Entry::Assign { key, op, value } => {
+                let op = op_str(*op);
+                match value {
+                    Value::Scalar(v) => {
+                        let path = join(key);
+                        let sig = format!("{path}{op}{}", v.trim().trim_matches('"'));
+                        *out.entry(sig).or_insert(0) += 1;
+                    }
+                    Value::Block(inner) => {
+                        let lower = key.to_ascii_lowercase();
+                        let segment = if matches!(lower.as_str(), "and" | "or" | "not" | "nand" | "nor") {
+                            lower.as_str()
+                        } else {
+                            key.as_str()
+                        };
+                        let path = join(segment);
+                        *out.entry(format!("{path}{op}{{}}")).or_insert(0) += 1;
+                        strict_leaves_at(&path, inner, out);
+                    }
+                }
+            }
+            Entry::Item(Value::Scalar(s)) => {
+                let sig = format!("{prefix}[]={}", s.trim().trim_matches('"'));
+                *out.entry(sig).or_insert(0) += 1;
+            }
+            Entry::Item(Value::Block(inner)) => {
+                let next = format!("{prefix}[]");
+                *out.entry(format!("{next}={{}}")).or_insert(0) += 1;
+                strict_leaves_at(&next, inner, out);
+            }
+        }
+    }
 }
 
 /// The object conflicts in `report` that need no AI, by index, with the
@@ -406,5 +501,47 @@ mod tests {
             None,
             "myflag must not be treated as a superset of MyFlag"
         );
+    }
+
+    #[test]
+    fn superset_resolution_respects_deletions() {
+        let v = src("Vanilla", "b = { cost = 100 tier = 1 }");
+        // Mod A deletes `tier = 1`; Mod B keeps `tier = 1` and adds `extra = 2`.
+        let a = src("Mod A", "b = { cost = 50 }");
+        let b = src("Mod B", "b = { cost = 50 tier = 1 extra = 2 }");
+        assert_eq!(
+            resolve_for("common/buildings", Some(&v), &[a.clone(), b], false),
+            None,
+            "must not drop Mod A's deletion as a superset"
+        );
+
+        // Mod B also deletes `tier = 1` AND adds `extra = 2` -> strict superset of A.
+        let b_also_deletes = src("Mod B", "b = { cost = 50 extra = 2 }");
+        let res = resolve_for("common/buildings", Some(&v), &[a, b_also_deletes], false).unwrap();
+        assert_eq!(res.index, 1);
+    }
+
+    #[test]
+    fn superset_resolution_respects_comparison_operators() {
+        let v = src("Vanilla", "t = { trigger = { years_passed = 10 } }");
+        let lt = src("Mod A", "t = { trigger = { years_passed < 10 } }");
+        let gt = src("Mod B", "t = { trigger = { years_passed > 10 extra = 1 } }");
+        assert_eq!(resolve_for("common/decisions", Some(&v), &[lt, gt], false), None);
+
+        let ge = src("Mod A", "t = { trigger = { years_passed >= 10 } }");
+        let gt2 = src("Mod B", "t = { trigger = { years_passed > 10 extra = 1 } }");
+        assert_eq!(resolve_for("common/decisions", Some(&v), &[ge, gt2], false), None);
+
+        let safe_eq = src("Mod A", "t = { trigger = { owner ?= root } }");
+        let eq = src("Mod B", "t = { trigger = { owner = root extra = 1 } }");
+        assert_eq!(resolve_for("common/decisions", Some(&v), &[safe_eq, eq], false), None);
+    }
+
+    #[test]
+    fn superset_resolution_distinguishes_and_from_or_blocks() {
+        let v = src("Vanilla", "d = { potential = { is_ai = no } }");
+        let a_or = src("Mod A", "d = { potential = { OR = { has_ethic = a has_ethic = b } } }");
+        let b_and = src("Mod B", "d = { potential = { AND = { has_ethic = a has_ethic = b has_ethic = c } } }");
+        assert_eq!(resolve_for("common/decisions", Some(&v), &[a_or, b_and], false), None);
     }
 }

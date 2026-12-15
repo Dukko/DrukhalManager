@@ -350,6 +350,24 @@ pub fn behind_counting(
     defined: &BTreeMap<(String, String), Vec<Definition>>,
     roots: &[Option<PathBuf>],
 ) -> (Vec<Behind>, usize) {
+    behind_counting_inner(previous, current, defined, None, None, roots)
+}
+
+/// Like [`behind_counting`], using `report`'s VFS shippers and `replace_path`
+/// rules so VFS-shadowed mod definitions and replaced vanilla files are
+/// resolved accurately.
+pub fn behind_counting_for_report(previous: &Snapshot, current: &Snapshot, report: &conflicts::Report, roots: &[Option<PathBuf>]) -> (Vec<Behind>, usize) {
+    behind_counting_inner(previous, current, &report.defined, Some(&report.shippers), Some(&report.replace_paths), roots)
+}
+
+fn behind_counting_inner(
+    previous: &Snapshot,
+    current: &Snapshot,
+    defined: &BTreeMap<(String, String), Vec<Definition>>,
+    shippers: Option<&BTreeMap<String, Vec<(usize, String)>>>,
+    replace_paths: Option<&[Vec<String>]>,
+    roots: &[Option<PathBuf>],
+) -> (Vec<Behind>, usize) {
     let mut found = Vec::new();
     let mut unreadable = 0;
     let files = source::Files::default();
@@ -362,20 +380,41 @@ pub fn behind_counting(
         if now.is_some_and(|n| same(&was.text, &n.text)) {
             continue;
         }
-        // Model the game as one more mod, loaded first. A mod file at the
-        // same path replaces the game's file completely.
-        let game_file = now.unwrap_or(was).file.clone();
+        // Model the game as one more mod, loaded first, only when `current`
+        // still defines the object and no mod replaces its file or folder.
         let mut all = Vec::new();
-        if !definitions.iter().any(|d| conflicts::vfs_paths_equal(&d.file, &game_file)) {
+        if let Some(now_saved) = now {
+            let vanilla_file = &now_saved.file;
+            let file_key = conflicts::vfs_path_key(vanilla_file);
+            let shadowed_by_def = definitions.iter().any(|d| conflicts::vfs_paths_equal(&d.file, vanilla_file));
+            let shadowed_by_shipper = shippers.is_some_and(|s| s.contains_key(&file_key));
+            let shadowed_by_replace_path = replace_paths.is_some_and(|rps| {
+                rps.iter().any(|paths| {
+                    paths
+                        .iter()
+                        .any(|r| conflicts::vfs_paths_equal(r.trim_matches('/'), category) || conflicts::is_under(category, r))
+                })
+            });
+            if !shadowed_by_def && !shadowed_by_shipper && !shadowed_by_replace_path {
+                all.push(Definition {
+                    mod_position: 0,
+                    file: vanilla_file.clone(),
+                });
+            }
+        }
+        for d in definitions {
+            if let Some(s) = shippers
+                && s.get(&conflicts::vfs_path_key(&d.file))
+                    .and_then(|v| v.last())
+                    .is_some_and(|&(last_mod, _)| last_mod != d.mod_position)
+            {
+                continue;
+            }
             all.push(Definition {
-                mod_position: 0,
-                file: game_file,
+                mod_position: d.mod_position + 1,
+                file: d.file.clone(),
             });
         }
-        all.extend(definitions.iter().map(|d| Definition {
-            mod_position: d.mod_position + 1,
-            file: d.file.clone(),
-        }));
         let conflict = ObjectConflict {
             category: category.clone(),
             key: key.clone(),
@@ -792,6 +831,105 @@ mod tests {
             &[Some(dir.join("m"))],
         );
         assert_eq!(trait_wins.len(), 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn reports_removed_vanilla_objects_in_fios_and_lios_folders() {
+        let dir = temp("behind-removed-fios-lios");
+        write(
+            &dir,
+            &[
+                ("m/common/solar_system_initializers/zz.txt", "init_a = { class = rl_standard_stars }\n"),
+                ("m/common/technology/00_mod.txt", "tech_a = { cost = 1 }\n"),
+            ],
+        );
+        let was = snapshot(
+            "v1",
+            &[
+                (
+                    "common/solar_system_initializers",
+                    "init_a",
+                    "common/solar_system_initializers/00_initializers.txt",
+                    "init_a = { class = rl_standard_stars }",
+                ),
+                ("common/technology", "tech_a", "common/technology/zz_old.txt", "tech_a = { cost = 1 }"),
+            ],
+        );
+        let now = snapshot("v2", &[]);
+        let found = behind(
+            &was,
+            &now,
+            &defined(&[
+                ("common/solar_system_initializers", "init_a", "common/solar_system_initializers/zz.txt"),
+                ("common/technology", "tech_a", "common/technology/00_mod.txt"),
+            ]),
+            &[Some(dir.join("m"))],
+        );
+        assert_eq!(found.len(), 2, "{found:?}");
+        assert!(found.iter().any(|b| b.key == "init_a" && b.now.is_none()));
+        assert!(found.iter().any(|b| b.key == "tech_a" && b.now.is_none()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn behind_counting_for_report_ignores_vfs_shadowed_mod_and_respects_replace_path() {
+        let dir = temp("behind-report-vfs-rp");
+        // Mod 0 defines `tech_shadowed` in `00_m.txt`, Mod 1 replaces `00_m.txt`
+        // without `tech_shadowed`. Mod 1 also uses `replace_path = "common/traits"`
+        // and defines `trait_a` in `00_mod.txt` (which sorts before vanilla `zz_traits.txt`).
+        write(
+            &dir,
+            &[
+                ("m0/common/technology/00_m.txt", "tech_shadowed = { cost = 1 }\n"),
+                ("m1/common/technology/00_m.txt", "tech_other = { cost = 2 }\n"),
+                ("m1/common/traits/00_mod.txt", "trait_a = { cost = 1 }\n"),
+            ],
+        );
+        let inputs = vec![
+            conflicts::ModInput {
+                root: Some(dir.join("m0")),
+                replace_path: vec![],
+            },
+            conflicts::ModInput {
+                root: Some(dir.join("m1")),
+                replace_path: vec!["common/traits".to_owned()],
+            },
+        ];
+        let report = conflicts::analyze(&inputs, None);
+        let roots: Vec<Option<PathBuf>> = inputs.iter().map(|i| i.root.clone()).collect();
+
+        let was = snapshot(
+            "v1",
+            &[
+                (
+                    "common/technology",
+                    "tech_shadowed",
+                    "common/technology/00_van.txt",
+                    "tech_shadowed = { cost = 1 }",
+                ),
+                ("common/traits", "trait_a", "common/traits/zz_traits.txt", "trait_a = { cost = 1 }"),
+            ],
+        );
+        let now = snapshot(
+            "v2",
+            &[
+                (
+                    "common/technology",
+                    "tech_shadowed",
+                    "common/technology/00_van.txt",
+                    "tech_shadowed = { cost = 2 }",
+                ),
+                ("common/traits", "trait_a", "common/traits/zz_traits.txt", "trait_a = { cost = 2 }"),
+            ],
+        );
+
+        let (found, unreadable) = behind_counting_for_report(&was, &now, &report, &roots);
+        assert_eq!(unreadable, 0);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert_eq!(found[0].key, "trait_a");
+        assert_eq!(found[0].mod_position, 1);
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

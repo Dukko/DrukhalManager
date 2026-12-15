@@ -743,10 +743,30 @@ pub fn validate_dir_with_context(root: &Path, ctx: &ValidationContext) -> io::Re
 
     let mut checked_prefix_files: HashSet<String> = HashSet::new();
     for m in &manifest.merges {
+        let base = m.file.rsplit('/').next().unwrap_or(&m.file);
         if m.category == "localisation" {
+            if base.starts_with("drukhal_") || base.starts_with("!!!!!!") {
+                report.misplaced_prefixes.push(format!(
+                    "{} ({}/{}): localisation replace file lacks last-wins prefix (expected `{SORT_LAST}`)",
+                    m.file, m.category, m.key
+                ));
+                report.findings.push(PatchFinding {
+                    kind: FindingKind::MisplacedPrefix,
+                    file: m.file.clone(),
+                    object: Some((m.category.clone(), m.key.clone())),
+                    tracked: true,
+                    source_mod: None,
+                    source_file: None,
+                    related_files: Vec::new(),
+                    expected_prefix: Some(SORT_LAST.to_owned()),
+                    stale_reason: None,
+                    detail: m.category.clone(),
+                    safe_to_prune: false,
+                });
+                checked_prefix_files.insert(conflicts::vfs_path_key(&m.file));
+            }
             continue;
         }
-        let base = m.file.rsplit('/').next().unwrap_or(&m.file);
         let fios = conflicts::is_fios(&m.category);
         if fios && base.starts_with("伞") {
             report.misplaced_prefixes.push(format!(
@@ -1492,6 +1512,10 @@ impl Patch {
     /// Notes on `stale` which entries are among `picks`.
     pub fn mark_picks(stale: &mut [Stale], picks: &[Pick]) {
         for s in stale {
+            if s.unmerged || s.base_game {
+                s.pick = None;
+                continue;
+            }
             s.pick = picks.iter().find(|p| p.matches(s)).map(|p| p.name.clone());
         }
     }
@@ -2156,7 +2180,11 @@ fn picked_update(
     read: &dyn Fn(&Path, &str) -> Option<String>,
 ) -> Option<(usize, String, Vec<Print>)> {
     let kept = fingerprint(kept);
-    let picked = prints.iter().position(|p| p.mod_id != VANILLA && p.hash == kept)?;
+    let mut matching = prints.iter().enumerate().filter(|(_, p)| p.hash == kept);
+    let (picked, picked_print) = matching.next()?;
+    if picked_print.mod_id == VANILLA || matching.next().is_some() {
+        return None;
+    }
     let mut now = None;
     for (i, p) in prints.iter().enumerate() {
         let root = if p.mod_id == VANILLA {
@@ -2215,7 +2243,7 @@ pub(crate) fn file_for(category: &str, key: &str) -> String {
         } else {
             key_hash(key)
         };
-        return format!("localisation/replace/{folder}/drukhal_{name}{tag}_{language}.yml");
+        return format!("localisation/replace/{folder}/{SORT_LAST}{name}{tag}_{language}.yml");
     }
     let prefix = if conflicts::is_fios(category) { SORT_FIRST } else { SORT_LAST };
     let tag = if safe == key { String::new() } else { key_hash(key) };
@@ -2503,7 +2531,7 @@ mod tests {
         );
         assert_eq!(
             file_for("localisation", "l_english:a b"),
-            "localisation/replace/english/drukhal_a_b_c61402c1_l_english.yml"
+            "localisation/replace/english/伞伞伞_drukhal_a_b_c61402c1_l_english.yml"
         );
         assert_ne!(file_for("localisation", "l_english:a b"), file_for("localisation", "l_english:a:b"));
         std::fs::remove_dir_all(user).unwrap();
@@ -3337,14 +3365,17 @@ mod tests {
             file_for("common/solar_system_initializers", "init_x"),
             "common/solar_system_initializers/!!!!!!_drukhal_init_x.txt"
         );
-        assert_eq!(file_for("localisation", "l_german:lab"), "localisation/replace/german/drukhal_lab_l_german.yml");
+        assert_eq!(
+            file_for("localisation", "l_german:lab"),
+            "localisation/replace/german/伞伞伞_drukhal_lab_l_german.yml"
+        );
         assert_eq!(
             file_for("localisation", "l_braz_por:lab"),
-            "localisation/replace/braz_por/drukhal_lab_l_braz_por.yml"
+            "localisation/replace/braz_por/伞伞伞_drukhal_lab_l_braz_por.yml"
         );
         assert_eq!(
             file_for("localisation", "../../x:lab"),
-            "localisation/replace/______x/drukhal_lab_b2e89022_______x.yml",
+            "localisation/replace/______x/伞伞伞_drukhal_lab_b2e89022_______x.yml",
             "a crafted language stays in the folder"
         );
         assert!(SORT_LAST > "zzzz_" && SORT_LAST > "~ste" && SORT_LAST > "伞伞zzz_");
@@ -3387,7 +3418,7 @@ mod tests {
         assert_eq!(patch.get("events", "ns.1").unwrap().sources, ["A"]);
         let event = std::fs::read_to_string(test_target().root(&user).join("events/!!!!!!_drukhal_ns.1.txt")).unwrap();
         assert!(event.contains("namespace = ns\n\ncountry_event = { id = ns.1 hide_window = yes }"));
-        let loc = std::fs::read_to_string(test_target().root(&user).join("localisation/replace/english/drukhal_lab_l_english.yml")).unwrap();
+        let loc = std::fs::read_to_string(test_target().root(&user).join("localisation/replace/english/伞伞伞_drukhal_lab_l_english.yml")).unwrap();
         assert_eq!(loc, "\u{feff}l_english:\n lab:0 \"Lab\"\n");
         let descriptor = std::fs::read_to_string(user.join(test_target().id())).unwrap();
         assert!(descriptor.contains("supported_version=\"v4.5.*\"") && descriptor.contains("path=\""));
@@ -4435,5 +4466,165 @@ mod tests {
         );
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn localisation_replace_file_beats_zzz_and_tilde_and_migrates_legacy() {
+        use crate::merge::conflicts::{Definition, ObjectConflict, Reason};
+
+        let loc_file = file_for("localisation", "l_english:lab");
+        assert_eq!(loc_file, "localisation/replace/english/伞伞伞_drukhal_lab_l_english.yml");
+
+        let conflict = ObjectConflict {
+            category: "localisation".into(),
+            key: "l_english:lab".into(),
+            definitions: vec![
+                Definition {
+                    mod_position: 0,
+                    file: "localisation/replace/zzz_mod_l_english.yml".into(),
+                },
+                Definition {
+                    mod_position: 1,
+                    file: "localisation/replace/~mod_l_english.yml".into(),
+                },
+                Definition {
+                    mod_position: 2,
+                    file: loc_file.clone(),
+                },
+            ],
+        };
+        assert_eq!(conflict.winner(), Some((2, Reason::LastFile)));
+
+        let root = std::env::temp_dir().join(format!("drukhal-loc-migrate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        let patch_root = test_target().root(&user);
+        let old_rel = "localisation/replace/english/drukhal_lab_l_english.yml";
+        let old_path = patch_root.join(old_rel);
+        std::fs::create_dir_all(old_path.parent().unwrap()).unwrap();
+        std::fs::write(&old_path, render("localisation", "l_english:lab", "lab:0 \"Lab\"")).unwrap();
+
+        let manifest = Manifest {
+            merges: vec![Merge {
+                category: "localisation".into(),
+                key: "l_english:lab".into(),
+                script: "lab:0 \"Lab\"".into(),
+                sources: vec!["A".into()],
+                file: old_rel.into(),
+                prints: vec![],
+                game_version: None,
+                scripts: vec![],
+                accepted: None,
+            }],
+            files: vec![],
+        };
+        std::fs::write(patch_root.join(MANIFEST), serde_json::to_vec(&manifest).unwrap()).unwrap();
+
+        let pre = validate_dir(&patch_root, None).unwrap();
+        assert_eq!(pre.misplaced_prefixes.len(), 1, "{pre:?}");
+        assert!(pre.misplaced_prefixes[0].contains(old_rel));
+
+        let patch = Patch::open(&user, &test_target()).unwrap();
+        assert_eq!(patch.get("localisation", "l_english:lab").unwrap().file, loc_file);
+        assert!(!old_path.exists());
+        assert!(patch_root.join(&loc_file).is_file());
+
+        let post = validate_dir(&patch_root, None).unwrap();
+        assert!(post.misplaced_prefixes.is_empty(), "{post:?}");
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn picks_to_update_skips_ambiguous_matching_prints() {
+        let root = std::env::temp_dir().join(format!("drukhal-picks-ambig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (user, a, b, game) = (root.join("user"), root.join("a"), root.join("b"), root.join("game"));
+        let write = |dir: &Path, file: &str, text: &str| {
+            std::fs::create_dir_all(dir.join(file).parent().unwrap()).unwrap();
+            std::fs::write(dir.join(file), text).unwrap();
+        };
+        write(&game, "common/buildings/00.txt", "lab = { cost = 10 }\nfarm = { cost = 5 }\n");
+        write(&a, "common/buildings/m.txt", "lab = { cost = 20 }\nfarm = { cost = 5 }\n");
+        write(&b, "common/buildings/m.txt", "lab = { cost = 20 }\nfarm = { cost = 9 }\n");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+
+        let mods = [
+            (("mod/a.mod".to_owned(), "A".to_owned(), a.clone()), "common/buildings/m.txt".to_owned()),
+            (("mod/b.mod".to_owned(), "B".to_owned(), b.clone()), "common/buildings/m.txt".to_owned()),
+        ];
+        let mut patch = Patch::open(&user, &test_target()).unwrap();
+        // Both A and B matched at merge time.
+        patch
+            .save(
+                &user,
+                None,
+                "common/buildings",
+                "lab",
+                "lab = { cost = 20 }",
+                object_prints("common/buildings", "lab", Some(&game), &mods),
+            )
+            .unwrap();
+        // Both VANILLA and A matched at merge time.
+        patch
+            .save(
+                &user,
+                None,
+                "common/buildings",
+                "farm",
+                "farm = { cost = 5 }",
+                object_prints("common/buildings", "farm", Some(&game), &mods),
+            )
+            .unwrap();
+
+        write(&a, "common/buildings/m.txt", "lab = { cost = 30 }\nfarm = { cost = 7 }\n");
+        let roots: HashMap<String, PathBuf> = [("mod/a.mod".to_owned(), a), ("mod/b.mod".to_owned(), b), (VANILLA.to_owned(), game)].into();
+        assert!(patch.picks_to_update(&roots).is_empty());
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn mark_picks_skips_unmerged_or_base_game_stale_entries() {
+        let mut stale = vec![
+            Stale {
+                object: Some(("common/buildings".into(), "lab".into())),
+                path: "common/buildings/伞伞伞_drukhal_lab.txt".into(),
+                reasons: vec!["A changed it".into(), "C also defines this".into()],
+                untracked: false,
+                base_game: false,
+                content: false,
+                unmerged: true,
+                pick: None,
+            },
+            Stale {
+                object: Some(("common/buildings".into(), "farm".into())),
+                path: "common/buildings/伞伞伞_drukhal_farm.txt".into(),
+                reasons: vec!["A changed it".into(), "The base game changed it".into()],
+                untracked: false,
+                base_game: true,
+                content: false,
+                unmerged: false,
+                pick: None,
+            },
+        ];
+        let picks = vec![
+            Pick {
+                object: Some(("common/buildings".into(), "lab".into())),
+                path: "common/buildings/伞伞伞_drukhal_lab.txt".into(),
+                name: "A".into(),
+                contents: b"lab = { cost = 2 }".to_vec(),
+                prints: vec![],
+            },
+            Pick {
+                object: Some(("common/buildings".into(), "farm".into())),
+                path: "common/buildings/伞伞伞_drukhal_farm.txt".into(),
+                name: "A".into(),
+                contents: b"farm = { cost = 2 }".to_vec(),
+                prints: vec![],
+            },
+        ];
+        Patch::mark_picks(&mut stale, &picks);
+        assert_eq!(stale[0].pick, None);
+        assert_eq!(stale[1].pick, None);
     }
 }

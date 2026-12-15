@@ -2817,7 +2817,7 @@ fn build(analysis: &Analysis, game_dir: Option<PathBuf>, version: Option<String>
     };
     let Some(previous) = base_game::previous(&dir, &version) else { return data };
     let previous = Arc::new(previous);
-    let (found, unreadable) = base_game::behind_counting(&previous, &current, &analysis.report.defined, &analysis.roots);
+    let (found, unreadable) = base_game::behind_counting_for_report(&previous, &current, &analysis.report, &analysis.roots);
     data.versions = Some((previous.version.clone(), version));
     data.behind = found;
     data.unreadable = unreadable;

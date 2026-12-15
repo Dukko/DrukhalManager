@@ -222,6 +222,48 @@ mod tests {
     }
 
     #[test]
+    fn leaves_a_misplaced_patch_with_unified_object_overrides_to_order_check() {
+        let root = std::env::temp_dir().join(format!("drukhal-unused-unified-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+
+        let small: Vec<(String, String)> = (0..3)
+            .map(|n| (format!("common/buildings/00_s{n}.txt"), format!("b_{n} = {{ cost = 100 }}")))
+            .collect();
+        let mut big: Vec<(String, String)> = (0..10)
+            .map(|n| (format!("common/buildings/00_b{n}.txt"), format!("big_{n} = {{ cost = 50 }}")))
+            .collect();
+        for n in 0..3 {
+            big.push((format!("common/buildings/00_s{n}.txt"), format!("b_{n} = {{ cost = 200 }}")));
+        }
+
+        let mut inputs = Vec::new();
+        for (i, files) in [small, big].iter().enumerate() {
+            let dir = root.join(format!("m{i}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            for (path, contents) in files {
+                let full = dir.join(path);
+                std::fs::create_dir_all(full.parent().unwrap()).unwrap();
+                std::fs::write(full, contents).unwrap();
+            }
+            inputs.push(ModInput {
+                root: Some(dir),
+                replace_path: vec![],
+            });
+        }
+
+        let report = conflicts::analyze(&inputs, None);
+        assert!(report.files.is_empty(), "{:?}", report.files);
+        let roots: Vec<_> = inputs.iter().map(|m| m.root.clone()).collect();
+        let deps = vec![BTreeSet::new(); 2];
+        let order = crate::merge::order_check::relations(&report, &roots, &deps);
+        assert_eq!(order.len(), 1);
+        assert!(order[0].misplaced());
+        assert!(unused(&report, &deps, &order).is_empty());
+
+        std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
     fn ignores_a_mod_the_scan_read_no_files_from() {
         let a: Files = vec![];
         let b = vec![("gfx/a.dds", "b")];
