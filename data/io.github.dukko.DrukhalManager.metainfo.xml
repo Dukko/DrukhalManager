@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.2.3" date="2026-12-15">
+      <description>
+        <p>Fixes Smart Sort reverting hand-placed mods and section overrides, records manual placements from every move action, and aligns the Smart Sort preview with the applied load order.</p>
+        <ul>
+          <li>Smart Sort no longer lets another mod's dependencies or Workshop requirements pull hand-placed mods or user-chosen sections earlier in the load order, and breaks cycles in favor of hand placements</li>
+          <li>Moving mods via the context menu (Load position, Move up/down/top/bottom), Details pane Up/Down buttons, multi-select drag or keyboard moves, the bulk action bar, and Load Order Check now all record manual placements</li>
+          <li>Moving a mod to position #1 now keeps it pinned at the top of the load order across Smart Sort runs, and the pinned merged patch row can no longer be dragged out of place</li>
+          <li>The Smart Sort preview now lists mods in the exact order Apply will write, matching every displayed load position</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.2.2" date="2026-12-14">
       <description>
         <p>Fixes Proton/Wine paths for merged patches, Paradox Launcher sync, and descriptor repair, along with localisation merge and dmctl fixes.</p>
