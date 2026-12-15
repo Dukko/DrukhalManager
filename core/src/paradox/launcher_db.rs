@@ -47,7 +47,7 @@ pub fn sync(user_dir: &Path, backup_dir: &Path, playset: &str, mods: &[PlaysetMo
     let mut db = Connection::open(&path).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(3)).map_err(|e| e.to_string())?;
     backup(&db, backup_dir).map_err(|e| format!("could not back up the launcher database: {e}"))?;
-    write(&mut db, playset, mods).map(Some).map_err(busy_message)
+    write(&mut db, user_dir, playset, mods).map(Some).map_err(busy_message)
 }
 
 fn busy_message(e: rusqlite::Error) -> String {
@@ -106,12 +106,27 @@ pub fn rename_mod(user_dir: &Path, old_registry_id: &str, new_registry_id: &str,
     }
     let db = Connection::open(&path).map_err(|e| e.to_string())?;
     db.busy_timeout(std::time::Duration::from_secs(3)).map_err(|e| e.to_string())?;
-    db.execute(
-        "UPDATE mods SET gameRegistryId = ?2, displayName = ?3, dirPath = ?4 WHERE gameRegistryId = ?1 AND source = 'local'",
-        params![old_registry_id, new_registry_id, new_name, new_dir.to_string_lossy()],
-    )
-    .map(|_| ())
-    .map_err(busy_message)
+    let dir_path = crate::platform::launcher_dir_path(user_dir, new_dir);
+    let has_cause = has_column(&db, "mods", "cause").map_err(busy_message)?;
+    let sql = if has_cause {
+        "UPDATE mods SET gameRegistryId = ?2, displayName = ?3, dirPath = ?4, status = 'ready_to_play', cause = NULL WHERE gameRegistryId = ?1 AND source = 'local'"
+    } else {
+        "UPDATE mods SET gameRegistryId = ?2, displayName = ?3, dirPath = ?4, status = 'ready_to_play' WHERE gameRegistryId = ?1 AND source = 'local'"
+    };
+    db.execute(sql, params![old_registry_id, new_registry_id, new_name, dir_path])
+        .map(|_| ())
+        .map_err(busy_message)
+}
+
+fn has_column(conn: &Connection, table: &str, col: &str) -> rusqlite::Result<bool> {
+    let mut stmt = conn.prepare(&format!("PRAGMA table_info({table})"))?;
+    let rows = stmt.query_map([], |r| r.get::<_, String>(1))?;
+    for name in rows {
+        if name?.eq_ignore_ascii_case(col) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 fn now_ms() -> i64 {
@@ -139,8 +154,9 @@ fn backup(db: &Connection, dir: &Path) -> rusqlite::Result<()> {
     Ok(())
 }
 
-fn write(db: &mut Connection, playset_name: &str, mods: &[PlaysetMod]) -> rusqlite::Result<Synced> {
+fn write(db: &mut Connection, user_dir: &Path, playset_name: &str, mods: &[PlaysetMod]) -> rusqlite::Result<Synced> {
     let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let has_cause = has_column(&tx, "mods", "cause")?;
     let mut synced = Synced::default();
 
     let mut ids = Vec::new();
@@ -161,20 +177,24 @@ fn write(db: &mut Connection, playset_name: &str, mods: &[PlaysetMod]) -> rusqli
             && m.steam_id.is_none()
             && let Some(dir) = &m.dir
         {
-            tx.execute(
-                "UPDATE mods SET displayName = ?2, dirPath = ?3 WHERE id = ?1 AND source = 'local'",
-                params![existing, m.name, dir.to_string_lossy()],
-            )?;
+            let dir_path = crate::platform::launcher_dir_path(user_dir, dir);
+            let sql = if has_cause {
+                "UPDATE mods SET displayName = ?2, dirPath = ?3, status = 'ready_to_play', cause = NULL WHERE id = ?1 AND source = 'local'"
+            } else {
+                "UPDATE mods SET displayName = ?2, dirPath = ?3, status = 'ready_to_play' WHERE id = ?1 AND source = 'local'"
+            };
+            tx.execute(sql, params![existing, m.name, dir_path])?;
         }
         if id.is_none()
             && m.steam_id.is_none()
             && let Some(dir) = &m.dir
         {
             let new_id = uuid::Uuid::new_v4().to_string();
+            let dir_path = crate::platform::launcher_dir_path(user_dir, dir);
             tx.execute(
                 "INSERT INTO mods (id, gameRegistryId, displayName, tags, requiredVersion, dirPath, status, source, isNew, createdDate, isMetadataApplied, metadataStatus, keepLatest)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'ready_to_play', 'local', 0, ?7, 0, 'not_applied', 1)",
-                params![new_id, m.registry_id, m.name, serde_json::to_string(&m.tags).unwrap(), m.supported_version, dir.to_string_lossy(), now_ms()],
+                params![new_id, m.registry_id, m.name, serde_json::to_string(&m.tags).unwrap(), m.supported_version, dir_path, now_ms()],
             )?;
             synced.registered.push(m.name.clone());
             id = Some(new_id);
@@ -320,7 +340,11 @@ mod tests {
             .unwrap();
         assert_eq!(
             (reg.as_str(), name.as_str(), path.as_str()),
-            ("mod/patch_renamed.mod", "Renamed (Patch)", "/mods/patch_renamed")
+            (
+                "mod/patch_renamed.mod",
+                "Renamed (Patch)",
+                crate::platform::launcher_dir_path(&dir, Path::new("/mods/patch_renamed")).as_str()
+            )
         );
         drop(db);
 
@@ -333,5 +357,109 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         assert_eq!(sync(&dir, &dir.join("backups"), "DrukhalManager", &[]).unwrap(), None);
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proton_sync_and_rename_write_windows_paths_and_clear_failed_status() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-launcher-proton-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib = root.join("SteamLibrary");
+        let pfx = lib.join("steamapps/compatdata/281990/pfx");
+        let user = pfx.join("drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        let patch_dir = user.join("mod/drukhal_patch_existing");
+        let extra_dir = lib.join("Extra/custom");
+        std::fs::create_dir_all(&patch_dir).unwrap();
+        std::fs::create_dir_all(&extra_dir).unwrap();
+        std::fs::create_dir_all(pfx.join("dosdevices")).unwrap();
+        symlink("../drive_c", pfx.join("dosdevices/c:")).unwrap();
+        symlink(&lib, pfx.join("dosdevices/s:")).unwrap();
+
+        let schema_with_cause = format!(
+            "{SCHEMA}
+             ALTER TABLE mods ADD COLUMN cause text null default null;
+             INSERT INTO mods (id, gameRegistryId, displayName, dirPath, status, source, cause)
+                 VALUES ('local-1', 'mod/drukhal_patch_existing.mod', 'Existing', '/home/user/old', 'installation_failed', 'local', 'invalid_path_in_descriptor');"
+        );
+        Connection::open(user.join(FILE_NAME)).unwrap().execute_batch(&schema_with_cause).unwrap();
+
+        let mods = [
+            PlaysetMod {
+                registry_id: "mod/drukhal_patch_existing.mod".into(),
+                steam_id: None,
+                name: "Existing (Patch)".into(),
+                dir: Some(patch_dir),
+                tags: vec!["Fixes".into()],
+                supported_version: "v4.6.*".into(),
+            },
+            PlaysetMod {
+                registry_id: "mod/drukhal_extra_custom.mod".into(),
+                steam_id: None,
+                name: "Custom".into(),
+                dir: Some(extra_dir),
+                tags: vec![],
+                supported_version: "*".into(),
+            },
+        ];
+        sync(&user, &root.join("backups"), "DrukhalManager", &mods).unwrap().unwrap();
+
+        let db = Connection::open(user.join(FILE_NAME)).unwrap();
+        let (dir_path, status, cause): (String, String, Option<String>) = db
+            .query_row(
+                "SELECT dirPath, status, cause FROM mods WHERE gameRegistryId = 'mod/drukhal_patch_existing.mod'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (dir_path.as_str(), status.as_str(), cause),
+            (
+                r"C:\users\steamuser\Documents\Paradox Interactive\Stellaris\mod\drukhal_patch_existing",
+                "ready_to_play",
+                None
+            )
+        );
+        let (extra_path, extra_status): (String, String) = db
+            .query_row(
+                "SELECT dirPath, status FROM mods WHERE gameRegistryId = 'mod/drukhal_extra_custom.mod'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!((extra_path.as_str(), extra_status.as_str()), (r"S:\Extra\custom", "ready_to_play"));
+        drop(db);
+
+        let renamed_dir = user.join("mod/drukhal_patch_renamed");
+        std::fs::create_dir_all(&renamed_dir).unwrap();
+        rename_mod(
+            &user,
+            "mod/drukhal_patch_existing.mod",
+            "mod/drukhal_patch_renamed.mod",
+            "Renamed (Patch)",
+            &renamed_dir,
+        )
+        .unwrap();
+
+        let db = Connection::open(user.join(FILE_NAME)).unwrap();
+        let (dir_path, status, cause): (String, String, Option<String>) = db
+            .query_row(
+                "SELECT dirPath, status, cause FROM mods WHERE gameRegistryId = 'mod/drukhal_patch_renamed.mod'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .unwrap();
+        assert_eq!(
+            (dir_path.as_str(), status.as_str(), cause),
+            (
+                r"C:\users\steamuser\Documents\Paradox Interactive\Stellaris\mod\drukhal_patch_renamed",
+                "ready_to_play",
+                None
+            )
+        );
+        drop(db);
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

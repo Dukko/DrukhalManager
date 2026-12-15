@@ -459,6 +459,22 @@ impl Library {
         if self.patch.as_ref().is_some_and(|p| *p.target() == target) {
             return;
         }
+        match patch::repair_outer_if_needed(&self.user_dir, &target) {
+            Ok(true) => {
+                diagnostics::log!("patch", "Repaired outer descriptor for {}", target.id());
+                if let Some(m) = self.state.mods.iter_mut().find(|m| m.id == target.id()) {
+                    if let Ok(src) = std::fs::read_to_string(self.user_dir.join(target.id()))
+                        && let Ok(d) = mods::Descriptor::parse(&src)
+                    {
+                        m.descriptor = d;
+                    }
+                    m.content = Some(target.root(&self.user_dir));
+                    m.error = None;
+                }
+            }
+            Ok(false) => {}
+            Err(e) => diagnostics::log!("patch", "Could not check outer descriptor for {}: {e}", target.id()),
+        }
         self.patch = match Patch::open(&self.user_dir, &target) {
             Ok(p) => Some(p),
             Err(e) => {
@@ -2049,6 +2065,61 @@ mod tests {
 
         let ctx = library.validation_context();
         assert_eq!(ctx.load_order.as_deref(), Some(&["mod/late.mod".to_owned()][..]));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn open_patch_repairs_legacy_linux_outer_descriptor_in_proton_prefix() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-library-proton-patch-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let pfx = root.join("SteamLibrary/steamapps/compatdata/281990/pfx");
+        let user = pfx.join("drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        std::fs::create_dir_all(pfx.join("dosdevices")).unwrap();
+        symlink("../drive_c", pfx.join("dosdevices/c:")).unwrap();
+
+        let mut library = library_in(&root);
+        library.user_dir = user.clone();
+        let active = library.collections.active.clone();
+        library.collections.get_mut(&active).unwrap().patch = Some("drukhal_patch_test".to_owned());
+        let target = library.patch_target();
+
+        let mut opened = Patch::open(&user, &target).unwrap();
+        opened.save(&user, None, "common/buildings", "lab", "lab = { cost = 1 }", vec![]).unwrap();
+        drop(opened);
+
+        let broken_path = target.root(&user);
+        std::fs::write(
+            user.join(target.id()),
+            format!("name=\"{}\"\npath=\"{}\"\n", target.name, broken_path.display()),
+        )
+        .unwrap();
+        library.state = State::new(vec![Mod {
+            id: target.id(),
+            descriptor: mods::Descriptor {
+                name: target.name.clone(),
+                path: Some(broken_path.to_string_lossy().into_owned()),
+                ..Default::default()
+            },
+            content: Some(broken_path.clone()),
+            source: mods::Source::Local,
+            load_position: Some(0),
+            error: Some("broken".into()),
+            steam: None,
+            requires: Vec::new(),
+        }]);
+
+        library.open_patch();
+
+        let outer = std::fs::read_to_string(user.join(target.id())).unwrap();
+        assert!(outer.contains("path=\"mod/drukhal_patch_test\""), "{outer}");
+        assert_eq!(library.state.mods[0].descriptor.path.as_deref(), Some("mod/drukhal_patch_test"));
+        assert_eq!(library.state.mods[0].content.as_deref(), Some(broken_path.as_path()));
+        assert_eq!(library.state.mods[0].error, None);
 
         std::fs::remove_dir_all(&root).unwrap();
     }

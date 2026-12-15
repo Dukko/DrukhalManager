@@ -487,7 +487,7 @@ impl State {
                             icon(icons::WARNING, 16, p.warning),
                             column![
                                 text(stale.id.as_str()).size(13),
-                                text(tf!("points at {old}, but it's at {new}", old = &stale.old, new = stale.new.display()))
+                                text(tf!("points at {old}, but it's at {new}", old = &stale.old, new = &stale.new))
                                     .size(11)
                                     .color(c(p.muted))
                             ]

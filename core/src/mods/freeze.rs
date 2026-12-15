@@ -10,7 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -115,7 +115,8 @@ pub fn freeze(user_dir: &Path, folder: &str, sources: &[Source], updated: &HashM
             let inner = render(s.descriptor);
             std::fs::write(dest.join("descriptor.mod"), &inner)?;
             let key = if path.1 { "archive" } else { "path" };
-            std::fs::write(user_dir.join(&id), format!("{inner}{key}=\"{}\"\n", path.0.display()))?;
+            let value = crate::platform::descriptor_path_for(user_dir, &path.0);
+            std::fs::write(user_dir.join(&id), format!("{inner}{key}=\"{value}\"\n"))?;
             done.insert(
                 id,
                 Frozen {
@@ -143,7 +144,7 @@ pub fn unfreeze(user_dir: &Path, frozen: &BTreeMap<String, Frozen>) -> io::Resul
             .ok()
             .and_then(|src| Descriptor::parse(&src).ok())
             .and_then(|d| d.path)
-            .map(PathBuf::from);
+            .and_then(|p| crate::platform::resolve_descriptor_path(user_dir, &p));
         if let Some(copy) = copy {
             // The copy's folder: the zip's for an archive.
             let dir = if copy.extension().is_some_and(|e| e.eq_ignore_ascii_case("zip")) {
@@ -287,7 +288,9 @@ mod tests {
             (copy.name.as_str(), copy.remote_file_id, copy.dependencies.as_slice()),
             (descriptor.name.as_str(), None, ["Core".to_owned()].as_slice())
         );
-        let folder = PathBuf::from(copy.path.unwrap());
+        let rel = copy.path.unwrap();
+        assert_eq!(rel, "mod/drukhal_frozen/main/111");
+        let folder = user.join(&rel);
         assert_eq!(std::fs::read_to_string(folder.join("common/traits/t.txt")).unwrap(), "t = {}");
 
         let mut mods = vec!["mod/a.mod".to_owned(), "mod/ugc_111.mod".into()];

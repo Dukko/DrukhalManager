@@ -62,7 +62,7 @@ pub fn sync(user_dir: &Path, workshop_dirs: &[PathBuf]) -> Synced {
             match known.get(&id) {
                 None => {
                     let path = mod_dir.join(format!("ugc_{id}.mod"));
-                    match write(&path, &descriptor_text(&raw, &location(&item), id)) {
+                    match write(&path, &descriptor_text(user_dir, &raw, &location(&item), id)) {
                         Ok(()) => synced.added.push(name),
                         Err(e) => synced.errors.push(format!("Could not register {name}: {e}")),
                     }
@@ -75,15 +75,16 @@ pub fn sync(user_dir: &Path, workshop_dirs: &[PathBuf]) -> Synced {
                     if same_details(&old, &fresh) {
                         continue;
                     }
-                    // Keep where it points if that still works.
-                    let keep = old.path.as_deref().filter(|p| Path::new(p).exists()).map(|p| {
-                        if old.is_archive {
-                            Location::Archive(p.into())
-                        } else {
-                            Location::Folder(p.into())
-                        }
-                    });
-                    match write(path, &descriptor_text(&raw, &keep.unwrap_or_else(|| location(&item)), id)) {
+                    // Keep where it points if that still works for the game.
+                    let keep = old
+                        .path
+                        .as_deref()
+                        .filter(|p| crate::platform::resolve_game_descriptor_path(user_dir, p).is_some_and(|r| r.exists()))
+                        .map(|p| Location::Raw {
+                            is_archive: old.is_archive,
+                            path: p.to_owned(),
+                        });
+                    match write(path, &descriptor_text(user_dir, &raw, &keep.unwrap_or_else(|| location(&item)), id)) {
                         Ok(()) => synced.updated.push(name),
                         Err(e) => synced.errors.push(format!("Could not update {name}: {e}")),
                     }
@@ -115,6 +116,7 @@ fn folder_ids(content_dir: &Path) -> Vec<u64> {
 enum Location {
     Folder(PathBuf),
     Archive(PathBuf),
+    Raw { is_archive: bool, path: String },
 }
 
 /// Where the game should read the item from: its folder, or for a zipped
@@ -129,17 +131,18 @@ fn location(item: &Path) -> Location {
 
 /// The mod's descriptor, with its location and Workshop id put last, as
 /// the launcher writes it.
-fn descriptor_text(raw: &str, location: &Location, id: u64) -> String {
+fn descriptor_text(user_dir: &Path, raw: &str, location: &Location, id: u64) -> String {
     let mut out: String = raw
         .lines()
         .filter(|line| !["path", "archive", "remote_file_id"].iter().any(|key| assigns(line, key)))
         .map(|line| format!("{line}\n"))
         .collect();
-    let (key, path) = match location {
-        Location::Folder(p) => ("path", p),
-        Location::Archive(p) => ("archive", p),
+    let (key, value) = match location {
+        Location::Folder(p) => ("path", crate::platform::descriptor_path_for(user_dir, p)),
+        Location::Archive(p) => ("archive", crate::platform::descriptor_path_for(user_dir, p)),
+        Location::Raw { is_archive, path } => (if *is_archive { "archive" } else { "path" }, path.clone()),
     };
-    out.push_str(&format!("{key}=\"{}\"\nremote_file_id=\"{id}\"\n", crate::platform::descriptor_path(path)));
+    out.push_str(&format!("{key}=\"{value}\"\nremote_file_id=\"{id}\"\n"));
     out
 }
 
@@ -291,5 +294,65 @@ mod tests {
         assert!(d.is_archive);
         assert_eq!(d.path, Some(crate::platform::descriptor_path(&dir.join("mod.zip"))));
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proton_sync_writes_and_preserves_wine_paths_and_replaces_linux_paths() {
+        use std::os::unix::fs::symlink;
+
+        let root = temp("proton");
+        let lib = root.join("SteamLibrary");
+        let pfx = lib.join("steamapps/compatdata/281990/pfx");
+        let user = pfx.join("drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        let content = lib.join("steamapps/workshop/content/281990");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        std::fs::create_dir_all(pfx.join("dosdevices")).unwrap();
+        symlink("../drive_c", pfx.join("dosdevices/c:")).unwrap();
+        symlink(&lib, pfx.join("dosdevices/s:")).unwrap();
+
+        item(&content, 1, "name=\"New\"\nversion=\"1.0\"\n");
+        let d2 = item(&content, 2, "name=\"KeepWine\"\nversion=\"2.0\"\n");
+        let d3 = item(&content, 3, "name=\"FixLinux\"\nversion=\"2.0\"\n");
+        std::fs::write(
+            user.join("mod/ugc_2.mod"),
+            "name=\"KeepWine\"\nversion=\"1.0\"\npath=\"S:/steamapps/workshop/content/281990/2\"\nremote_file_id=\"2\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            user.join("mod/ugc_3.mod"),
+            format!("name=\"FixLinux\"\nversion=\"1.0\"\npath=\"{}\"\nremote_file_id=\"3\"\n", d3.display()),
+        )
+        .unwrap();
+        let _ = d2;
+
+        let synced = sync(&user, std::slice::from_ref(&content));
+        assert_eq!(synced.added, ["New"]);
+        assert!(synced.updated.contains(&"KeepWine".to_owned()));
+        assert!(synced.updated.contains(&"FixLinux".to_owned()));
+
+        assert_eq!(
+            Descriptor::parse(&std::fs::read_to_string(user.join("mod/ugc_1.mod")).unwrap())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("S:/steamapps/workshop/content/281990/1")
+        );
+        assert_eq!(
+            Descriptor::parse(&std::fs::read_to_string(user.join("mod/ugc_2.mod")).unwrap())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("S:/steamapps/workshop/content/281990/2")
+        );
+        assert_eq!(
+            Descriptor::parse(&std::fs::read_to_string(user.join("mod/ugc_3.mod")).unwrap())
+                .unwrap()
+                .path
+                .as_deref(),
+            Some("S:/steamapps/workshop/content/281990/3")
+        );
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

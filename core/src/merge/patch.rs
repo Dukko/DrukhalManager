@@ -2044,6 +2044,28 @@ pub fn link(user_dir: &Path, target: &Target) -> io::Result<()> {
     }
 }
 
+/// Rewrites `target`'s outer `.mod` file in `<user_dir>/mod` when its `path=`
+/// is missing or unreadable by the game (for example, an old Linux `/home/...`
+/// path inside a Wine/Proton prefix). Returns whether the file was rewritten.
+pub fn repair_outer_if_needed(user_dir: &Path, target: &Target) -> io::Result<bool> {
+    let root = target.root(user_dir);
+    let outer_path = user_dir.join(target.id());
+    if !root.join("descriptor.mod").is_file() || !outer_path.is_file() {
+        return Ok(false);
+    }
+    let src = std::fs::read_to_string(&outer_path)?;
+    let valid = crate::mods::Descriptor::parse(&src)
+        .ok()
+        .and_then(|d| d.path)
+        .and_then(|p| crate::platform::resolve_game_descriptor_path(user_dir, &p))
+        .is_some_and(|resolved| resolved.exists());
+    if valid {
+        return Ok(false);
+    }
+    link(user_dir, target)?;
+    Ok(true)
+}
+
 /// Whether a patch's own files, its descriptor or its list of merges, are in
 /// `root`: that folder holds the patch, not just a leftover.
 pub fn holds_patch(root: &Path) -> bool {
@@ -2113,7 +2135,11 @@ fn descriptor_text(text: &str) -> String {
 }
 
 fn write_outer(user_dir: &Path, target: &Target, inner: &str) -> io::Result<()> {
-    let outer = format!("{}\npath=\"{}\"\n", inner.trim_end(), crate::platform::descriptor_path(&target.root(user_dir)));
+    let outer = format!(
+        "{}\npath=\"{}\"\n",
+        inner.trim_end(),
+        crate::platform::descriptor_path_for(user_dir, &target.root(user_dir))
+    );
     write_atomic(&user_dir.join(target.id()), outer.as_bytes())
 }
 
@@ -4626,5 +4652,65 @@ mod tests {
         Patch::mark_picks(&mut stale, &picks);
         assert_eq!(stale[0].pick, None);
         assert_eq!(stale[1].pick, None);
+    }
+
+    #[test]
+    fn outer_descriptor_uses_relative_mod_path() {
+        let root = std::env::temp_dir().join(format!("drukhal-patch-rel-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        let target = test_target();
+        let mut patch = Patch::open(&user, &target).unwrap();
+        patch.save(&user, None, "common/buildings", "lab", "lab = {}", vec![]).unwrap();
+
+        let outer = std::fs::read_to_string(user.join(target.id())).unwrap();
+        assert!(outer.contains("path=\"mod/drukhal_patch_main\""), "{outer}");
+        assert!(!repair_outer_if_needed(&user, &target).unwrap());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proton_outer_descriptor_uses_relative_and_wine_paths_and_repairs_legacy() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-patch-proton-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib = root.join("SteamLibrary");
+        let pfx = lib.join("steamapps/compatdata/281990/pfx");
+        let user = pfx.join("drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        let extra = lib.join("ExtraMods");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        std::fs::create_dir_all(&extra).unwrap();
+        std::fs::create_dir_all(pfx.join("dosdevices")).unwrap();
+        symlink("../drive_c", pfx.join("dosdevices/c:")).unwrap();
+        symlink(&lib, pfx.join("dosdevices/s:")).unwrap();
+
+        let target = test_target();
+        let mut patch = Patch::open(&user, &target).unwrap();
+        patch.save(&user, None, "common/buildings", "lab", "lab = {}", vec![]).unwrap();
+        let outer = std::fs::read_to_string(user.join(target.id())).unwrap();
+        assert!(outer.contains("path=\"mod/drukhal_patch_main\""), "{outer}");
+
+        // Legacy Linux path under Proton is repaired to relative mod/... and then becomes a no-op.
+        std::fs::write(
+            user.join(target.id()),
+            format!("name=\"Main (Patch)\"\npath=\"{}\"\n", target.root(&user).display()),
+        )
+        .unwrap();
+        assert!(repair_outer_if_needed(&user, &target).unwrap());
+        let healed = std::fs::read_to_string(user.join(target.id())).unwrap();
+        assert!(healed.contains("path=\"mod/drukhal_patch_main\""), "{healed}");
+        assert!(!repair_outer_if_needed(&user, &target).unwrap());
+
+        // Relocating to an extra mod folder writes a Wine S:/ path.
+        let away = target.clone().in_dir(Some(extra));
+        relocate(&user, &target, &away).unwrap();
+        let relocated = std::fs::read_to_string(user.join(away.id())).unwrap();
+        assert!(relocated.contains("path=\"S:/ExtraMods/drukhal_patch_main\""), "{relocated}");
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

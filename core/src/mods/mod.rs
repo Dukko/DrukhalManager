@@ -171,12 +171,11 @@ pub fn discover(user_dir: &Path, workshop_dirs: &[PathBuf]) -> io::Result<Vec<Mo
 /// after moving a Steam library), so workshop mods fall back to looking up
 /// `remote_file_id` in the known workshop directories.
 fn resolve_content(d: &Descriptor, user_dir: &Path, workshop_dirs: &[PathBuf]) -> Option<PathBuf> {
-    if let Some(path) = d.path.as_deref().filter(|p| !p.is_empty()) {
-        let path = Path::new(path);
-        let path = if path.is_absolute() { path.to_path_buf() } else { user_dir.join(path) };
-        if path.exists() {
-            return Some(path);
-        }
+    if let Some(path) = d.path.as_deref().filter(|p| !p.is_empty())
+        && let Some(resolved) = crate::platform::resolve_descriptor_path(user_dir, path)
+        && resolved.exists()
+    {
+        return Some(resolved);
     }
     let id = d.remote_file_id?.to_string();
     let dir = workshop_dirs.iter().map(|dir| dir.join(&id)).find(|p| p.is_dir())?;
@@ -321,5 +320,46 @@ mod tests {
         );
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn discovers_proton_wine_drive_and_local_paths_without_workshop_dirs() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-proton-discover-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib = root.join("SteamLibrary");
+        let pfx = lib.join("steamapps/compatdata/281990/pfx");
+        let user = pfx.join("drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        let local = user.join("mod/local");
+        let workshop_42 = lib.join("steamapps/workshop/content/281990/42");
+        std::fs::create_dir_all(&local).unwrap();
+        std::fs::create_dir_all(&workshop_42).unwrap();
+        std::fs::create_dir_all(pfx.join("dosdevices")).unwrap();
+        symlink("../drive_c", pfx.join("dosdevices/c:")).unwrap();
+        symlink(&lib, pfx.join("dosdevices/s:")).unwrap();
+
+        std::fs::write(
+            user.join("mod/local_win.mod"),
+            "name=\"Local Win\" path=\"C:/Users/SteamUser/Documents/Paradox Interactive/Stellaris/mod/local\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            user.join("mod/ugc_42.mod"),
+            "name=\"Workshop Win\" path=\"S:/steamapps/workshop/content/281990/42\" remote_file_id=\"42\"\n",
+        )
+        .unwrap();
+
+        let mods = discover(&user, &[]).unwrap();
+        assert_eq!(mods.len(), 2);
+        let local_mod = mods.iter().find(|m| m.id == "mod/local_win.mod").unwrap();
+        let ws_mod = mods.iter().find(|m| m.id == "mod/ugc_42.mod").unwrap();
+        assert_eq!(local_mod.content.as_deref(), Some(local.canonicalize().unwrap().as_path()));
+        assert_eq!(local_mod.error, None);
+        assert_eq!(ws_mod.content.as_deref(), Some(workshop_42.canonicalize().unwrap().as_path()));
+        assert_eq!(ws_mod.error, None);
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -15,7 +15,7 @@ use crate::paradox::script::{self, Entry};
 pub struct StalePath {
     pub id: String,
     pub old: String,
-    pub new: PathBuf,
+    pub new: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -45,17 +45,18 @@ pub fn find(user_dir: &Path, mods: &[Mod]) -> Findings {
             continue; // an enabled entry whose descriptor is already gone
         }
         let Some(old) = m.descriptor.path.as_deref() else { continue };
-        let resolved = if Path::new(old).is_absolute() {
-            PathBuf::from(old)
-        } else {
-            user_dir.join(old)
-        };
+        let valid = crate::platform::resolve_game_descriptor_path(user_dir, old).is_some_and(|p| p.exists());
         match &m.content {
-            Some(found) if !resolved.exists() && *found != resolved => findings.stale.push(StalePath {
-                id: m.id.clone(),
-                old: old.to_owned(),
-                new: found.clone(),
-            }),
+            Some(found) if !valid => {
+                let new = crate::platform::descriptor_path_for(user_dir, found);
+                if new != old {
+                    findings.stale.push(StalePath {
+                        id: m.id.clone(),
+                        old: old.to_owned(),
+                        new,
+                    });
+                }
+            }
             None => findings.orphans.push(Orphan {
                 id: m.id.clone(),
                 name: if m.descriptor.name.is_empty() {
@@ -71,7 +72,7 @@ pub fn find(user_dir: &Path, mods: &[Mod]) -> Findings {
 }
 
 /// `src` with its top-level `path` (or `archive`) value replaced.
-fn rewrite_path(src: &str, new: &Path) -> Option<String> {
+fn rewrite_path(src: &str, value: &str) -> Option<String> {
     let entries = script::parse_with_spans(src).ok()?;
     let (key, range) = entries
         .iter()
@@ -85,7 +86,6 @@ fn rewrite_path(src: &str, new: &Path) -> Option<String> {
                 _ => None,
             })
         })?;
-    let value = crate::platform::descriptor_path(new);
     Some(format!("{}{key}=\"{value}\"{}", &src[..range.start], &src[range.end..]))
 }
 
@@ -193,7 +193,7 @@ mod tests {
             [StalePath {
                 id: "mod/ugc_42.mod".into(),
                 old: "/old/library/42".into(),
-                new: workshop.join("42")
+                new: crate::platform::descriptor_path(&workshop.join("42"))
             }]
         );
         assert_eq!(
@@ -219,5 +219,85 @@ mod tests {
         assert!(find(&user, &crate::mods::discover(&user, &[workshop]).unwrap()).is_empty());
 
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proton_repair_keeps_wine_paths_and_fixes_linux_or_moved_paths() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-repair-proton-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib = root.join("SteamLibrary");
+        let pfx = lib.join("steamapps/compatdata/281990/pfx");
+        let user = pfx.join("drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        let workshop = lib.join("steamapps/workshop/content/281990");
+        std::fs::create_dir_all(user.join("mod/local")).unwrap();
+        std::fs::create_dir_all(user.join("mod/drukhal_patch_x")).unwrap();
+        std::fs::create_dir_all(workshop.join("42")).unwrap();
+        std::fs::create_dir_all(workshop.join("99")).unwrap();
+        std::fs::create_dir_all(pfx.join("dosdevices")).unwrap();
+        symlink("../drive_c", pfx.join("dosdevices/c:")).unwrap();
+        symlink(&lib, pfx.join("dosdevices/s:")).unwrap();
+        symlink("/", pfx.join("dosdevices/z:")).unwrap();
+
+        std::fs::write(user.join("mod/local.mod"), "name=\"Local Rel\" path=\"mod/local\"").unwrap();
+        std::fs::write(
+            user.join("mod/local_win.mod"),
+            "name=\"Local Win\" path=\"C:/Users/steamuser/Documents/Paradox Interactive/Stellaris/mod/local\"",
+        )
+        .unwrap();
+        std::fs::write(
+            user.join("mod/ugc_42.mod"),
+            "name=\"Valid Workshop\" path=\"S:/steamapps/workshop/content/281990/42\" remote_file_id=\"42\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            user.join("mod/ugc_99.mod"),
+            "name=\"Moved Workshop\" path=\"Z:/old/99\" remote_file_id=\"99\"\n",
+        )
+        .unwrap();
+        let legacy_linux = user.join("mod/drukhal_patch_x");
+        std::fs::write(
+            user.join("mod/drukhal_patch_x.mod"),
+            format!("name=\"Patch X\" path=\"{}\"\n", legacy_linux.display()),
+        )
+        .unwrap();
+        std::fs::write(user.join("mod/gone.mod"), "name=\"Gone\" path=\"Z:/nowhere\"\n").unwrap();
+
+        let mods = crate::mods::discover(&user, std::slice::from_ref(&workshop)).unwrap();
+        let findings = find(&user, &mods);
+        let stale_ids: Vec<&str> = findings.stale.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(stale_ids.len(), 2);
+        assert!(stale_ids.contains(&"mod/ugc_99.mod"));
+        assert!(stale_ids.contains(&"mod/drukhal_patch_x.mod"));
+        assert_eq!(
+            findings.stale.iter().find(|s| s.id == "mod/ugc_99.mod").unwrap().new,
+            "S:/steamapps/workshop/content/281990/99"
+        );
+        assert_eq!(
+            findings.stale.iter().find(|s| s.id == "mod/drukhal_patch_x.mod").unwrap().new,
+            "mod/drukhal_patch_x"
+        );
+        assert_eq!(
+            findings.orphans,
+            [Orphan {
+                id: "mod/gone.mod".into(),
+                name: "Gone".into()
+            }]
+        );
+
+        apply(&user, &root.join("backups"), &findings.stale, &findings.orphans).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(user.join("mod/ugc_99.mod")).unwrap(),
+            "name=\"Moved Workshop\" path=\"S:/steamapps/workshop/content/281990/99\" remote_file_id=\"99\"\n"
+        );
+        assert_eq!(
+            std::fs::read_to_string(user.join("mod/drukhal_patch_x.mod")).unwrap(),
+            "name=\"Patch X\" path=\"mod/drukhal_patch_x\"\n"
+        );
+        assert!(find(&user, &crate::mods::discover(&user, &[workshop]).unwrap()).is_empty());
+
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

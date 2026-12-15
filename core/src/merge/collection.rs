@@ -190,11 +190,11 @@ pub fn write_with_progress(
     let location = match output {
         Output::Folder => {
             write_folder(&mod_dir, &folder, collection, &files, &inner, &mut on_progress)?;
-            format!("path=\"{}\"", crate::platform::descriptor_path(&target))
+            format!("path=\"{}\"", crate::platform::descriptor_path_for(user_dir, &target))
         }
         Output::Zip => {
             write_zip(&mod_dir, &folder, collection, &files, &inner, &mut on_progress)?;
-            format!("archive=\"{}\"", crate::platform::descriptor_path(&zip))
+            format!("archive=\"{}\"", crate::platform::descriptor_path_for(user_dir, &zip))
         }
     };
     // The other form of an earlier merge would be left behind.
@@ -230,7 +230,9 @@ fn remove_earlier_merges(user_dir: &Path, collection: &str, target: &Path, zip: 
         }
         let Ok(src) = std::fs::read_to_string(&descriptor) else { continue };
         let Ok(d) = crate::mods::Descriptor::parse(&src) else { continue };
-        let Some(path) = d.path.as_deref().map(PathBuf::from) else { continue };
+        let Some(path) = d.path.as_deref().and_then(|p| crate::platform::resolve_descriptor_path(user_dir, p)) else {
+            continue;
+        };
         if path == target || path == zip {
             continue;
         }
@@ -490,7 +492,7 @@ mod tests {
         assert_eq!(parsed.name, "My Game! (Merged)");
         assert_eq!(parsed.replace_path, ["common/ethics"]);
         assert_eq!(parsed.supported_version, "v4.5.*");
-        assert_eq!(parsed.path, Some(crate::platform::descriptor_path(&out)));
+        assert_eq!(parsed.path, Some("mod/drukhal_merged_my_game".to_owned()));
 
         // Merging again replaces the earlier merge.
         let merged = write(
@@ -519,7 +521,7 @@ mod tests {
         let descriptor = crate::mods::Descriptor::parse(&std::fs::read_to_string(user.join(&merged.id)).unwrap()).unwrap();
         assert!(descriptor.is_archive);
         let zip = user.join("mod/drukhal_merged_my_game.zip");
-        assert_eq!(descriptor.path, Some(crate::platform::descriptor_path(&zip)));
+        assert_eq!(descriptor.path, Some("mod/drukhal_merged_my_game.zip".to_owned()));
         let files = crate::mods::archive::files_in(&zip, &root.join("cache")).unwrap();
         assert_eq!(std::fs::read_to_string(files.join("Common/Buildings/x.txt")).unwrap(), "b");
         assert_eq!(

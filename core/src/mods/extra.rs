@@ -40,9 +40,9 @@ pub fn link(user_dir: &Path, extra: Option<&Path>) -> Linked {
             .map_err(|_| ())
             .and_then(|s| super::Descriptor::parse(&s).map_err(|_| ()))
             && let Some(p) = d.path.filter(|p| !p.is_empty())
+            && let Some(resolved) = crate::platform::resolve_descriptor_path(user_dir, &p)
         {
-            let p = Path::new(&p);
-            pointed.insert(canonical(&if p.is_absolute() { p.to_owned() } else { user_dir.join(p) }));
+            pointed.insert(canonical(&resolved));
         }
     }
 
@@ -62,7 +62,7 @@ pub fn link(user_dir: &Path, extra: Option<&Path>) -> Linked {
                     if !wanted.insert(target.clone()) {
                         continue; // two folders with the same slug: the first wins
                     }
-                    match write_descriptor(&folder, &target) {
+                    match write_descriptor(user_dir, &folder, &target) {
                         Ok(true) => linked.added += 1,
                         Ok(false) => {}
                         Err(e) => linked
@@ -86,7 +86,7 @@ pub fn link(user_dir: &Path, extra: Option<&Path>) -> Linked {
 
 /// Writes the descriptor for the mod in `folder`, from its own one with the
 /// location replaced. Returns whether it's new.
-fn write_descriptor(folder: &Path, target: &Path) -> std::io::Result<bool> {
+fn write_descriptor(user_dir: &Path, folder: &Path, target: &Path) -> std::io::Result<bool> {
     let inner = std::fs::read_to_string(folder.join("descriptor.mod"))?;
     let mut text: String = inner
         .lines()
@@ -96,7 +96,7 @@ fn write_descriptor(folder: &Path, target: &Path) -> std::io::Result<bool> {
         })
         .map(|line| format!("{line}\n"))
         .collect();
-    text.push_str(&format!("path=\"{}\"\n", crate::platform::descriptor_path(folder)));
+    text.push_str(&format!("path=\"{}\"\n", crate::platform::descriptor_path_for(user_dir, folder)));
     let existing = std::fs::read_to_string(target).ok();
     if existing.as_deref() != Some(text.as_str()) {
         std::fs::create_dir_all(target.parent().unwrap())?;
@@ -176,6 +176,43 @@ mod tests {
         );
         assert!(user.join("mod/linked.mod").exists(), "never removes others");
         assert_eq!(link(&user, Some(&root.join("missing"))).errors.len(), 1);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn proton_extra_link_writes_wine_paths_and_deduplicates() {
+        use std::os::unix::fs::symlink;
+
+        let root = std::env::temp_dir().join(format!("drukhal-extra-proton-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let lib = root.join("SteamLibrary");
+        let pfx = lib.join("steamapps/compatdata/281990/pfx");
+        let user = pfx.join("drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        let extra = lib.join("ExtraMods");
+        std::fs::create_dir_all(user.join("mod")).unwrap();
+        std::fs::create_dir_all(extra.join("My Mod")).unwrap();
+        std::fs::create_dir_all(extra.join("Linked")).unwrap();
+        std::fs::create_dir_all(pfx.join("dosdevices")).unwrap();
+        symlink("../drive_c", pfx.join("dosdevices/c:")).unwrap();
+        symlink(&lib, pfx.join("dosdevices/s:")).unwrap();
+
+        std::fs::write(extra.join("My Mod/descriptor.mod"), "name=\"Mine\"\n").unwrap();
+        std::fs::write(extra.join("Linked/descriptor.mod"), "name=\"Linked\"\n").unwrap();
+        std::fs::write(user.join("mod/linked.mod"), "name=\"Linked\"\npath=\"S:/ExtraMods/Linked\"\n").unwrap();
+
+        let linked = link(&user, Some(&extra));
+        assert_eq!(
+            linked,
+            Linked {
+                added: 1,
+                removed: 0,
+                errors: vec![]
+            }
+        );
+        let written = std::fs::read_to_string(user.join("mod/drukhal_extra_my_mod.mod")).unwrap();
+        assert!(written.contains("path=\"S:/ExtraMods/My Mod\""), "{written}");
+
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
