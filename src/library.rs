@@ -583,6 +583,29 @@ impl Library {
         Ok(tf!("Pinned “{name}” last in load order", name = target.name.as_str()))
     }
 
+    /// Remembers where the user placed the enabled non-patch mods in `indices`
+    /// (directly below whichever enabled mod now sits above each, or at the top)
+    /// so Smart Sort keeps them there, and saves settings.
+    pub fn record_manual_placements(&mut self, indices: &[usize]) -> Option<(String, bool)> {
+        let mut positioned: Vec<(usize, usize)> = indices
+            .iter()
+            .copied()
+            .filter(|&i| self.state.mods.get(i).is_some_and(|m| !patch::is_patch(&m.id)))
+            .filter_map(|i| self.state.enabled.iter().position(|&e| e == i).map(|at| (at, i)))
+            .collect();
+        if positioned.is_empty() {
+            return None;
+        }
+        positioned.sort_unstable();
+        positioned.dedup();
+        for (at, i) in positioned {
+            let id = self.state.mods[i].id.clone();
+            let above = at.checked_sub(1).map(|p| self.state.mods[self.state.enabled[p]].id.clone());
+            mods::smart_sort::place_by_hand(&mut self.settings.placed_below, &id, above.as_deref());
+        }
+        self.save_settings().err().map(|e| (e, true))
+    }
+
     /// Backs up the merged patch and renames any tracked or untracked `.txt`
     /// files whose FIOS/LIOS prefix puts them at the wrong end of their folder.
     pub fn fix_patch_prefixes(&mut self) -> Result<usize, String> {

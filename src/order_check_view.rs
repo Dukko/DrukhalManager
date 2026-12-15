@@ -222,7 +222,19 @@ fn move_below(library: &mut Library, patch_id: &str, target_id: &str) -> (String
     if from > to {
         return (tf!("{patch} already loads below {target}", patch = patch, target = target), false);
     }
+    let Some(&idx) = library.state.enabled.get(from) else {
+        return (
+            t!("That mod isn't in the load order any more. Rescan to see the relations that are left."),
+            true,
+        );
+    };
+    let before = library.state.enabled.clone();
     library.state.move_enabled(from, to + 1);
+    if library.state.enabled != before
+        && let Some(err) = library.record_manual_placements(&[idx])
+    {
+        return err;
+    }
     (
         tf!(
             "Moved {patch} below {target}. Save the load order in the Mods mode.",

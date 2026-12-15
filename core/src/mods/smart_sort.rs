@@ -187,14 +187,18 @@ pub struct Placement {
     pub chosen: bool,
 }
 
+/// Sentinel in `Settings::placed_below` meaning the mod was placed at the
+/// very top (`#1`) with no mod above it.
+pub const TOP: &str = "";
+
 /// The enabled mods in smart order, each with where it went and why. The
 /// mod `pinned` picks (the merged patch), if enabled, stays last.
 /// `profiles` holds each enabled mod's folders, `overrides` the categories
 /// the user chose, by mod id. `below` maps a mod's index to
 /// the index of the mod it should sit directly below, found from the files
 /// they ship, see `merge::order_check`. `by_hand` maps a mod's index to the
-/// index of the mod the user put it directly below; that wins over
-/// everything else.
+/// index of the mod the user put it directly below (`None`: at the top);
+/// that wins over everything else.
 pub fn plan(
     mods: &[Mod],
     enabled: &[usize],
@@ -202,7 +206,7 @@ pub fn plan(
     overrides: &HashMap<String, Category>,
     pinned: &dyn Fn(&str) -> bool,
     below: &HashMap<usize, usize>,
-    by_hand: &HashMap<usize, usize>,
+    by_hand: &HashMap<usize, Option<usize>>,
 ) -> Vec<Placement> {
     let by_name: HashMap<String, usize> = enabled.iter().map(|&i| (mods[i].descriptor.name.trim().to_lowercase(), i)).collect();
     let deps_of = |i: usize| -> Vec<usize> {
@@ -222,19 +226,36 @@ pub fn plan(
         .iter()
         .map(|&i| (i, base_category(&mods[i], profiles.get(&i).unwrap_or(&empty))))
         .collect();
+    let enabled_pos: HashMap<usize, usize> = enabled.iter().enumerate().map(|(pos, &i)| (i, pos)).collect();
+    let active_by_hand: HashMap<usize, Option<usize>> = by_hand
+        .iter()
+        .filter(|&(&i, _)| enabled_pos.contains_key(&i) && !pinned(&mods[i].id))
+        .filter_map(|(&i, &above)| match above {
+            None => Some((i, None)),
+            Some(a) if a != i && enabled_pos.contains_key(&a) && !pinned(&mods[a].id) => Some((i, Some(a))),
+            Some(_) => None,
+        })
+        .collect();
 
     let mut placed: Vec<Placement> = Vec::new();
     for &i in enabled {
         if pinned(&mods[i].id) {
             continue;
         }
-        if let Some(&above) = by_hand.get(&i).filter(|&&a| a != i && enabled.contains(&a) && !pinned(&mods[a].id)) {
+        if let Some(&above) = active_by_hand.get(&i) {
             let (category, _) = base[&i].clone();
+            let (parent, reason) = match above {
+                Some(above) => (
+                    Some(above),
+                    tf!("You placed it below {name}", name = format!("“{}”", mods[above].descriptor.name.trim())),
+                ),
+                None => (None, t!("You placed it at the top")),
+            };
             placed.push(Placement {
                 index: i,
                 category,
-                parent: Some(above),
-                reason: tf!("You placed it below {name}", name = format!("“{}”", mods[above].descriptor.name.trim())),
+                parent,
+                reason,
                 chosen: true,
             });
             continue;
@@ -328,6 +349,37 @@ pub fn plan(
         };
         placed.push(placement);
     }
+
+    // A hand placement can form a cycle with an automatic `parent` (or
+    // externally edited `placed_below` loops). Break cycles before category
+    // propagation and subtree emission.
+    let pos_in_placed: HashMap<usize, usize> = placed.iter().enumerate().map(|(pos, p)| (p.index, pos)).collect();
+    for start in 0..placed.len() {
+        let mut chain = Vec::new();
+        let mut cur = Some(placed[start].index);
+        while let Some(node) = cur {
+            if let Some(cycle_at) = chain.iter().position(|&x| x == node) {
+                let cycle = &chain[cycle_at..];
+                let victim = cycle
+                    .iter()
+                    .copied()
+                    .find(|id| !active_by_hand.contains_key(id))
+                    .unwrap_or_else(|| *cycle.iter().min_by_key(|id| enabled_pos.get(id).copied().unwrap_or(usize::MAX)).unwrap());
+                if let Some(&vpos) = pos_in_placed.get(&victim) {
+                    placed[vpos].parent = None;
+                    if !active_by_hand.contains_key(&victim) && !overrides.contains_key(&mods[victim].id) {
+                        let (category, reason) = base[&victim].clone();
+                        placed[vpos].category = category;
+                        placed[vpos].reason = reason;
+                    }
+                }
+                break;
+            }
+            chain.push(node);
+            cur = pos_in_placed.get(&node).and_then(|&pos| placed[pos].parent);
+        }
+    }
+
     // A sub-mod sits with its parent, so it shares its section, through
     // chains of sub-mods too.
     for _ in 0..placed.len() {
@@ -346,15 +398,39 @@ pub fn plan(
         }
     }
 
-    // Sections in order, sorted by name; each sub-mod right below its parent.
+    let parent_of: HashMap<usize, usize> = placed.iter().filter_map(|p| p.parent.map(|par| (p.index, par))).collect();
+    let in_chain = |start: usize, pred: &dyn Fn(usize) -> bool| -> bool {
+        let mut cur = Some(start);
+        for _ in 0..=placed.len() {
+            let Some(node) = cur else { return false };
+            if pred(node) {
+                return true;
+            }
+            cur = parent_of.get(&node).copied();
+        }
+        false
+    };
+    let in_hand_subtree: HashSet<usize> = placed
+        .iter()
+        .map(|p| p.index)
+        .filter(|&i| in_chain(i, &|node| active_by_hand.contains_key(&node)))
+        .collect();
+    let locked_overrides: HashSet<usize> = placed
+        .iter()
+        .map(|p| p.index)
+        .filter(|i| !in_hand_subtree.contains(i) && in_chain(*i, &|node| overrides.contains_key(&mods[node].id)))
+        .collect();
+
+    // Phase 1: base mods (outside any hand-placed subtree), sorted by section
+    // and name, with each automatic sub-mod directly below its parent.
     let key = |i: usize| (mods[i].descriptor.name.trim().to_lowercase(), mods[i].id.clone());
-    let mut tops: Vec<&Placement> = placed.iter().filter(|p| p.parent.is_none()).collect();
-    tops.sort_by_cached_key(|p| (p.category, key(p.index)));
-    let mut children: HashMap<usize, Vec<usize>> = HashMap::new();
-    for p in placed.iter().filter(|p| p.parent.is_some()) {
-        children.entry(p.parent.unwrap()).or_default().push(p.index);
+    let mut base_tops: Vec<&Placement> = placed.iter().filter(|p| !in_hand_subtree.contains(&p.index) && p.parent.is_none()).collect();
+    base_tops.sort_by_cached_key(|p| (p.category, key(p.index)));
+    let mut base_children: HashMap<usize, Vec<usize>> = HashMap::new();
+    for p in placed.iter().filter(|p| !in_hand_subtree.contains(&p.index) && p.parent.is_some()) {
+        base_children.entry(p.parent.unwrap()).or_default().push(p.index);
     }
-    for list in children.values_mut() {
+    for list in base_children.values_mut() {
         list.sort_by_cached_key(|&i| key(i));
     }
     fn emit(i: usize, children: &HashMap<usize, Vec<usize>>, seen: &mut HashSet<usize>, order: &mut Vec<usize>) {
@@ -366,16 +442,58 @@ pub fn plan(
             emit(c, children, seen, order);
         }
     }
-    let mut order = Vec::new();
-    let mut seen = HashSet::new();
-    for p in &tops {
-        emit(p.index, &children, &mut seen, &mut order);
+    let mut base_order = Vec::new();
+    let mut base_seen = HashSet::new();
+    for p in &base_tops {
+        emit(p.index, &base_children, &mut base_seen, &mut base_order);
     }
-    // Sub-mods whose parents need them in turn: a dependency cycle.
-    let mut rest: Vec<usize> = placed.iter().map(|p| p.index).filter(|i| !seen.contains(i)).collect();
-    rest.sort_by_cached_key(|&i| key(i));
-    order.extend(rest);
-    let mut order = checks::sort_by_dependencies(mods, &order);
+    let mut base_rest: Vec<usize> = placed
+        .iter()
+        .map(|p| p.index)
+        .filter(|i| !in_hand_subtree.contains(i) && !base_seen.contains(i))
+        .collect();
+    base_rest.sort_by_cached_key(|&i| key(i));
+    base_order.extend(base_rest);
+
+    // Phase 2: enforce dependencies among base mods without pulling user-chosen
+    // sections earlier; hand-placed subtrees are kept out of this pass.
+    let base_order = checks::sort_by_dependencies_except(mods, &base_order, &locked_overrides);
+
+    // Phase 3: emit top-pinned hand-placed subtrees first, then interleave
+    // each base mod followed immediately by any hand-placed subtrees anchored below it.
+    let mut hand_tops: Vec<usize> = in_hand_subtree.iter().copied().filter(|i| !parent_of.contains_key(i)).collect();
+    hand_tops.sort_by_cached_key(|&i| (enabled_pos.get(&i).copied().unwrap_or(usize::MAX), key(i)));
+    let mut hand_children: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &i in &in_hand_subtree {
+        if let Some(&parent) = parent_of.get(&i) {
+            hand_children.entry(parent).or_default().push(i);
+        }
+    }
+    for list in hand_children.values_mut() {
+        list.sort_by_cached_key(|&i| {
+            let is_hand = active_by_hand.contains_key(&i);
+            (!is_hand, if is_hand { enabled_pos.get(&i).copied().unwrap_or(usize::MAX) } else { 0 }, key(i))
+        });
+    }
+
+    let mut order = Vec::with_capacity(enabled.len());
+    let mut emitted = HashSet::new();
+    for i in hand_tops {
+        emit(i, &hand_children, &mut emitted, &mut order);
+    }
+    for i in base_order {
+        if emitted.insert(i) {
+            order.push(i);
+            for &c in hand_children.get(&i).into_iter().flatten() {
+                emit(c, &hand_children, &mut emitted, &mut order);
+            }
+        }
+    }
+    let mut remaining: Vec<usize> = placed.iter().map(|p| p.index).filter(|i| !emitted.contains(i)).collect();
+    remaining.sort_by_cached_key(|&i| (enabled_pos.get(&i).copied().unwrap_or(usize::MAX), key(i)));
+    for i in remaining {
+        emit(i, &hand_children, &mut emitted, &mut order);
+    }
     if let Some(&p) = enabled.iter().find(|&&i| pinned(&mods[i].id)) {
         order.push(p);
     }
@@ -397,18 +515,25 @@ pub fn plan(
         .collect()
 }
 
-/// Remembers that the user put mod `id` directly below `above` (`None`:
-/// at the top, which forgets it). A placement that would make a loop,
-/// e.g. A below B while B is kept below A, drops the older link in the loop.
+/// Remembers that the user put mod `id` directly below `above` (`None` or
+/// [`TOP`]: at the very top of the load order). A placement that would make
+/// a loop, e.g. A below B while B is kept below A, drops the older link in
+/// the loop.
 pub fn place_by_hand(placed_below: &mut BTreeMap<String, String>, id: &str, above: Option<&str>) {
-    let Some(above) = above.filter(|&a| a != id) else {
-        placed_below.remove(id);
+    if above == Some(id) {
+        return;
+    }
+    let Some(above) = above.filter(|a| !a.is_empty()) else {
+        placed_below.insert(id.to_owned(), TOP.to_owned());
         return;
     };
     placed_below.insert(id.to_owned(), above.to_owned());
     let mut at = above.to_owned();
     for _ in 0..placed_below.len() {
         let Some(next) = placed_below.get(&at).cloned() else { break };
+        if next == TOP {
+            break;
+        }
         if next == id {
             placed_below.remove(&at);
             break;
@@ -760,7 +885,7 @@ mod tests {
         let enabled = vec![0, 1, 2];
         let profiles: HashMap<usize, Profile> = HashMap::new();
         let pinned = &|_: &str| false;
-        let by_hand: HashMap<usize, usize> = [(0, 2)].into();
+        let by_hand: HashMap<usize, Option<usize>> = [(0, Some(2))].into();
         let placed = plan(&mods, &enabled, &profiles, &HashMap::new(), pinned, &HashMap::new(), &by_hand);
         let order: Vec<usize> = placed.iter().map(|p| p.index).collect();
         let at = |i: usize| order.iter().position(|&x| x == i).unwrap();
@@ -772,7 +897,7 @@ mod tests {
         let placed = plan(&mods, &enabled, &profiles, &overrides, pinned, &HashMap::new(), &by_hand);
         assert_eq!(placed.iter().find(|p| p.index == 0).unwrap().parent, Some(2));
 
-        // Dependencies still load first.
+        // Hand placement wins even when `Alpha` depends on `Beta` (and `Beta` is earlier).
         let mods = vec![m("Alpha", &["Beta"]), m("Beta", &[]), m("Gamma", &[])];
         let placed = plan(&mods, &enabled, &profiles, &HashMap::new(), pinned, &HashMap::new(), &by_hand);
         let order: Vec<usize> = placed.iter().map(|p| p.index).collect();
@@ -786,8 +911,10 @@ mod tests {
         let mut p = BTreeMap::new();
         place_by_hand(&mut p, "a", Some("b"));
         assert_eq!(p, links(&[("a", "b")]));
+        place_by_hand(&mut p, "a", Some("a"));
+        assert_eq!(p, links(&[("a", "b")]), "self-placement is ignored");
         place_by_hand(&mut p, "a", None);
-        assert!(p.is_empty());
+        assert_eq!(p, links(&[("a", TOP)]), "None pins at the top");
 
         let mut p = links(&[("b", "a")]);
         place_by_hand(&mut p, "a", Some("b"));
@@ -796,6 +923,113 @@ mod tests {
         let mut p = links(&[("c", "a"), ("b", "c")]);
         place_by_hand(&mut p, "a", Some("b"));
         assert_eq!(p, links(&[("a", "b"), ("b", "c")]));
+
+        let mut p = links(&[("b", TOP)]);
+        place_by_hand(&mut p, "a", Some("b"));
+        assert_eq!(p, links(&[("a", "b"), ("b", TOP)]));
+    }
+
+    #[test]
+    fn hand_placed_mod_is_not_pulled_earlier_by_requires_or_dependencies() {
+        let gameplay = profile(&["events"], &["buildings"], &[]);
+        let many: Vec<String> = (0..70).map(|i| format!("folder_{i}")).collect();
+        let many: Vec<&str> = many.iter().map(String::as_str).collect();
+        let overhaul = profile(&["events"], &many, &[]);
+
+        let mut mcf = m("Modular Core Framework", &[]);
+        mcf.descriptor.remote_file_id = Some(3823147062);
+        let hme = m("Brood & Synapse: Hive Mind Expansion", &[]);
+        let mut castes = m("Brood & Synapse: Hive Castes", &["Brood & Synapse: Hive Mind Expansion"]);
+        castes.requires = vec![crate::mods::Required {
+            steam_id: 3823147062,
+            name: "Modular Core Framework".into(),
+        }];
+        let mem = m("More Events Mod", &[]);
+        let pd = m("Planetary Diversity", &[]);
+        let bridge = m("MCF Bridge: Planetary Diversity", &["Modular Core Framework", "Planetary Diversity"]);
+
+        let mods = vec![mcf, hme, castes, mem, pd, bridge];
+        let profiles: HashMap<usize, Profile> = [
+            (0, gameplay.clone()),
+            (1, gameplay.clone()),
+            (2, gameplay.clone()),
+            (3, overhaul),
+            (4, gameplay),
+            (5, profile(&["events"], &["inline_scripts"], &[])),
+        ]
+        .into();
+        let enabled = vec![1, 2, 4, 3, 0, 5];
+        let by_hand: HashMap<usize, Option<usize>> = [(0, Some(3))].into();
+
+        let placed = plan(&mods, &enabled, &profiles, &HashMap::new(), &|_| false, &HashMap::new(), &by_hand);
+        let names: Vec<&str> = placed.iter().map(|p| mods[p.index].descriptor.name.as_str()).collect();
+        assert_eq!(
+            names,
+            [
+                "Brood & Synapse: Hive Mind Expansion",
+                "Brood & Synapse: Hive Castes",
+                "Planetary Diversity",
+                "More Events Mod",
+                "Modular Core Framework",
+                "MCF Bridge: Planetary Diversity",
+            ]
+        );
+    }
+
+    #[test]
+    fn category_override_is_not_pulled_earlier_by_requires() {
+        let gameplay = profile(&["events"], &["buildings"], &[]);
+        let mut consumer = m("Alpha Consumer", &[]);
+        consumer.requires = vec![crate::mods::Required {
+            steam_id: 99,
+            name: "Chosen UI".into(),
+        }];
+        let mut target = m("Chosen UI", &[]);
+        target.descriptor.remote_file_id = Some(99);
+        let mods = vec![consumer, target];
+        let profiles: HashMap<usize, Profile> = [(0, gameplay.clone()), (1, gameplay)].into();
+        let overrides: HashMap<String, Category> = [(mods[1].id.clone(), Category::Ui)].into();
+
+        let placed = plan(&mods, &[0, 1], &profiles, &overrides, &|_| false, &HashMap::new(), &HashMap::new());
+        assert_eq!(placed.iter().map(|p| p.index).collect::<Vec<_>>(), [0, 1]);
+        assert_eq!(placed[1].category, Category::Ui);
+    }
+
+    #[test]
+    fn top_placed_mod_stays_first() {
+        let gameplay = profile(&["events"], &["buildings"], &[]);
+        let mods = vec![m("~ Unofficial Fixes", &[]), m("Alpha", &[]), m("Zeta", &[])];
+        let profiles: HashMap<usize, Profile> = [(0, gameplay.clone()), (1, gameplay.clone()), (2, gameplay)].into();
+        let by_hand: HashMap<usize, Option<usize>> = [(2, None)].into();
+
+        let placed = plan(&mods, &[2, 0, 1], &profiles, &HashMap::new(), &|_| false, &HashMap::new(), &by_hand);
+        assert_eq!(placed.iter().map(|p| p.index).collect::<Vec<_>>(), [2, 0, 1]);
+        assert_eq!(placed[0].reason, "You placed it at the top");
+    }
+
+    #[test]
+    fn hand_placement_breaks_cycle_with_automatic_parent() {
+        let gameplay = profile(&["events"], &["buildings"], &[]);
+        let mods = vec![m("Alpha", &[]), m("Beta", &["Alpha"])];
+        let profiles: HashMap<usize, Profile> = [(0, gameplay.clone()), (1, gameplay)].into();
+        let by_hand: HashMap<usize, Option<usize>> = [(0, Some(1))].into();
+
+        let placed = plan(&mods, &[1, 0], &profiles, &HashMap::new(), &|_| false, &HashMap::new(), &by_hand);
+        assert_eq!(placed.iter().map(|p| p.index).collect::<Vec<_>>(), [1, 0]);
+        assert_eq!(placed[0].parent, None);
+        assert!(!placed[0].reason.starts_with("Needs "));
+        assert_eq!(placed[1].parent, Some(1));
+    }
+
+    #[test]
+    fn hand_placement_between_parent_and_auto_sub_mod_keeps_position() {
+        let gameplay = profile(&["events"], &["buildings"], &[]);
+        let mods = vec![m("Parent", &[]), m("AutoSub", &["Parent"]), m("HandMod", &[])];
+        let profiles: HashMap<usize, Profile> = [(0, gameplay.clone()), (1, gameplay.clone()), (2, gameplay)].into();
+        let by_hand: HashMap<usize, Option<usize>> = [(2, Some(0))].into();
+
+        let placed = plan(&mods, &[0, 2, 1], &profiles, &HashMap::new(), &|_| false, &HashMap::new(), &by_hand);
+        assert_eq!(placed.iter().map(|p| p.index).collect::<Vec<_>>(), [0, 2, 1]);
     }
 
     #[test]

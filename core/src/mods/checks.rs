@@ -204,6 +204,13 @@ pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> Has
 /// `enabled` reordered so every mod comes after the enabled mods it
 /// depends on, otherwise keeping the current order.
 pub fn sort_by_dependencies(mods: &[Mod], enabled: &[usize]) -> Vec<usize> {
+    sort_by_dependencies_except(mods, enabled, &std::collections::HashSet::new())
+}
+
+/// Like [`sort_by_dependencies`], except mods in `locked` are never pulled
+/// earlier to satisfy another mod's dependencies or requirements (though a
+/// locked mod's own unlocked dependencies still load before it).
+pub fn sort_by_dependencies_except(mods: &[Mod], enabled: &[usize], locked: &std::collections::HashSet<usize>) -> Vec<usize> {
     let names = by_name(mods);
     let steam_ids = by_steam_id(mods);
     let is_enabled: std::collections::HashSet<usize> = enabled.iter().copied().collect();
@@ -214,6 +221,7 @@ pub fn sort_by_dependencies(mods: &[Mod], enabled: &[usize]) -> Vec<usize> {
         names: &'a HashMap<String, usize>,
         steam_ids: &'a HashMap<u64, usize>,
         is_enabled: &'a std::collections::HashSet<usize>,
+        locked: &'a std::collections::HashSet<usize>,
     }
     fn visit(i: usize, mods: &[Mod], by: &Lookup, state: &mut HashMap<usize, bool>, placed: &mut Vec<usize>) {
         if state.contains_key(&i) {
@@ -227,7 +235,7 @@ pub fn sort_by_dependencies(mods: &[Mod], enabled: &[usize]) -> Vec<usize> {
             .filter_map(|dep| by.names.get(&dep.trim().to_lowercase()));
         let required = mods[i].requires.iter().filter_map(|r| by.steam_ids.get(&r.steam_id));
         for &d in deps.chain(required) {
-            if by.is_enabled.contains(&d) {
+            if by.is_enabled.contains(&d) && !by.locked.contains(&d) {
                 visit(d, mods, by, state, placed);
             }
         }
@@ -238,6 +246,7 @@ pub fn sort_by_dependencies(mods: &[Mod], enabled: &[usize]) -> Vec<usize> {
         names: &names,
         steam_ids: &steam_ids,
         is_enabled: &is_enabled,
+        locked,
     };
     for &i in enabled {
         visit(i, mods, &by, &mut state, &mut placed);
@@ -386,5 +395,27 @@ mod tests {
         let mut sorted = sort_by_dependencies(&mods, &[0, 1]);
         sorted.sort();
         assert_eq!(sorted, [0, 1]);
+    }
+
+    #[test]
+    fn sort_by_dependencies_except_keeps_locked_mods_in_place() {
+        let required = |id: u64, name: &str| crate::mods::Required {
+            steam_id: id,
+            name: name.into(),
+        };
+        let mut a = m("A", &["UnlockedDep"], "");
+        a.requires = vec![required(10, "Locked")];
+        let mut locked_mod = m("Locked", &["LockedDep"], "");
+        locked_mod.descriptor.remote_file_id = Some(10);
+        let unlocked_dep = m("UnlockedDep", &[], "");
+        let locked_dep = m("LockedDep", &[], "");
+
+        let mods = vec![a, locked_mod, unlocked_dep, locked_dep];
+        let enabled = [0, 1, 2, 3];
+        let locked = [1usize].into_iter().collect();
+
+        // `A` pulls `UnlockedDep` before it, does NOT pull `Locked` earlier,
+        // and `Locked` still pulls its own unlocked `LockedDep` before it.
+        assert_eq!(sort_by_dependencies_except(&mods, &enabled, &locked), [2, 0, 3, 1]);
     }
 }

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-15 03:00+0000\n"
+"POT-Creation-Date: 2026-12-15 19:37+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -522,6 +522,10 @@ msgstr ""
 
 #: core/src/mods/smart_sort.rs
 msgid "You placed it below {name}"
+msgstr ""
+
+#: core/src/mods/smart_sort.rs
+msgid "You placed it at the top"
 msgstr ""
 
 #: core/src/mods/smart_sort.rs
@@ -6393,7 +6397,7 @@ msgstr ""
 msgid "Moving a mod below another changes the load order but doesn't save it. Save the load order in the Mods mode, then rescan to update the conflicts."
 msgstr ""
 
-#: src/order_check_view.rs
+#: src/order_check_view.rs src/order_check_view.rs
 msgid "That mod isn't in the load order any more. Rescan to see the relations that are left."
 msgstr ""
 

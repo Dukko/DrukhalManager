@@ -206,14 +206,18 @@ impl State {
             }
             Message::Top(to_top) => {
                 let indices = self.selected.clone();
-                if !library.state.move_many(&indices, to_top) {
+                let before = library.state.enabled.clone();
+                if !library.state.move_many(&indices, to_top) || library.state.enabled == before {
                     return Effect::none();
                 }
                 let moved = indices.iter().filter(|&&i| library.state.enabled.contains(&i)).count();
                 let mods = tnf!("{count} mod", "{count} mods", count = moved);
                 let to = if to_top { t!("top") } else { t!("bottom") };
+                let notice = library
+                    .record_manual_placements(&indices)
+                    .unwrap_or_else(|| (tf!("Moved {mods} to the {to}", mods = &mods, to = &to), false));
                 Effect {
-                    notice: Some((tf!("Moved {mods} to the {to}", mods = &mods, to = &to), false)),
+                    notice: Some(notice),
                     focus: None,
                 }
             }

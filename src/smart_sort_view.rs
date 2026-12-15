@@ -135,11 +135,8 @@ impl Draft {
         };
         let mut groups = column![intro].spacing(10).width(Fill);
         let mut position = 0;
-        for category in Category::ALL {
-            let members: Vec<&Placement> = self.placed.iter().filter(|p| p.category == category).collect();
-            if members.is_empty() {
-                continue;
-            }
+        for members in self.placed.chunk_by(|a, b| a.category == b.category) {
+            let category = members[0].category;
             groups = groups.push(
                 column![
                     text(tf!("{category} · {count}", category = category.title(), count = members.len()))
@@ -193,9 +190,56 @@ impl Draft {
     }
 }
 
-/// `placed_below` (ids) as indexes into `mods`, skipping pairs where either
-/// mod is missing.
-pub fn by_hand_indexes(mods: &[Mod], placed_below: &BTreeMap<String, String>) -> HashMap<usize, usize> {
+/// `placed_below` (ids) as indexes into `mods` (`None`: pinned at the top),
+/// skipping pairs where a referenced mod is missing.
+pub fn by_hand_indexes(mods: &[Mod], placed_below: &BTreeMap<String, String>) -> HashMap<usize, Option<usize>> {
     let index = |id: &str| mods.iter().position(|m| m.id == id);
-    placed_below.iter().filter_map(|(id, above)| Some((index(id)?, index(above)?))).collect()
+    placed_below
+        .iter()
+        .filter_map(|(id, above)| {
+            let i = index(id)?;
+            let parent = if above == smart_sort::TOP { None } else { Some(index(above)?) };
+            Some((i, parent))
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use drukhal_core::mods::{Descriptor, Source};
+
+    use super::*;
+
+    fn mod_item(name: &str) -> Mod {
+        Mod {
+            id: format!("mod/{name}.mod"),
+            descriptor: Descriptor {
+                name: name.into(),
+                ..Default::default()
+            },
+            content: None,
+            source: Source::Local,
+            load_position: None,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn by_hand_indexes_maps_top_and_relative_ids() {
+        let mods = vec![mod_item("alpha"), mod_item("beta"), mod_item("gamma")];
+        let placed = [
+            ("mod/alpha.mod".to_owned(), smart_sort::TOP.to_owned()),
+            ("mod/gamma.mod".to_owned(), "mod/beta.mod".to_owned()),
+            ("mod/beta.mod".to_owned(), "mod/missing.mod".to_owned()),
+            ("mod/gone.mod".to_owned(), smart_sort::TOP.to_owned()),
+        ]
+        .into_iter()
+        .collect();
+
+        let mapped = by_hand_indexes(&mods, &placed);
+
+        assert_eq!(mapped, [(0, None), (2, Some(1))].into_iter().collect());
+    }
 }
