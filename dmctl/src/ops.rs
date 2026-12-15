@@ -1,6 +1,7 @@
 //! Core headless operations shared by the CLI and stdio MCP server.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
 use drukhal_core::load_order_state::State;
@@ -32,19 +33,17 @@ impl HeadlessEnv {
         let home = platform::home_dir();
         let settings = Settings::load(&settings::path());
         let options = &settings.game;
-        let user_dir = options.data_dir.clone().unwrap_or_else(steam::stellaris_user_dir);
+        let libraries = steam::library_folders(&home);
         let workshop_dirs = steam::workshop_dirs(&home, steam::STELLARIS_APP_ID);
         let game = match &options.executable {
             Some(exe) => game::from_executable(exe).ok(),
-            None => game::find(&steam::library_folders(&home)),
+            None => game::find(&libraries),
         };
+        let user_dir = resolve_user_dir(options.data_dir.as_deref(), &libraries, game.as_ref());
         let found = mods::discover(&user_dir, &workshop_dirs).map_err(|e| format!("Failed to discover mods: {e}"))?;
         let state = State::new(found);
         let collections_path = collections::path();
-        let collections = match Collections::load(&collections_path) {
-            Ok(Some(c)) => c,
-            _ => Collections::starting_with(state.enabled_ids()),
-        };
+        let collections = load_collections_safe(&collections_path, state.enabled_ids())?;
 
         Ok(Self {
             user_dir,
@@ -100,6 +99,54 @@ impl HeadlessEnv {
     }
 }
 
+fn resolve_user_dir(data_dir: Option<&Path>, libraries: &[PathBuf], game: Option<&game::GameInstall>) -> PathBuf {
+    data_dir
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| steam::resolve_stellaris_user_dir(libraries, game.map(|g| (g.dir.as_path(), g.is_windows_build()))))
+}
+
+fn unique_corrupt_backup_path(path: &Path) -> PathBuf {
+    let stamp = backup::utc_timestamp_compact();
+    let base = path.with_extension(format!("json.corrupt-{stamp}"));
+    if !base.exists() {
+        return base;
+    }
+    (1..)
+        .map(|i| path.with_extension(format!("json.corrupt-{stamp}-{i}")))
+        .find(|cand| !cand.exists())
+        .unwrap()
+}
+
+fn load_collections_safe(path: &Path, enabled_ids: Vec<String>) -> Result<Collections, String> {
+    match Collections::load(path) {
+        Ok(Some(c)) => Ok(c),
+        Ok(None) => Ok(Collections::starting_with(enabled_ids)),
+        Err(e) => {
+            if path.exists() {
+                let backup_path = unique_corrupt_backup_path(path);
+                match platform::rename(path, &backup_path) {
+                    Ok(()) => Err(format!(
+                        "Failed to load collections from {}: {e}; backed up corrupt file to {}",
+                        path.display(),
+                        backup_path.display()
+                    )),
+                    Err(re) => Err(format!(
+                        "Failed to load collections from {}: {e}; also failed to back up corrupt file to {}: {re}",
+                        path.display(),
+                        backup_path.display()
+                    )),
+                }
+            } else {
+                Err(format!("Failed to load collections from {}: {e}", path.display()))
+            }
+        }
+    }
+}
+
+fn is_pinned_last_on_disk(state: &State) -> bool {
+    !state.dirty && state.enabled.last().is_some_and(|&i| patch::is_patch(&state.mods[i].id))
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct StatusResult {
     pub active_collection: String,
@@ -124,7 +171,7 @@ pub fn status(collection: Option<&str>) -> Result<StatusResult, String> {
     let target = env.patch_target_for(col);
     let patch_root = target.root(&env.user_dir);
     let patch_enabled = env.state.enabled.iter().any(|&i| patch::is_patch(&env.state.mods[i].id));
-    let pinned_last = env.state.enabled.last().is_some_and(|&i| patch::is_patch(&env.state.mods[i].id));
+    let pinned_last = is_pinned_last_on_disk(&env.state);
     let enabled_non_patch_mods = env.state.enabled.iter().filter(|&&i| !patch::is_patch(&env.state.mods[i].id)).count();
 
     Ok(StatusResult {
@@ -573,11 +620,8 @@ pub fn rebuild(collection: Option<&str>, backup_dir: Option<&Path>, dry_run: boo
     planned_writes.push(format!("link: {}", patch_root.join("descriptor.mod").display()));
 
     if dry_run {
-        let will_move_pin = {
-            let mut sim_state = State::new(env.state.mods.clone());
-            sim_state.pin_patch()
-        };
-        if will_move_pin {
+        let needs_pin_save = env.state.dirty;
+        if needs_pin_save {
             planned_writes.push("load_order: re-pin patch last and save dlc_load.json / collections.json".to_owned());
         }
         let validation = validate_patch_at(&patch_root, Some(&roots))?;
@@ -589,7 +633,7 @@ pub fn rebuild(collection: Option<&str>, backup_dir: Option<&Path>, dry_run: boo
             planned_writes,
             picks_updated: 0,
             merges_regenerated: merges.len(),
-            pinned_last: !will_move_pin,
+            pinned_last: is_pinned_last_on_disk(&env.state),
             load_order_saved: false,
             validation,
         });
@@ -598,41 +642,39 @@ pub fn rebuild(collection: Option<&str>, backup_dir: Option<&Path>, dry_run: boo
     // 1. Backup current patch folder before mutating.
     let backup_path = backup::backup_patch_tarball(&patch_root, &target.folder, &backup_dir).map_err(|e| format!("Failed to create backup tarball: {e}"))?;
 
-    // 2. Open patch, update single-source picks if any, validate & regenerate all merges.
+    // 2. Open patch, pre-validate picks and non-pick merges, update single-source picks if any, then atomically regenerate all merges.
     let mut opened = patch::Patch::open(&env.user_dir, &target).map_err(|e| format!("Failed to open patch: {e}"))?;
     let picks = opened.picks_to_update(&roots);
     let picks_updated = picks.len();
-    if !picks.is_empty() {
-        for pick in &picks {
-            if let Some((category, _)) = &pick.object {
-                let text = String::from_utf8_lossy(&pick.contents);
-                ensure_valid_script(&pick.path, category, &text)?;
-            }
+    for pick in &picks {
+        if let Some((category, _)) = &pick.object {
+            let text = String::from_utf8_lossy(&pick.contents);
+            ensure_valid_script(&pick.path, category, &text)?;
         }
+    }
+    for m in opened.merges() {
+        let replaced_by_pick = picks
+            .iter()
+            .any(|p| p.object.as_ref().is_some_and(|(cat, key)| cat == &m.category && key == &m.key));
+        if !replaced_by_pick {
+            let _ = validate_rel_path(&m.file)?;
+            let rendered = patch::render_merge(&m.category, &m.key, &m.script);
+            ensure_valid_script(&m.file, &m.category, &rendered)?;
+        }
+    }
+    if !picks.is_empty() {
         opened
             .update_picks(&env.user_dir, game_version.as_deref(), picks)
             .map_err(|e| format!("Failed to update picks: {e}"))?;
     }
 
-    let current_merges = opened.merges().to_vec();
-    let mut merges_regenerated = 0usize;
-    for m in &current_merges {
-        let rendered = patch::render_merge(&m.category, &m.key, &m.script);
-        ensure_valid_script(&m.file, &m.category, &rendered)?;
-        let dest = patch_root.join(&m.file);
-        if let Some(parent) = dest.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create dir for {}: {e}", dest.display()))?;
-        }
-        write_atomic(&dest, rendered.as_bytes()).map_err(|e| format!("Failed to write {}: {e}", dest.display()))?;
-        merges_regenerated += 1;
-    }
+    let merges_regenerated = regenerate_merges_atomic(&patch_root, opened.merges())?;
 
     patch::link(&env.user_dir, &target).map_err(|e| format!("Failed to link patch descriptors: {e}"))?;
 
-    // 3. Re-pin patch last in load order and save if needed.
-    let moved = env.state.pin_patch();
+    // 3. Save load order if `State::new` fixed patch pinning.
     let mut load_order_saved = false;
-    if moved {
+    if env.state.dirty {
         let ids = env.state.enabled_ids();
         load_order::save(&env.user_dir, &env.backup_dir, &ids).map_err(|e| format!("Failed to save load order: {e}"))?;
         let active = env.collections.active.clone();
@@ -660,12 +702,13 @@ pub fn rebuild(collection: Option<&str>, backup_dir: Option<&Path>, dry_run: boo
             .collect();
         let playset_name = collections::playset_name(&active);
         let _ = launcher_db::sync(&env.user_dir, &env.backup_dir, &playset_name, &playset);
+        env.state.dirty = false;
         load_order_saved = true;
     }
 
     // 4. Validate the rebuilt patch.
     let validation = validate_patch_at(&patch_root, Some(&roots))?;
-    let pinned_last = env.state.enabled.last().is_some_and(|&i| patch::is_patch(&env.state.mods[i].id));
+    let pinned_last = is_pinned_last_on_disk(&env.state);
 
     Ok(RebuildResult {
         collection: col.name,
@@ -694,10 +737,66 @@ fn ensure_valid_script(file_label: &str, category: &str, text: &str) -> Result<(
     Ok(())
 }
 
-fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
-    let tmp = path.with_extension("dmctl-tmp");
-    std::fs::write(&tmp, contents)?;
-    platform::rename(&tmp, path)
+fn regenerate_merges_atomic(patch_root: &Path, merges: &[patch::Merge]) -> Result<usize, String> {
+    let mut prepared: Vec<(PathBuf, Vec<u8>)> = Vec::with_capacity(merges.len());
+    for m in merges {
+        let rel = validate_rel_path(&m.file)?;
+        let rendered = patch::render_merge(&m.category, &m.key, &m.script);
+        ensure_valid_script(&m.file, &m.category, &rendered)?;
+        prepared.push((patch_root.join(rel), rendered.into_bytes()));
+    }
+    write_batch_atomic(&prepared)?;
+    Ok(prepared.len())
+}
+
+fn write_batch_atomic(files: &[(PathBuf, Vec<u8>)]) -> Result<(), String> {
+    let mut staged: Vec<(PathBuf, &PathBuf)> = Vec::with_capacity(files.len());
+    for (dest, contents) in files {
+        if let Some(parent) = dest.parent()
+            && !parent.as_os_str().is_empty()
+            && let Err(e) = std::fs::create_dir_all(parent)
+        {
+            for (tmp, _) in &staged {
+                let _ = std::fs::remove_file(tmp);
+            }
+            return Err(format!("Failed to create dir for {}: {e}", dest.display()));
+        }
+        let tmp = backup::temp_sibling_path(dest);
+        let stage_res = (|| -> std::io::Result<()> {
+            let mut file = std::fs::File::create(&tmp)?;
+            file.write_all(contents)?;
+            file.sync_all()
+        })();
+        if let Err(e) = stage_res {
+            let _ = std::fs::remove_file(&tmp);
+            for (prev_tmp, _) in &staged {
+                let _ = std::fs::remove_file(prev_tmp);
+            }
+            return Err(format!("Failed to stage {}: {e}", dest.display()));
+        }
+        staged.push((tmp, dest));
+    }
+
+    for (idx, (tmp, dest)) in staged.iter().enumerate() {
+        if let Err(e) = platform::rename(tmp, dest) {
+            for (rem_tmp, _) in &staged[idx..] {
+                let _ = std::fs::remove_file(rem_tmp);
+            }
+            return Err(format!("Failed to write {}: {e}", dest.display()));
+        }
+    }
+    Ok(())
+}
+
+fn write_file_synced(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = std::fs::File::create(path)?;
+    file.write_all(contents)?;
+    file.sync_all()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -774,40 +873,88 @@ pub fn stash_files_at(patch_root: &Path, staging_dir: &Path, collection_name: &s
     }
 
     let mut rel_paths = Vec::with_capacity(files.len());
+    let mut seen = HashSet::new();
     for f in files {
         let rel = validate_rel_path(f)?;
+        let rel_str = platform::game_path(&rel);
+        if !seen.insert(rel_str.clone()) {
+            continue;
+        }
         let src = patch_root.join(&rel);
         if !src.is_file() {
             return Err(format!("Patch file not found: {}", src.display()));
         }
-        rel_paths.push((platform::game_path(&rel), rel));
+        rel_paths.push((rel_str, rel));
     }
 
-    let files_dir = staging_dir.join("files");
-    std::fs::create_dir_all(&files_dir).map_err(|e| format!("Failed to create staging dir: {e}"))?;
-
-    let mut stashed = Vec::with_capacity(rel_paths.len());
-    for (rel_str, rel) in rel_paths {
-        let src = patch_root.join(&rel);
-        let bytes = std::fs::read(&src).map_err(|e| format!("Failed to read {}: {e}", src.display()))?;
-        let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
-        let dst = files_dir.join(&rel);
-        backup::move_file(&src, &dst).map_err(|e| format!("Failed to move {} to stash: {e}", src.display()))?;
-        stashed.push(StashedFile {
-            relative_path: rel_str,
-            sha256,
-        });
+    if let Some(parent) = staging_dir.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent).map_err(|e| format!("Failed to create stash root: {e}"))?;
     }
 
-    let manifest = StashManifest {
-        set: set.to_owned(),
-        collection: collection_name.to_owned(),
-        patch_root: patch_root.to_path_buf(),
-        created_at_utc: backup::utc_timestamp_compact(),
-        files: stashed.clone(),
+    let tmp_staging = backup::temp_sibling_path(staging_dir);
+    let tmp_files_dir = tmp_staging.join("files");
+
+    let stage_res: Result<(Vec<StashedFile>, Vec<Vec<u8>>), String> = (|| {
+        std::fs::create_dir_all(&tmp_files_dir).map_err(|e| format!("Failed to create staging dir: {e}"))?;
+        let mut stashed = Vec::with_capacity(rel_paths.len());
+        let mut staged_bytes = Vec::with_capacity(rel_paths.len());
+        for (rel_str, rel) in &rel_paths {
+            let src = patch_root.join(rel);
+            let bytes = std::fs::read(&src).map_err(|e| format!("Failed to read {}: {e}", src.display()))?;
+            let sha256: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+            let dst = tmp_files_dir.join(rel);
+            write_file_synced(&dst, &bytes).map_err(|e| format!("Failed to stage {} in stash: {e}", src.display()))?;
+            stashed.push(StashedFile {
+                relative_path: rel_str.clone(),
+                sha256,
+            });
+            staged_bytes.push(bytes);
+        }
+
+        let manifest = StashManifest {
+            set: set.to_owned(),
+            collection: collection_name.to_owned(),
+            patch_root: patch_root.to_path_buf(),
+            created_at_utc: backup::utc_timestamp_compact(),
+            files: stashed.clone(),
+        };
+        let json = serde_json::to_vec_pretty(&manifest).map_err(|e| format!("Failed to serialize stash manifest: {e}"))?;
+        write_file_synced(&tmp_staging.join("manifest.json"), &json).map_err(|e| format!("Failed to write stash manifest: {e}"))?;
+        Ok((stashed, staged_bytes))
+    })();
+
+    let (stashed, staged_bytes) = match stage_res {
+        Ok(res) => res,
+        Err(e) => {
+            let _ = std::fs::remove_dir_all(&tmp_staging);
+            return Err(e);
+        }
     };
-    let json = serde_json::to_vec_pretty(&manifest).map_err(|e| format!("Failed to serialize stash manifest: {e}"))?;
-    write_atomic(&staging_dir.join("manifest.json"), &json).map_err(|e| format!("Failed to write stash manifest: {e}"))?;
+
+    if let Err(e) = platform::rename(&tmp_staging, staging_dir) {
+        let _ = std::fs::remove_dir_all(&tmp_staging);
+        return Err(format!("Failed to commit stash `{set}`: {e}"));
+    }
+
+    let mut removed: Vec<(&PathBuf, Vec<u8>)> = Vec::with_capacity(rel_paths.len());
+    for (i, (_, rel)) in rel_paths.iter().enumerate() {
+        let src = patch_root.join(rel);
+        if let Err(e) = std::fs::remove_file(&src) {
+            let mut rollback_ok = true;
+            for (prev_rel, bytes) in &removed {
+                if backup::write_atomic(&patch_root.join(prev_rel), bytes).is_err() {
+                    rollback_ok = false;
+                }
+            }
+            if rollback_ok {
+                let _ = std::fs::remove_dir_all(staging_dir);
+            }
+            return Err(format!("Failed to remove {} after stashing: {e}", src.display()));
+        }
+        removed.push((rel, staged_bytes[i].clone()));
+    }
 
     Ok(StashResult {
         set: set.to_owned(),
@@ -832,15 +979,18 @@ pub fn restore_files_at(staging_dir: &Path, set: &str) -> Result<RestoreResult, 
     let raw = std::fs::read_to_string(&manifest_path).map_err(|e| format!("Failed to read stash manifest {}: {e}", manifest_path.display()))?;
     let manifest: StashManifest = serde_json::from_str(&raw).map_err(|e| format!("Invalid stash manifest: {e}"))?;
 
+    let mut prepared = Vec::with_capacity(manifest.files.len());
     let mut restored_files = Vec::with_capacity(manifest.files.len());
     for entry in &manifest.files {
         let rel = validate_rel_path(&entry.relative_path)?;
         let src = staging_dir.join("files").join(&rel);
+        let bytes = std::fs::read(&src).map_err(|e| format!("Failed to read stashed {}: {e}", src.display()))?;
         let dst = manifest.patch_root.join(&rel);
-        backup::move_file(&src, &dst).map_err(|e| format!("Failed to restore {}: {e}", dst.display()))?;
+        prepared.push((dst, bytes));
         restored_files.push(entry.relative_path.clone());
     }
 
+    write_batch_atomic(&prepared)?;
     let _ = std::fs::remove_dir_all(staging_dir);
     Ok(RestoreResult {
         set: set.to_owned(),
@@ -953,6 +1103,204 @@ mod tests {
         assert_eq!(restored.restored_files, vec!["common/zones/00_zones.txt"]);
         assert!(target_file.is_file());
         assert!(!staging_dir.exists());
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn resolve_user_dir_prefers_override_and_discovers_proton_prefix() {
+        let base = std::env::temp_dir().join(format!("dmctl-userdir-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let override_dir = base.join("custom_user");
+        let game_dir = base.join("lib/steamapps/common/Stellaris");
+        let proton_dir = base.join("lib/steamapps/compatdata/281990/pfx/drive_c/users/steamuser/Documents/Paradox Interactive/Stellaris");
+        std::fs::create_dir_all(&game_dir).unwrap();
+        std::fs::create_dir_all(&proton_dir).unwrap();
+
+        let win_game = game::GameInstall {
+            dir: game_dir.clone(),
+            exe: game_dir.join("stellaris.exe"),
+            args: Vec::new(),
+            version: None,
+        };
+        assert_eq!(resolve_user_dir(Some(&override_dir), &[base.join("lib")], Some(&win_game)), override_dir);
+        #[cfg(unix)]
+        assert_eq!(resolve_user_dir(None, &[base.join("lib")], Some(&win_game)), proton_dir);
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn load_collections_safe_preserves_corrupt_file_and_avoids_reset() {
+        let base = std::env::temp_dir().join(format!("dmctl-collections-safe-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let path = base.join("collections.json");
+
+        // Missing file initializes a default collection in memory without failing.
+        let fresh = load_collections_safe(&path, vec!["mod/a.mod".to_owned()]).unwrap();
+        assert_eq!(fresh.active(), &Collection::new(collections::DEFAULT, vec!["mod/a.mod".to_owned()]));
+
+        // Corrupt JSON is moved aside with a unique .corrupt-* suffix and returns Err.
+        let broken = "{ not valid json !!!";
+        std::fs::write(&path, broken).unwrap();
+        let err = load_collections_safe(&path, vec![]).unwrap_err();
+        assert!(err.contains("backed up corrupt file"), "{err}");
+        assert!(!path.exists());
+
+        // Pre-seed another corrupt file and verify existing backups are never clobbered.
+        let second_broken = "{ second broken json";
+        std::fs::write(&path, second_broken).unwrap();
+        let err2 = load_collections_safe(&path, vec![]).unwrap_err();
+        assert!(err2.contains("backed up corrupt file"), "{err2}");
+
+        let backups: Vec<String> = std::fs::read_dir(&base)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().to_string_lossy().into_owned();
+                name.starts_with("collections.json.corrupt-")
+                    .then(|| std::fs::read_to_string(e.path()).unwrap())
+            })
+            .collect();
+        assert_eq!(backups.len(), 2);
+        assert!(backups.contains(&broken.to_owned()));
+        assert!(backups.contains(&second_broken.to_owned()));
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn is_pinned_last_on_disk_reflects_initial_pin_state_without_double_pin() {
+        let make_mod = |id: &str, pos: Option<usize>| mods::Mod {
+            id: id.to_owned(),
+            descriptor: mods::Descriptor {
+                name: id.to_owned(),
+                ..Default::default()
+            },
+            content: None,
+            source: mods::Source::Local,
+            load_position: pos,
+            error: None,
+            steam: None,
+            requires: Vec::new(),
+        };
+
+        // Patch loaded before another mod: State::new pins it and sets dirty = true,
+        // meaning disk still has it unpinned until saved.
+        let patch_id = patch::Target::new("drukhal_patch_test", "Test").id();
+        let unpinned = State::new(vec![make_mod(&patch_id, Some(0)), make_mod("mod/a.mod", Some(1))]);
+        assert!(unpinned.dirty);
+        assert!(!is_pinned_last_on_disk(&unpinned));
+
+        // Patch already last on disk: dirty = false, pinned_last_on_disk = true.
+        let pinned = State::new(vec![make_mod("mod/a.mod", Some(0)), make_mod(&patch_id, Some(1))]);
+        assert!(!pinned.dirty);
+        assert!(is_pinned_last_on_disk(&pinned));
+
+        // No patch enabled -> false.
+        let no_patch = State::new(vec![make_mod("mod/a.mod", Some(0))]);
+        assert!(!no_patch.dirty);
+        assert!(!is_pinned_last_on_disk(&no_patch));
+    }
+
+    #[test]
+    fn regenerate_merges_atomic_aborts_before_touching_disk_on_invalid_script() {
+        let base = std::env::temp_dir().join(format!("dmctl-regen-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let patch_root = base.join("patch");
+        let target_a = patch_root.join("common/buildings/伞伞伞_drukhal_b_a.txt");
+        std::fs::create_dir_all(target_a.parent().unwrap()).unwrap();
+        std::fs::write(&target_a, "ORIGINAL_A\n").unwrap();
+
+        let merges = vec![
+            patch::Merge {
+                category: "common/buildings".to_owned(),
+                key: "b_a".to_owned(),
+                script: "b_a = { cost = 10 }".to_owned(),
+                sources: vec!["A".to_owned()],
+                file: "common/buildings/伞伞伞_drukhal_b_a.txt".to_owned(),
+                prints: vec![],
+                game_version: None,
+                scripts: vec![],
+                accepted: None,
+            },
+            patch::Merge {
+                category: "common/buildings".to_owned(),
+                key: "b_bad".to_owned(),
+                script: "b_bad = { unclosed = {".to_owned(),
+                sources: vec!["B".to_owned()],
+                file: "common/buildings/伞伞伞_drukhal_b_bad.txt".to_owned(),
+                prints: vec![],
+                game_version: None,
+                scripts: vec![],
+                accepted: None,
+            },
+        ];
+
+        let err = regenerate_merges_atomic(&patch_root, &merges).unwrap_err();
+        assert!(err.contains("Validation failed"), "{err}");
+        assert_eq!(std::fs::read_to_string(&target_a).unwrap(), "ORIGINAL_A\n");
+        let leftovers: Vec<_> = std::fs::read_dir(target_a.parent().unwrap())
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("dmctl-tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "leftover temp files: {leftovers:?}");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn stash_files_at_aborts_atomically_on_missing_file_and_deduplicates_paths() {
+        let base = std::env::temp_dir().join(format!("dmctl-stash-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let patch_root = base.join("patch");
+        let stash_root = base.join("stash");
+        let staging_dir = stash_root.join("set_fail");
+        std::fs::create_dir_all(patch_root.join("common/zones")).unwrap();
+        let file_a = patch_root.join("common/zones/00_a.txt");
+        std::fs::write(&file_a, "zone_a = {}\n").unwrap();
+
+        // Missing second file must leave first file in patch_root and create no staging/temp dirs.
+        let err = stash_files_at(
+            &patch_root,
+            &staging_dir,
+            "Corona",
+            "set_fail",
+            &["common/zones/00_a.txt".to_owned(), "common/zones/missing.txt".to_owned()],
+        )
+        .unwrap_err();
+        assert!(err.contains("not found"), "{err}");
+        assert!(file_a.is_file());
+        assert!(!staging_dir.exists());
+        assert!(!stash_root.exists());
+
+        // Duplicate file path arguments stash once and restore cleanly.
+        let ok_staging = stash_root.join("set_dup");
+        let stashed = stash_files_at(
+            &patch_root,
+            &ok_staging,
+            "Corona",
+            "set_dup",
+            &["common/zones/00_a.txt".to_owned(), "./common/zones/00_a.txt".to_owned()],
+        );
+        // `./common/...` is rejected by validate_rel_path (CurDir), so pass exact duplicate.
+        assert!(stashed.is_err());
+        let stashed = stash_files_at(
+            &patch_root,
+            &ok_staging,
+            "Corona",
+            "set_dup",
+            &["common/zones/00_a.txt".to_owned(), "common/zones/00_a.txt".to_owned()],
+        )
+        .unwrap();
+        assert_eq!(stashed.files.len(), 1);
+        assert!(!file_a.exists());
+
+        let restored = restore_files_at(&ok_staging, "set_dup").unwrap();
+        assert_eq!(restored.restored_files, vec!["common/zones/00_a.txt"]);
+        assert_eq!(std::fs::read_to_string(&file_a).unwrap(), "zone_a = {}\n");
 
         let _ = std::fs::remove_dir_all(&base);
     }

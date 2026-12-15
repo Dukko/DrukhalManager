@@ -1,24 +1,22 @@
 //! Collection locking, running-process guard, and atomic `.tar.gz` backups.
 
-use std::fs::{File, OpenOptions};
+use std::fs::{File, OpenOptions, TryLockError};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use drukhal_core::platform;
 use flate2::Compression;
 use flate2::write::GzEncoder;
 
+static TMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
 /// Advisory exclusive lock held while mutating a collection or its patch.
+/// The underlying lock file is kept on disk so concurrent openers always
+/// contend on the same inode; dropping the `File` releases the OS lock.
 pub struct CollectionLock {
     _file: File,
-    path: PathBuf,
-}
-
-impl Drop for CollectionLock {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }
 
 /// Refuses if Stellaris, Dowser (Paradox Launcher), or the DrukhalManager GUI is running.
@@ -57,15 +55,40 @@ fn acquire_lock_in_dir(lock_dir: &Path, collection_folder: &str) -> io::Result<C
         .collect();
     let lock_path = lock_dir.join(format!("{safe_name}.lock"));
 
-    let file = OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&lock_path)?;
-    file.try_lock().map_err(|e| {
-        io::Error::new(
-            io::ErrorKind::WouldBlock,
-            format!("Collection `{collection_folder}` is locked by another process ({e})"),
-        )
-    })?;
+    for _ in 0..8 {
+        let file = OpenOptions::new().create(true).read(true).write(true).truncate(false).open(&lock_path)?;
+        match file.try_lock() {
+            Ok(()) => {}
+            Err(TryLockError::WouldBlock) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WouldBlock,
+                    format!("Collection `{collection_folder}` is locked by another process"),
+                ));
+            }
+            Err(TryLockError::Error(e)) => return Err(e),
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let file_meta = file.metadata()?;
+            if let Ok(path_meta) = std::fs::metadata(&lock_path)
+                && path_meta.dev() == file_meta.dev()
+                && path_meta.ino() == file_meta.ino()
+            {
+                return Ok(CollectionLock { _file: file });
+            }
+            continue;
+        }
+        #[cfg(not(unix))]
+        {
+            return Ok(CollectionLock { _file: file });
+        }
+    }
 
-    Ok(CollectionLock { _file: file, path: lock_path })
+    Err(io::Error::new(
+        io::ErrorKind::WouldBlock,
+        format!("Collection `{collection_folder}` lock raced with concurrent unlink"),
+    ))
 }
 
 /// Checks if Stellaris or the DrukhalManager GUI is running on Linux via `/proc`.
@@ -140,6 +163,37 @@ pub fn planned_backup_path(backup_dir: &Path, folder: &str) -> PathBuf {
     backup_dir.join(format!("{folder}-{stamp}.tar.gz"))
 }
 
+/// Unique dot-prefixed sibling temp path that does not match `.txt`/`.yml`/`.mod`.
+pub fn temp_sibling_path(target: &Path) -> PathBuf {
+    let name = target
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_else(|| std::borrow::Cow::Borrowed("file"));
+    let pid = std::process::id();
+    let n = TMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    target.with_file_name(format!(".{name}.dmctl-tmp-{pid}-{n}"))
+}
+
+/// Atomically writes `contents` to `path` via a synced sibling temp file + rename.
+pub fn write_atomic(path: &Path, contents: &[u8]) -> io::Result<()> {
+    if let Some(parent) = path.parent()
+        && !parent.as_os_str().is_empty()
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    let tmp = temp_sibling_path(path);
+    let res = (|| -> io::Result<()> {
+        let mut file = File::create(&tmp)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        platform::rename(&tmp, path)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+    }
+    res
+}
+
 /// Creates a timestamped `.tar.gz` backup of `patch_root` in `backup_dir` atomically.
 pub fn backup_patch_tarball(patch_root: &Path, folder: &str, backup_dir: &Path) -> io::Result<Option<PathBuf>> {
     if !patch_root.is_dir() {
@@ -147,37 +201,53 @@ pub fn backup_patch_tarball(patch_root: &Path, folder: &str, backup_dir: &Path) 
     }
     std::fs::create_dir_all(backup_dir)?;
     let dest = planned_backup_path(backup_dir, folder);
-    let tmp = dest.with_extension("gz.tmp");
-    let _ = std::fs::remove_file(&tmp);
+    let tmp = temp_sibling_path(&dest);
 
-    {
-        let file = File::create(&tmp)?;
-        let gz = GzEncoder::new(file, Compression::default());
-        let mut tar = TarWriter::new(gz);
-        tar.add_dir_recursive(patch_root, Path::new(folder))?;
-        let mut gz = tar.finish()?;
-        gz.try_finish()?;
-        gz.get_mut().sync_all()?;
+    let res = (|| -> io::Result<()> {
+        {
+            let file = File::create(&tmp)?;
+            let gz = GzEncoder::new(file, Compression::default());
+            let mut tar = TarWriter::new(gz);
+            tar.add_dir_recursive(patch_root, Path::new(folder))?;
+            let mut gz = tar.finish()?;
+            gz.try_finish()?;
+            gz.get_mut().sync_all()?;
+        }
+        platform::rename(&tmp, &dest)
+    })();
+    if res.is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        res?;
     }
-
-    platform::rename(&tmp, &dest)?;
     Ok(Some(dest))
 }
 
 /// Moves a file from `src` to `dst`, falling back to atomic copy+rename+remove
 /// if `src` and `dst` are on different filesystems.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn move_file(src: &Path, dst: &Path) -> io::Result<()> {
-    if let Some(parent) = dst.parent() {
+    if let Some(parent) = dst.parent()
+        && !parent.as_os_str().is_empty()
+    {
         std::fs::create_dir_all(parent)?;
     }
     match platform::rename(src, dst) {
         Ok(()) => Ok(()),
         Err(_) => {
-            let tmp = dst.with_extension("dmctl-tmp");
-            std::fs::copy(src, &tmp)?;
-            platform::rename(&tmp, dst)?;
-            std::fs::remove_file(src)?;
-            Ok(())
+            let tmp = temp_sibling_path(dst);
+            let res = (|| -> io::Result<()> {
+                let mut src_file = File::open(src)?;
+                let mut tmp_file = File::create(&tmp)?;
+                io::copy(&mut src_file, &mut tmp_file)?;
+                tmp_file.sync_all()?;
+                drop(tmp_file);
+                platform::rename(&tmp, dst)
+            })();
+            if res.is_err() {
+                let _ = std::fs::remove_file(&tmp);
+                return res;
+            }
+            std::fs::remove_file(src)
         }
     }
 }
@@ -235,7 +305,35 @@ impl<W: Write> TarWriter<W> {
     }
 
     fn write_header(&mut self, name: &str, size: u64, typeflag: u8, mode: u32, mtime: u64) -> io::Result<()> {
-        let (prefix, short_name) = split_tar_name(name)?;
+        if name.len() <= 100 {
+            return self.write_ustar_header(name, size, typeflag, mode, mtime);
+        }
+        let pax = pax_record("path", name);
+        let trimmed = name.trim_end_matches('/');
+        let base = trimmed.rsplit('/').next().filter(|s| !s.is_empty()).unwrap_or("entry");
+        let pax_name = format!("PaxHeaders.0/{}", truncate_utf8(base, 87));
+        self.write_ustar_header(&pax_name, pax.len() as u64, b'x', 0o644, mtime)?;
+        self.inner.write_all(&pax)?;
+        let rem = pax.len() % 512;
+        if rem != 0 {
+            let pad = [0u8; 512];
+            self.inner.write_all(&pad[..512 - rem])?;
+        }
+        let fallback = if typeflag == b'5' {
+            format!("{}/", truncate_utf8(trimmed, 99))
+        } else {
+            truncate_utf8(name, 100).to_owned()
+        };
+        self.write_ustar_header(&fallback, size, typeflag, mode, mtime)
+    }
+
+    fn write_ustar_header(&mut self, short_name: &str, size: u64, typeflag: u8, mode: u32, mtime: u64) -> io::Result<()> {
+        if short_name.len() > 100 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("Archive header name exceeds 100 bytes: {short_name}"),
+            ));
+        }
         let mut hdr = [0u8; 512];
         hdr[0..short_name.len()].copy_from_slice(short_name.as_bytes());
         write_octal(&mut hdr[100..108], mode as u64);
@@ -247,9 +345,6 @@ impl<W: Write> TarWriter<W> {
         hdr[156] = typeflag;
         hdr[257..263].copy_from_slice(b"ustar\0");
         hdr[263..265].copy_from_slice(b"00");
-        if !prefix.is_empty() {
-            hdr[345..345 + prefix.len()].copy_from_slice(prefix.as_bytes());
-        }
         let checksum: u32 = hdr.iter().map(|&b| b as u32).sum();
         let chk_str = format!("{checksum:06o}\0 ");
         hdr[148..156].copy_from_slice(chk_str.as_bytes());
@@ -267,22 +362,28 @@ fn path_to_tar_str(p: &Path) -> String {
     p.to_string_lossy().replace('\\', "/")
 }
 
-fn split_tar_name(name: &str) -> io::Result<(String, String)> {
-    if name.len() <= 100 {
-        return Ok((String::new(), name.to_owned()));
-    }
-    // Find a '/' split where prefix <= 155 and suffix <= 100.
-    for (idx, _) in name.match_indices('/') {
-        let prefix = &name[..idx];
-        let rest = &name[idx + 1..];
-        if !prefix.is_empty() && prefix.len() <= 155 && !rest.is_empty() && rest.len() <= 100 {
-            return Ok((prefix.to_owned(), rest.to_owned()));
+fn pax_record(key: &str, value: &str) -> Vec<u8> {
+    let rest_len = 1 + key.len() + 1 + value.len() + 1;
+    let mut digits = 1usize;
+    loop {
+        let total = digits + rest_len;
+        let actual_digits = total.to_string().len();
+        if actual_digits == digits {
+            return format!("{total} {key}={value}\n").into_bytes();
         }
+        digits = actual_digits;
     }
-    Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        format!("Archive path too long for ustar header: {name}"),
-    ))
+}
+
+fn truncate_utf8(s: &str, max_bytes: usize) -> &str {
+    if s.len() <= max_bytes {
+        return s;
+    }
+    let mut end = max_bytes;
+    while end > 0 && !s.is_char_boundary(end) {
+        end -= 1;
+    }
+    &s[..end]
 }
 
 fn write_octal(buf: &mut [u8], val: u64) {
@@ -302,7 +403,74 @@ fn mtime_secs(meta: &std::fs::Metadata) -> u64 {
 mod tests {
     use super::*;
     use flate2::read::GzDecoder;
+    use std::collections::BTreeMap;
     use std::io::Read;
+
+    fn verify_tar_header_checksum(hdr: &[u8]) {
+        assert_eq!(hdr.len(), 512);
+        assert_eq!(&hdr[257..262], b"ustar");
+        let expected_str = std::str::from_utf8(&hdr[148..154]).unwrap();
+        let expected = u32::from_str_radix(expected_str.trim_matches(|c: char| c == ' ' || c == '\0'), 8).unwrap();
+        let mut copy = [0u8; 512];
+        copy.copy_from_slice(hdr);
+        copy[148..156].fill(b' ');
+        let actual: u32 = copy.iter().map(|&b| b as u32).sum();
+        assert_eq!(actual, expected, "tar header checksum mismatch");
+    }
+
+    fn parse_octal(field: &[u8]) -> usize {
+        let s = std::str::from_utf8(field).unwrap().trim_matches(|c: char| c == ' ' || c == '\0');
+        if s.is_empty() { 0 } else { usize::from_str_radix(s, 8).unwrap() }
+    }
+
+    fn parse_pax_path(data: &[u8]) -> Option<String> {
+        let mut idx = 0;
+        while idx < data.len() {
+            let space = data[idx..].iter().position(|&b| b == b' ')?;
+            let len: usize = std::str::from_utf8(&data[idx..idx + space]).ok()?.parse().ok()?;
+            assert!(len > space + 1 && idx + len <= data.len(), "invalid PAX record length");
+            let record = std::str::from_utf8(&data[idx + space + 1..idx + len]).ok()?;
+            let record = record.strip_suffix('\n')?;
+            if let Some((k, v)) = record.split_once('=')
+                && k == "path"
+            {
+                return Some(v.to_owned());
+            }
+            idx += len;
+        }
+        None
+    }
+
+    fn parse_tar_entries(raw_tar: &[u8]) -> BTreeMap<String, (u8, Vec<u8>)> {
+        assert_eq!(raw_tar.len() % 512, 0);
+        let mut entries = BTreeMap::new();
+        let mut off = 0;
+        let mut next_pax_path: Option<String> = None;
+
+        while off + 512 <= raw_tar.len() {
+            let hdr = &raw_tar[off..off + 512];
+            off += 512;
+            if hdr.iter().all(|&b| b == 0) {
+                break;
+            }
+            verify_tar_header_checksum(hdr);
+            let typeflag = hdr[156];
+            let size = parse_octal(&hdr[124..136]);
+            let name_end = hdr[..100].iter().position(|&b| b == 0).unwrap_or(100);
+            let short_name = std::str::from_utf8(&hdr[..name_end]).unwrap().to_owned();
+            let blocks = size.div_ceil(512);
+            let payload = raw_tar[off..off + size].to_vec();
+            off += blocks * 512;
+
+            if typeflag == b'x' {
+                next_pax_path = parse_pax_path(&payload);
+                continue;
+            }
+            let full_name = next_pax_path.take().unwrap_or(short_name);
+            entries.insert(full_name, (typeflag, payload));
+        }
+        entries
+    }
 
     #[test]
     fn creates_valid_gzip_tarball_atomically() {
@@ -323,7 +491,58 @@ mod tests {
         let mut raw_tar = Vec::new();
         gz.read_to_end(&mut raw_tar).unwrap();
         assert!(raw_tar.len() >= 1536);
-        assert_eq!(&raw_tar[257..262], b"ustar");
+        let parsed = parse_tar_entries(&raw_tar);
+        assert_eq!(parsed["drukhal_patch_test/descriptor.mod"].1, b"name=\"Test\"\n");
+        assert_eq!(parsed["drukhal_patch_test/common/zones/00_zones.txt"].1, b"zone_a = {}\n");
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn tar_supports_long_nested_directory_and_utf8_paths_via_pax() {
+        let base = std::env::temp_dir().join(format!("dmctl-tar-pax-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let patch = base.join("patch");
+        let backups = base.join("backups");
+
+        let long_filename = format!("{}.txt", "long_mod_object_key_".repeat(6)); // > 100 bytes
+        let deep_dir = format!(
+            "{}/{}/{}",
+            "deep_segment_alpha_".repeat(5),
+            "deep_segment_beta_".repeat(5),
+            "deep_segment_gamma_".repeat(5)
+        );
+        let utf8_name = format!("伞伞伞_drukhal_{}.txt", "中文事件名称_".repeat(8));
+
+        std::fs::create_dir_all(patch.join(&deep_dir)).unwrap();
+        std::fs::create_dir_all(patch.join("events")).unwrap();
+        std::fs::write(patch.join(&long_filename), b"long-file-body").unwrap();
+        std::fs::write(patch.join(&deep_dir).join("nested.txt"), b"deep-nested-body").unwrap();
+        std::fs::write(patch.join("events").join(&utf8_name), b"utf8-body").unwrap();
+
+        let folder = "drukhal_patch_pax";
+        let out = backup_patch_tarball(&patch, folder, &backups).unwrap().unwrap();
+        let mut gz = GzDecoder::new(File::open(&out).unwrap());
+        let mut raw_tar = Vec::new();
+        gz.read_to_end(&mut raw_tar).unwrap();
+
+        let entries = parse_tar_entries(&raw_tar);
+
+        let exp_long = format!("{folder}/{long_filename}");
+        assert!(exp_long.len() > 100);
+        assert_eq!(entries.get(&exp_long), Some(&(b'0', b"long-file-body".to_vec())));
+
+        let exp_dir = format!("{folder}/{deep_dir}/");
+        assert!(exp_dir.len() > 255);
+        assert_eq!(entries.get(&exp_dir), Some(&(b'5', Vec::new())));
+
+        let exp_nested = format!("{folder}/{deep_dir}/nested.txt");
+        assert!(exp_nested.len() > 255);
+        assert_eq!(entries.get(&exp_nested), Some(&(b'0', b"deep-nested-body".to_vec())));
+
+        let exp_utf8 = format!("{folder}/events/{utf8_name}");
+        assert!(exp_utf8.len() > 100);
+        assert_eq!(entries.get(&exp_utf8), Some(&(b'0', b"utf8-body".to_vec())));
 
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -338,13 +557,36 @@ mod tests {
 
         // Exclusive lock blocks a second mutating holder.
         let held = acquire_lock_in_dir(&lock_dir, "test_col").unwrap();
+        let lock_file = lock_dir.join("test_col.lock");
+        assert!(lock_file.is_file());
         let err = acquire_lock_in_dir(&lock_dir, "test_col").err().unwrap();
         assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
         drop(held);
 
+        // Lock file stays on disk so concurrent openers contend on the same inode.
+        assert!(lock_file.is_file());
+
         // Once released, acquiring succeeds again.
         let reacquired = acquire_lock_in_dir(&lock_dir, "test_col").unwrap();
         drop(reacquired);
+        assert!(lock_file.is_file());
         let _ = std::fs::remove_dir_all(&lock_dir);
+    }
+
+    #[test]
+    fn write_atomic_and_move_file_leave_no_temp_files() {
+        let base = std::env::temp_dir().join(format!("dmctl-atomic-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let src = base.join("src.txt");
+        let dst = base.join("nested/dst.txt");
+
+        write_atomic(&src, b"hello").unwrap();
+        assert_eq!(std::fs::read(&src).unwrap(), b"hello");
+
+        move_file(&src, &dst).unwrap();
+        assert!(!src.exists());
+        assert_eq!(std::fs::read(&dst).unwrap(), b"hello");
+
+        let _ = std::fs::remove_dir_all(&base);
     }
 }
