@@ -36,6 +36,18 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.2.2" date="2026-12-14">
+      <description>
+        <p>Fixes Proton/Wine paths for merged patches, Paradox Launcher sync, and descriptor repair, along with localisation merge and dmctl fixes.</p>
+        <ul>
+          <li>Merged patches, frozen copies, and merged collections inside the game's mod folder now write portable relative <code>mod/...</code> paths in descriptors, and Proton prefixes automatically translate external folders through <code>dosdevices/</code> (such as <code>S:/...</code>) and self-heal legacy Linux patch descriptors</li>
+          <li>Paradox Launcher database sync writes Windows drive paths (such as <code>C:\users\steamuser\...</code>) under Proton and resets local mods stuck in <code>installation_failed</code> back to <code>ready_to_play</code></li>
+          <li>Descriptor discovery, Workshop sync, extra mod linking, and Repair Descriptors recognize Wine/Proton drive paths instead of treating them as missing and rewriting them to Linux paths</li>
+          <li>Fixes localisation replace sort prefixes, load-order checks, strict superset detection, and Behind the Game counts</li>
+          <li>Hardens <code>dmctl</code> locking, Proton user-directory discovery, PAX tar paths, and atomic operations</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.2.1" date="2026-12-10">
       <description>
         <p>Fixes the game starting without a window from the Flatpak, adds Steam-style game launch options, and fixes inline script rewriting and patch validation.</p>
