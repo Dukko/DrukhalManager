@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.2.4" date="2026-12-16">
+      <description>
+        <p>Registers installed Steam Workshop mods directly in the Paradox Launcher database, refreshes stale or re-subscribed Workshop entries, and names any mods still missing from the launcher.</p>
+        <ul>
+          <li>Saving a load order now registers installed Steam Workshop mods (both folder and archive mods, with Proton/Wine drive path translation) directly into <code>launcher-v2.sqlite</code> so newly subscribed mods appear in the playset without opening the Paradox Launcher first</li>
+          <li>Re-subscribed or previously failed Steam Workshop rows in <code>launcher-v2.sqlite</code> are refreshed back to <code>ready_to_play</code> in place without changing their internal IDs or overwriting existing Steam titles</li>
+          <li>Non-Workshop local copies that retain a <code>remote_file_id</code> remain classified as local mods instead of binding to a Steam Workshop entry, while unsubscribed, downloading, and unknown Paradox Mods descriptors are left unregistered</li>
+          <li>The save notice and diagnostics log now list the names of any enabled mods the Paradox Launcher still does not know</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.2.3" date="2026-12-15">
       <description>
         <p>Fixes Smart Sort reverting hand-placed mods and section overrides, records manual placements from every move action, and aligns the Smart Sort preview with the applied load order.</p>
