@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.2.5" date="2026-12-16">
+      <description>
+        <p>Adds OpenAI Responses API support for OpenAI-compatible AI providers and improves patch validation and packaging error reporting.</p>
+        <ul>
+          <li>OpenAI-compatible providers under Preferences now support the Responses API (<code>/responses</code>) alongside Chat Completions, including streaming reasoning/output events, non-streaming replies, endpoint suffix normalization, and selective fallback for unsupported optional parameters</li>
+          <li>Patch validation and <code>dmctl</code> no longer flag cross-file keys in non-object folders (such as <code>gfx/portraits</code>, <code>gfx/projectiles</code>, and <code>music</code>) as duplicate object conflicts</li>
+          <li>Packaging validation failures now list the first offending keys or files directly in the error message</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.2.4" date="2026-12-16">
       <description>
         <p>Registers installed Steam Workshop mods directly in the Paradox Launcher database, refreshes stale or re-subscribed Workshop entries, and names any mods still missing from the launcher.</p>
