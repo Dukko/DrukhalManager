@@ -25,6 +25,21 @@ const API_VERSION: &str = "2026-10-21";
 /// Lets the API retry a declined request on another model by itself.
 const FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
+/// Which OpenAI wire protocol an OpenAI-compatible server expects.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenAiApi {
+    #[default]
+    ChatCompletions,
+    Responses,
+}
+
+impl OpenAiApi {
+    fn is_default(&self) -> bool {
+        matches!(self, Self::ChatCompletions)
+    }
+}
+
 /// Which service does the merging.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
@@ -36,9 +51,15 @@ pub enum Provider {
         #[serde(default = "default_claude_model")]
         model: String,
     },
-    /// `base_url` is the part before `/chat/completions`, e.g.
+    /// `base_url` is the part before `/chat/completions` or `/responses`, e.g.
     /// `https://openrouter.ai/api/v1` or `http://localhost:11434/v1`.
-    OpenAiCompatible { base_url: String, model: String, api_key: String },
+    OpenAiCompatible {
+        base_url: String,
+        model: String,
+        api_key: String,
+        #[serde(default, skip_serializing_if = "OpenAiApi::is_default")]
+        api: OpenAiApi,
+    },
 }
 
 fn default_claude_model() -> String {
@@ -359,9 +380,9 @@ impl Price {
 pub fn price(provider: &Provider) -> Option<Price> {
     match provider {
         Provider::Anthropic { model, .. } => claude_price(model),
-        Provider::OpenAiCompatible { base_url, model, api_key } => {
+        Provider::OpenAiCompatible { base_url, model, api_key, .. } => {
             validate_base_url(base_url).ok()?;
-            let url = format!("{}/models", base_url.trim().trim_end_matches('/'));
+            let url = transport::models_url(base_url);
             let mut request = model_list_agent().get(&url);
             if !api_key.is_empty() {
                 request = request.header("authorization", &format!("Bearer {}", api_key.trim()));
@@ -540,6 +561,22 @@ pub struct Checked {
     pub scripts: Vec<MergedScript>,
 }
 
+fn provider_cache_id(provider: &Provider) -> String {
+    match provider {
+        Provider::Anthropic { .. } => "anthropic".to_owned(),
+        Provider::OpenAiCompatible {
+            base_url,
+            api: OpenAiApi::ChatCompletions,
+            ..
+        } => format!("openai:{base_url}"),
+        Provider::OpenAiCompatible {
+            base_url,
+            api: OpenAiApi::Responses,
+            ..
+        } => format!("openai-responses:{base_url}"),
+    }
+}
+
 /// Merges, validates the result with [`super::validate::validate_object`], and
 /// sends compact corrections up to `ctx.max_attempts` (default 2 total).
 /// `cancel` stops parsing and retrying cooperatively.
@@ -582,10 +619,7 @@ pub fn merge_checked_cancellable(
     let needs_scripts = ctx.inline.iter().any(|g| g.needs_merge());
     let cache_key = if !needs_scripts && !ctx.prints.is_empty() {
         let canonical = prompt_with_nonce(ctx, vanilla, sources, "cache");
-        let pid = match provider {
-            Provider::Anthropic { .. } => "anthropic".to_owned(),
-            Provider::OpenAiCompatible { base_url, .. } => format!("openai:{base_url}"),
-        };
+        let pid = provider_cache_id(provider);
         let key_system = cache_system(&sys);
         let key = super::ai_cache::cache_key(&pid, provider.model_name(), &key_system, &canonical, &ctx.prints);
         if let Some(hit) = super::ai_cache::get_in(&super::ai_cache::dir(), &key) {
@@ -716,10 +750,7 @@ pub fn merge_file_checked_cancellable(
     let check = |text: &str| super::validate::validate_file_gated(path, text, vanilla, sources, script_ctx, Some(modern));
     let cache_key = if !ctx.prints.is_empty() {
         let canonical = file_prompt_with_nonce(ctx, path, vanilla, sources, "cache");
-        let pid = match provider {
-            Provider::Anthropic { .. } => "anthropic".to_owned(),
-            Provider::OpenAiCompatible { base_url, .. } => format!("openai:{base_url}"),
-        };
+        let pid = provider_cache_id(provider);
         let key_system = cache_system(&sys);
         let key = super::ai_cache::cache_key(&pid, provider.model_name(), &key_system, &canonical, &ctx.prints);
         if let Some(hit) = super::ai_cache::get_in(&super::ai_cache::dir(), &key) {

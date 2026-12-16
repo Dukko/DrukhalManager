@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.4\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-16 15:00+0000\n"
+"POT-Creation-Date: 2026-12-16 21:52+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -47,7 +47,7 @@ msgstr ""
 msgid "This merge is too large for {model} (~{tokens} input tokens, limit {limit}); try splitting it into individual objects or merging two versions at a time."
 msgstr ""
 
-#: core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs
+#: core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs
 msgid "The merged result was too long and got cut off."
 msgstr ""
 
@@ -71,7 +71,7 @@ msgstr ""
 msgid "Choose a model for the OpenAI-compatible provider in Preferences."
 msgstr ""
 
-#: core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs
+#: core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs core/src/merge/ai/transport.rs
 msgid "The model declined to merge this object."
 msgstr ""
 
@@ -6770,7 +6770,23 @@ msgid "Model, as OpenRouter names it"
 msgstr ""
 
 #: src/preferences_view.rs
+msgid "API"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Chat Completions"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Responses"
+msgstr ""
+
+#: src/preferences_view.rs
 msgid "Server, the part before /chat/completions"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Server, the part before /responses"
 msgstr ""
 
 #: src/preferences_view.rs

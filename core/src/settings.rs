@@ -448,6 +448,7 @@ pub fn openrouter() -> Provider {
         base_url: OPENROUTER_URL.into(),
         model: String::new(),
         api_key: String::new(),
+        api: crate::merge::ai::OpenAiApi::ChatCompletions,
     }
 }
 
@@ -464,6 +465,7 @@ mod tests {
                 base_url: "http://localhost:11434/v1".into(),
                 model: "qwen".into(),
                 api_key: String::new(),
+                api: crate::merge::ai::OpenAiApi::ChatCompletions,
             },
             ignored: ["file:x".to_owned()].into(),
             ignored_prints: [(
@@ -615,6 +617,7 @@ mod tests {
                 base_url: "http://localhost:11434/v1".into(),
                 model: "qwen3".into(),
                 api_key: String::new(),
+                api: crate::merge::ai::OpenAiApi::ChatCompletions,
             },
             key_in_keyring: true,
             ..Default::default()
@@ -655,6 +658,7 @@ mod tests {
                 base_url: "https://api.example.com/v1".into(),
                 model: "m".into(),
                 api_key: "  sk-plain  ".into(),
+                api: crate::merge::ai::OpenAiApi::ChatCompletions,
             },
             key_in_keyring: false,
             ..Default::default()
@@ -689,6 +693,7 @@ mod tests {
                 base_url: "https://openrouter.ai/api/v1".into(),
                 model: "m".into(),
                 api_key: String::new(),
+                api: crate::merge::ai::OpenAiApi::ChatCompletions,
             },
             ..Default::default()
         };

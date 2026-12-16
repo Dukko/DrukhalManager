@@ -1540,17 +1540,20 @@ mod tests {
 
     #[test]
     fn apply_keyring_preserves_edited_model_on_same_origin_and_isolates_origins() {
+        use drukhal_core::merge::ai::OpenAiApi;
         let mut library = library_in(&std::env::temp_dir());
         library.settings.provider = Provider::OpenAiCompatible {
             base_url: "https://openrouter.ai/api/v1".into(),
             model: "edited/model".into(),
             api_key: String::new(),
+            api: OpenAiApi::ChatCompletions,
         };
         library.apply_keyring(answer(
             Provider::OpenAiCompatible {
                 base_url: "https://OPENROUTER.AI:443/api/v1".into(),
                 model: "stale/model".into(),
                 api_key: "secret-or-key".into(),
+                api: OpenAiApi::ChatCompletions,
             },
             true,
         ));
@@ -1560,6 +1563,7 @@ mod tests {
                 base_url: "https://openrouter.ai/api/v1".into(),
                 model: "edited/model".into(),
                 api_key: "secret-or-key".into(),
+                api: OpenAiApi::ChatCompletions,
             }
         );
 
@@ -1568,12 +1572,14 @@ mod tests {
             base_url: "https://api.example.com/v1".into(),
             model: "m".into(),
             api_key: String::new(),
+            api: OpenAiApi::ChatCompletions,
         };
         switched.apply_keyring(answer(
             Provider::OpenAiCompatible {
                 base_url: "https://openrouter.ai/api/v1".into(),
                 model: "m".into(),
                 api_key: "or-key".into(),
+                api: OpenAiApi::ChatCompletions,
             },
             true,
         ));

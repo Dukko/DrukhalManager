@@ -7,6 +7,8 @@ pub(super) struct Capabilities {
     structured_output: bool,
     fallbacks: bool,
     stream_options: bool,
+    max_output_tokens: bool,
+    store: bool,
     /// OpenRouter's unified `reasoning.effort`, when it should be sent.
     pub(super) reasoning: Option<&'static str>,
 }
@@ -19,6 +21,8 @@ impl Capabilities {
             structured_output: true,
             fallbacks: has_fallback(model),
             stream_options: true,
+            max_output_tokens: true,
+            store: true,
             reasoning: None,
         }
     }
@@ -30,6 +34,8 @@ impl Capabilities {
             structured_output: false,
             fallbacks: false,
             stream_options: false,
+            max_output_tokens: false,
+            store: false,
             reasoning: None,
         }
     }
@@ -70,7 +76,7 @@ pub(super) fn model_limits(provider: &Provider) -> Limits {
             max_output: 64_000,
             context: None,
         },
-        Provider::OpenAiCompatible { base_url, model, api_key } => {
+        Provider::OpenAiCompatible { base_url, model, api_key, .. } => {
             let known = is_openrouter(base_url).then(|| openrouter_limits(base_url, model, api_key)).flatten();
             known.unwrap_or(Limits {
                 max_input: 115_000,
@@ -212,9 +218,22 @@ pub(super) fn openrouter_limits(base_url: &str, model: &str, api_key: &str) -> O
     cache.models.get(model).copied()
 }
 
+pub(super) fn base_root(base_url: &str) -> &str {
+    let root = base_url.trim().trim_end_matches('/');
+    let root = root
+        .strip_suffix("/chat/completions")
+        .or_else(|| root.strip_suffix("/responses"))
+        .unwrap_or(root);
+    root.trim_end_matches('/')
+}
+
+pub(super) fn models_url(base_url: &str) -> String {
+    format!("{}/models", base_root(base_url))
+}
+
 pub(super) fn fetch_model_list(base_url: &str, api_key: &str) -> Option<Value> {
     validate_base_url(base_url).ok()?;
-    let url = format!("{}/models", base_url.trim().trim_end_matches('/'));
+    let url = models_url(base_url);
     let mut request = model_list_agent().get(&url);
     if !api_key.is_empty() {
         request = request.header("authorization", &format!("Bearer {}", api_key.trim()));
@@ -274,16 +293,20 @@ pub(super) fn budget_for(limits: Limits, model: &str, system: &str, prompt: &str
     })
 }
 
+fn error_message(reply: &Value) -> &str {
+    reply
+        .pointer("/error/message")
+        .or_else(|| reply.get("error"))
+        .or_else(|| reply.get("message"))
+        .and_then(Value::as_str)
+        .unwrap_or_default()
+}
+
 pub(super) fn is_unsupported_param_error(status: u16, reply: &Value) -> bool {
     if !matches!(status, 400 | 422) {
         return false;
     }
-    let msg = reply
-        .pointer("/error/message")
-        .or_else(|| reply.get("error"))
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_ascii_lowercase();
+    let msg = error_message(reply).to_ascii_lowercase();
     if msg.contains("extra_forbidden") || msg.contains("extra fields") {
         return true;
     }
@@ -296,6 +319,9 @@ pub(super) fn is_unsupported_param_error(status: u16, reply: &Value) -> bool {
         "reasoning",
         "fallbacks",
         "json_schema",
+        "max_output_tokens",
+        "store",
+        "text.format",
     ]
     .iter()
     .any(|p| msg.contains(p));
@@ -348,9 +374,10 @@ pub(super) fn complete_as(
     let started = std::time::Instant::now();
     let result = match provider {
         Provider::Anthropic { api_key, model } => merge_anthropic(api_key, model, &system, prompt, max_tokens, reply, cancel, on),
-        Provider::OpenAiCompatible { base_url, model, api_key } => {
-            merge_openai(base_url, model, api_key, &system, prompt, max_tokens, budget.retry_tokens, reply, cancel, on)
-        }
+        Provider::OpenAiCompatible { base_url, model, api_key, api } => match api {
+            OpenAiApi::ChatCompletions => merge_openai(base_url, model, api_key, &system, prompt, max_tokens, budget.retry_tokens, reply, cancel, on),
+            OpenAiApi::Responses => merge_responses(base_url, model, api_key, &system, prompt, max_tokens, budget.retry_tokens, reply, cancel, on),
+        },
     };
     // The stream parsers can only say the reply was cut off; name the model
     // and the way out here, where it is known.
@@ -888,9 +915,76 @@ pub(super) fn openai_body(model: &str, system: &str, prompt: &str, max_tokens: u
     body
 }
 
+pub(super) fn downgrade_responses_caps(caps: &mut Capabilities, reply: &Value) -> bool {
+    let msg = error_message(reply).to_ascii_lowercase();
+    if msg.contains("max_output_tokens") && caps.max_output_tokens {
+        caps.max_output_tokens = false;
+        return true;
+    }
+    if msg.contains("store") && caps.store {
+        caps.store = false;
+        return true;
+    }
+    if msg.contains("reasoning") && caps.reasoning.is_some() {
+        caps.reasoning = None;
+        return true;
+    }
+    if (msg.contains("text.format") || msg.contains("json_schema") || msg.contains("text")) && caps.structured_output {
+        caps.structured_output = false;
+        return true;
+    }
+    if caps.structured_output || caps.max_output_tokens || caps.reasoning.is_some() {
+        caps.structured_output = false;
+        caps.max_output_tokens = false;
+        caps.reasoning = None;
+        return true;
+    }
+    if caps.store {
+        caps.store = false;
+        return true;
+    }
+    false
+}
+
+pub(super) fn responses_body(model: &str, system: &str, prompt: &str, max_tokens: u64, reply: Reply, caps: Capabilities) -> Value {
+    let mut body = json!({
+        "model": model,
+        "instructions": system,
+        "input": [{
+            "type": "message",
+            "role": "user",
+            "content": [{"type": "input_text", "text": prompt}]
+        }],
+        "stream": true
+    });
+    if caps.max_output_tokens {
+        body["max_output_tokens"] = json!(max_tokens);
+    }
+    if caps.store {
+        body["store"] = json!(false);
+    }
+    if caps.structured_output {
+        body["text"] = json!({
+            "format": {
+                "type": "json_schema",
+                "name": "merge",
+                "strict": true,
+                "schema": schema(reply)
+            }
+        });
+    }
+    if let Some(effort) = caps.reasoning {
+        body["reasoning"] = json!({"effort": effort});
+    }
+    body
+}
+
+type WireStreamFn = fn(Box<dyn BufRead>, Reply, Option<&CancelToken>, &mut dyn FnMut(Progress), &mut Option<CutOff>) -> Result<Merged, String>;
+
 #[allow(clippy::too_many_arguments)]
-pub(super) fn merge_openai(
+fn merge_openai_wire(
     base_url: &str,
+    endpoint: &str,
     model: &str,
     api_key: &str,
     system: &str,
@@ -900,12 +994,16 @@ pub(super) fn merge_openai(
     reply: Reply,
     cancel: Option<&CancelToken>,
     on: &mut dyn FnMut(Progress),
+    build_body: fn(&str, &str, &str, u64, Reply, Capabilities) -> Value,
+    downgrade: fn(&mut Capabilities, &Value) -> bool,
+    stream: WireStreamFn,
+    can_retry_cutoff: fn(Capabilities, u64, u64) -> bool,
 ) -> Result<Merged, String> {
     if model.trim().is_empty() {
         return Err(t!("Choose a model for the OpenAI-compatible provider in Preferences."));
     }
     validate_base_url(base_url)?;
-    let url = format!("{}/chat/completions", base_url.trim().trim_end_matches('/'));
+    let url = format!("{}/{endpoint}", base_root(base_url));
     let mut caps = Capabilities::full(model);
     // Only OpenRouter documents `reasoning`; other servers get nothing, since
     // an unknown field is a hard error on some of them.
@@ -913,7 +1011,7 @@ pub(super) fn merge_openai(
     let mut max_tokens = max_tokens;
     let mut retried = false;
     loop {
-        let body = openai_body(model, system, prompt, max_tokens, reply, caps);
+        let body = build_body(model, system, prompt, max_tokens, reply, caps);
         let mut response = with_backoff(cancel, on, || {
             let mut request = agent().post(&url).header("content-type", "application/json");
             if !api_key.is_empty() {
@@ -924,18 +1022,17 @@ pub(super) fn merge_openai(
         let status = response.status().as_u16();
         if status != 200 {
             let reply: Value = response.body_mut().read_json().unwrap_or(Value::Null);
-            if (caps.structured_output || caps.stream_options || caps.reasoning.is_some()) && is_unsupported_param_error(status, &reply) {
-                caps = Capabilities::minimal();
+            if is_unsupported_param_error(status, &reply) && downgrade(&mut caps, &reply) {
                 continue;
             }
             return Err(http_error("The AI provider", status, &reply));
         }
         let mut cut = None;
-        let result = openai_stream_counted(stream_reader(response.into_body(), cancel), reply, cancel, on, &mut cut);
+        let result = stream(stream_reader(response.into_body(), cancel), reply, cancel, on, &mut cut);
         let Some(cut) = cut else {
             return result;
         };
-        let can_change = caps.reasoning.is_some() || retry_tokens > max_tokens;
+        let can_change = can_retry_cutoff(caps, max_tokens, retry_tokens);
         if should_retry_cut_off(cut, retried, can_change) {
             retried = true;
             max_tokens = max_tokens.max(retry_tokens);
@@ -953,6 +1050,77 @@ pub(super) fn merge_openai(
             t!("The merged result was too long and got cut off.")
         });
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn merge_openai(
+    base_url: &str,
+    model: &str,
+    api_key: &str,
+    system: &str,
+    prompt: &str,
+    max_tokens: u64,
+    retry_tokens: u64,
+    reply: Reply,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Merged, String> {
+    merge_openai_wire(
+        base_url,
+        "chat/completions",
+        model,
+        api_key,
+        system,
+        prompt,
+        max_tokens,
+        retry_tokens,
+        reply,
+        cancel,
+        on,
+        openai_body,
+        |caps, _| {
+            if caps.structured_output || caps.stream_options || caps.reasoning.is_some() {
+                *caps = Capabilities::minimal();
+                true
+            } else {
+                false
+            }
+        },
+        openai_stream_counted,
+        |caps, max_tokens, retry_tokens| caps.reasoning.is_some() || retry_tokens > max_tokens,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn merge_responses(
+    base_url: &str,
+    model: &str,
+    api_key: &str,
+    system: &str,
+    prompt: &str,
+    max_tokens: u64,
+    retry_tokens: u64,
+    reply: Reply,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+) -> Result<Merged, String> {
+    merge_openai_wire(
+        base_url,
+        "responses",
+        model,
+        api_key,
+        system,
+        prompt,
+        max_tokens,
+        retry_tokens,
+        reply,
+        cancel,
+        on,
+        responses_body,
+        downgrade_responses_caps,
+        responses_stream_counted,
+        |caps, max_tokens, retry_tokens| caps.reasoning.is_some() || (caps.max_output_tokens && retry_tokens > max_tokens),
+    )
 }
 
 /// Splits a reply into reasoning and answer when the model writes its
@@ -1074,13 +1242,335 @@ pub(super) fn openai_usage(u: &Value) -> Option<Usage> {
     })
 }
 
+pub(super) fn responses_usage(u: &Value) -> Option<Usage> {
+    Some(Usage {
+        input: u["input_tokens"].as_u64().or_else(|| u["prompt_tokens"].as_u64())?,
+        output: u["output_tokens"].as_u64().or_else(|| u["completion_tokens"].as_u64()).unwrap_or(0),
+        cost: u["cost"].as_f64(),
+    })
+}
+
+pub(super) fn responses_reasoning_tokens(u: &Value) -> Option<u64> {
+    u.pointer("/output_tokens_details/reasoning_tokens")
+        .or_else(|| u.pointer("/completion_tokens_details/reasoning_tokens"))
+        .and_then(Value::as_u64)
+}
+
+#[derive(Default)]
+struct ResponsesOutput {
+    text: String,
+    reasoning: String,
+    refusal: String,
+}
+
+fn append_reasoning_parts(out: &mut String, parts: &Value) {
+    if let Some(arr) = parts.as_array() {
+        for part in arr {
+            if let Some(text) = part["text"].as_str() {
+                out.push_str(text);
+            }
+        }
+    } else if let Some(s) = parts.as_str() {
+        out.push_str(s);
+    }
+}
+
+fn extract_responses_output(resp: &Value) -> ResponsesOutput {
+    let mut out = ResponsesOutput::default();
+    if let Some(items) = resp["output"].as_array() {
+        for item in items {
+            if item["type"].as_str() == Some("reasoning") {
+                let before = out.reasoning.len();
+                append_reasoning_parts(&mut out.reasoning, &item["summary"]);
+                if out.reasoning.len() == before {
+                    append_reasoning_parts(&mut out.reasoning, &item["content"]);
+                }
+                continue;
+            }
+            if let Some(parts) = item["content"].as_array() {
+                for part in parts {
+                    match part["type"].as_str() {
+                        Some("refusal") => {
+                            if let Some(r) = part["refusal"].as_str().or_else(|| part["text"].as_str()) {
+                                out.refusal.push_str(r);
+                            }
+                        }
+                        Some("output_text" | "text") | None => {
+                            if let Some(t) = part["text"].as_str() {
+                                out.text.push_str(t);
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            } else if let Some(s) = item["content"].as_str() {
+                out.text.push_str(s);
+            }
+        }
+    }
+    if out.text.is_empty()
+        && let Some(t) = resp["output_text"].as_str()
+    {
+        out.text.push_str(t);
+    }
+    out
+}
+
+fn responses_error_text(val: &Value) -> &str {
+    let msg = error_message(val);
+    if msg.is_empty() { "unknown" } else { msg }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_responses_reply(
+    reply: Reply,
+    status: Option<&str>,
+    incomplete_reason: Option<&str>,
+    raw: &str,
+    thinking_bytes: usize,
+    refusal: &str,
+    usage: Option<Usage>,
+    reported_reasoning: Option<u64>,
+    cut: &mut Option<CutOff>,
+) -> Result<Merged, String> {
+    match status {
+        Some("incomplete") => match incomplete_reason {
+            Some("content_filter") => return Err(t!("The model declined to merge this object.")),
+            Some("max_output_tokens") | None => {
+                let answer = split_think(raw).1.len();
+                // About four bytes a token when the provider doesn't count them.
+                let estimate = |bytes: usize| (bytes as u64).div_ceil(4);
+                let spent = CutOff {
+                    output: usage.as_ref().map_or(estimate(thinking_bytes + answer), |u| u.output),
+                    reasoning: reported_reasoning.unwrap_or(estimate(thinking_bytes)),
+                };
+                log_cut_off(usage.as_ref(), Some(spent.reasoning));
+                *cut = Some(spent);
+                return Err(t!("The merged result was too long and got cut off."));
+            }
+            Some(other) => return Err(format!("The AI provider stopped early ({other}).")),
+        },
+        Some("failed") => return Err("The AI provider reported an error: unknown".into()),
+        _ => {}
+    }
+    if !refusal.is_empty() {
+        return Err(format!("The model declined to merge this object: {refusal}"));
+    }
+    if raw.is_empty() {
+        return Err("The AI provider sent an empty reply.".into());
+    }
+    parse_reply(reply, split_think(raw).1).map(|m| Merged { usage, ..m })
+}
+
+fn parse_responses_object(reply_kind: Reply, resp: &Value, on: &mut dyn FnMut(Progress), cut: &mut Option<CutOff>) -> Result<Merged, String> {
+    if !resp["error"].is_null() {
+        return Err(format!("The AI provider reported an error: {}", responses_error_text(resp)));
+    }
+    let out = extract_responses_output(resp);
+    let usage = responses_usage(&resp["usage"]);
+    let reported_reasoning = responses_reasoning_tokens(&resp["usage"]);
+    if !out.reasoning.is_empty() {
+        on(Progress::Thinking(out.reasoning.clone()));
+    }
+    let (inline_thinking, _) = split_think(&out.text);
+    if out.reasoning.is_empty() && !inline_thinking.is_empty() {
+        on(Progress::Thinking(inline_thinking.to_owned()));
+    }
+    let status = resp["status"].as_str();
+    if status == Some("failed") {
+        return Err(format!("The AI provider reported an error: {}", responses_error_text(resp)));
+    }
+    let thinking_bytes = if !out.reasoning.is_empty() {
+        out.reasoning.len()
+    } else {
+        inline_thinking.len()
+    };
+    finish_responses_reply(
+        reply_kind,
+        status,
+        resp.pointer("/incomplete_details/reason").and_then(Value::as_str),
+        &out.text,
+        thinking_bytes,
+        &out.refusal,
+        usage,
+        reported_reasoning,
+        cut,
+    )
+}
+
+#[derive(Default)]
+struct ResponsesStreamState {
+    raw: String,
+    thinking_sent: usize,
+    answer_sent: usize,
+    thinking_total: usize,
+    saw_text_delta: bool,
+    saw_refusal_delta: bool,
+    refusal: String,
+    status: Option<String>,
+    incomplete_reason: Option<String>,
+    usage: Option<Usage>,
+    reported_reasoning: Option<u64>,
+}
+
+impl ResponsesStreamState {
+    fn push_thinking(&mut self, delta: &str, on: &mut dyn FnMut(Progress)) -> Result<(), String> {
+        if delta.is_empty() {
+            return Ok(());
+        }
+        count_thinking(&mut self.thinking_total, delta.len())?;
+        on(Progress::Thinking(delta.to_owned()));
+        Ok(())
+    }
+
+    fn push_output(&mut self, chunk: &str, on: &mut dyn FnMut(Progress)) -> Result<(), String> {
+        if chunk.is_empty() {
+            return Ok(());
+        }
+        self.raw.push_str(chunk);
+        let (thinking, answer) = split_think(&self.raw);
+        if thinking.len() > self.thinking_sent {
+            count_thinking(&mut self.thinking_total, thinking.len() - self.thinking_sent)?;
+            on(Progress::Thinking(thinking[self.thinking_sent..].to_owned()));
+            self.thinking_sent = thinking.len();
+        }
+        if answer.len() > self.answer_sent {
+            on(Progress::Output(answer[self.answer_sent..].to_owned()));
+            self.answer_sent = answer.len();
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+pub(super) fn responses_stream(reader: impl BufRead, reply: Reply, cancel: Option<&CancelToken>, on: &mut dyn FnMut(Progress)) -> Result<Merged, String> {
+    responses_stream_counted(reader, reply, cancel, on, &mut None)
+}
+
+pub(super) fn responses_stream_counted(
+    mut reader: impl BufRead,
+    reply: Reply,
+    cancel: Option<&CancelToken>,
+    on: &mut dyn FnMut(Progress),
+    cut: &mut Option<CutOff>,
+) -> Result<Merged, String> {
+    let first = reader
+        .fill_buf()
+        .map_err(|e| read_error(&e, cancel))?
+        .iter()
+        .copied()
+        .find(|b| !b.is_ascii_whitespace());
+    if first == Some(b'{') {
+        let mut body = String::new();
+        reader.read_to_string(&mut body).map_err(|e| read_error(&e, cancel))?;
+        let resp: Value = serde_json::from_str(&body).map_err(|e| format!("Unreadable reply from the AI provider: {e}"))?;
+        return parse_responses_object(reply, &resp, on, cut);
+    }
+
+    let mut state = ResponsesStreamState::default();
+    read_sse(reader, cancel, |data| {
+        if data.trim() == "[DONE]" {
+            return Ok(());
+        }
+        let event: Value = serde_json::from_str(data).map_err(|e| format!("Unreadable event from the AI provider: {e}"))?;
+        let event_type = event["type"].as_str();
+        match event_type {
+            Some("response.output_text.delta") => {
+                if let Some(delta) = event["delta"].as_str().filter(|d| !d.is_empty()) {
+                    state.saw_text_delta = true;
+                    state.push_output(delta, on)?;
+                }
+            }
+            Some("response.output_text.done") => {
+                if !state.saw_text_delta
+                    && let Some(text) = event["text"].as_str().filter(|t| !t.is_empty())
+                {
+                    state.push_output(text, on)?;
+                }
+            }
+            Some("response.reasoning_summary_text.delta" | "response.reasoning_text.delta" | "response.reasoning.delta") => {
+                if let Some(delta) = event["delta"].as_str().filter(|d| !d.is_empty()) {
+                    state.push_thinking(delta, on)?;
+                }
+            }
+            Some("response.refusal.delta") => {
+                if let Some(delta) = event["delta"].as_str() {
+                    state.saw_refusal_delta = true;
+                    state.refusal.push_str(delta);
+                }
+            }
+            Some("response.refusal.done") => {
+                if !state.saw_refusal_delta
+                    && let Some(r) = event["refusal"].as_str()
+                {
+                    state.refusal.push_str(r);
+                }
+            }
+            Some("response.completed" | "response.incomplete") => {
+                let resp = &event["response"];
+                if !resp["error"].is_null() || resp["status"].as_str() == Some("failed") {
+                    return Err(format!("The AI provider reported an error: {}", responses_error_text(resp)));
+                }
+                if resp["usage"].is_object() {
+                    state.usage = responses_usage(&resp["usage"]);
+                    state.reported_reasoning = responses_reasoning_tokens(&resp["usage"]);
+                }
+                let default_status = (event_type == Some("response.incomplete")).then_some("incomplete");
+                if let Some(s) = resp["status"].as_str().or(default_status) {
+                    state.status = Some(s.to_owned());
+                }
+                if let Some(r) = resp.pointer("/incomplete_details/reason").and_then(Value::as_str) {
+                    state.incomplete_reason = Some(r.to_owned());
+                }
+                if state.raw.is_empty() || state.refusal.is_empty() || state.thinking_total == 0 {
+                    let out = extract_responses_output(resp);
+                    if state.thinking_total == 0 && !out.reasoning.is_empty() {
+                        state.push_thinking(&out.reasoning, on)?;
+                    }
+                    if state.raw.is_empty() && !out.text.is_empty() {
+                        state.push_output(&out.text, on)?;
+                    }
+                    if state.refusal.is_empty() && !out.refusal.is_empty() {
+                        state.refusal = out.refusal;
+                    }
+                }
+            }
+            Some("response.failed") => {
+                let mut msg = error_message(&event["response"]);
+                if msg.is_empty() {
+                    msg = error_message(&event);
+                }
+                let msg = if msg.is_empty() { "unknown" } else { msg };
+                return Err(format!("The AI provider reported an error: {msg}"));
+            }
+            Some("error") => {
+                return Err(format!("The AI provider reported an error: {}", responses_error_text(&event)));
+            }
+            _ => {
+                if let Some(msg) = event.pointer("/error/message").and_then(Value::as_str) {
+                    return Err(format!("The AI provider reported an error: {msg}"));
+                }
+            }
+        }
+        Ok(())
+    })?;
+    finish_responses_reply(
+        reply,
+        state.status.as_deref(),
+        state.incomplete_reason.as_deref(),
+        &state.raw,
+        state.thinking_total,
+        &state.refusal,
+        state.usage,
+        state.reported_reasoning,
+        cut,
+    )
+}
+
 pub(super) fn http_error(service: &str, status: u16, reply: &Value) -> String {
     // OpenAI-style servers sometimes put a bare string in `error`.
-    let message = reply
-        .pointer("/error/message")
-        .or_else(|| reply.get("error"))
-        .and_then(Value::as_str)
-        .unwrap_or("unknown error");
+    let msg = error_message(reply);
+    let message = if msg.is_empty() { "unknown error" } else { msg };
     match status {
         401 | 403 => format!("{service} rejected the API key ({message})"),
         429 => format!("Rate limited by {service}, try again shortly ({message})"),

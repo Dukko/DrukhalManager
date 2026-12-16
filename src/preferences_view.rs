@@ -101,16 +101,17 @@ fn diagnostic_facts(library: &Library) -> Vec<(&'static str, String)> {
 /// The same report About copies, for the saved settings, so it can be
 /// copied from the command palette without opening Preferences.
 pub fn diagnostics_report(library: &Library) -> String {
-    let (provider, model) = match &library.settings.provider {
-        Provider::Anthropic { model, .. } | Provider::OpenAiCompatible { model, .. } => (kind_of(&library.settings.provider), model),
+    let (provider, api, model) = match &library.settings.provider {
+        Provider::Anthropic { model, .. } => (Kind::Claude, ai::OpenAiApi::ChatCompletions, model),
+        Provider::OpenAiCompatible { model, api, .. } => (kind_of(&library.settings.provider), *api, model),
     };
-    report(diagnostic_facts(library), provider, model)
+    report(diagnostic_facts(library), provider, api, model)
 }
 
 /// The report with the AI provider line, shared by the palette and About so
 /// they can't differ.
-fn report(mut facts: Vec<(&'static str, String)>, kind: Kind, model: &str) -> String {
-    facts.insert(5, ("AI provider", provider_summary(kind, model.trim())));
+fn report(mut facts: Vec<(&'static str, String)>, kind: Kind, api: ai::OpenAiApi, model: &str) -> String {
+    facts.insert(5, ("AI provider", provider_summary(kind, api, model.trim())));
     diagnostics::report(&facts, 200)
 }
 
@@ -131,14 +132,19 @@ pub fn version_line() -> String {
 fn kind_of(provider: &Provider) -> Kind {
     match provider {
         Provider::Anthropic { .. } => Kind::Claude,
-        Provider::OpenAiCompatible { base_url, .. } if drukhal_core::merge::ai::is_openrouter(base_url) => Kind::OpenRouter,
+        Provider::OpenAiCompatible {
+            base_url,
+            api: ai::OpenAiApi::ChatCompletions,
+            ..
+        } if drukhal_core::merge::ai::is_openrouter(base_url) => Kind::OpenRouter,
         Provider::OpenAiCompatible { .. } => Kind::Other,
     }
 }
 
-fn provider_summary(kind: Kind, model: &str) -> String {
+fn provider_summary(kind: Kind, api: ai::OpenAiApi, model: &str) -> String {
     match kind {
         Kind::Claude => format!("Claude, {model}"),
+        Kind::Other if api == ai::OpenAiApi::Responses => format!("OpenAI Responses, {model}"),
         Kind::OpenRouter | Kind::Other => format!("OpenAI-compatible, {model}"),
     }
 }
@@ -228,6 +234,7 @@ pub struct Draft {
     probed_keyring: Option<(String, bool)>,
     model: String,
     base_url: String,
+    openai_api: ai::OpenAiApi,
     data_dir: String,
     executable: String,
     extra_mod_dir: String,
@@ -272,6 +279,7 @@ pub enum Message {
     AiKeyProbed(String, bool),
     Model(String),
     BaseUrl(String),
+    OpenAiApi(ai::OpenAiApi),
     DataDir(String),
     Executable(String),
     ExtraModDir(String),
@@ -326,9 +334,9 @@ impl Draft {
     pub fn new(library: &Library) -> Self {
         let s = &library.settings;
         let kind = kind_of(&s.provider);
-        let (model, base_url) = match &s.provider {
-            Provider::Anthropic { model, .. } => (model.clone(), String::new()),
-            Provider::OpenAiCompatible { base_url, model, .. } => (model.clone(), base_url.clone()),
+        let (model, base_url, openai_api) = match &s.provider {
+            Provider::Anthropic { model, .. } => (model.clone(), String::new(), ai::OpenAiApi::ChatCompletions),
+            Provider::OpenAiCompatible { base_url, model, api, .. } => (model.clone(), base_url.clone(), *api),
         };
         let initial_secret_kind = drukhal_core::secrets::kind(&s.provider);
         let initial_key_in_keyring = s.key_in_keyring;
@@ -351,6 +359,7 @@ impl Draft {
             probed_keyring: None,
             model,
             base_url,
+            openai_api,
             data_dir: path(&s.game.data_dir),
             executable: path(&s.game.executable),
             extra_mod_dir: path(&s.game.extra_mod_dir),
@@ -405,10 +414,17 @@ impl Draft {
                 api_key: String::new(),
                 model: self.model.trim().to_owned(),
             },
-            Kind::OpenRouter | Kind::Other => Provider::OpenAiCompatible {
+            Kind::OpenRouter => Provider::OpenAiCompatible {
                 base_url: self.base_url.trim().to_owned(),
                 model: self.model.trim().to_owned(),
                 api_key: String::new(),
+                api: ai::OpenAiApi::ChatCompletions,
+            },
+            Kind::Other => Provider::OpenAiCompatible {
+                base_url: self.base_url.trim().to_owned(),
+                model: self.model.trim().to_owned(),
+                api_key: String::new(),
+                api: self.openai_api,
             },
         }
     }
@@ -446,6 +462,7 @@ impl Draft {
             Message::Kind(kind) => {
                 if kind != self.kind {
                     self.kind = kind;
+                    self.openai_api = ai::OpenAiApi::ChatCompletions;
                     if self.key_touched {
                         self.api_key.clear();
                         self.key_touched = false;
@@ -485,6 +502,7 @@ impl Draft {
                     task = probe_ai_key(new_kind);
                 }
             }
+            Message::OpenAiApi(api) => self.openai_api = api,
             Message::DataDir(dir) => self.data_dir = dir,
             Message::Executable(exe) => self.executable = exe,
             Message::ExtraModDir(dir) => self.extra_mod_dir = dir,
@@ -574,7 +592,7 @@ impl Draft {
             Message::OpenWebsite => self.open(WEBSITE),
             Message::OpenIssues => self.open(ISSUES),
             Message::CopyDiagnostics => {
-                task = iced::clipboard::write(report(self.facts.clone(), self.kind, &self.model));
+                task = iced::clipboard::write(report(self.facts.clone(), self.kind, self.openai_api, &self.model));
                 self.notice = Some((t!("Copied the diagnostics; paste them into your bug report"), false));
             }
             Message::OpenLogFolder => {
@@ -1030,10 +1048,34 @@ impl Draft {
                 fields.push(self.input(p, "anthropic/claude-sonnet-5.5".to_owned(), &self.model, Message::Model));
             }
             Kind::Other => {
-                fields.push(self.label(p, t!("Server, the part before /chat/completions")));
-                fields.push(self.input(p, "http://localhost:11434/v1".to_owned(), &self.base_url, Message::BaseUrl));
+                let api_segment = |label: String, api: ai::OpenAiApi| {
+                    let on = self.openai_api == api;
+                    button(text(label).size(13))
+                        .padding([8, 14])
+                        .on_press(Message::OpenAiApi(api))
+                        .style(move |_, s| crate::style::segment(p, on, false, s))
+                };
+                fields.push(self.label(p, t!("API")));
+                fields.push(
+                    container(
+                        row![
+                            api_segment(t!("Chat Completions"), ai::OpenAiApi::ChatCompletions),
+                            api_segment(t!("Responses"), ai::OpenAiApi::Responses),
+                        ]
+                        .spacing(4),
+                    )
+                    .padding(4)
+                    .style(move |_| segment_track(p))
+                    .into(),
+                );
+                let (server_label, server_hint, model_hint) = match self.openai_api {
+                    ai::OpenAiApi::ChatCompletions => (t!("Server, the part before /chat/completions"), "http://localhost:11434/v1", "qwen3"),
+                    ai::OpenAiApi::Responses => (t!("Server, the part before /responses"), "https://api.openai.com/v1", "gpt-5"),
+                };
+                fields.push(self.label(p, server_label));
+                fields.push(self.input(p, server_hint.to_owned(), &self.base_url, Message::BaseUrl));
                 fields.push(self.label(p, t!("Model")));
-                fields.push(self.input(p, "qwen3".to_owned(), &self.model, Message::Model));
+                fields.push(self.input(p, model_hint.to_owned(), &self.model, Message::Model));
                 fields.push(self.label(p, t!("OpenRouter, or a local server such as Ollama (http://localhost:11434/v1) or LM Studio (http://localhost:1234/v1). Use a model that's good at code; small local models often produce broken merges.")));
             }
         }
@@ -1400,7 +1442,12 @@ mod tests {
 
     #[test]
     fn provider_is_summarised_without_its_key() {
-        assert_eq!(provider_summary(Kind::Claude, "claude-x"), "Claude, claude-x");
+        assert_eq!(provider_summary(Kind::Claude, ai::OpenAiApi::ChatCompletions, "claude-x"), "Claude, claude-x");
+        assert_eq!(provider_summary(Kind::Other, ai::OpenAiApi::Responses, "gpt-5"), "OpenAI Responses, gpt-5");
+        assert_eq!(
+            provider_summary(Kind::Other, ai::OpenAiApi::ChatCompletions, "qwen3"),
+            "OpenAI-compatible, qwen3"
+        );
     }
 
     #[test]
@@ -1412,6 +1459,7 @@ mod tests {
                 base_url: "https://api.example.com/v1".into(),
                 model: "m1".into(),
                 api_key: String::new(),
+                api: ai::OpenAiApi::ChatCompletions,
             },
             ..Default::default()
         };
@@ -1449,6 +1497,7 @@ mod tests {
                 base_url: "https://api.example.com/v1".into(),
                 model: "m1".into(),
                 api_key: "sk-kr".into(),
+                api: ai::OpenAiApi::ChatCompletions,
             },
             key_in_keyring: true,
             ..Default::default()
@@ -1476,6 +1525,7 @@ mod tests {
                 base_url: "http://localhost:11434/v1".into(),
                 model: "qwen2".into(),
                 api_key: "sk-file".into(),
+                api: ai::OpenAiApi::ChatCompletions,
             },
             key_in_keyring: false,
             ..Default::default()
@@ -1498,6 +1548,7 @@ mod tests {
                 base_url: "https://old.example.com/v1".into(),
                 model: "m1".into(),
                 api_key: "sk-old".into(),
+                api: ai::OpenAiApi::ChatCompletions,
             },
             key_in_keyring: true,
             ..Default::default()
@@ -1544,6 +1595,62 @@ mod tests {
         assert!(saved_other.settings.key_in_keyring);
         assert_eq!(api_key(&saved_other.settings.provider), "sk-existing-other");
 
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn toggling_openai_api_preserves_fields_and_saves_responses() {
+        let path = temp_settings_path("toggle-openai-api");
+        let current = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: "http://100.64.0.1:8080/v1".into(),
+                model: "gpt-5".into(),
+                api_key: "sk-kr".into(),
+                api: ai::OpenAiApi::ChatCompletions,
+            },
+            key_in_keyring: true,
+            ..Default::default()
+        };
+        let lib = test_library(current.clone());
+        let mut draft = Draft::new(&lib);
+        let _ = draft.update(&current, Message::OpenAiApi(ai::OpenAiApi::Responses));
+        assert_eq!(draft.base_url, "http://100.64.0.1:8080/v1");
+        assert_eq!(draft.model, "gpt-5");
+
+        let saved = draft.save_to(&current, &path, |_| Ok(None), |_, _| Ok(())).unwrap();
+        assert_eq!(
+            saved.settings.provider,
+            Provider::OpenAiCompatible {
+                base_url: "http://100.64.0.1:8080/v1".into(),
+                model: "gpt-5".into(),
+                api_key: "sk-kr".into(),
+                api: ai::OpenAiApi::Responses,
+            }
+        );
+        assert!(saved.settings.key_in_keyring);
+        std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
+    }
+
+    #[test]
+    fn openrouter_with_responses_opens_as_other_and_round_trips() {
+        let path = temp_settings_path("openrouter-responses");
+        let current = Settings {
+            provider: Provider::OpenAiCompatible {
+                base_url: ai::OPENROUTER_URL.into(),
+                model: "openai/gpt-5".into(),
+                api_key: "sk-or".into(),
+                api: ai::OpenAiApi::Responses,
+            },
+            key_in_keyring: true,
+            ..Default::default()
+        };
+        let lib = test_library(current.clone());
+        let draft = Draft::new(&lib);
+        assert_eq!(draft.kind, Kind::Other);
+        assert_eq!(draft.openai_api, ai::OpenAiApi::Responses);
+
+        let saved = draft.save_to(&current, &path, |_| Ok(None), |_, _| Ok(())).unwrap();
+        assert_eq!(saved.settings.provider, current.provider);
         std::fs::remove_dir_all(path.parent().unwrap()).unwrap();
     }
 }

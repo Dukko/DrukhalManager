@@ -149,6 +149,7 @@ fn asks_again_once_when_the_result_is_rejected() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let a = Source {
         label: "A".into(),
@@ -290,6 +291,7 @@ fn old_style_scope_checks_in_an_answer_become_optional_scopes() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let source = |label: &str| Source {
         label: label.into(),
@@ -324,6 +326,7 @@ fn sends_the_working_instructions_in_every_request() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let a = Source {
         label: "A".into(),
@@ -958,6 +961,7 @@ fn short_prompts_reserve_room_for_reasoning() {
         base_url: "http://localhost".into(),
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let budget = output_budget(&provider, "sys", "tiny").unwrap();
     assert!(budget.tokens >= 8192 + 24_000);
@@ -1102,6 +1106,7 @@ fn a_reasoning_cut_off_that_stays_cut_off_says_so() {
         base_url: url,
         model: "reasoner-x".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let err = complete(&provider, "sys", "prompt", &mut |_| {}).unwrap_err();
     assert!(err.contains("reasoner-x") && err.contains("thinking"), "{err}");
@@ -1124,6 +1129,7 @@ fn names_the_model_when_the_reply_is_cut_off() {
         base_url: url,
         model: "reasoner-x".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let err = complete(&provider, "sys", "prompt", &mut |_| {}).unwrap_err();
     assert!(err.contains("reasoner-x"), "{err}");
@@ -1267,10 +1273,32 @@ fn provider_settings_round_trip() {
         base_url: OPENROUTER_URL.into(),
         model: "some/model".into(),
         api_key: "k".into(),
+        api: OpenAiApi::ChatCompletions,
     };
     let json = serde_json::to_string(&p).unwrap();
     assert!(json.contains("\"kind\":\"open_ai_compatible\""));
+    assert!(!json.contains("\"api\""), "default ChatCompletions omits api field: {json}");
     assert_eq!(serde_json::from_str::<Provider>(&json).unwrap(), p);
+    // Legacy settings without `api` deserialize as ChatCompletions.
+    let legacy = r#"{"kind":"open_ai_compatible","base_url":"https://api.example.com/v1","model":"m","api_key":"k"}"#;
+    assert_eq!(
+        serde_json::from_str::<Provider>(legacy).unwrap(),
+        Provider::OpenAiCompatible {
+            base_url: "https://api.example.com/v1".into(),
+            model: "m".into(),
+            api_key: "k".into(),
+            api: OpenAiApi::ChatCompletions,
+        }
+    );
+    let resp = Provider::OpenAiCompatible {
+        base_url: "https://api.openai.com/v1".into(),
+        model: "gpt-5".into(),
+        api_key: "k".into(),
+        api: OpenAiApi::Responses,
+    };
+    let resp_json = serde_json::to_string(&resp).unwrap();
+    assert!(resp_json.contains("\"api\":\"responses\""), "{resp_json}");
+    assert_eq!(serde_json::from_str::<Provider>(&resp_json).unwrap(), resp);
     // Settings from before the model could be chosen.
     assert_eq!(
         serde_json::from_str::<Provider>(r#"{"kind":"anthropic","api_key":"k"}"#).unwrap(),
@@ -1350,6 +1378,7 @@ fn merges_replaced_inline_scripts_with_the_object() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let vanilla = src(
         "Vanilla",
@@ -1402,6 +1431,7 @@ fn retries_without_unsupported_params_on_400() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let res = complete(&provider, "sys", "prompt", &mut |_| {}).unwrap();
     assert_eq!(res.script, "lab = { cost = 1 }");
@@ -1420,6 +1450,7 @@ fn retries_500_with_backoff_and_respects_cancel_token() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let err = complete_cancellable(&provider, "sys", "prompt", Some(&token), &mut |_| {}).unwrap_err();
     assert_eq!(err, "Cancelled");
@@ -1452,6 +1483,7 @@ fn fix_checked_rejects_stub_and_retries_with_dropped_lines() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let outcome = fix_checked(&provider, "common/script_values", &damage(orig), orig, "Mod A", &keep, None, &mut |_| {}).unwrap();
 
@@ -1480,6 +1512,7 @@ fn fix_checked_stops_between_the_answer_and_the_correction() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let token = CancelToken::new();
     let stop = token.clone();
@@ -1518,6 +1551,7 @@ fn fix_checked_returns_the_options_the_model_offers() {
         base_url: url,
         model: "m".into(),
         api_key: String::new(),
+        api: OpenAiApi::ChatCompletions,
     };
     let outcome = fix_checked(&provider, "common/x", &damage(orig), orig, "Mod A", &keep, None, &mut |_| {}).unwrap();
     let FixOutcome::Options { options, notes } = outcome else {
@@ -1841,4 +1875,347 @@ fn prompts_document_stellaris_capitalisation_and_ascii_load_order() {
     let p = prompt_with_nonce(&ctx, None, &sources, "nonce123");
     assert!(p.contains("ASCII"), "{p}");
     assert!(p.contains("A-Z") && p.contains("a-z"), "{p}");
+}
+
+#[test]
+fn base_root_and_models_url_strip_endpoint_suffixes() {
+    assert_eq!(base_root("https://api.openai.com/v1"), "https://api.openai.com/v1");
+    assert_eq!(base_root("https://api.openai.com/v1/"), "https://api.openai.com/v1");
+    assert_eq!(base_root("https://api.openai.com/v1/responses"), "https://api.openai.com/v1");
+    assert_eq!(base_root("https://api.openai.com/v1/responses/"), "https://api.openai.com/v1");
+    assert_eq!(base_root("https://api.openai.com/v1/chat/completions"), "https://api.openai.com/v1");
+    assert_eq!(base_root("https://api.openai.com/v1/chat/completions/"), "https://api.openai.com/v1");
+    assert_eq!(models_url("http://100.64.0.1:8080/v1/responses/"), "http://100.64.0.1:8080/v1/models");
+}
+
+#[test]
+fn builds_responses_request_body_for_merge_and_fix() {
+    let mut caps = Capabilities::full("gpt-5");
+    caps.reasoning = Some("medium");
+    let body = responses_body("gpt-5", "sys", "prompt", 4096, Reply::Merge, caps);
+    assert_eq!(body["model"], "gpt-5");
+    assert_eq!(body["instructions"], "sys");
+    assert_eq!(body["stream"], true);
+    assert_eq!(body["store"], false);
+    assert_eq!(body["max_output_tokens"], 4096);
+    assert_eq!(body["reasoning"], json!({"effort": "medium"}));
+    assert_eq!(
+        body["input"],
+        json!([{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "prompt"}]}])
+    );
+    assert_eq!(body["text"]["format"]["type"], "json_schema");
+    assert_eq!(body["text"]["format"]["name"], "merge");
+    assert_eq!(body["text"]["format"]["strict"], true);
+    assert!(body["text"]["format"]["schema"]["properties"].get("script").is_some());
+    assert!(body["text"]["format"]["schema"]["properties"].get("unchanged").is_none());
+
+    let plain = responses_body("gpt-5", "sys", "prompt", 4096, Reply::Fix, Capabilities::full("gpt-5"));
+    assert!(plain.get("reasoning").is_none());
+    assert!(plain["text"]["format"]["schema"]["properties"].get("unchanged").is_some());
+}
+
+#[test]
+fn streams_responses_events_in_all_forms() {
+    let event = |v: Value| format!("data: {v}\n\n");
+    // 1. Streaming reasoning summary + output_text deltas + completed usage.
+    let sse = [
+        event(json!({"type": "response.reasoning_summary_text.delta", "delta": "Thinking..."})),
+        event(json!({"type": "response.output_text.delta", "delta": "{\"script\":\"a = {}\","})),
+        event(json!({"type": "response.output_text.delta", "delta": "\"notes\":\"ok\"}"})),
+        event(json!({
+            "type": "response.completed",
+            "response": {
+                "status": "completed",
+                "usage": {
+                    "input_tokens": 11,
+                    "output_tokens": 5,
+                    "output_tokens_details": {"reasoning_tokens": 2},
+                    "cost": 0.0002
+                }
+            }
+        })),
+        "data: [DONE]\n\n".into(),
+    ]
+    .concat();
+    let (result, thinking, output) = collect(|on| responses_stream(sse.as_bytes(), Reply::Merge, None, on));
+    let merged = result.unwrap();
+    assert_eq!(
+        (merged.script.as_str(), merged.notes.as_str(), thinking.as_str()),
+        ("a = {}", "ok", "Thinking...")
+    );
+    assert!(output.starts_with('{'));
+    assert_eq!(
+        merged.usage,
+        Some(Usage {
+            input: 11,
+            output: 5,
+            cost: Some(0.0002)
+        })
+    );
+
+    // 2. `.done`-only without deltas.
+    let done_only = [
+        event(json!({"type": "response.output_text.done", "text": "{\"script\":\"b = {}\",\"notes\":\"done\"}"})),
+        event(json!({"type": "response.completed", "response": {"status": "completed"}})),
+    ]
+    .concat();
+    let (result, _, _) = collect(|on| responses_stream(done_only.as_bytes(), Reply::Merge, None, on));
+    assert_eq!(result.unwrap().script, "b = {}");
+
+    // 3. `response.completed`-only without deltas or `.done`.
+    let completed_only = event(json!({
+        "type": "response.completed",
+        "response": {
+            "status": "completed",
+            "output": [
+                {"type": "reasoning", "summary": [{"type": "summary_text", "text": "Plan"}]},
+                {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "{\"script\":\"c = {}\",\"notes\":\"cmp\"}"}]}
+            ]
+        }
+    }));
+    let (result, thinking, _) = collect(|on| responses_stream(completed_only.as_bytes(), Reply::Merge, None, on));
+    assert_eq!((result.unwrap().script.as_str(), thinking.as_str()), ("c = {}", "Plan"));
+
+    // 4. Inline `<think>` tags inside `response.output_text.delta`.
+    let inline = [
+        event(json!({"type": "response.output_text.delta", "delta": "<thi"})),
+        event(json!({"type": "response.output_text.delta", "delta": "nk>Reason</think>{\"script\":\"d = {}\","})),
+        event(json!({"type": "response.output_text.delta", "delta": "\"notes\":\"\"}"})),
+    ]
+    .concat();
+    let (result, thinking, output) = collect(|on| responses_stream(inline.as_bytes(), Reply::Merge, None, on));
+    assert_eq!((result.unwrap().script.as_str(), thinking.as_str()), ("d = {}", "Reason"));
+    assert!(output.starts_with('{'));
+}
+
+#[test]
+fn parses_non_streaming_responses_object_for_merge_and_fix() {
+    let merge_obj = json!({
+        "status": "completed",
+        "output": [
+            {"type": "reasoning", "summary": [], "content": [{"type": "reasoning_text", "text": "Checked both"}]},
+            {"type": "message", "content": [{"type": "output_text", "text": "{\"script\":\"e = {}\",\"notes\":\"n\"}"}]}
+        ],
+        "usage": {"input_tokens": 20, "output_tokens": 8}
+    })
+    .to_string();
+    let (result, thinking, _) = collect(|on| responses_stream(merge_obj.as_bytes(), Reply::Merge, None, on));
+    let merged = result.unwrap();
+    assert_eq!(
+        (merged.script.as_str(), merged.notes.as_str(), thinking.as_str()),
+        ("e = {}", "n", "Checked both")
+    );
+    assert_eq!(merged.usage.unwrap().input, 20);
+
+    let fix_obj = json!({
+        "status": "completed",
+        "output_text": fix_answer("sv = { base = 1 }", "fixed")
+    })
+    .to_string();
+    let (result, _, _) = collect(|on| responses_stream(fix_obj.as_bytes(), Reply::Fix, None, on));
+    let parsed = parse_fix_reply(&result.unwrap().script).unwrap();
+    assert_eq!(parsed.script, "sv = { base = 1 }");
+}
+
+#[test]
+fn handles_responses_errors_and_refusals() {
+    let event = |v: Value| format!("data: {v}\n\n");
+    let refusal_delta = [
+        event(json!({"type": "response.refusal.delta", "delta": "Cannot "})),
+        event(json!({"type": "response.refusal.delta", "delta": "merge"})),
+        event(json!({"type": "response.completed", "response": {"status": "completed"}})),
+    ]
+    .concat();
+    let err = collect(|on| responses_stream(refusal_delta.as_bytes(), Reply::Merge, None, on)).0.unwrap_err();
+    assert!(err.contains("declined") && err.contains("Cannot merge"), "{err}");
+
+    let refusal_done = event(json!({"type": "response.refusal.done", "refusal": "Policy refusal"}));
+    let err = collect(|on| responses_stream(refusal_done.as_bytes(), Reply::Merge, None, on)).0.unwrap_err();
+    assert!(err.contains("Policy refusal"), "{err}");
+
+    let plain_refusal = json!({
+        "status": "completed",
+        "output": [{"type": "message", "content": [{"type": "refusal", "refusal": "Blocked"}]}]
+    })
+    .to_string();
+    let err = collect(|on| responses_stream(plain_refusal.as_bytes(), Reply::Merge, None, on)).0.unwrap_err();
+    assert!(err.contains("Blocked"), "{err}");
+
+    let failed = event(json!({
+        "type": "response.failed",
+        "response": {"status": "failed", "error": {"message": "Upstream timeout"}}
+    }));
+    let err = collect(|on| responses_stream(failed.as_bytes(), Reply::Merge, None, on)).0.unwrap_err();
+    assert!(err.contains("Upstream timeout"), "{err}");
+
+    let top_error = event(json!({"type": "error", "error": {"message": "Bad model"}}));
+    let err = collect(|on| responses_stream(top_error.as_bytes(), Reply::Merge, None, on)).0.unwrap_err();
+    assert!(err.contains("Bad model"), "{err}");
+}
+
+fn read_http_request(stream: &mut std::net::TcpStream) -> Option<String> {
+    use std::io::Read;
+    let mut reader = std::io::BufReader::new(&*stream);
+    let mut headers = Vec::new();
+    let mut length = 0usize;
+    loop {
+        let mut line = String::new();
+        if reader.read_line(&mut line).unwrap_or(0) == 0 {
+            return None;
+        }
+        if let Some(v) = line.to_ascii_lowercase().strip_prefix("content-length:") {
+            length = v.trim().parse().unwrap_or(0);
+        }
+        headers.extend_from_slice(line.as_bytes());
+        if line == "\r\n" {
+            break;
+        }
+    }
+    let mut body = vec![0u8; length];
+    reader.read_exact(&mut body).unwrap();
+    headers.extend_from_slice(&body);
+    Some(String::from_utf8_lossy(&headers).into_owned())
+}
+
+#[test]
+fn merge_responses_retries_cut_off_and_targets_responses_endpoint() {
+    use std::io::Write;
+    let seen_requests = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = seen_requests.clone();
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = calls.clone();
+    let (url, _) = serve(move |mut stream| {
+        let req = read_http_request(&mut stream).unwrap();
+        seen.lock().unwrap().push(req);
+        let body = if count.fetch_add(1, Ordering::SeqCst) == 0 {
+            let ev = json!({
+                "type": "response.incomplete",
+                "response": {
+                    "status": "incomplete",
+                    "incomplete_details": {"reason": "max_output_tokens"},
+                    "usage": {"input_tokens": 10, "output_tokens": 900, "output_tokens_details": {"reasoning_tokens": 900}}
+                }
+            });
+            format!("data: {ev}\n\n")
+        } else {
+            let answer = json!({"script": "a = {}", "notes": "ok"}).to_string();
+            let delta = json!({"type": "response.output_text.delta", "delta": answer});
+            let done = json!({"type": "response.completed", "response": {"status": "completed"}});
+            format!("data: {delta}\n\ndata: {done}\n\ndata: [DONE]\n\n")
+        };
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+    });
+    let base = format!("{url}/v1");
+    let merged = merge_responses(&base, "gpt-5", "", "sys", "prompt", 1000, 4000, Reply::Merge, None, &mut |_| {}).unwrap();
+    assert_eq!(merged.script, "a = {}");
+    let reqs = seen_requests.lock().unwrap();
+    assert_eq!(reqs.len(), 2);
+    assert!(reqs[0].starts_with("POST /v1/responses "), "{}", reqs[0]);
+    let body0: Value = serde_json::from_str(reqs[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+    let body1: Value = serde_json::from_str(reqs[1].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body0["max_output_tokens"], 1000);
+    assert_eq!(body1["max_output_tokens"], 4000);
+}
+
+#[test]
+fn merge_responses_downgrades_only_rejected_optional_parameters() {
+    use std::io::Write;
+    let run_case = |rejected_msg: &'static str| {
+        let seen_requests = Arc::new(std::sync::Mutex::new(Vec::<Value>::new()));
+        let seen = seen_requests.clone();
+        let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let count = calls.clone();
+        let (url, _) = serve(move |mut stream| {
+            let req = read_http_request(&mut stream).unwrap();
+            let body_json: Value = serde_json::from_str(req.split_once("\r\n\r\n").unwrap().1).unwrap();
+            seen.lock().unwrap().push(body_json);
+            if count.fetch_add(1, Ordering::SeqCst) == 0 {
+                let err = json!({"error": {"message": rejected_msg}}).to_string();
+                write!(
+                    stream,
+                    "HTTP/1.1 400 Bad Request\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{err}",
+                    err.len()
+                )
+                .unwrap();
+            } else {
+                let answer = json!({"script": "lab = { cost = 1 }", "notes": "ok"}).to_string();
+                let ev = json!({"type": "response.output_text.delta", "delta": answer});
+                let done = json!({"type": "response.completed", "response": {"status": "completed"}});
+                let sse = format!("data: {ev}\n\ndata: {done}\n\n");
+                write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{sse}",
+                    sse.len()
+                )
+                .unwrap();
+            }
+        });
+        let base = format!("{url}/v1");
+        let merged = merge_responses(&base, "gpt-5", "", "sys", "prompt", 1000, 1000, Reply::Merge, None, &mut |_| {}).unwrap();
+        assert_eq!(merged.script, "lab = { cost = 1 }");
+        seen_requests.lock().unwrap().clone()
+    };
+
+    // Codex-style proxy rejects max_output_tokens -> keep store: false and text.format.
+    let reqs = run_case("Unsupported parameter: max_output_tokens");
+    assert_eq!(reqs.len(), 2);
+    assert!(reqs[0].get("max_output_tokens").is_some());
+    assert!(reqs[1].get("max_output_tokens").is_none());
+    assert_eq!(reqs[1]["store"], false);
+    assert!(reqs[1].get("text").is_some());
+
+    // Local server rejects store -> keep max_output_tokens and text.format.
+    let reqs = run_case("Unknown parameter: store");
+    assert_eq!(reqs.len(), 2);
+    assert!(reqs[0].get("store").is_some());
+    assert!(reqs[1].get("store").is_none());
+    assert_eq!(reqs[1]["max_output_tokens"], 1000);
+    assert!(reqs[1].get("text").is_some());
+}
+
+#[test]
+fn merge_checked_cancellable_supports_responses_provider_end_to_end() {
+    use std::io::Write;
+    let seen_requests = Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+    let seen = seen_requests.clone();
+    let (url, _) = serve(move |mut stream| {
+        let req = read_http_request(&mut stream).unwrap();
+        seen.lock().unwrap().push(req);
+        let answer = json!({"script": "lab = { cost = 1 }", "notes": "merged"}).to_string();
+        let ev = json!({"type": "response.output_text.delta", "delta": answer});
+        let done = json!({"type": "response.completed", "response": {"status": "completed"}});
+        let sse = format!("data: {ev}\n\ndata: {done}\n\n");
+        write!(
+            stream,
+            "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{sse}",
+            sse.len()
+        )
+        .unwrap();
+    });
+    let provider = Provider::OpenAiCompatible {
+        base_url: format!("{url}/v1"),
+        model: "gpt-5".into(),
+        api_key: "sk-test".into(),
+        api: OpenAiApi::Responses,
+    };
+    let a = src("A", "a.txt", "lab = { cost = 1 }");
+    let b = src("B", "b.txt", "lab = { cost = 2 }");
+    let ctx = MergeContext {
+        category: "common/buildings".into(),
+        key: "lab".into(),
+        ..Default::default()
+    };
+    let checked = merge_checked_cancellable(&provider, &ctx, None, &[a, b], None, None, &mut |_| {}).unwrap();
+    assert_eq!(checked.script.as_deref(), Ok("lab = { cost = 1 }"));
+    let reqs = seen_requests.lock().unwrap();
+    assert_eq!(reqs.len(), 1);
+    assert!(reqs[0].starts_with("POST /v1/responses "), "{}", reqs[0]);
+    let body: Value = serde_json::from_str(reqs[0].split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert!(body.get("input").is_some());
+    assert!(body.get("messages").is_none());
 }

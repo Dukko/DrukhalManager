@@ -171,39 +171,53 @@ mod tests {
     #[test]
     fn openai_keyring_kinds_are_isolated_per_origin() {
         use super::Provider;
+        use crate::merge::ai::OpenAiApi;
         let or_default = Provider::OpenAiCompatible {
             base_url: "https://openrouter.ai/api/v1".into(),
             model: "m".into(),
             api_key: String::new(),
+            api: OpenAiApi::ChatCompletions,
         };
         let or_upper_port = Provider::OpenAiCompatible {
             base_url: "https://OPENROUTER.AI:443/v2".into(),
             model: "m".into(),
             api_key: String::new(),
+            api: OpenAiApi::ChatCompletions,
         };
         let openai = Provider::OpenAiCompatible {
             base_url: "https://api.openai.com/v1".into(),
             model: "m".into(),
             api_key: String::new(),
+            api: OpenAiApi::ChatCompletions,
+        };
+        let openai_responses = Provider::OpenAiCompatible {
+            base_url: "https://api.openai.com/v1".into(),
+            model: "m".into(),
+            api_key: String::new(),
+            api: OpenAiApi::Responses,
         };
         let ollama = Provider::OpenAiCompatible {
             base_url: "http://localhost:11434/v1".into(),
             model: "m".into(),
             api_key: String::new(),
+            api: OpenAiApi::ChatCompletions,
         };
         let lmstudio = Provider::OpenAiCompatible {
             base_url: "http://localhost:1234/v1".into(),
             model: "m".into(),
             api_key: String::new(),
+            api: OpenAiApi::ChatCompletions,
         };
         let cleartext_remote = Provider::OpenAiCompatible {
             base_url: "http://example.com/v1".into(),
             model: "m".into(),
             api_key: String::new(),
+            api: OpenAiApi::ChatCompletions,
         };
 
         assert_eq!(super::kind(&or_default), "openai-compatible:https://openrouter.ai");
         assert_eq!(super::kind(&or_default), super::kind(&or_upper_port));
+        assert_eq!(super::kind(&openai), super::kind(&openai_responses));
         assert_ne!(super::kind(&or_default), super::kind(&openai));
         assert_ne!(super::kind(&ollama), super::kind(&lmstudio));
         assert_eq!(super::kind(&cleartext_remote), "openai-compatible:invalid");
