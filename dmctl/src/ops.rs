@@ -695,8 +695,10 @@ pub fn rebuild(collection: Option<&str>, backup_dir: Option<&Path>, dry_run: boo
                     steam_id: m.descriptor.remote_file_id,
                     name: mods::display_name(m).to_owned(),
                     dir: m.content.clone(),
+                    is_archive: m.descriptor.is_archive,
                     tags: m.descriptor.tags.clone(),
                     supported_version: m.descriptor.game_version().to_owned(),
+                    steam: m.steam,
                 }
             })
             .collect();

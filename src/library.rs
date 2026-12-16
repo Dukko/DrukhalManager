@@ -182,20 +182,42 @@ impl Library {
                     steam_id: m.descriptor.remote_file_id,
                     name: mods::display_name(m).to_owned(),
                     dir: m.content.clone(),
+                    is_archive: m.descriptor.is_archive,
                     tags: m.descriptor.tags.clone(),
                     supported_version: m.descriptor.game_version().to_owned(),
+                    steam: m.steam,
                 }
             })
             .collect();
         let name = collections::playset_name(&self.collections.active);
         match launcher_db::sync(&self.user_dir, &self.backup_dir, &name, &playset) {
             Ok(None) => t!("Load order saved"),
-            Ok(Some(synced)) if synced.missing.is_empty() => tf!("Load order saved and set as the “{playset}” playset in the Paradox Launcher", playset = name),
-            Ok(Some(synced)) => tnf!(
-                "Load order saved. The Paradox Launcher doesn't know {count} mod yet",
-                "Load order saved. The Paradox Launcher doesn't know {count} mods yet",
-                count = synced.missing.len()
-            ),
+            Ok(Some(synced)) => {
+                if !synced.registered.is_empty() {
+                    diagnostics::log!(
+                        "launcher",
+                        "Registered {} mod(s) with Paradox Launcher: {}",
+                        synced.registered.len(),
+                        synced.registered.join(", ")
+                    );
+                }
+                if synced.missing.is_empty() {
+                    tf!("Load order saved and set as the “{playset}” playset in the Paradox Launcher", playset = name)
+                } else {
+                    diagnostics::log!(
+                        "launcher",
+                        "Paradox Launcher doesn't know {} enabled mod(s): {}",
+                        synced.missing.len(),
+                        synced.missing.join(", ")
+                    );
+                    tnf!(
+                        "Load order saved. The Paradox Launcher doesn't know {count} mod yet: {names}",
+                        "Load order saved. The Paradox Launcher doesn't know {count} mods yet: {names}",
+                        count = synced.missing.len(),
+                        names = preview_names(&synced.missing)
+                    )
+                }
+            }
             Err(e) => tf!("Load order saved, but the Paradox Launcher's playset wasn't updated: {error}", error = e),
         }
     }
@@ -1383,9 +1405,8 @@ fn drifted(saved: &[String], current: &[String]) -> bool {
     !saved.is_empty() && saved != current
 }
 
-/// What a reload found, for the status line: "2 new mods: A, B · 1 updated: C · D was removed".
-fn reload_summary(added: &[String], updated: &[String], removed: &[String], restored: &[String]) -> String {
-    let names = |names: &[String]| match names {
+fn preview_names(names: &[String]) -> String {
+    match names {
         [first, second, third, rest @ ..] if !rest.is_empty() => tf!(
             "{first}, {second}, {third} and {count} more",
             first = first,
@@ -1394,26 +1415,30 @@ fn reload_summary(added: &[String], updated: &[String], removed: &[String], rest
             count = rest.len()
         ),
         _ => names.join(", "),
-    };
+    }
+}
+
+/// What a reload found, for the status line: "2 new mods: A, B · 1 updated: C · D was removed".
+fn reload_summary(added: &[String], updated: &[String], removed: &[String], restored: &[String]) -> String {
     let mut parts = Vec::new();
     if !added.is_empty() {
         parts.push(tnf!(
             "{count} new mod: {names}",
             "{count} new mods: {names}",
             count = added.len(),
-            names = names(added)
+            names = preview_names(added)
         ));
     }
     if !updated.is_empty() {
-        parts.push(tf!("{count} updated: {names}", count = updated.len(), names = names(updated)));
+        parts.push(tf!("{count} updated: {names}", count = updated.len(), names = preview_names(updated)));
     }
     match removed {
         [] => {}
         [only] => parts.push(tf!("{name} was removed", name = only.as_str())),
-        _ => parts.push(tf!("{count} mods were removed: {names}", count = removed.len(), names = names(removed))),
+        _ => parts.push(tf!("{count} mods were removed: {names}", count = removed.len(), names = preview_names(removed))),
     }
     if !restored.is_empty() {
-        parts.push(tf!("back in the load order: {names}", names = names(restored)));
+        parts.push(tf!("back in the load order: {names}", names = preview_names(restored)));
     }
     if parts.is_empty() {
         t!("Mods reloaded, none added or removed")

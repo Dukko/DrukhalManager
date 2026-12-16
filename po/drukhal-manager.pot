@@ -5116,8 +5116,8 @@ msgid "Load order saved and set as the “{playset}” playset in the Paradox La
 msgstr ""
 
 #: src/library.rs
-msgid "Load order saved. The Paradox Launcher doesn't know {count} mod yet"
-msgid_plural "Load order saved. The Paradox Launcher doesn't know {count} mods yet"
+msgid "Load order saved. The Paradox Launcher doesn't know {count} mod yet: {names}"
+msgid_plural "Load order saved. The Paradox Launcher doesn't know {count} mods yet: {names}"
 msgstr[0] ""
 msgstr[1] ""
 
