@@ -45,10 +45,10 @@ fn export_zip(
     let root = target.root(user_dir);
     if root.is_dir() {
         let report = patch::validate_dir(&root, roots)?;
-        if let Some(summary) = report.packaging_error_summary() {
+        if let Some(detail) = report.packaging_error_detail() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
-                format!("Patch validation failed before packaging: {summary}"),
+                format!("Patch validation failed before packaging: {detail}"),
             ));
         }
     }
@@ -522,6 +522,58 @@ mod tests {
         let names: Vec<_> = zip.file_names().filter_map(Result::ok).collect();
         assert!(!names.iter().any(|n| n.contains("leak.txt")));
         assert!(!names.iter().any(|n| n.contains("loop")));
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn export_validated_allows_portrait_wrappers_and_details_real_duplicates() {
+        let root = std::env::temp_dir().join(format!("drukhal-bundle-validate-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let user = root.join("user");
+        let patch_root = patch::test_target().root(&user);
+        std::fs::create_dir_all(patch_root.join("gfx/portraits/portraits")).unwrap();
+        std::fs::create_dir_all(patch_root.join("gfx/portraits/asset_selectors")).unwrap();
+        std::fs::write(patch_root.join("descriptor.mod"), "name=\"Patch\"\n").unwrap();
+        std::fs::write(
+            patch_root.join("gfx/portraits/portraits/01_a.txt"),
+            "portraits = { a = {} }\nportrait_groups = { ga = {} }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            patch_root.join("gfx/portraits/portraits/01_b.txt"),
+            "portraits = { b = {} }\nportrait_groups = { gb = {} }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            patch_root.join("gfx/portraits/asset_selectors/a_room.txt"),
+            "room_selector = { default = \"a\" }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            patch_root.join("gfx/portraits/asset_selectors/b_room.txt"),
+            "room_selector = { default = \"b\" }\n",
+        )
+        .unwrap();
+
+        let shared = Shared {
+            format: 1,
+            name: "Main".into(),
+            mods: Vec::new(),
+        };
+        let zip_path = root.join("Export.zip");
+        assert!(export_validated(&zip_path, &shared, &user, &patch::test_target(), None).is_ok());
+
+        std::fs::create_dir_all(patch_root.join("common/buildings")).unwrap();
+        std::fs::write(patch_root.join("common/buildings/00_a.txt"), "b_lab = { cost = 1 }\n").unwrap();
+        std::fs::write(patch_root.join("common/buildings/zz_b.txt"), "b_lab = { cost = 2 }\n").unwrap();
+
+        let err = export_validated(&zip_path, &shared, &user, &patch::test_target(), None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        let msg = err.to_string();
+        assert!(msg.contains("common/buildings/b_lab"), "{msg}");
+        assert!(msg.contains("common/buildings/00_a.txt"), "{msg}");
+        assert!(msg.contains("common/buildings/zz_b.txt"), "{msg}");
 
         std::fs::remove_dir_all(&root).unwrap();
     }

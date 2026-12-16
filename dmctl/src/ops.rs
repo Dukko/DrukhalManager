@@ -1,6 +1,6 @@
 //! Core headless operations shared by the CLI and stdio MCP server.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 use std::io::Write;
 use std::path::{Component, Path, PathBuf};
 
@@ -493,7 +493,7 @@ pub fn validate_patch(patch_dir: Option<&Path>, check_freshness: bool) -> Result
 
 pub fn validate_patch_at(root: &Path, roots: Option<&HashMap<String, PathBuf>>) -> Result<ValidateResult, String> {
     let report = patch::validate_dir(root, roots).map_err(|e| format!("Failed to validate {}: {e}", root.display()))?;
-    let cross_file_conflicts = collect_cross_file_conflicts(root).unwrap_or_default();
+    let cross_file_conflicts = cross_file_conflicts_from_report(&report.findings);
 
     Ok(ValidateResult {
         patch_root: root.to_path_buf(),
@@ -510,29 +510,18 @@ pub fn validate_patch_at(root: &Path, roots: Option<&HashMap<String, PathBuf>>) 
     })
 }
 
-fn collect_cross_file_conflicts(root: &Path) -> std::io::Result<Vec<CrossFileConflict>> {
-    if !root.is_dir() {
-        return Ok(Vec::new());
-    }
-    let mut txt_files = Vec::new();
-    collect_txt(root, root, &mut txt_files)?;
-    let mut by_key: BTreeMap<(String, String), Vec<String>> = BTreeMap::new();
-    for rel in &txt_files {
-        let category = drukhal_core::merge::file_merge::category(rel);
-        if let Ok(text) = std::fs::read_to_string(root.join(rel)) {
-            for key in drukhal_core::merge::source::index(&category, &text).into_keys() {
-                by_key.entry((category.clone(), key)).or_default().push(rel.clone());
-            }
-        }
-    }
-
+fn cross_file_conflicts_from_report(findings: &[patch::PatchFinding]) -> Vec<CrossFileConflict> {
     let mut out = Vec::new();
-    for ((category, key), mut files) in by_key {
-        if files.len() < 2 {
+    for f in findings {
+        if f.kind != patch::FindingKind::CrossFileDuplicate {
             continue;
         }
+        let Some((category, key)) = &f.object else {
+            continue;
+        };
+        let mut files = f.related_files.clone();
         files.sort_by(|a, b| conflicts::file_stem(a).cmp(conflicts::file_stem(b)).then_with(|| a.cmp(b)));
-        let fios = conflicts::is_fios(&category);
+        let fios = conflicts::is_fios(category);
         let sort_order_winner = if fios {
             files.first().cloned().unwrap_or_default()
         } else {
@@ -541,40 +530,20 @@ fn collect_cross_file_conflicts(root: &Path) -> std::io::Result<Vec<CrossFileCon
         let has_targeted = files.iter().any(|f| is_targeted_patch_file(f));
         let has_full_copy = files.iter().any(|f| !is_targeted_patch_file(f));
         out.push(CrossFileConflict {
-            category,
-            key,
+            category: category.clone(),
+            key: key.clone(),
             files,
             fios,
             sort_order_winner,
             full_copy_vs_targeted: has_targeted && has_full_copy,
         });
     }
-    Ok(out)
+    out
 }
 
 fn is_targeted_patch_file(rel: &str) -> bool {
     let base = rel.rsplit('/').next().unwrap_or(rel);
     base.starts_with("伞") || base.starts_with("!!!!!!")
-}
-
-fn collect_txt(root: &Path, dir: &Path, out: &mut Vec<String>) -> std::io::Result<()> {
-    for entry in std::fs::read_dir(dir)? {
-        let entry = entry?;
-        let ft = entry.file_type()?;
-        if ft.is_symlink() {
-            continue;
-        }
-        let path = entry.path();
-        if ft.is_dir() {
-            collect_txt(root, &path, out)?;
-        } else if ft.is_file()
-            && path.extension().and_then(|e| e.to_str()).is_some_and(|e| e.eq_ignore_ascii_case("txt"))
-            && let Ok(rel) = path.strip_prefix(root)
-        {
-            out.push(platform::game_path(rel));
-        }
-    }
-    Ok(())
 }
 
 pub fn crash_parse(crash_dir: &Path) -> Result<CrashReport, String> {
@@ -1037,6 +1006,37 @@ mod tests {
         assert!(!zone_conflict.fios);
         assert!(zone_conflict.full_copy_vs_targeted);
         assert_eq!(zone_conflict.sort_order_winner, "common/zones/伞伞伞_drukhal_zone_x.txt");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn validate_patch_ignores_non_object_and_append_duplicates() {
+        let root = std::env::temp_dir().join(format!("dmctl-validate-non-object-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("common/on_actions")).unwrap();
+        std::fs::create_dir_all(root.join("gfx/portraits/portraits")).unwrap();
+        std::fs::create_dir_all(root.join("gfx/portraits/asset_selectors")).unwrap();
+
+        std::fs::write(root.join("common/on_actions/a.txt"), "on_game_start = { events = { a.1 } }\n").unwrap();
+        std::fs::write(root.join("common/on_actions/b.txt"), "on_game_start = { events = { b.1 } }\n").unwrap();
+        std::fs::write(
+            root.join("gfx/portraits/portraits/01_a.txt"),
+            "portraits = { a = {} }\nportrait_groups = { ga = {} }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            root.join("gfx/portraits/portraits/01_b.txt"),
+            "portraits = { b = {} }\nportrait_groups = { gb = {} }\n",
+        )
+        .unwrap();
+        std::fs::write(root.join("gfx/portraits/asset_selectors/a_room.txt"), "room_selector = { default = \"a\" }\n").unwrap();
+        std::fs::write(root.join("gfx/portraits/asset_selectors/b_room.txt"), "room_selector = { default = \"b\" }\n").unwrap();
+
+        let res = validate_patch_at(&root, None).unwrap();
+        assert!(res.ok, "{res:?}");
+        assert!(res.cross_file_duplicates.is_empty(), "{res:?}");
+        assert!(res.cross_file_conflicts.is_empty(), "{res:?}");
 
         let _ = std::fs::remove_dir_all(&root);
     }

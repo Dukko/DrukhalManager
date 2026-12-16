@@ -490,6 +490,30 @@ impl PatchReport {
         self.summary(false)
     }
 
+    /// Blocking packaging errors with a short preview of the first few
+    /// findings, so export failures identify which keys or files failed.
+    pub fn packaging_error_detail(&self) -> Option<String> {
+        let summary = self.packaging_error_summary()?;
+        const MAX_SHOWN: usize = 3;
+        let mut items = self
+            .brace_errors
+            .iter()
+            .chain(&self.cross_file_duplicates)
+            .chain(&self.misplaced_prefixes)
+            .chain(&self.stale_prints);
+        let shown: Vec<&str> = items.by_ref().take(MAX_SHOWN).map(String::as_str).collect();
+        let extra = items.count();
+        if shown.is_empty() {
+            return Some(summary);
+        }
+        let details = shown.join("; ");
+        if extra > 0 {
+            Some(format!("{summary}: {details} (+{extra} more)"))
+        } else {
+            Some(format!("{summary}: {details}"))
+        }
+    }
+
     fn summary(&self, include_redundant: bool) -> Option<String> {
         let mut parts = Vec::new();
         if !self.brace_errors.is_empty() {
@@ -705,11 +729,11 @@ pub fn validate_dir_with_context(root: &Path, ctx: &ValidationContext) -> io::Re
                 _ => {}
             }
         }
-        if conflicts::repeats_across_files(&category) {
+        let Some(obj_category) = conflicts::object_category(rel) else {
             continue;
-        }
-        for key in super::source::index(&category, &text).into_keys() {
-            by_key.entry((category.clone(), key)).or_default().push(rel.clone());
+        };
+        for key in super::source::index(&obj_category, &text).into_keys() {
+            by_key.entry((obj_category.clone(), key)).or_default().push(rel.clone());
         }
     }
 
@@ -4712,5 +4736,65 @@ mod tests {
         assert!(relocated.contains("path=\"S:/ExtraMods/drukhal_patch_main\""), "{relocated}");
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn validate_dir_ignores_cross_file_keys_in_non_object_folders() {
+        let (root, cleanup) = patch_root_with(&[
+            ("gfx/portraits/asset_selectors/mod_a_room.txt", b"room_selector = { default = \"a\" }\n"),
+            ("gfx/portraits/asset_selectors/mod_b_room.txt", b"room_selector = { default = \"b\" }\n"),
+            (
+                "gfx/portraits/portraits/01_mod_a.txt",
+                b"portraits = { a = {} }\nportrait_groups = { g_a = {} }\n",
+            ),
+            (
+                "gfx/portraits/portraits/01_mod_b.txt",
+                b"portraits = { b = {} }\nportrait_groups = { g_b = {} }\n",
+            ),
+            ("gfx/projectiles/a.txt", b"projectile_gfx_beam = { name = \"a\" }\n"),
+            ("gfx/projectiles/b.txt", b"projectile_gfx_beam = { name = \"b\" }\n"),
+            ("music/a.txt", b"song = { name = \"a\" }\n"),
+            ("music/b.txt", b"song = { name = \"b\" }\n"),
+        ]);
+
+        let report = validate_dir(&root, None).unwrap();
+
+        assert!(report.cross_file_duplicates.is_empty(), "{report:?}");
+        assert!(report.is_ok(), "{report:?}");
+        std::fs::remove_dir_all(cleanup).unwrap();
+    }
+
+    #[test]
+    fn packaging_error_detail_lists_offending_findings_and_caps_preview() {
+        let few = PatchReport {
+            cross_file_duplicates: vec![
+                "common/buildings/lab defined in multiple patch files: a.txt, b.txt".into(),
+                "events/ev.1 defined in multiple patch files: c.txt, d.txt".into(),
+            ],
+            ..Default::default()
+        };
+        let detail = few.packaging_error_detail().unwrap();
+        assert!(detail.contains("2 cross-file duplicate key(s):"), "{detail}");
+        assert!(detail.contains("common/buildings/lab"), "{detail}");
+        assert!(detail.contains("a.txt, b.txt"), "{detail}");
+        assert!(detail.contains("events/ev.1"), "{detail}");
+        assert!(!detail.contains("more)"), "{detail}");
+
+        let many = PatchReport {
+            brace_errors: vec!["common/buildings/broken.txt: unexpected `}`".into()],
+            cross_file_duplicates: vec![
+                "common/buildings/lab defined in multiple patch files: a.txt, b.txt".into(),
+                "common/buildings/mine defined in multiple patch files: e.txt, f.txt".into(),
+            ],
+            misplaced_prefixes: vec!["events/bad.txt: misplaced".into()],
+            stale_prints: vec!["common/traits/t.txt: drifted".into()],
+            ..Default::default()
+        };
+        let detail = many.packaging_error_detail().unwrap();
+        assert!(detail.contains("common/buildings/broken.txt"), "{detail}");
+        assert!(detail.contains("common/buildings/lab"), "{detail}");
+        assert!(detail.contains("common/buildings/mine"), "{detail}");
+        assert!(!detail.contains("events/bad.txt"), "{detail}");
+        assert!(detail.ends_with("(+2 more)"), "{detail}");
     }
 }

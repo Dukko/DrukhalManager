@@ -697,13 +697,7 @@ pub fn object_category(path: &str) -> Option<String> {
         if dir == "events" {
             return Some("events".to_owned());
         }
-        if dir.starts_with("common/")
-            && !MERGED_FOLDERS
-                .iter()
-                .chain(DUPLICATE_FOLDERS)
-                .chain(FRAGMENT_FOLDERS)
-                .any(|m| dir == *m || is_under(dir, m))
-        {
+        if dir.starts_with("common/") && !repeats_across_files(dir) {
             return Some(dir.to_owned());
         }
         return None;
@@ -719,13 +713,7 @@ pub fn object_category(path: &str) -> Option<String> {
     if dir == "events" {
         return Some("events".to_owned());
     }
-    if dir.starts_with("common/")
-        && !MERGED_FOLDERS
-            .iter()
-            .chain(DUPLICATE_FOLDERS)
-            .chain(FRAGMENT_FOLDERS)
-            .any(|m| dir == *m || is_under(dir, m))
-    {
+    if dir.starts_with("common/") && !repeats_across_files(dir) {
         // The original spelling: lowercasing can change a name's length.
         return path.rsplit_once('/').map(|(original, _)| original.to_owned());
     }
