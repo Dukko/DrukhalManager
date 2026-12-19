@@ -71,6 +71,10 @@ fn write_json_line(out: &mut impl Write, val: &Value) -> io::Result<()> {
 }
 
 fn handle_request(id: Value, method: &str, params: &Value) -> Value {
+    handle_request_with(id, method, params, run::kill_game)
+}
+
+fn handle_request_with(id: Value, method: &str, params: &Value, kill_game_fn: impl FnOnce() -> Result<run::KillResult, String>) -> Value {
     match method {
         "initialize" => json!({
             "jsonrpc": "2.0",
@@ -97,7 +101,7 @@ fn handle_request(id: Value, method: &str, params: &Value) -> Value {
         "tools/call" => {
             let name = params.get("name").and_then(Value::as_str).unwrap_or("");
             let args = params.get("arguments").cloned().unwrap_or_else(|| json!({}));
-            let (text, is_error) = match call_tool(name, &args) {
+            let (text, is_error) = match call_tool_with(name, &args, kill_game_fn) {
                 Ok(v) => (serde_json::to_string_pretty(&v).unwrap_or_else(|_| v.to_string()), false),
                 Err(msg) => (msg, true),
             };
@@ -280,7 +284,7 @@ fn read_meta_yml_head(crash_dir: Option<&Path>) -> Option<String> {
     (!head.is_empty()).then_some(head)
 }
 
-fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
+fn call_tool_with(name: &str, args: &Value, kill_game_fn: impl FnOnce() -> Result<run::KillResult, String>) -> Result<Value, String> {
     match name {
         "status" => {
             let collection = args.get("collection").and_then(Value::as_str);
@@ -386,7 +390,7 @@ fn call_tool(name: &str, args: &Value) -> Result<Value, String> {
         }
         "game_kill" => {
             require_confirm(args, "game_kill")?;
-            serde_json::to_value(run::kill_game()?).map_err(|e| e.to_string())
+            serde_json::to_value(kill_game_fn()?).map_err(|e| e.to_string())
         }
         other => Err(format!("Unknown tool `{other}`")),
     }
@@ -499,7 +503,27 @@ mod tests {
 
     #[test]
     fn game_kill_succeeds_with_confirm_and_never_takes_collection_lock() {
-        let resp = handle_request(json!(8), "tools/call", &json!({ "name": "game_kill", "arguments": { "confirm": true } }));
+        let mut called = false;
+        let resp = handle_request_with(
+            json!(8),
+            "tools/call",
+            &json!({ "name": "game_kill", "arguments": { "confirm": true } }),
+            || {
+                called = true;
+                if cfg!(target_os = "linux") {
+                    Ok(run::KillResult {
+                        was_running: false,
+                        targeted: Vec::new(),
+                        reaped: Vec::new(),
+                        survivors: Vec::new(),
+                        still_alive: false,
+                    })
+                } else {
+                    Err("game kill is only supported on Linux (/proc)".to_owned())
+                }
+            },
+        );
+        assert!(called, "expected confirm: true to invoke kill_game handler");
         if cfg!(target_os = "linux") {
             assert_eq!(resp["result"]["isError"], false);
             let text = resp["result"]["content"][0]["text"].as_str().unwrap();
