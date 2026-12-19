@@ -36,6 +36,16 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.3.1" date="2026-12-19">
+      <description>
+        <p>Makes the vanilla-wins FIOS warning actionable in both Conflicts and Health views, showing exactly which mod object and file lose to which vanilla file with one-click and batch Save-to-Patch fixes.</p>
+        <ul>
+          <li>Conflicts Queue FIOS warning pill filters out objects already saved in the merged patch and opens an inspector sheet on click</li>
+          <li>Explicit <em>Loses</em> / <em>Wins</em> display naming the affected object (<code>category/key</code>), losing mod and file path, and winning vanilla file path in both Conflicts and Health views</li>
+          <li>One-click <em>Save Mod to Patch</em> and backed-up <em>Fix All in Patch</em> actions validated before write with both vanilla and mod source prints recorded so patch health classifies them as intentional single-source overrides</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.3.0" date="2026-12-19">
       <description>
         <p>Adds deterministic Clausewitz Smart Merge, static override script-impact analysis, Steam Workshop metadata signals, disabled-mod risk scoring and What-If simulation, collection diffing, MO2-style collapsible section separators, a resolved Game Encyclopedia catalog, and an interactive Tech Tree Whiteboard (adapted from Codex: Stellaris by ozzifan, MIT).</p>
