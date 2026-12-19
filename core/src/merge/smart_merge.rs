@@ -68,12 +68,20 @@ pub struct MergePreview {
     pub supported: bool,
     pub reason: Option<String>,
     pub is_three_way: bool,
+    pub leading_vars: Vec<String>,
     pub header: String,
     pub footer: String,
     pub fields: Vec<MergeField>,
     pub summary: MergeSummary,
     pub default_merged_text: String,
     pub var_warnings: Vec<source::VarCollision>,
+}
+
+#[derive(Debug, Clone)]
+struct LeadingVar {
+    name: String,
+    value: String,
+    raw: String,
 }
 
 #[derive(Debug, Clone)]
@@ -239,24 +247,76 @@ fn is_string_tok(kind: TokenKind) -> bool {
     matches!(kind, TokenKind::Atom | TokenKind::Quoted)
 }
 
-fn extract_block_statements(text: &str) -> Result<(String, String, String, Vec<Statement>), String> {
+struct ExtractedBlock {
+    leading_vars: Vec<LeadingVar>,
+    header_key: String,
+    header: String,
+    footer: String,
+    statements: Vec<Statement>,
+}
+
+fn extract_block_statements(text: &str) -> Result<ExtractedBlock, String> {
     let tokens = script::tokenize_spans(text).map_err(|e| format!("Malformed Clausewitz syntax: {e}"))?;
     if tokens.is_empty() {
         return Err("Empty Clausewitz block.".to_owned());
     }
-    if tokens.len() < 4 || !is_string_tok(tokens[0].kind) || !matches!(tokens[1].kind, TokenKind::Op(_)) || tokens[2].kind != TokenKind::Open {
+    let mut leading_vars = Vec::new();
+    let mut idx = 0usize;
+    while idx + 2 < tokens.len()
+        && tokens[idx].kind == TokenKind::Atom
+        && tokens[idx].value.starts_with('@')
+        && matches!(tokens[idx + 1].kind, TokenKind::Op(_))
+    {
+        let (val_end, next_idx) = if tokens[idx + 2].kind == TokenKind::Open {
+            let close = script::find_matching_close(&tokens, idx + 2).ok_or_else(|| "Unbalanced braces in Clausewitz block.".to_owned())?;
+            (tokens[close].end, close + 1)
+        } else if is_string_tok(tokens[idx + 2].kind) {
+            let mut end_tok = idx + 2;
+            if tokens[end_tok].value.starts_with("@[") && !tokens[end_tok].value.ends_with(']') {
+                let var_line = tokens[idx].line;
+                while end_tok + 1 < tokens.len()
+                    && tokens[end_tok + 1].line == var_line
+                    && !matches!(tokens[end_tok + 1].kind, TokenKind::Op(_))
+                    && !(tokens[end_tok + 1].kind == TokenKind::Atom
+                        && tokens[end_tok + 1].value.starts_with('@')
+                        && tokens.get(end_tok + 2).is_some_and(|t| matches!(t.kind, TokenKind::Op(_))))
+                {
+                    end_tok += 1;
+                    if tokens[end_tok].value.ends_with(']') {
+                        break;
+                    }
+                }
+            }
+            (tokens[end_tok].end, end_tok + 1)
+        } else {
+            break;
+        };
+        let eff_end = extend_to_inline_comment(text, val_end);
+        leading_vars.push(LeadingVar {
+            name: tokens[idx].value.clone(),
+            value: text[tokens[idx + 2].start..val_end].trim().to_owned(),
+            raw: text[tokens[idx].start..eff_end].trim().to_owned(),
+        });
+        idx = next_idx;
+    }
+    let obj_start = idx;
+    if tokens.len() < obj_start + 4
+        || !is_string_tok(tokens[obj_start].kind)
+        || !matches!(tokens[obj_start + 1].kind, TokenKind::Op(_))
+        || tokens[obj_start + 2].kind != TokenKind::Open
+    {
         return Err("Block does not start with a braced Clausewitz object.".to_owned());
     }
-    let outer_close = script::find_matching_close(&tokens, 2).ok_or_else(|| "Unbalanced braces in Clausewitz block.".to_owned())?;
+    let outer_close = script::find_matching_close(&tokens, obj_start + 2).ok_or_else(|| "Unbalanced braces in Clausewitz block.".to_owned())?;
     if tokens.get(outer_close + 1).is_some_and(|t| t.kind == TokenKind::Close) {
         return Err("Unbalanced braces in Clausewitz block.".to_owned());
     }
-    let header_key = tokens[0].value.clone();
-    let header = text[tokens[0].start..tokens[2].end].to_owned();
+    let header_key = tokens[obj_start].value.clone();
+    let header = text[tokens[obj_start].start..tokens[obj_start + 2].end].to_owned();
 
     let mut statements = Vec::new();
-    let mut prev_end = tokens[2].end;
-    let mut i = 3;
+    let mut prev_end = tokens[obj_start + 2].end;
+    let mut i = obj_start + 3;
     while i < outer_close {
         let tok = &tokens[i];
         if is_string_tok(tok.kind) && i + 1 < outer_close && matches!(tokens[i + 1].kind, TokenKind::Op(_)) {
@@ -358,7 +418,13 @@ fn extract_block_statements(text: &str) -> Result<(String, String, String, Vec<S
         lines.push("}".to_owned());
         lines.join("\n")
     };
-    Ok((header_key, header, footer, coalesce_control_flow_chains(statements)))
+    Ok(ExtractedBlock {
+        leading_vars,
+        header_key,
+        header,
+        footer,
+        statements: coalesce_control_flow_chains(statements),
+    })
 }
 
 fn find_interleaved_repeated_key(statements: &[Statement]) -> Option<&str> {
@@ -579,6 +645,7 @@ fn unsupported(is_three_way: bool, reason: impl Into<String>) -> MergePreview {
         supported: false,
         reason: Some(reason.into()),
         is_three_way,
+        leading_vars: Vec::new(),
         header: String::new(),
         footer: String::new(),
         fields: Vec::new(),
@@ -636,11 +703,22 @@ pub fn assemble(preview: &MergePreview, choices: &HashMap<String, FieldChoice>, 
         }
     }
 
-    let assembled = if body_lines.is_empty() {
+    let block_text = if body_lines.is_empty() {
         format!("{}\n{}", preview.header, preview.footer)
     } else {
         format!("{}\n{}\n{}", preview.header, body_lines.join("\n"), preview.footer)
     };
+    let var_pairs: Vec<(&str, &str)> = preview
+        .leading_vars
+        .iter()
+        .filter_map(|raw| {
+            let name = raw.split_once('=')?.0.trim();
+            name.starts_with('@').then_some((name, raw.as_str()))
+        })
+        .collect();
+    let mut parts: Vec<&str> = source::collect_referenced_vars(&var_pairs, &block_text);
+    parts.push(&block_text);
+    let assembled = parts.join("\n");
     script::parse(&assembled).map_err(|e| format!("Assembled block failed syntax validation: {e}"))?;
     if !key.is_empty() && source::extract(category, key, &assembled).is_none() {
         return Err(format!("Assembled block no longer defines '{key}'."));
@@ -662,22 +740,35 @@ pub fn preview(
     if let Some(reason) = check_eligibility(category) {
         return unsupported(is_three_way, reason);
     }
-    let (left_hkey, left_header, left_footer, left_stmts) = match extract_block_statements(left_text) {
-        Ok(parts) => parts,
+    let left_block = match extract_block_statements(left_text) {
+        Ok(b) => b,
         Err(reason) => return unsupported(is_three_way, reason),
     };
-    let (_, _, right_footer, right_stmts) = match extract_block_statements(right_text) {
-        Ok(parts) => parts,
+    let right_block = match extract_block_statements(right_text) {
+        Ok(b) => b,
         Err(reason) => return unsupported(is_three_way, reason),
     };
-    let base_stmts = if let Some(bt) = base_text {
+    let (base_vars, base_stmts) = if let Some(bt) = base_text {
         match extract_block_statements(bt) {
-            Ok((_, _, _, stmts)) => stmts,
+            Ok(b) => (b.leading_vars, b.statements),
             Err(reason) => return unsupported(is_three_way, reason),
         }
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
+    let ExtractedBlock {
+        leading_vars: left_vars,
+        header_key: left_hkey,
+        header: left_header,
+        footer: left_footer,
+        statements: left_stmts,
+    } = left_block;
+    let ExtractedBlock {
+        leading_vars: right_vars,
+        footer: right_footer,
+        statements: right_stmts,
+        ..
+    } = right_block;
 
     for (label, stmts) in [("Base", &base_stmts), ("Left", &left_stmts), ("Right", &right_stmts)] {
         if let Some(dup) = find_interleaved_repeated_key(stmts) {
@@ -733,15 +824,59 @@ pub fn preview(
         conflicts,
     };
 
-    let var_warnings = match (left_file_text, right_file_text) {
-        (Some(lf), Some(rf)) => source::var_collisions(lf, left_text, rf, right_text),
-        _ => Vec::new(),
-    };
+    let mut warning_map: HashMap<String, source::VarCollision> = HashMap::new();
+    let left_var_values: HashMap<&str, &str> = left_vars.iter().map(|v| (v.name.as_str(), v.value.as_str())).collect();
+    for rv in &right_vars {
+        if let Some(&lval) = left_var_values.get(rv.name.as_str())
+            && lval != rv.value
+        {
+            warning_map.insert(
+                rv.name.clone(),
+                source::VarCollision {
+                    name: rv.name.clone(),
+                    left_value: lval.to_owned(),
+                    right_value: rv.value.clone(),
+                },
+            );
+        }
+    }
+    if let (Some(lf), Some(rf)) = (left_file_text, right_file_text) {
+        for col in source::var_collisions(lf, left_text, rf, right_text) {
+            warning_map.entry(col.name.clone()).or_insert(col);
+        }
+    }
+    let mut var_warnings: Vec<source::VarCollision> = warning_map.into_values().collect();
+    var_warnings.sort_by(|a, b| a.name.cmp(&b.name));
+
+    // Merge leading `@var` definitions in order; when both sides define the
+    // same variable, keep `right`'s line since `right` is the later winner.
+    let mut leading_order: Vec<String> = Vec::new();
+    let mut leading_by_name: HashMap<String, String> = HashMap::new();
+    for lv in left_vars {
+        if !leading_by_name.contains_key(&lv.name) {
+            leading_order.push(lv.name.clone());
+        }
+        leading_by_name.insert(lv.name, lv.raw);
+    }
+    for rv in right_vars {
+        if !leading_by_name.contains_key(&rv.name) {
+            leading_order.push(rv.name.clone());
+        }
+        leading_by_name.insert(rv.name, rv.raw);
+    }
+    for bv in base_vars {
+        if let std::collections::hash_map::Entry::Vacant(e) = leading_by_name.entry(bv.name) {
+            leading_order.push(e.key().clone());
+            e.insert(bv.raw);
+        }
+    }
+    let leading_vars: Vec<String> = leading_order.into_iter().filter_map(|n| leading_by_name.remove(&n)).collect();
 
     let mut preview = MergePreview {
         supported: true,
         reason: None,
         is_three_way,
+        leading_vars,
         header: left_header,
         footer: merge_footers(&left_footer, &right_footer),
         fields,
@@ -861,5 +996,33 @@ mod tests {
         let c = src("C", "b = { cost = 100 tier = 1 upkeep = 3 }");
         let merged = merge_clean("common/buildings", "b", Some(&v), &[a, b, c], false).unwrap();
         assert!(merged.contains("cost = 200") && merged.contains("tier = 2") && merged.contains("upkeep = 3"));
+    }
+
+    #[test]
+    fn preserves_leading_var_preamble_and_detects_preamble_collisions() {
+        let base = "@base = 10\n@cost = @base\nb = {\n    cost = @cost\n    tier = 1\n}";
+        let left = "@base = 10\n@cost = @base\nb = {\n    cost = @cost\n    tier = 2\n}";
+        let right = "@base = 10\n@cost = @base\n@extra = 5\nb = {\n    cost = @cost\n    tier = 1\n    upkeep = @extra\n}";
+        let p = preview("common/buildings", "b", left, right, Some(base), None, None);
+        assert!(p.supported, "{:?}", p.reason);
+        assert_eq!(p.summary.conflicts, 0);
+        assert!(p.var_warnings.is_empty());
+        assert!(p.default_merged_text.contains("@base = 10"), "{}", p.default_merged_text);
+        assert!(p.default_merged_text.contains("@cost = @base"), "{}", p.default_merged_text);
+        assert!(p.default_merged_text.contains("@extra = 5"), "{}", p.default_merged_text);
+
+        let merged = merge_clean("common/buildings", "b", Some(&src("Vanilla", base)), &[src("L", left), src("R", right)], false).unwrap();
+        assert!(merged.contains("@base = 10") && merged.contains("@cost = @base") && merged.contains("@extra = 5"));
+
+        // Conflicting preamble values must warn even without full file texts.
+        let left_conflict = "@cost = 100\nb = {\n    cost = @cost\n    tier = 1\n}";
+        let right_conflict = "@cost = 200\nb = {\n    cost = @cost\n    tier = 1\n}";
+        let pc = preview("common/buildings", "b", left_conflict, right_conflict, None, None, None);
+        assert!(pc.supported);
+        assert_eq!(pc.var_warnings.len(), 1);
+        assert_eq!(pc.var_warnings[0].name, "@cost");
+        assert_eq!(pc.var_warnings[0].left_value, "100");
+        assert_eq!(pc.var_warnings[0].right_value, "200");
+        assert!(merge_clean("common/buildings", "b", None, &[src("L", left_conflict), src("R", right_conflict)], false).is_none());
     }
 }
