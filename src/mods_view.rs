@@ -145,6 +145,8 @@ pub struct State {
     removing: Option<String>,
     /// What's typed in the row menu's load position field.
     position_input: Option<String>,
+    /// Inline title editor state for a custom section separator: `(id, draft)`.
+    editing_section: Option<(String, String)>,
     /// A requirement the player dismissed from the details pane, by Workshop
     /// id and name, until they move on to another mod.
     dismissed: Option<(u64, String)>,
@@ -279,6 +281,15 @@ pub enum Message {
     /// From the row menu: focus that mod's alias or note field.
     EditAlias(usize),
     EditNote(usize),
+    /// MO2-style collapsible custom section separators (saved only to `collections.json`).
+    AddSection(Option<String>),
+    ToggleSection(String),
+    CycleSectionColor(String),
+    RemoveSection(String),
+    StartEditSection(String, String),
+    SectionTitleEdited(String),
+    CommitSectionTitle,
+    CancelSectionEdit,
     /// Workshop previews finished downloading; ids Steam actually saved.
     PreviewsReady(Vec<u64>),
     /// Zipped mods were unpacked in the background; how many were.
@@ -302,6 +313,7 @@ impl State {
             facts: Vec::new(),
             conflict_counts: Vec::new(),
             position_input: None,
+            editing_section: None,
             categories: Vec::new(),
             runs: Vec::new(),
             profiles: HashMap::new(),
@@ -957,9 +969,70 @@ impl State {
                 }
                 n
             }
+            Message::AddSection(before_mod) => {
+                self.menu = None;
+                let active = library.collections.active.clone();
+                if let Some(col) = library.collections.get_mut(&active) {
+                    let id = col.add_separator(&t!("New Section"), before_mod, drukhal_core::mods::collections::SeparatorColor::Slate);
+                    self.editing_section = Some((id, t!("New Section")));
+                }
+                library.save_collections().err().map(|e| (e, true))
+            }
+            Message::ToggleSection(id) => {
+                let active = library.collections.active.clone();
+                if let Some(col) = library.collections.get_mut(&active) {
+                    col.toggle_separator_collapsed(&id);
+                }
+                library.save_collections().err().map(|e| (e, true))
+            }
+            Message::CycleSectionColor(id) => {
+                let active = library.collections.active.clone();
+                if let Some(col) = library.collections.get_mut(&active) {
+                    col.cycle_separator_color(&id);
+                }
+                library.save_collections().err().map(|e| (e, true))
+            }
+            Message::RemoveSection(id) => {
+                let active = library.collections.active.clone();
+                if let Some(col) = library.collections.get_mut(&active) {
+                    col.remove_separator(&id);
+                }
+                if self.editing_section.as_ref().is_some_and(|(eid, _)| eid == &id) {
+                    self.editing_section = None;
+                }
+                library.save_collections().err().map(|e| (e, true))
+            }
+            Message::StartEditSection(id, title) => {
+                self.editing_section = Some((id, title));
+                None
+            }
+            Message::SectionTitleEdited(title) => {
+                if let Some((_, draft)) = &mut self.editing_section {
+                    *draft = title;
+                }
+                None
+            }
+            Message::CommitSectionTitle => {
+                if let Some((id, draft)) = self.editing_section.take() {
+                    let active = library.collections.active.clone();
+                    if let Some(col) = library.collections.get_mut(&active) {
+                        col.rename_separator(&id, &draft);
+                    }
+                    library.save_collections().err().map(|e| (e, true))
+                } else {
+                    None
+                }
+            }
+            Message::CancelSectionEdit => {
+                self.editing_section = None;
+                None
+            }
             Message::Escape => {
                 // A sheet takes Escape first, then the row menu, then the
                 // bar's menu, then clearing a multi-selection and a drag.
+                if self.editing_section.take().is_some() {
+                    return (Task::none(), None);
+                }
                 if self.whatif.is_open() {
                     let _ = self.whatif.update(library, whatif_view::Message::Close);
                     return (Task::none(), None);
@@ -1230,6 +1303,7 @@ impl State {
         if let Some(pos) = pos {
             items = items.push(item(t!("Disable"), icons::OK, Message::Toggle(i, false)));
             if !patch {
+                items = items.push(item(t!("Add section above"), icons::ADD, Message::AddSection(Some(m.id.clone()))));
                 items = items.push(item(t!("Move to top"), icons::UP, Message::MoveBy(pos, -(pos as isize))));
                 items = items.push(item(
                     t!("Move to bottom"),
@@ -1634,10 +1708,38 @@ impl State {
         let mut list = column![];
         let mut shown_any = false;
         if self.filter == filter::View::All {
+            let searching = !self.search.trim().is_empty();
+            let separators = &library.collections.active().separators;
+            let anchor_set: std::collections::HashSet<&str> = separators.iter().filter_map(|s| s.before_mod.as_deref()).collect();
+            let enabled_ids: Vec<&str> = library.state.enabled.iter().map(|&i| library.state.mods[i].id.as_str()).collect();
+            let section_count = |start_pos: usize| -> usize {
+                let mut count = 0usize;
+                for (k, &eid) in enabled_ids.iter().enumerate().skip(start_pos) {
+                    if k > start_pos && anchor_set.contains(eid) {
+                        break;
+                    }
+                    if drukhal_core::merge::patch::is_patch(eid) {
+                        break;
+                    }
+                    count += 1;
+                }
+                count
+            };
             let shown = library.state.enabled.iter().filter(|&&i| matches(i)).count();
             list = list.push(section(p, tf!("In the load order ({count})", count = shown)));
+            let mut collapsed = false;
+            let mut rendered_seps: std::collections::HashSet<&str> = std::collections::HashSet::new();
             for (pos, &i) in library.state.enabled.iter().enumerate() {
+                let mod_id = library.state.mods[i].id.as_str();
+                for sep in separators.iter().filter(|s| s.before_mod.as_deref() == Some(mod_id)) {
+                    rendered_seps.insert(sep.id.as_str());
+                    list = list.push(self.separator_row(p, sep, section_count(pos)));
+                    collapsed = sep.collapsed;
+                }
                 if !matches(i) {
+                    continue;
+                }
+                if !searching && collapsed && !drukhal_core::merge::patch::is_patch(mod_id) {
                     continue;
                 }
                 if headers && let Some(category) = self.categories.get(i).copied().flatten() {
@@ -1653,6 +1755,9 @@ impl State {
                 list = list.push(drop_line(p, over.is_some_and(|(_, below)| !below)));
                 list = list.push(self.mod_row(library, p, i, Some(pos)));
                 list = list.push(drop_line(p, over.is_some_and(|(_, below)| below)));
+            }
+            for sep in separators.iter().filter(|s| !rendered_seps.contains(s.id.as_str())) {
+                list = list.push(self.separator_row(p, sep, 0));
             }
             // What the collection holds that isn't installed isn't searched,
             // so it only shows while nothing narrows the list.
@@ -1782,6 +1887,11 @@ impl State {
                 )),
                 sort(t!("Sort Disabled…"), Message::OpenSortMenu(SortMenu::Disabled), false),
                 sort(t!("What-If & Risk…"), Message::WhatIf(whatif_view::Message::Open), false),
+                sort(
+                    t!("+ Section"),
+                    Message::AddSection(library.state.enabled.first().map(|&i| library.state.mods[i].id.clone())),
+                    false
+                ),
                 outdated_button,
                 tooltip(
                     checkbox(all_on)
@@ -1875,6 +1985,79 @@ impl State {
     }
 
     /// A mod's row; `pos` is its load position when it's in the load order.
+    fn separator_row<'a>(&'a self, p: &'a Palette, sep: &'a drukhal_core::mods::collections::Separator, count: usize) -> Element<'a, Message> {
+        use drukhal_core::mods::collections::SeparatorColor;
+        let stripe = match sep.color {
+            SeparatorColor::Slate => p.muted,
+            SeparatorColor::Blue => crate::palette::Rgb::new(96, 165, 250),
+            SeparatorColor::Green => p.success,
+            SeparatorColor::Amber => p.warning,
+            SeparatorColor::Red => p.error,
+            SeparatorColor::Purple => crate::palette::Rgb::new(192, 132, 252),
+        };
+        let chevron = if sep.collapsed { "▸" } else { "▾" };
+        let editing = self.editing_section.as_ref().filter(|(id, _)| id == &sep.id);
+        let title_el: Element<'a, Message> = match editing {
+            Some((_, draft)) => row![
+                text_input(&t!("Section name"), draft)
+                    .on_input(Message::SectionTitleEdited)
+                    .on_submit(Message::CommitSectionTitle)
+                    .padding([3, 8])
+                    .width(220)
+                    .style(move |_, _| field(p, 8.0, true)),
+                button(text(t!("Save")).size(11))
+                    .padding([3, 8])
+                    .on_press(Message::CommitSectionTitle)
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                button(text(t!("Cancel")).size(11))
+                    .padding([3, 8])
+                    .on_press(Message::CancelSectionEdit)
+                    .style(move |_, s| ghost(p.muted, s)),
+            ]
+            .spacing(6)
+            .align_y(iced::Center)
+            .into(),
+            None => button(text(sep.title.clone()).size(12).color(c(p.on_window)))
+                .padding([2, 6])
+                .on_press(Message::StartEditSection(sep.id.clone(), sep.title.clone()))
+                .style(move |_, s| ghost(p.on_window, s))
+                .into(),
+        };
+        container(
+            row![
+                container(space().width(4).height(20)).style(move |_| iced::widget::container::Style {
+                    background: Some(iced::Background::Color(c(stripe))),
+                    border: iced::Border {
+                        radius: 2.0.into(),
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                }),
+                button(text(chevron).size(12).color(c(p.muted)))
+                    .padding([2, 6])
+                    .on_press(Message::ToggleSection(sep.id.clone()))
+                    .style(move |_, s| ghost(p.muted, s)),
+                title_el,
+                chip(count.to_string(), stripe),
+                space().width(Fill),
+                button(text(t!("Color")).size(11))
+                    .padding([3, 8])
+                    .on_press(Message::CycleSectionColor(sep.id.clone()))
+                    .style(move |_, s| ghost(stripe, s)),
+                button(text(t!("Delete")).size(11))
+                    .padding([3, 8])
+                    .on_press(Message::RemoveSection(sep.id.clone()))
+                    .style(move |_, s| ghost(p.muted, s)),
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        )
+        .padding([4, 10])
+        .width(Fill)
+        .style(move |_| surface(p.container_low, p.on_window, 10.0))
+        .into()
+    }
+
     fn mod_row<'a>(&'a self, library: &'a Library, p: &'a Palette, i: usize, pos: Option<usize>) -> Element<'a, Message> {
         let m = library.mod_at(i);
         let selected = self.selected == Some(i) || self.bulk.contains(i);

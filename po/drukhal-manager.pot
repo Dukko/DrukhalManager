@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:46+0000\n"
+"POT-Creation-Date: 2026-12-19 17:49+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1266,7 +1266,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1544,7 +1544,7 @@ msgstr ""
 msgid "Delete “{collection}”?"
 msgstr ""
 
-#: src/collections_view.rs src/collections_view.rs src/mods_view.rs src/saves_view.rs src/saves_view.rs
+#: src/collections_view.rs src/collections_view.rs src/mods_view.rs src/mods_view.rs src/saves_view.rs src/saves_view.rs
 msgid "Delete"
 msgstr ""
 
@@ -2096,7 +2096,7 @@ msgstr ""
 msgid "Compare Collections"
 msgstr ""
 
-#: src/collections_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/main.rs
+#: src/collections_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/mod_details.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/main.rs
 msgid "Save"
 msgstr ""
 
@@ -6321,6 +6321,10 @@ msgid_plural "Opened {count} Workshop pages in Steam: subscribe there, then relo
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/mods_view.rs src/mods_view.rs
+msgid "New Section"
+msgstr ""
+
 #: src/mods_view.rs
 msgid "Sort Disabled Mods"
 msgstr ""
@@ -6442,6 +6446,10 @@ msgid "Unsubscribe in Steam…"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "Add section above"
+msgstr ""
+
+#: src/mods_view.rs
 msgid "Move to top"
 msgstr ""
 
@@ -6560,6 +6568,10 @@ msgid "What-If & Risk…"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "+ Section"
+msgstr ""
+
+#: src/mods_view.rs
 msgid "Enable All"
 msgstr ""
 
@@ -6581,6 +6593,14 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Search the Workshop for patches between your enabled mods"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Section name"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Color"
 msgstr ""
 
 #: src/mods_view.rs

@@ -20,6 +20,47 @@ use super::Mod;
 
 pub const DEFAULT: &str = "Default";
 
+/// Color stripe for MO2-style collapsible load-order section separators.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SeparatorColor {
+    #[default]
+    Slate,
+    Blue,
+    Green,
+    Amber,
+    Red,
+    Purple,
+}
+
+impl SeparatorColor {
+    pub fn next(self) -> Self {
+        match self {
+            SeparatorColor::Slate => SeparatorColor::Blue,
+            SeparatorColor::Blue => SeparatorColor::Green,
+            SeparatorColor::Green => SeparatorColor::Amber,
+            SeparatorColor::Amber => SeparatorColor::Red,
+            SeparatorColor::Red => SeparatorColor::Purple,
+            SeparatorColor::Purple => SeparatorColor::Slate,
+        }
+    }
+}
+
+/// Visual-only MO2-style collapsible section header anchored above `before_mod`
+/// (or at the end when `None`). Never enters `Collection::mods`, `dlc_load.json`,
+/// or `launcher-v2.sqlite`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Separator {
+    pub id: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_mod: Option<String>,
+    #[serde(default)]
+    pub color: SeparatorColor,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Collection {
     pub name: String,
@@ -39,6 +80,9 @@ pub struct Collection {
     /// Its frozen copies of Workshop mods, by the copies' ids.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub frozen: BTreeMap<String, super::freeze::Frozen>,
+    /// Visual-only custom section separators; never written to the game load order.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub separators: Vec<Separator>,
 }
 
 /// A mod in a collection that isn't installed.
@@ -60,6 +104,68 @@ impl Collection {
             patch: None,
             patch_dir: None,
             frozen: BTreeMap::new(),
+            separators: Vec::new(),
+        }
+    }
+
+    pub fn add_separator(&mut self, title: &str, before_mod: Option<String>, color: SeparatorColor) -> String {
+        let mut n = self.separators.len() + 1;
+        let id = loop {
+            let candidate = format!("sep-{n}");
+            if !self.separators.iter().any(|s| s.id == candidate) {
+                break candidate;
+            }
+            n += 1;
+        };
+        let clean = title.trim();
+        self.separators.push(Separator {
+            id: id.clone(),
+            title: if clean.is_empty() { "Section".to_owned() } else { clean.to_owned() },
+            before_mod,
+            color,
+            collapsed: false,
+        });
+        id
+    }
+
+    pub fn rename_separator(&mut self, id: &str, title: &str) {
+        let clean = title.trim();
+        if !clean.is_empty()
+            && let Some(sep) = self.separators.iter_mut().find(|s| s.id == id)
+        {
+            sep.title = clean.to_owned();
+        }
+    }
+
+    pub fn cycle_separator_color(&mut self, id: &str) {
+        if let Some(sep) = self.separators.iter_mut().find(|s| s.id == id) {
+            sep.color = sep.color.next();
+        }
+    }
+
+    pub fn toggle_separator_collapsed(&mut self, id: &str) {
+        if let Some(sep) = self.separators.iter_mut().find(|s| s.id == id) {
+            sep.collapsed = !sep.collapsed;
+        }
+    }
+
+    pub fn remove_separator(&mut self, id: &str) {
+        self.separators.retain(|s| s.id != id);
+    }
+
+    /// Re-anchors any separator whose `before_mod` disappeared from `self.mods`
+    /// onto the next surviving mod from `previous_order`, or `None` at the end.
+    pub fn reanchor_separators(&mut self, previous_order: &[String]) {
+        let current: HashSet<&str> = self.mods.iter().map(String::as_str).collect();
+        for sep in &mut self.separators {
+            let Some(anchor) = sep.before_mod.as_deref() else { continue };
+            if current.contains(anchor) {
+                continue;
+            }
+            sep.before_mod = previous_order
+                .iter()
+                .position(|id| id == anchor)
+                .and_then(|pos| previous_order[pos + 1..].iter().find(|id| current.contains(id.as_str())).cloned());
         }
     }
 
@@ -67,6 +173,7 @@ impl Collection {
     /// Mods that aren't installed stay after the mod they followed, and
     /// every mod's name is remembered.
     pub fn update(&mut self, enabled: Vec<String>, installed: &[Mod]) {
+        let previous = self.mods.clone();
         let known: HashSet<&str> = installed.iter().map(|m| m.id.as_str()).collect();
         let mut mods = enabled;
         for (at, id) in self.mods.iter().enumerate() {
@@ -95,6 +202,7 @@ impl Collection {
         }
         self.mods = mods;
         self.names = names;
+        self.reanchor_separators(&previous);
     }
 
     /// The collection's mods that aren't installed, in load order.
@@ -1238,5 +1346,39 @@ mod tests {
         // Aligning `mod/c.mod` moves it after `mod/b.mod` to match `src`.
         align_mod(&mut staged, &src, "mod/c.mod");
         assert_eq!(staged, vec!["mod/a.mod", "mod/b.mod", "mod/c.mod", "mod/d.mod"]);
+    }
+
+    #[test]
+    fn separators_deserialize_backwards_compat_crud_reanchor_and_stay_out_of_load_order() {
+        let legacy_json = r#"{"name":"Old","mods":["mod/a.mod","mod/b.mod","mod/c.mod"]}"#;
+        let mut col: Collection = serde_json::from_str(legacy_json).unwrap();
+        assert!(col.separators.is_empty());
+
+        let sep_id = col.add_separator("UI", Some("mod/b.mod".into()), SeparatorColor::Blue);
+        col.rename_separator(&sep_id, "Interface");
+        assert_eq!(col.separators[0].title, "Interface");
+        col.cycle_separator_color(&sep_id);
+        assert_eq!(col.separators[0].color, SeparatorColor::Green);
+        col.toggle_separator_collapsed(&sep_id);
+        assert!(col.separators[0].collapsed);
+
+        // Removing `mod/b.mod` re-anchors separator to `mod/c.mod`.
+        let prev = col.mods.clone();
+        col.mods.retain(|m| m != "mod/b.mod");
+        col.reanchor_separators(&prev);
+        assert_eq!(col.separators[0].before_mod.as_deref(), Some("mod/c.mod"));
+
+        // Removing `mod/c.mod` re-anchors separator to `None` (end).
+        let prev2 = col.mods.clone();
+        col.mods.retain(|m| m != "mod/c.mod");
+        col.reanchor_separators(&prev2);
+        assert_eq!(col.separators[0].before_mod, None);
+
+        // Separators never enter `Collection::mods` or `installed()`.
+        assert!(!col.mods.contains(&sep_id));
+        assert!(col.installed(&[]).is_empty());
+
+        col.remove_separator(&sep_id);
+        assert!(col.separators.is_empty());
     }
 }
