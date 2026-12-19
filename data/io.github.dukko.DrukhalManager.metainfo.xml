@@ -36,6 +36,21 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="4.3.0" date="2026-12-19">
+      <description>
+        <p>Adds deterministic Clausewitz Smart Merge, static override script-impact analysis, Steam Workshop metadata signals, disabled-mod risk scoring and What-If simulation, collection diffing, MO2-style collapsible section separators, a resolved Game Encyclopedia catalog, and an interactive Tech Tree Whiteboard (adapted from Codex: Stellaris by ozzifan, MIT).</p>
+        <ul>
+          <li>Deterministic 3-way/2-way field-level Clausewitz Smart Merge with leading <code>@var</code> preamble preservation and collision detection</li>
+          <li>Static Override Script-Impact Analyzer (<code>broken_reference</code>, <code>dropped_producer</code>, <code>overridden_dependency</code>, <code>missing_reference</code>) with evidence-bound ignores and Tier-1/Tier-2 conflict jumps</li>
+          <li>Steam Workshop metadata signals: delisted item detection, author deprecation warnings, and description/title version confirmations</li>
+          <li>Disabled-mod risk scorecard, strictly read-only What-If load-order simulator, and guarded Flip Order preview on Tier-1 file conflicts</li>
+          <li>Side-by-side collection diff &amp; staging builder and MO2-style collapsible custom section separators</li>
+          <li>Resolved Game Encyclopedia (Catalog) and interactive Tech Tree Whiteboard with cycle-guarded prerequisite rewiring, inline SVG Bezier connectors, and validate-before-write patch saving</li>
+          <li>Transitive <code>@var</code> closure, 3-tier fuzzy <code>.mod</code> dependency matching with Tarjan cycle detection and minimal-movement sorting, <code>vanilla_wins</code> FIOS warnings, permanent <code>.orig</code> backups, and running Stellaris/Launcher save guard</li>
+          <li>Stubs <code>game_kill</code> in the <code>dmctl</code> MCP unit test so running <code>cargo test</code> never terminates a live Stellaris session</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.2.5" date="2026-12-16">
       <description>
         <p>Adds OpenAI Responses API support for OpenAI-compatible AI providers and improves patch validation and packaging error reporting.</p>
