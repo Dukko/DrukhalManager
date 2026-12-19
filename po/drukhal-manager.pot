@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:54+0000\n"
+"POT-Creation-Date: 2026-12-19 17:58+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7937,7 +7937,7 @@ msgstr ""
 msgid "Cycle detected: {path}"
 msgstr ""
 
-#: src/tech_whiteboard_view.rs src/tech_whiteboard_view.rs
+#: src/tech_whiteboard_view.rs
 msgid "{id}: {error}"
 msgstr ""
 
