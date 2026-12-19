@@ -209,6 +209,8 @@ LANG=de_DE.UTF-8 cargo run
 
 DrukhalManager is a fork of [Irony Mod Manager](https://github.com/bcssov/IronyModManager) by Mario (bcssov), and wouldn't exist without it. Irony already ships a native Linux build with Proton support; DrukhalManager is a Rust alternative focused on AI-assisted merging and QoL features I personally wanted. Irony's design and behaviour are the reference for this rewrite: its conflict solver, override rules, collections, load order checks and descriptor handling are the models for DrukhalManager's, and code ported from it is marked at the top of the relevant source files. Thank you, Mario.
 
+Several algorithms and features (field-level 3-way/2-way Smart Merge, override script-impact analysis, Steam Workshop metadata signals, disabled-mod risk scoring and What-If simulation, fuzzy dependency matching and minimal-movement sorting, transitive `@var` resolution, silent vanilla-wins FIOS detection, collection diffing, collapsible section separators, permanent `.orig` backups, process guard, Encyclopedia catalog, and Tech Tree Whiteboard) are adapted from [Codex: Stellaris](https://github.com/ozzifan/codex-stellaris) by ozzifan (MIT License, copyright 2026 Stellaris Codex Contributors). Thank you, ozzifan.
+
 ### Built with AI assistance
 
 Most of DrukhalManager's code was written by Claude (Anthropic's AI model) working as a coding assistant: I chose what to build, reviewed it, and tested it with my own mods. Commits written with it are marked `Co-Authored-By: Claude`. AI merging is a separate feature that uses whichever provider you pick in Preferences.
