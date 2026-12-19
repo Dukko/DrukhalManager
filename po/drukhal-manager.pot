@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:44+0000\n"
+"POT-Creation-Date: 2026-12-19 17:46+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1266,7 +1266,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1596,6 +1596,18 @@ msgstr ""
 
 #: src/collections_view.rs
 msgid "The move failed"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Need at least two collections to compare."
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs
+msgid "{name} (merged)"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Updated “{name}”."
 msgstr ""
 
 #: src/collections_view.rs
@@ -1992,6 +2004,98 @@ msgstr ""
 msgid "Updated on the Workshop"
 msgstr ""
 
+#: src/collections_view.rs
+msgid "+{count} only in left"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "-{count} only in right"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{count} moved"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "{count} unchanged"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Stage All Missing →"
+msgstr ""
+
+#: src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/health_view.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
+msgid "Undo"
+msgstr ""
+
+#: src/collections_view.rs src/mod_details.rs
+msgid "Reset"
+msgstr ""
+
+#: src/collections_view.rs src/conflicts_view.rs src/script_check_view.rs src/whatif_view.rs
+msgid "All"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Only in left"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Only in right"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Moved"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Left"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Stage →"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Right"
+msgstr ""
+
+#: src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/health_view.rs src/housekeeping_view.rs src/whatif_view.rs
+msgid "Remove"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Align →"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Both collections match."
+msgstr ""
+
+#: src/collections_view.rs
+msgid "New collection name"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Create & Switch"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Update Target"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Source (left)"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Target (right)"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Compare Collections"
+msgstr ""
+
 #: src/collections_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/main.rs
 msgid "Save"
 msgstr ""
@@ -2034,6 +2138,10 @@ msgstr ""
 
 #: src/collections_view.rs src/updates_view.rs
 msgid "New"
+msgstr ""
+
+#: src/collections_view.rs
+msgid "Compare…"
 msgstr ""
 
 #: src/collections_view.rs
@@ -2144,10 +2252,6 @@ msgstr ""
 
 #: src/collections_view.rs
 msgid "Open on the Steam Workshop to subscribe"
-msgstr ""
-
-#: src/collections_view.rs src/conflicts_view/views.rs src/health_view.rs src/housekeeping_view.rs src/whatif_view.rs
-msgid "Remove"
 msgstr ""
 
 #: src/collections_view.rs
@@ -2345,10 +2449,6 @@ msgid "{count} patch for your enabled mods has not been updated within {weeks}"
 msgid_plural "{count} patches for your enabled mods have not been updated within {weeks}"
 msgstr[0] ""
 msgstr[1] ""
-
-#: src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/health_view.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
-msgid "Undo"
-msgstr ""
 
 #: src/compat_patch_view.rs
 msgid "Show {count} Dismissed Item Again"
@@ -3456,10 +3556,6 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Somewhere, a Grand Admiral nods slowly at your load order."
-msgstr ""
-
-#: src/conflicts_view.rs src/script_check_view.rs src/whatif_view.rs
-msgid "All"
 msgstr ""
 
 #: src/conflicts_view.rs src/conflicts_view.rs
@@ -6101,10 +6197,6 @@ msgstr ""
 
 #: src/mod_details.rs
 msgid "Your name for it"
-msgstr ""
-
-#: src/mod_details.rs
-msgid "Reset"
 msgstr ""
 
 #: src/mod_details.rs

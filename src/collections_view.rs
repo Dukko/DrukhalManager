@@ -23,7 +23,7 @@ use iced::{Background, Color, Element, Fill, Length, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{DISPLAY, MONO, c, chip, field, filled_chip, ghost, icon, icons, outlined, pill, segment, surface};
+use crate::style::{DISPLAY, MONO, c, chip, field, filled_chip, filter_chip, ghost, icon, icons, outlined, pill, segment, surface};
 
 /// How many mods and files a comparison lists before summarising the rest.
 const ROWS: usize = 60;
@@ -132,6 +132,14 @@ struct Request {
     build: Option<Build>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompareFilter {
+    All,
+    OnlyLeft,
+    OnlyRight,
+    Moved,
+}
+
 enum Sheet {
     Name {
         title: String,
@@ -175,6 +183,15 @@ enum Sheet {
     /// The frozen mods Steam has newer versions of, by name.
     FrozenUpdates {
         names: Vec<String>,
+    },
+    /// Side-by-side comparison and staging builder between two collections.
+    Compare {
+        left: String,
+        right: String,
+        staged: Vec<String>,
+        undo_stack: Vec<Vec<String>>,
+        filter: CompareFilter,
+        new_name: String,
     },
 }
 
@@ -220,6 +237,19 @@ pub enum Message {
     Import,
     Export,
     Multiplayer,
+    Compare,
+    CompareLeft(String),
+    CompareRight(String),
+    CompareFilter(CompareFilter),
+    CompareStage(String),
+    CompareAlign(String),
+    CompareRemove(String),
+    CompareStageAllMissing,
+    CompareUndo,
+    CompareReset,
+    CompareNewName(String),
+    CompareUpdateTarget,
+    CompareCreateSwitch,
     /// The name typed in the New/Duplicate/Rename sheet.
     NameEdited(String),
     NameConfirmed,
@@ -518,6 +548,139 @@ impl State {
                     result: None,
                     theirs: name,
                 });
+            }
+            Message::Compare => {
+                if library.collections.list.len() < 2 {
+                    return (Task::none(), Some((t!("Need at least two collections to compare."), true)));
+                }
+                let right = library.collections.active.clone();
+                let left = library
+                    .collections
+                    .list
+                    .iter()
+                    .find(|c| c.name != right)
+                    .map(|c| c.name.clone())
+                    .unwrap_or_else(|| right.clone());
+                let staged = library.collections.get(&right).map(|c| c.mods.clone()).unwrap_or_default();
+                let new_name = library.collections.unique_name(&tf!("{name} (merged)", name = right.as_str()));
+                self.sheet = Some(Sheet::Compare {
+                    left,
+                    right,
+                    staged,
+                    undo_stack: Vec::new(),
+                    filter: CompareFilter::All,
+                    new_name,
+                });
+            }
+            Message::CompareLeft(name) => {
+                if let Some(Sheet::Compare { left, .. }) = &mut self.sheet {
+                    *left = name;
+                }
+            }
+            Message::CompareRight(name) => {
+                if let Some(Sheet::Compare {
+                    right,
+                    staged,
+                    undo_stack,
+                    new_name,
+                    ..
+                }) = &mut self.sheet
+                {
+                    *right = name.clone();
+                    *staged = library.collections.get(&name).map(|c| c.mods.clone()).unwrap_or_default();
+                    undo_stack.clear();
+                    *new_name = library.collections.unique_name(&tf!("{name} (merged)", name = name));
+                }
+            }
+            Message::CompareFilter(f) => {
+                if let Some(Sheet::Compare { filter, .. }) = &mut self.sheet {
+                    *filter = f;
+                }
+            }
+            Message::CompareStage(id) => {
+                if let Some(Sheet::Compare { left, staged, undo_stack, .. }) = &mut self.sheet
+                    && let Some(src) = library.collections.get(left)
+                {
+                    undo_stack.push(staged.clone());
+                    collections::stage_missing(staged, &src.mods, &id);
+                }
+            }
+            Message::CompareAlign(id) => {
+                if let Some(Sheet::Compare { left, staged, undo_stack, .. }) = &mut self.sheet
+                    && let Some(src) = library.collections.get(left)
+                {
+                    undo_stack.push(staged.clone());
+                    collections::align_mod(staged, &src.mods, &id);
+                }
+            }
+            Message::CompareRemove(id) => {
+                if let Some(Sheet::Compare { staged, undo_stack, .. }) = &mut self.sheet {
+                    undo_stack.push(staged.clone());
+                    staged.retain(|m| m != &id);
+                }
+            }
+            Message::CompareStageAllMissing => {
+                if let Some(Sheet::Compare { left, staged, undo_stack, .. }) = &mut self.sheet
+                    && let Some(src) = library.collections.get(left)
+                {
+                    let missing: Vec<String> = src.mods.iter().filter(|id| !patch::is_patch(id) && !staged.contains(id)).cloned().collect();
+                    if !missing.is_empty() {
+                        undo_stack.push(staged.clone());
+                        for id in missing {
+                            collections::stage_missing(staged, &src.mods, &id);
+                        }
+                    }
+                }
+            }
+            Message::CompareUndo => {
+                if let Some(Sheet::Compare { staged, undo_stack, .. }) = &mut self.sheet
+                    && let Some(prev) = undo_stack.pop()
+                {
+                    *staged = prev;
+                }
+            }
+            Message::CompareReset => {
+                if let Some(Sheet::Compare { right, staged, undo_stack, .. }) = &mut self.sheet {
+                    undo_stack.clear();
+                    *staged = library.collections.get(right).map(|c| c.mods.clone()).unwrap_or_default();
+                }
+            }
+            Message::CompareNewName(name) => {
+                if let Some(Sheet::Compare { new_name, .. }) = &mut self.sheet {
+                    *new_name = name;
+                }
+            }
+            Message::CompareUpdateTarget => {
+                if let Some(Sheet::Compare { right, staged, .. }) = self.sheet.take() {
+                    if right == library.collections.active {
+                        let _ = library.state.set_enabled_ids(&staged);
+                        library.state.pin_patch();
+                        library.recheck();
+                        notice = Some(match library.save() {
+                            Ok(msg) => (msg, false),
+                            Err(e) => (e, true),
+                        });
+                    } else {
+                        if let Some(target) = library.collections.get_mut(&right) {
+                            target.mods = staged;
+                        }
+                        notice = Some(match library.save_collections() {
+                            Ok(()) => (tf!("Updated “{name}”.", name = right), false),
+                            Err(e) => (e, true),
+                        });
+                    }
+                }
+            }
+            Message::CompareCreateSwitch => {
+                if let Some(Sheet::Compare { staged, new_name, .. }) = self.sheet.take() {
+                    let created = library.collections.add(&new_name, staged);
+                    let save_res = library.save_collections();
+                    if let Err(e) = save_res {
+                        notice = Some((e, true));
+                    } else {
+                        notice = done(library.switch_collection(&created));
+                    }
+                }
             }
             Message::NameEdited(value) => {
                 if let Some(Sheet::Name { value: field, .. }) = &mut self.sheet {
@@ -1465,6 +1628,17 @@ impl State {
 
     pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
         let sheet = self.sheet.as_ref()?;
+        if let Sheet::Compare {
+            left,
+            right,
+            staged,
+            undo_stack,
+            filter,
+            new_name,
+        } = sheet
+        {
+            return Some(self.compare_overlay(library, p, left, right, staged, undo_stack, *filter, new_name));
+        }
         let (title, body): (String, Element<'a, Message>) = match sheet {
             Sheet::Name { title, value, .. } => {
                 let label = text(t!("Name")).size(12).color(c(p.muted));
@@ -1660,8 +1834,233 @@ impl State {
                 );
                 (t!("Updated on the Workshop"), text(body).size(14).into())
             }
+            Sheet::Compare { .. } => unreachable!(),
         };
         Some(dialog_sheet(p, title, body, self.sheet_actions(p)))
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn compare_overlay<'a>(
+        &'a self,
+        library: &'a Library,
+        p: &'a Palette,
+        left_name: &'a str,
+        right_name: &'a str,
+        staged: &'a [String],
+        undo_stack: &'a [Vec<String>],
+        filter: CompareFilter,
+        new_name: &'a str,
+    ) -> Element<'a, Message> {
+        let left_col = library
+            .collections
+            .get(left_name)
+            .cloned()
+            .unwrap_or_else(|| Collection::new(left_name, Vec::new()));
+        let right_base = library.collections.get(right_name);
+        let mut staged_col = Collection::new(right_name, staged.to_vec());
+        if let Some(base) = right_base {
+            staged_col.names = base.names.clone();
+        }
+        let d = collections::diff(&left_col, &staged_col, &library.state.mods);
+
+        let left_picker = row(library.collections.list.iter().map(|col| {
+            let active = col.name == left_name;
+            button(text(col.name.clone()).size(12))
+                .padding([5, 10])
+                .on_press(Message::CompareLeft(col.name.clone()))
+                .style(move |_, s| filter_chip(p, active, s))
+                .into()
+        }))
+        .spacing(4)
+        .wrap();
+        let right_picker = row(library.collections.list.iter().map(|col| {
+            let active = col.name == right_name;
+            button(text(col.name.clone()).size(12))
+                .padding([5, 10])
+                .on_press(Message::CompareRight(col.name.clone()))
+                .style(move |_, s| filter_chip(p, active, s))
+                .into()
+        }))
+        .spacing(4)
+        .wrap();
+
+        let summary = row![
+            chip(tf!("+{count} only in left", count = d.only_left.len()), p.accent),
+            chip(tf!("-{count} only in right", count = d.only_right.len()), p.warning),
+            chip(tf!("{count} moved", count = d.moved.len()), p.muted),
+            chip(tf!("{count} unchanged", count = d.same_position), p.success),
+            space().width(Fill),
+            button(text(t!("Stage All Missing →")).size(12))
+                .padding([5, 10])
+                .on_press_maybe((!d.only_left.is_empty()).then_some(Message::CompareStageAllMissing))
+                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            button(text(t!("Undo")).size(12))
+                .padding([5, 10])
+                .on_press_maybe((!undo_stack.is_empty()).then_some(Message::CompareUndo))
+                .style(move |_, s| ghost(p.on_window, s)),
+            button(text(t!("Reset")).size(12))
+                .padding([5, 10])
+                .on_press(Message::CompareReset)
+                .style(move |_, s| ghost(p.muted, s)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center);
+
+        let filters = row![
+            button(text(t!("All")).size(12))
+                .padding([4, 10])
+                .on_press(Message::CompareFilter(CompareFilter::All))
+                .style(move |_, s| filter_chip(p, filter == CompareFilter::All, s)),
+            button(text(t!("Only in left")).size(12))
+                .padding([4, 10])
+                .on_press(Message::CompareFilter(CompareFilter::OnlyLeft))
+                .style(move |_, s| filter_chip(p, filter == CompareFilter::OnlyLeft, s)),
+            button(text(t!("Only in right")).size(12))
+                .padding([4, 10])
+                .on_press(Message::CompareFilter(CompareFilter::OnlyRight))
+                .style(move |_, s| filter_chip(p, filter == CompareFilter::OnlyRight, s)),
+            button(text(t!("Moved")).size(12))
+                .padding([4, 10])
+                .on_press(Message::CompareFilter(CompareFilter::Moved))
+                .style(move |_, s| filter_chip(p, filter == CompareFilter::Moved, s)),
+        ]
+        .spacing(6);
+
+        let mut rows = column![].spacing(5);
+        if matches!(filter, CompareFilter::All | CompareFilter::OnlyLeft) {
+            for item in &d.only_left {
+                rows = rows.push(
+                    container(
+                        row![
+                            chip(t!("Left"), p.accent),
+                            text(item.name.clone()).size(13).width(Fill),
+                            text(format!("#{}", item.index + 1)).font(MONO).size(11).color(c(p.muted)),
+                            button(text(t!("Stage →")).size(12))
+                                .padding([4, 10])
+                                .on_press(Message::CompareStage(item.id.clone()))
+                                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    )
+                    .padding([6, 10])
+                    .width(Fill)
+                    .style(move |_| surface(p.container_high, p.on_window, 10.0)),
+                );
+            }
+        }
+        if matches!(filter, CompareFilter::All | CompareFilter::OnlyRight) {
+            for item in &d.only_right {
+                rows = rows.push(
+                    container(
+                        row![
+                            chip(t!("Right"), p.warning),
+                            text(item.name.clone()).size(13).width(Fill),
+                            text(format!("#{}", item.index + 1)).font(MONO).size(11).color(c(p.muted)),
+                            button(text(t!("Remove")).size(12))
+                                .padding([4, 10])
+                                .on_press(Message::CompareRemove(item.id.clone()))
+                                .style(move |_, s| ghost(p.error, s)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    )
+                    .padding([6, 10])
+                    .width(Fill)
+                    .style(move |_| surface(p.container_high, p.on_window, 10.0)),
+                );
+            }
+        }
+        if matches!(filter, CompareFilter::All | CompareFilter::Moved) {
+            for item in &d.moved {
+                rows = rows.push(
+                    container(
+                        row![
+                            chip(format!("{:+}", item.delta), p.muted),
+                            text(item.name.clone()).size(13).width(Fill),
+                            text(format!("#{} → #{}", item.left_index + 1, item.right_index + 1))
+                                .font(MONO)
+                                .size(11)
+                                .color(c(p.muted)),
+                            button(text(t!("Align →")).size(12))
+                                .padding([4, 10])
+                                .on_press(Message::CompareAlign(item.id.clone()))
+                                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    )
+                    .padding([6, 10])
+                    .width(Fill)
+                    .style(move |_| surface(p.container_high, p.on_window, 10.0)),
+                );
+            }
+        }
+        if d.only_left.is_empty() && d.only_right.is_empty() && d.moved.is_empty() {
+            rows = rows.push(text(t!("Both collections match.")).size(13).color(c(p.muted)));
+        }
+
+        let footer = row![
+            text_input(&t!("New collection name"), new_name)
+                .on_input(Message::CompareNewName)
+                .padding([8, 12])
+                .width(240)
+                .style(move |_, _| field(p, 10.0, false)),
+            button(text(t!("Create & Switch")).size(13))
+                .padding([8, 14])
+                .on_press_maybe((!new_name.trim().is_empty()).then_some(Message::CompareCreateSwitch))
+                .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            space().width(Fill),
+            button(text(t!("Cancel")).size(13))
+                .padding([8, 14])
+                .on_press(Message::Close)
+                .style(move |_, s| ghost(p.on_window, s)),
+            button(text(t!("Update Target")).size(13).color(c(p.on_accent)))
+                .padding([8, 16])
+                .on_press(Message::CompareUpdateTarget)
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+
+        let body = column![
+            row![
+                column![text(t!("Source (left)")).size(11).color(c(p.muted)), left_picker]
+                    .spacing(4)
+                    .width(Fill),
+                column![text(t!("Target (right)")).size(11).color(c(p.muted)), right_picker]
+                    .spacing(4)
+                    .width(Fill),
+            ]
+            .spacing(12),
+            summary,
+            filters,
+            scrollable(rows).height(Fill),
+            footer,
+        ]
+        .spacing(10)
+        .height(Fill);
+
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(move |_| container::Style {
+            background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+            ..container::Style::default()
+        }))
+        .on_press(Message::Close);
+
+        let card = container(column![text(t!("Compare Collections")).size(20), body].spacing(12))
+            .width(920)
+            .height(660)
+            .padding(24)
+            .style(move |_| container::Style {
+                shadow: Shadow {
+                    color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                    offset: Vector::new(0.0, 12.0),
+                    blur_radius: 36.0,
+                },
+                ..surface(p.container, p.on_window, 24.0)
+            });
+
+        stack![scrim, container(opaque(card)).center(Fill)].into()
     }
 
     /// The buttons at the bottom of the sheet.
@@ -1755,7 +2154,7 @@ impl State {
             ]
             .spacing(8)
             .into(),
-            None => space().into(),
+            Some(Sheet::Compare { .. }) | None => space().into(),
         }
     }
 
@@ -1779,6 +2178,7 @@ impl State {
             text(t!("Collections")).size(20),
             space().width(Fill),
             action(t!("New"), icons::ADD, Message::New, false),
+            (library.collections.list.len() >= 2).then(|| action(t!("Compare…"), icons::LIST, Message::Compare, false)),
             action(t!("Import"), icons::FOLDER, Message::Import, false),
             action(t!("Export"), icons::LINK, Message::Export, false),
             action(t!("Multiplayer"), icons::SWAP, Message::Multiplayer, false),

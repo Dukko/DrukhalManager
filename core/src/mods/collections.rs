@@ -3,6 +3,10 @@
 //! (MIT, © 2020 Mario, https://github.com/bcssov/IronyModManager), they can be
 //! exported to a file to share and imported from one, with mods matched by
 //! Steam id so the file works on other machines.
+//! Side-by-side collection diffing and staging helpers are adapted from
+//! Codex: Stellaris `playsets/diff.py`
+//! (MIT, © 2026 Stellaris Codex Contributors / ozzifan,
+//! https://github.com/ozzifan/codex-stellaris).
 
 use std::collections::{BTreeMap, HashSet};
 use std::io;
@@ -127,6 +131,129 @@ impl Collection {
         let known: HashSet<&str> = installed.iter().map(|m| m.id.as_str()).collect();
         self.mods.iter().filter(|id| known.contains(id.as_str())).cloned().collect()
     }
+}
+
+/// A mod present only on one side of a [`CollectionDiff`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiffMod {
+    pub id: String,
+    pub name: String,
+    pub steam_id: Option<u64>,
+    pub index: usize,
+}
+
+/// A mod present in both collections at different load positions.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MovedMod {
+    pub id: String,
+    pub name: String,
+    pub left_index: usize,
+    pub right_index: usize,
+    pub delta: isize,
+}
+
+/// Side-by-side comparison of two collections (ignoring merged patch mods).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CollectionDiff {
+    pub only_left: Vec<DiffMod>,
+    pub only_right: Vec<DiffMod>,
+    pub moved: Vec<MovedMod>,
+    pub same_position: usize,
+}
+
+fn mod_label(id: &str, left: &Collection, right: &Collection, installed: &[Mod]) -> String {
+    installed
+        .iter()
+        .find(|m| m.id == id)
+        .map(|m| m.descriptor.name.trim())
+        .filter(|n| !n.is_empty())
+        .or_else(|| left.names.get(id).map(String::as_str))
+        .or_else(|| right.names.get(id).map(String::as_str))
+        .unwrap_or(id)
+        .to_owned()
+}
+
+/// Compares `left` and `right` load orders, ignoring DrukhalManager patch mods.
+pub fn diff(left: &Collection, right: &Collection, installed: &[Mod]) -> CollectionDiff {
+    let left_mods: Vec<&str> = left.mods.iter().map(String::as_str).filter(|id| !patch::is_patch(id)).collect();
+    let right_mods: Vec<&str> = right.mods.iter().map(String::as_str).filter(|id| !patch::is_patch(id)).collect();
+    let left_pos: std::collections::HashMap<&str, usize> = left_mods.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+    let right_pos: std::collections::HashMap<&str, usize> = right_mods.iter().enumerate().map(|(i, &id)| (id, i)).collect();
+
+    let mut only_left = Vec::new();
+    for (idx, &id) in left_mods.iter().enumerate() {
+        if !right_pos.contains_key(id) {
+            only_left.push(DiffMod {
+                id: id.to_owned(),
+                name: mod_label(id, left, right, installed),
+                steam_id: steam_id_of(id),
+                index: idx,
+            });
+        }
+    }
+
+    let mut only_right = Vec::new();
+    let mut moved = Vec::new();
+    let mut same_position = 0usize;
+    for (r_idx, &id) in right_mods.iter().enumerate() {
+        match left_pos.get(id).copied() {
+            None => only_right.push(DiffMod {
+                id: id.to_owned(),
+                name: mod_label(id, left, right, installed),
+                steam_id: steam_id_of(id),
+                index: r_idx,
+            }),
+            Some(l_idx) if l_idx == r_idx => same_position += 1,
+            Some(l_idx) => moved.push(MovedMod {
+                id: id.to_owned(),
+                name: mod_label(id, left, right, installed),
+                left_index: l_idx,
+                right_index: r_idx,
+                delta: r_idx as isize - l_idx as isize,
+            }),
+        }
+    }
+
+    CollectionDiff {
+        only_left,
+        only_right,
+        moved,
+        same_position,
+    }
+}
+
+/// Inserts `mod_id` from `source` into `target` near its nearest shared neighbor
+/// in `source`. No-op if `mod_id` is already present or is a patch mod.
+pub fn stage_missing(target: &mut Vec<String>, source: &[String], mod_id: &str) {
+    if patch::is_patch(mod_id) || target.iter().any(|id| id == mod_id) {
+        return;
+    }
+    let Some(src_pos) = source.iter().position(|id| id == mod_id) else {
+        target.push(mod_id.to_owned());
+        return;
+    };
+    if let Some(insert_at) = source[..src_pos]
+        .iter()
+        .rev()
+        .find_map(|prev| target.iter().position(|t| t == prev).map(|p| p + 1))
+    {
+        target.insert(insert_at.min(target.len()), mod_id.to_owned());
+    } else if let Some(insert_at) = source[src_pos + 1..].iter().find_map(|next| target.iter().position(|t| t == next)) {
+        target.insert(insert_at, mod_id.to_owned());
+    } else {
+        target.push(mod_id.to_owned());
+    }
+}
+
+/// Moves an existing `mod_id` in `target` to match its relative position among
+/// shared mods in `source`.
+pub fn align_mod(target: &mut Vec<String>, source: &[String], mod_id: &str) {
+    if patch::is_patch(mod_id) {
+        return;
+    }
+    let Some(cur) = target.iter().position(|id| id == mod_id) else { return };
+    target.remove(cur);
+    stage_missing(target, source, mod_id);
 }
 
 /// The Workshop id in a descriptor id like `mod/ugc_123.mod`, as Steam and
@@ -1081,5 +1208,35 @@ mod tests {
         // Rejects other games and Drukhal's own Shared format.
         assert!(from_irony_json(r#"{"Game":"HeartsOfIronIV","Name":"HOI","Mods":["mod/a.mod"]}"#).is_none());
         assert!(from_irony_json(r#"{"format":1,"name":"Drukhal","mods":[]}"#).is_none());
+    }
+
+    #[test]
+    fn diffs_collections_and_stages_or_aligns_mods() {
+        let left = Collection::new(
+            "Left",
+            vec!["mod/a.mod".into(), "mod/b.mod".into(), "mod/c.mod".into(), "mod/drukhal_patch_left.mod".into()],
+        );
+        let right = Collection::new(
+            "Right",
+            vec!["mod/c.mod".into(), "mod/a.mod".into(), "mod/d.mod".into(), "mod/drukhal_patch_right.mod".into()],
+        );
+        let d = diff(&left, &right, &[]);
+        assert_eq!(d.only_left.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["mod/b.mod"]);
+        assert_eq!(d.only_right.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), vec!["mod/d.mod"]);
+        assert_eq!(d.moved.len(), 2);
+        assert_eq!(d.same_position, 0);
+
+        // Staging missing `mod/b.mod` places it after shared neighbor `mod/a.mod`.
+        let mut staged = vec!["mod/c.mod".to_owned(), "mod/a.mod".to_owned(), "mod/d.mod".to_owned()];
+        let src = vec!["mod/a.mod".to_owned(), "mod/b.mod".to_owned(), "mod/c.mod".to_owned()];
+        stage_missing(&mut staged, &src, "mod/b.mod");
+        assert_eq!(staged, vec!["mod/c.mod", "mod/a.mod", "mod/b.mod", "mod/d.mod"]);
+        // Idempotent when called again.
+        stage_missing(&mut staged, &src, "mod/b.mod");
+        assert_eq!(staged.len(), 4);
+
+        // Aligning `mod/c.mod` moves it after `mod/b.mod` to match `src`.
+        align_mod(&mut staged, &src, "mod/c.mod");
+        assert_eq!(staged, vec!["mod/a.mod", "mod/b.mod", "mod/c.mod", "mod/d.mod"]);
     }
 }
