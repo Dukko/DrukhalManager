@@ -421,6 +421,60 @@ fn is_script_path(path: &str) -> bool {
     [".txt", ".gui", ".gfx"].iter().any(|ext| lower.ends_with(ext))
 }
 
+fn prepare_vanilla_fios_fix(
+    library: &Library,
+    analysis: &Analysis,
+    item: &drukhal_core::merge::vanilla_fios::VanillaWinsFios,
+) -> Result<(String, Vec<Print>), String> {
+    use drukhal_core::merge::{source, validate};
+    let mod_root = analysis
+        .roots
+        .get(item.mod_position)
+        .and_then(|r| r.as_deref())
+        .ok_or_else(|| tf!("Could not read “{mod_name}” from disk", mod_name = item.mod_name.as_str()))?;
+    let mod_path = source::contained(mod_root, &item.mod_file).ok_or_else(|| tf!("Unsafe mod file path: {file}", file = item.mod_file.as_str()))?;
+    let mod_bytes = std::fs::read(&mod_path).map_err(|e| {
+        tf!(
+            "Could not read {file} from “{mod_name}”: {error}",
+            file = item.mod_file.as_str(),
+            mod_name = item.mod_name.as_str(),
+            error = e
+        )
+    })?;
+    let mod_src = String::from_utf8_lossy(&mod_bytes);
+    let mod_text = source::extract(&item.category, &item.key, mod_src.trim_start_matches('\u{feff}')).ok_or_else(|| {
+        tf!(
+            "Could not find {category}/{key} in {file}",
+            category = item.category.as_str(),
+            key = item.key.as_str(),
+            file = item.mod_file.as_str()
+        )
+    })?;
+
+    let mut prints = Vec::with_capacity(2);
+    if let Some(game_dir) = library.game_dir()
+        && let Some(vanilla_path) = source::contained(&game_dir, &item.vanilla_file)
+        && let Ok(vanilla_bytes) = std::fs::read(&vanilla_path)
+    {
+        let vanilla_src = String::from_utf8_lossy(&vanilla_bytes);
+        if let Some(vanilla_text) = source::extract(&item.category, &item.key, vanilla_src.trim_start_matches('\u{feff}')) {
+            prints.push(Print::new(patch::VANILLA, "Vanilla", &item.vanilla_file, &vanilla_text));
+        }
+    }
+    prints.push(Print::new(&item.mod_id, &item.mod_name, &item.mod_file, &mod_text));
+
+    let checked = validate::validate_object_since(&item.category, &item.key, &mod_text, None, &[], &[], None);
+    if let Some(err) = checked.error_summary() {
+        return Err(tf!(
+            "Cannot save {category}/{key}: {error}",
+            category = item.category.as_str(),
+            key = item.key.as_str(),
+            error = err
+        ));
+    }
+    Ok((checked.normalized, prints))
+}
+
 /// What a right-click menu was opened for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MenuKind {
@@ -715,6 +769,7 @@ pub struct State {
     vanilla_editor: code_editor::Content,
     smart_merge: Option<SmartMergeSheet>,
     flip_order: Option<FlipOrderSheet>,
+    vanilla_fios_open: bool,
     merging_simple: bool,
     /// A Merge All with AI is open or running; only one at a time.
     merge_all_busy: bool,
@@ -935,6 +990,11 @@ pub enum Message {
     FlipOrderDone(u64, Option<drukhal_core::merge::whatif::WhatIfReport>),
     ApplyFlipOrder,
     CloseFlipOrder,
+    OpenVanillaFios,
+    CloseVanillaFios,
+    FixVanillaFios(usize),
+    FixAllVanillaFios,
+    OpenVanillaFiosConflict(usize),
     /// Close whatever a tool has open over the page.
     CloseSheet,
 }
@@ -1030,6 +1090,7 @@ impl State {
             vanilla_editor: code_editor::Content::new(),
             smart_merge: None,
             flip_order: None,
+            vanilla_fios_open: false,
             merging_simple: false,
             merge_all_busy: false,
             catalog: crate::catalog_view::State::new(),
@@ -1079,6 +1140,12 @@ impl State {
         if self.stale(library) { self.scan(library) } else { self.load_tool(library) }
     }
 
+    /// Switches to the Queue view with the vanilla-wins FIOS inspector open.
+    pub fn open_vanilla_fios(&mut self, library: &mut Library) -> Task<Message> {
+        self.vanilla_fios_open = true;
+        self.open_view(library, View::Queue)
+    }
+
     /// Switches to the Patch view filtered to outdated merges.
     pub fn open_patch_outdated(&mut self, library: &mut Library) -> Task<Message> {
         self.patch_filter = PatchFilter::Outdated;
@@ -1115,6 +1182,7 @@ impl State {
             || self.inline_open.is_some()
             || self.smart_merge.is_some()
             || self.flip_order.is_some()
+            || self.vanilla_fios_open
             || self.patch_peek.is_some()
             || self.ignore_rules.has_sheet()
             || self.behind.has_sheet()
@@ -1192,6 +1260,9 @@ impl State {
                 self.mod_filter = surviving_filter(self.mod_filter.take(), &analysis.ids);
                 self.labels = describe(&analysis);
                 self.folder_menu = None;
+                if analysis.vanilla_fios.is_empty() {
+                    self.vanilla_fios_open = false;
+                }
                 self.analysis = Some(analysis);
                 self.rebuild(library);
                 self.behind.reset();
@@ -2223,10 +2294,111 @@ impl State {
                 self.flip_order = None;
                 Task::none()
             }
+            Message::OpenVanillaFios => {
+                self.vanilla_fios_open = true;
+                Task::none()
+            }
+            Message::CloseVanillaFios => {
+                self.vanilla_fios_open = false;
+                Task::none()
+            }
+            Message::OpenVanillaFiosConflict(obj_idx) => {
+                self.vanilla_fios_open = false;
+                return self.update(library, Message::Select(Item::Object(obj_idx)));
+            }
+            Message::FixVanillaFios(idx) => {
+                let Some(analysis) = self.analysis.clone() else {
+                    return (Task::none(), None);
+                };
+                let Some(item) = analysis.vanilla_fios.get(idx) else {
+                    return (Task::none(), None);
+                };
+                if library.merged(&item.category, &item.key) {
+                    notice = Some((tf!("{key} is already saved in the merged patch", key = item.key.as_str()), false));
+                } else {
+                    match prepare_vanilla_fios_fix(library, &analysis, item) {
+                        Ok((script, prints)) => match library.save_merge(&item.category, &item.key, &script, prints) {
+                            Ok(message) => {
+                                notice = Some((message, false));
+                                if !self.changed_ignored.is_empty() {
+                                    self.rebuild(library);
+                                }
+                            }
+                            Err(e) => {
+                                notice = Some((e, true));
+                            }
+                        },
+                        Err(e) => {
+                            notice = Some((e, true));
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::FixAllVanillaFios => {
+                let Some(analysis) = self.analysis.clone() else {
+                    return (Task::none(), None);
+                };
+                let pending: Vec<&drukhal_core::merge::vanilla_fios::VanillaWinsFios> =
+                    analysis.vanilla_fios.iter().filter(|item| !library.merged(&item.category, &item.key)).collect();
+                if pending.is_empty() {
+                    notice = Some((t!("All FIOS objects are already saved in the merged patch"), false));
+                    return (Task::none(), notice);
+                }
+                let mut ready = Vec::new();
+                let mut failed = Vec::new();
+                for item in pending {
+                    match prepare_vanilla_fios_fix(library, &analysis, item) {
+                        Ok((script, prints)) => ready.push((item.category.clone(), item.key.clone(), script, prints)),
+                        Err(e) => failed.push(e),
+                    }
+                }
+                if ready.is_empty() {
+                    notice = Some((failed[0].clone(), true));
+                    return (Task::none(), notice);
+                }
+                if let Err(e) = library.backup_patch("before fixing vanilla FIOS") {
+                    notice = Some((e, true));
+                    return (Task::none(), notice);
+                }
+                self.patch_undo_available = true;
+                let mut saved = 0usize;
+                for (category, key, script, prints) in ready {
+                    match library.save_merge(&category, &key, &script, prints) {
+                        Ok(_) => saved += 1,
+                        Err(e) => failed.push(e),
+                    }
+                }
+                if !self.changed_ignored.is_empty() && saved > 0 {
+                    self.rebuild(library);
+                }
+                notice = Some(if failed.is_empty() {
+                    (
+                        tnf!(
+                            "Saved {count} FIOS object to the merged patch",
+                            "Saved {count} FIOS objects to the merged patch",
+                            count = saved
+                        ),
+                        false,
+                    )
+                } else {
+                    (
+                        tf!(
+                            "Saved {saved} FIOS object(s) to the merged patch; {failed_count} failed ({first})",
+                            saved = saved,
+                            failed_count = failed.len(),
+                            first = failed[0].as_str()
+                        ),
+                        saved == 0,
+                    )
+                });
+                Task::none()
+            }
             Message::CloseSheet => {
                 self.patch_peek = None;
                 self.smart_merge = None;
                 self.flip_order = None;
+                self.vanilla_fios_open = false;
                 self.close_inline();
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();

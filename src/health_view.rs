@@ -52,6 +52,7 @@ pub enum Action {
     OpenScriptCheck,
     OpenLogs,
     OpenCrashHunt,
+    OpenVanillaFios,
     ScanConflicts,
 }
 
@@ -541,6 +542,10 @@ impl State {
                 ]
                 .spacing(3)
                 .width(Fill),
+                button(centered(text(t!("Inspect & Fix")).size(13).color(c(p.on_accent)), 34.0))
+                    .padding([0, 14])
+                    .on_press(Message::Act(Action::OpenVanillaFios))
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
                 button(centered(text(if self.vanilla_fios_open { t!("Hide ▴") } else { t!("Show ▾") }).size(13), 34.0))
                     .padding([0, 12])
                     .on_press(Message::ToggleVanillaFios)
@@ -556,16 +561,21 @@ impl State {
             for item in summary.vanilla_fios.iter().take(INITIAL_FINDING_LIMIT) {
                 list = list.push(
                     container(
-                        row![
-                            text(format!("{}/{}", item.category, item.key)).font(MONO).size(12).width(Fill),
-                            text(item.mod_name.as_str()).size(12).color(c(p.on_window)),
-                            text(tf!("{mod_file} > {vanilla}", mod_file = &item.mod_file, vanilla = &item.vanilla_file))
-                                .font(MONO)
-                                .size(11)
-                                .color(c(p.muted)),
+                        column![
+                            text(format!("{}/{}", item.category, item.key)).font(MONO).size(12),
+                            row![
+                                filled_chip(t!("Loses"), p.container.mix(p.warning, 0.22), p.warning),
+                                text(item.mod_name.as_str()).size(12).color(c(p.on_window)),
+                                text(item.mod_file.as_str()).font(MONO).size(11).color(c(p.muted)),
+                                filled_chip(t!("Wins"), p.container_high, p.muted),
+                                text(t!("Vanilla")).size(12).color(c(p.on_window)),
+                                text(item.vanilla_file.as_str()).font(MONO).size(11).color(c(p.muted)),
+                            ]
+                            .spacing(8)
+                            .align_y(iced::Center)
+                            .wrap(),
                         ]
-                        .spacing(10)
-                        .align_y(iced::Center),
+                        .spacing(6),
                     )
                     .padding([8, 12])
                     .width(Fill)

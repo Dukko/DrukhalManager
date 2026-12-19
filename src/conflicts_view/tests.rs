@@ -2148,3 +2148,129 @@ fn draft_origins_attribute_winner_other_mod_and_manual_edits() {
         ]
     );
 }
+
+#[test]
+fn vanilla_fios_sheet_opens_and_closes() {
+    let mut library = library_without_disk();
+    let mut state = State::new();
+    assert!(!state.has_sheet());
+
+    let _ = state.update(&mut library, Message::OpenVanillaFios);
+    assert!(state.vanilla_fios_open);
+    assert!(state.has_sheet());
+
+    let _ = state.update(&mut library, Message::CloseVanillaFios);
+    assert!(!state.vanilla_fios_open);
+    assert!(!state.has_sheet());
+
+    let _ = state.update(&mut library, Message::OpenVanillaFios);
+    assert!(state.has_sheet());
+    let _ = state.update(&mut library, Message::CloseSheet);
+    assert!(!state.vanilla_fios_open);
+    assert!(!state.has_sheet());
+}
+
+#[test]
+fn fix_vanilla_fios_validates_saves_sort_first_and_marks_single_source_override() {
+    let (root, mut library) = library_with_open_patch("vanilla-fios-fix");
+    let game = root.join("game");
+    let mod_late = root.join("mod_late");
+    write_test_mod(&game, &[("events/00_base.txt", b"namespace = v\ncountry_event = { id = v.1 }\n")]);
+    write_test_mod(
+        &mod_late,
+        &[("events/zz_late.txt", b"namespace = v\ncountry_event = { id = v.1 hide_window = yes }\n")],
+    );
+    library.game = Some(drukhal_core::paradox::game::GameInstall {
+        dir: game.clone(),
+        exe: game.join("stellaris"),
+        args: Vec::new(),
+        version: Some("v4.3.0".into()),
+        display_version: None,
+    });
+
+    let mut analysis = disk_analysis(&[("mod/late.mod", "Late Mod", mod_late.clone())]);
+    analysis.vanilla_fios = drukhal_core::merge::vanilla_fios::find(&analysis.report, &analysis.ids, &analysis.names, &game);
+    assert_eq!(analysis.vanilla_fios.len(), 1);
+
+    let mut state = State::new();
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(analysis), None));
+    let (_, notice) = state.update(&mut library, Message::FixVanillaFios(0));
+    assert!(notice.as_ref().is_some_and(|(_, is_err)| !is_err), "unexpected notice: {notice:?}");
+    assert!(library.merged("events", "v.1"));
+
+    let patch = library.patch.as_ref().unwrap();
+    let saved = patch.get("events", "v.1").expect("merge saved in patch");
+    assert_eq!(saved.file, "events/!!!!!!_drukhal_v.1.txt");
+    assert!(saved.prints.iter().any(|p| p.mod_id == patch::VANILLA && p.file == "events/00_base.txt"));
+    assert!(saved.prints.iter().any(|p| p.mod_id == "mod/late.mod" && p.file == "events/zz_late.txt"));
+
+    let patch_root = patch.target().root(&library.user_dir);
+    let ctx = patch::ValidationContext {
+        roots: Some([("mod/late.mod".to_owned(), mod_late), (patch::VANILLA.to_owned(), game)].into()),
+        load_order: Some(vec!["mod/late.mod".to_owned()]),
+        extra_definitions: None,
+    };
+    let report = patch::validate_dir_with_context(&patch_root, &ctx).unwrap();
+    assert!(!report.has_structural_errors(), "unexpected structural errors: {report:?}");
+    assert!(report.stale_prints.is_empty(), "unexpected stale prints: {:?}", report.stale_prints);
+    assert!(report.redundant_merges.is_empty(), "unexpected redundant merges: {:?}", report.redundant_merges);
+    assert!(
+        report.findings.iter().any(|f| f.kind == patch::FindingKind::SingleSourceOverride),
+        "expected SingleSourceOverride finding, got: {:?}",
+        report.findings
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn fix_all_vanilla_fios_saves_multiple_and_skips_already_merged() {
+    let (root, mut library) = library_with_open_patch("vanilla-fios-fix-all");
+    let game = root.join("game");
+    let mod_late = root.join("mod_late");
+    write_test_mod(
+        &game,
+        &[(
+            "events/00_base.txt",
+            b"namespace = v\ncountry_event = { id = v.1 }\ncountry_event = { id = v.2 }\ncountry_event = { id = v.3 }\n",
+        )],
+    );
+    write_test_mod(
+        &mod_late,
+        &[(
+            "events/zz_late.txt",
+            b"namespace = v\ncountry_event = { id = v.1 hide_window = yes }\ncountry_event = { id = v.2 hide_window = yes }\ncountry_event = { id = v.3 hide_window = yes }\n",
+        )],
+    );
+    library.game = Some(drukhal_core::paradox::game::GameInstall {
+        dir: game.clone(),
+        exe: game.join("stellaris"),
+        args: Vec::new(),
+        version: Some("v4.3.0".into()),
+        display_version: None,
+    });
+
+    // Pre-save v.1 with distinct content so FixAll must skip it rather than overwrite it.
+    let pre_saved = "country_event = { id = v.1 is_triggered_only = yes }";
+    library.save_merge("events", "v.1", pre_saved, Vec::new()).unwrap();
+
+    let mut analysis = disk_analysis(&[("mod/late.mod", "Late Mod", mod_late)]);
+    analysis.vanilla_fios = drukhal_core::merge::vanilla_fios::find(&analysis.report, &analysis.ids, &analysis.names, &game);
+    assert_eq!(analysis.vanilla_fios.len(), 3);
+
+    let mut state = State::new();
+    let _ = state.update(&mut library, Message::Scanned(Arc::new(analysis), None));
+    let (_, notice) = state.update(&mut library, Message::FixAllVanillaFios);
+    assert!(
+        notice.as_ref().is_some_and(|(msg, is_err)| !is_err && msg.contains('2')),
+        "unexpected notice: {notice:?}"
+    );
+    assert!(state.patch_undo_available);
+    assert!(library.merged("events", "v.1"));
+    assert!(library.merged("events", "v.2"));
+    assert!(library.merged("events", "v.3"));
+    let patch = library.patch.as_ref().unwrap();
+    assert_eq!(patch.get("events", "v.1").unwrap().script, pre_saved);
+    assert_eq!(patch.get("events", "v.2").unwrap().file, "events/!!!!!!_drukhal_v.2.txt");
+    assert_eq!(patch.get("events", "v.3").unwrap().file, "events/!!!!!!_drukhal_v.3.txt");
+    let _ = std::fs::remove_dir_all(&root);
+}

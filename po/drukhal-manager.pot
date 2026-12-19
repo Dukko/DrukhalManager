@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.3.0\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 18:02+0000\n"
+"POT-Creation-Date: 2026-12-19 18:35+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1296,7 +1296,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/whatif_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/whatif_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -1533,7 +1533,7 @@ msgstr ""
 msgid "Modded"
 msgstr ""
 
-#: src/catalog_view.rs
+#: src/catalog_view.rs src/conflicts_view/views.rs src/health_view.rs
 msgid "Vanilla"
 msgstr ""
 
@@ -2825,6 +2825,10 @@ msgid_plural "{count} mod FIOS objects lose to vanilla"
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/conflicts_view/views.rs
+msgid "Inspect"
+msgstr ""
+
 #: src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Hide ignored"
 msgstr ""
@@ -3345,6 +3349,52 @@ msgstr ""
 msgid "Cannot compute a flip preview for these mods."
 msgstr ""
 
+#: src/conflicts_view/views.rs
+msgid "All listed FIOS objects are now saved in your merged patch."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "{count} mod object is overridden by vanilla"
+msgid_plural "{count} mod objects are overridden by vanilla"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view/views.rs
+msgid "Fix All in Patch ({count})"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Fixed in Patch"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/script_check_view.rs
+msgid "Open Conflict"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Save Mod to Patch"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/health_view.rs
+msgid "Loses"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/health_view.rs
+msgid "Wins"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "(sorts first)"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "FIOS Objects Losing to Vanilla"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "In first-in, only-served (FIOS) folders, Stellaris keeps the first file alphabetically. Each mod object below sits in a file sorting after vanilla's, so vanilla silently wins. Saving it to your merged patch writes it under a first-sorting prefix so the mod takes effect."
+msgstr ""
+
 #: src/conflicts_view/views.rs src/library.rs src/library.rs src/library.rs src/main.rs
 msgid "No merged patch yet"
 msgstr ""
@@ -3628,6 +3678,26 @@ msgid "Left out: changes from {mods}"
 msgstr ""
 
 #: src/conflicts_view.rs
+msgid "Could not read “{mod_name}” from disk"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Unsafe mod file path: {file}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Could not read {file} from “{mod_name}”: {error}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Could not find {category}/{key} in {file}"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Cannot save {category}/{key}: {error}"
+msgstr ""
+
+#: src/conflicts_view.rs
 msgid "All Mods"
 msgstr ""
 
@@ -3661,6 +3731,24 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Order already matches preview."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "{key} is already saved in the merged patch"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "All FIOS objects are already saved in the merged patch"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Saved {count} FIOS object to the merged patch"
+msgid_plural "Saved {count} FIOS objects to the merged patch"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/conflicts_view.rs
+msgid "Saved {saved} FIOS object(s) to the merged patch; {failed_count} failed ({first})"
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -4603,15 +4691,15 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/health_view.rs
+msgid "Inspect & Fix"
+msgstr ""
+
+#: src/health_view.rs
 msgid "Hide ▴"
 msgstr ""
 
 #: src/health_view.rs
 msgid "Show ▾"
-msgstr ""
-
-#: src/health_view.rs
-msgid "{mod_file} > {vanilla}"
 msgstr ""
 
 #: src/health_view.rs
@@ -7640,10 +7728,6 @@ msgid "{count} ref"
 msgid_plural "{count} refs"
 msgstr[0] ""
 msgstr[1] ""
-
-#: src/script_check_view.rs
-msgid "Open Conflict"
-msgstr ""
 
 #: src/script_check_view.rs
 msgid "Unignore"

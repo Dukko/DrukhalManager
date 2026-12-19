@@ -928,6 +928,10 @@ impl App {
                             .open_view(&mut self.library, conflicts_view::View::Script)
                             .map(Message::Conflicts)
                     }
+                    Some(health_view::Action::OpenVanillaFios) => {
+                        self.mode = Mode::Conflicts;
+                        self.conflicts.open_vanilla_fios(&mut self.library).map(Message::Conflicts)
+                    }
                     Some(health_view::Action::ScanConflicts) => {
                         self.mode = Mode::Conflicts;
                         self.conflicts.scan(&self.library).map(Message::Conflicts)
@@ -1742,7 +1746,7 @@ impl App {
         let main = container(page).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 0.0));
         let mut layers = stack![main];
         if self.mode == Mode::Conflicts
-            && let Some(overlay) = self.conflicts.overlay(p)
+            && let Some(overlay) = self.conflicts.overlay(&self.library, p)
         {
             layers = layers.push(overlay.map(Message::Conflicts));
         }

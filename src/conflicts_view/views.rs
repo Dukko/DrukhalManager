@@ -86,12 +86,13 @@ impl State {
 
     /// What the app draws over everything: the context menu, the ignore
     /// sheet, or a tool's own sheet.
-    pub fn overlay<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+    pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
         self.ignore_rules
             .overlay(p)
             .map(|element| element.map(Message::IgnoreRules))
             .or_else(|| self.smart_merge_sheet(p))
             .or_else(|| self.flip_order_sheet(p))
+            .or_else(|| self.vanilla_fios_sheet(library, p))
             .or_else(|| self.ignore_sheet(p))
             .or_else(|| self.inline_sheet(p))
             .or_else(|| self.menu(p))
@@ -289,7 +290,7 @@ impl State {
                 errors,
                 self.outdated_banner(library, p),
                 self.changed_ignored_banner(&standing, p),
-                self.vanilla_fios_banner(a, p),
+                self.vanilla_fios_banner(library, a, p),
                 text_input(&t!("Search objects and files"), &self.search)
                     .id(search_id())
                     .on_input(Message::Search)
@@ -484,12 +485,12 @@ impl State {
         .into()
     }
 
-    fn vanilla_fios_banner<'a>(&self, a: &'a Analysis, p: &'a Palette) -> Element<'a, Message> {
-        let count = a.vanilla_fios.len();
+    fn vanilla_fios_banner<'a>(&self, library: &'a Library, a: &'a Analysis, p: &'a Palette) -> Element<'a, Message> {
+        let count = a.vanilla_fios.iter().filter(|item| !library.merged(&item.category, &item.key)).count();
         if count == 0 {
             return space().into();
         }
-        container(
+        button(
             row![
                 icon(icons::WARNING, 14, p.warning),
                 text(tnf!(
@@ -500,13 +501,15 @@ impl State {
                 .size(12)
                 .color(c(p.warning))
                 .width(Fill),
+                text(t!("Inspect")).size(12).color(c(p.warning)),
             ]
             .spacing(8)
             .align_y(iced::Center),
         )
         .width(Fill)
         .padding([6, 10])
-        .style(move |_| surface(p.container.mix(p.warning, 0.14), p.warning, 12.0))
+        .on_press(Message::OpenVanillaFios)
+        .style(move |_, s| pill(p.container.mix(p.warning, 0.16), p.warning, s))
         .into()
     }
 
@@ -2369,6 +2372,158 @@ impl State {
         }
 
         let card = container(body).width(700).padding(24).style(move |_| floating_bar(p));
+        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    }
+
+    fn vanilla_fios_sheet<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
+        if !self.vanilla_fios_open {
+            return None;
+        }
+        let a = self.analysis.as_ref()?;
+        if a.vanilla_fios.is_empty() {
+            return None;
+        }
+        let mut entries: Vec<(usize, &drukhal_core::merge::vanilla_fios::VanillaWinsFios, bool)> = a
+            .vanilla_fios
+            .iter()
+            .enumerate()
+            .map(|(idx, item)| (idx, item, library.merged(&item.category, &item.key)))
+            .collect();
+        entries.sort_by_key(|&(_, _, fixed)| fixed);
+        let open_count = entries.iter().filter(|&&(_, _, fixed)| !fixed).count();
+
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
+            background: Some(Background::Color(Color { a: 0.5, ..Color::BLACK })),
+            ..Default::default()
+        }))
+        .on_press(Message::CloseVanillaFios);
+
+        let subtitle = if open_count == 0 {
+            t!("All listed FIOS objects are now saved in your merged patch.")
+        } else {
+            tnf!(
+                "{count} mod object is overridden by vanilla",
+                "{count} mod objects are overridden by vanilla",
+                count = open_count
+            )
+        };
+
+        let mut header_actions = row![].spacing(8).align_y(iced::Center);
+        if open_count > 1 {
+            header_actions = header_actions.push(
+                button(centered(
+                    text(tf!("Fix All in Patch ({count})", count = open_count)).size(13).color(c(p.on_accent)),
+                    36.0,
+                ))
+                .padding([0, 14])
+                .on_press(Message::FixAllVanillaFios)
+                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+            );
+        }
+        header_actions = header_actions.push(
+            button(centered(text(t!("Close")).size(13), 36.0))
+                .padding([0, 12])
+                .on_press(Message::CloseVanillaFios)
+                .style(move |_, s| ghost(p.on_window, s)),
+        );
+
+        let mut list = column![].spacing(8);
+        for (idx, item, fixed) in entries {
+            let obj_idx = a.report.objects.iter().position(|o| o.category == item.category && o.key == item.key);
+            let mut controls = row![].spacing(6).align_y(iced::Center);
+            if fixed {
+                controls = controls.push(filled_chip(t!("Fixed in Patch"), p.container.mix(p.success, 0.25), p.success));
+            } else {
+                if let Some(oi) = obj_idx {
+                    controls = controls.push(
+                        button(text(t!("Open Conflict")).size(12))
+                            .padding([6, 10])
+                            .on_press(Message::OpenVanillaFiosConflict(oi))
+                            .style(move |_, s| ghost(p.on_window, s)),
+                    );
+                }
+                let primary = open_count == 1;
+                controls = controls.push(
+                    button(text(t!("Save Mod to Patch")).size(12).color(c(if primary { p.on_accent } else { p.on_window })))
+                        .padding([6, 12])
+                        .on_press(Message::FixVanillaFios(idx))
+                        .style(move |_, s| {
+                            if primary {
+                                pill(p.accent, p.on_accent, s)
+                            } else {
+                                pill(p.container_high, p.on_window, s)
+                            }
+                        }),
+                );
+            }
+
+            list = list.push(
+                container(
+                    column![
+                        row![text(format!("{}/{}", item.category, item.key)).font(MONO).size(13).width(Fill), controls,]
+                            .spacing(8)
+                            .align_y(iced::Center),
+                        row![
+                            filled_chip(t!("Loses"), p.container.mix(p.warning, 0.22), p.warning),
+                            text(item.mod_name.as_str()).size(12).color(c(p.on_window)),
+                            text(item.mod_file.as_str()).font(MONO).size(11).color(c(p.muted)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                        row![
+                            filled_chip(t!("Wins"), p.container_high, p.muted),
+                            text(t!("Vanilla")).size(12).color(c(p.on_window)),
+                            text(item.vanilla_file.as_str()).font(MONO).size(11).color(c(p.muted)),
+                            text(t!("(sorts first)")).size(11).color(c(p.muted)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    ]
+                    .spacing(6),
+                )
+                .padding([12, 14])
+                .width(Fill)
+                .style(move |_| surface(p.container, p.on_window, 14.0)),
+            );
+        }
+
+        let card = container(
+            column![
+                row![
+                    column![
+                        text(t!("FIOS Objects Losing to Vanilla")).size(20),
+                        text(subtitle).size(12).color(c(p.muted)),
+                    ]
+                    .spacing(2)
+                    .width(Fill),
+                    header_actions,
+                ]
+                .spacing(12)
+                .align_y(iced::Center),
+                container(
+                    text(t!(
+                        "In first-in, only-served (FIOS) folders, Stellaris keeps the first file alphabetically. Each mod object below sits in a file sorting after vanilla's, so vanilla silently wins. Saving it to your merged patch writes it under a first-sorting prefix so the mod takes effect."
+                    ))
+                    .size(12)
+                    .color(c(p.muted)),
+                )
+                .padding([10, 12])
+                .width(Fill)
+                .style(move |_| surface(p.container, p.muted, 12.0)),
+                container(scrollable(list).height(Length::Shrink).width(Fill)).max_height(460),
+            ]
+            .spacing(12),
+        )
+        .padding(22)
+        .width(740)
+        .style(move |_| container::Style {
+            shadow: Shadow {
+                color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
+                offset: Vector::new(0.0, 12.0),
+                blur_radius: 40.0,
+            },
+            ..surface(p.container_high, p.on_window, 28.0)
+        });
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 
