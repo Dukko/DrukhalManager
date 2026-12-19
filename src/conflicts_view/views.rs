@@ -67,6 +67,7 @@ impl State {
             (View::Behind, _) => self.behind.view(library, p).map(Message::Behind),
             (View::Order, _) => self.order.view(library, p).map(Message::Order),
             (View::Script, _) => self.script.view(library, p).map(Message::Script),
+            (View::Lookup, _) => self.catalog.view(p).map(Message::Catalog),
             (View::Patches, _) => self.patches(library, p),
             (_, None) => placeholder(
                 p,
@@ -78,7 +79,6 @@ impl State {
                 },
             ),
             (View::Ignored, Some(_)) => self.ignored(library, p),
-            (View::Lookup, Some(a)) => self.lookup_view(p, a),
             (View::Queue, Some(a)) => row![self.queue_pane(library, p, a), self.detail(library, p, a)].spacing(12).into(),
         };
         row![self.rail(library, p), main].spacing(12).height(Fill).into()
@@ -122,7 +122,7 @@ impl State {
         container(
             column![
                 item(View::Queue, t!("Queue"), icons::WARNING),
-                item(View::Lookup, t!("Look up"), icons::SEARCH),
+                item(View::Lookup, t!("Catalog"), icons::SEARCH),
                 item(View::Patches, t!("Patch"), icons::PATCH),
                 item(View::Ignored, t!("Ignored"), icons::HIDE),
                 item(View::Behind, t!("Game update"), icons::GAMES),
@@ -2370,89 +2370,6 @@ impl State {
 
         let card = container(body).width(700).padding(24).style(move |_| floating_bar(p));
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
-    }
-
-    fn lookup_view<'a>(&'a self, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
-        const LIMIT: usize = 100;
-        let found = a.report.look_up(&self.lookup, LIMIT);
-        let mut list = column![].spacing(8);
-        for object in &found {
-            let winner = object.winner();
-            let defs = column(object.definitions.iter().enumerate().map(|(n, d)| {
-                let wins = winner.is_some_and(|(w, _)| w == n);
-                row![
-                    text(format!("#{}", d.mod_position + 1)).font(MONO).size(11).color(c(p.muted)),
-                    text(a.names[d.mod_position].as_str()).size(13).width(Fill),
-                    text(d.file.clone()).font(MONO).size(11).color(c(p.muted)),
-                    if wins {
-                        filled_chip(t!("In game if ignored"), p.accent, p.on_accent)
-                    } else {
-                        space().into()
-                    },
-                ]
-                .spacing(10)
-                .align_y(iced::Center)
-                .into()
-            }))
-            .spacing(4);
-            let conflict = a.report.objects.iter().position(|c| c.category == object.category && c.key == object.key);
-            let open: Element<'a, Message> = match conflict {
-                Some(i) => button(text(t!("Open conflict")).size(12))
-                    .padding([6, 12])
-                    .on_press(Message::Select(Item::Object(i)))
-                    .style(move |_, s| pill(p.container_high, p.on_window, s))
-                    .into(),
-                None => space().into(),
-            };
-            list = list.push(
-                container(
-                    column![
-                        row![
-                            column![
-                                text(object.key.clone()).font(MONO).size(14),
-                                text(object.category.clone()).size(11).color(c(p.muted))
-                            ]
-                            .spacing(2)
-                            .width(Fill),
-                            open
-                        ]
-                        .align_y(iced::Center),
-                        defs
-                    ]
-                    .spacing(8),
-                )
-                .padding([12, 16])
-                .style(move |_| panel(p)),
-            );
-        }
-        let note = if self.lookup.trim().is_empty() {
-            t!("Type part of a name to search every object your enabled mods define")
-        } else if found.is_empty() {
-            t!("No enabled mod defines an object by that name")
-        } else if found.len() >= LIMIT {
-            tf!("Only the first {count} are shown. Type more of the name to narrow them.", count = LIMIT)
-        } else {
-            String::new()
-        };
-        container(
-            column![
-                text(t!("Look up objects")).size(20),
-                text_input(&t!("building_research_lab_1, tech_lasers, l_english:…"), &self.lookup)
-                    .on_input(Message::Lookup)
-                    .size(14)
-                    .padding([13, 16])
-                    .style(move |_, s| search_field(p, s)),
-                text(note).size(12).color(c(p.muted)),
-                scrollable(list).height(Fill),
-            ]
-            .spacing(12)
-            .max_width(900),
-        )
-        .padding(20)
-        .width(Fill)
-        .height(Fill)
-        .style(move |_| card(p))
-        .into()
     }
 
     /// What the merged patch holds, which merges went stale since their

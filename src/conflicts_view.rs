@@ -718,7 +718,7 @@ pub struct State {
     merging_simple: bool,
     /// A Merge All with AI is open or running; only one at a time.
     merge_all_busy: bool,
-    lookup: String,
+    catalog: crate::catalog_view::State,
     /// Awaiting confirmation to delete every merge from the patch.
     confirm_clear_patch: bool,
     patch_search: String,
@@ -895,7 +895,8 @@ pub enum Message {
     UpdatePick(usize),
     /// Open a merge from the patch in the queue.
     OpenMerge(Option<(String, String)>, String),
-    Lookup(String),
+    Catalog(crate::catalog_view::Message),
+    OpenWhiteboard,
     /// Open the ignore rules editor.
     OpenRules,
     /// Open the rule builder from a conflict's folder and winning mod.
@@ -1031,7 +1032,7 @@ impl State {
             flip_order: None,
             merging_simple: false,
             merge_all_busy: false,
-            lookup: String::new(),
+            catalog: crate::catalog_view::State::new(),
             confirm_clear_patch: false,
             patch_search: String::new(),
             patch_filter: PatchFilter::All,
@@ -1122,7 +1123,7 @@ impl State {
     /// Whether the current view has a field the keyboard is typing in, so
     /// the app's shortcuts stay out of the way.
     pub fn takes_text_input(&self) -> bool {
-        self.editing || matches!(self.view, View::Behind | View::Script) || self.ignore_rules.takes_text_input()
+        self.editing || matches!(self.view, View::Behind | View::Script | View::Lookup) || self.ignore_rules.takes_text_input()
     }
 
     /// Whether a key's action applies now. The chords work while typing in the
@@ -2011,9 +2012,14 @@ impl State {
                 Task::none()
             }
             Message::MergeSimple => self.merge_simple(library),
-            Message::Lookup(s) => {
-                self.lookup = s;
-                Task::none()
+            Message::Catalog(m) => {
+                let (task, n) = self.catalog.update(library, m);
+                notice = n;
+                task.map(Message::Catalog)
+            }
+            Message::OpenWhiteboard => {
+                self.view = View::Lookup;
+                self.catalog.open_whiteboard(library).map(Message::Catalog)
             }
             Message::Behind(m) => {
                 let (task, n) = self.behind.update(library, m);

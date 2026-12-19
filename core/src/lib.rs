@@ -5,6 +5,7 @@
 
 #[macro_use]
 pub mod i18n;
+pub mod catalog;
 pub mod dds;
 pub mod diagnostics;
 pub mod diff;

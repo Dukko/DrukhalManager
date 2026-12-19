@@ -14,6 +14,7 @@ extern crate drukhal_core;
 
 mod behind_view;
 mod bulk_view;
+mod catalog_view;
 mod clausewitz_highlight;
 mod code_editor;
 mod collections_view;
@@ -43,6 +44,7 @@ mod session;
 mod smart_sort_view;
 mod steam_access_view;
 mod style;
+mod tech_whiteboard_view;
 mod thumbnails;
 mod tool_ui;
 mod updates_view;
@@ -2207,6 +2209,16 @@ impl App {
                     run: Box::new(Message::Mode(Mode::Conflicts)),
                 });
                 list.push(Command {
+                    name: t!("Open Catalog"),
+                    keys: "",
+                    run: Box::new(Message::Conflicts(conflicts_view::Message::View(conflicts_view::View::Lookup))),
+                });
+                list.push(Command {
+                    name: t!("Open Tech Tree Whiteboard"),
+                    keys: "",
+                    run: Box::new(Message::Conflicts(conflicts_view::Message::OpenWhiteboard)),
+                });
+                list.push(Command {
                     name: t!("Go to Health"),
                     keys: "Ctrl 3",
                     run: Box::new(Message::Mode(Mode::Health)),
@@ -2233,6 +2245,8 @@ impl App {
                     ),
                     conflicts(t!("Check the load order"), "", conflicts_view::Message::View(conflicts_view::View::Order)),
                     conflicts(t!("Check the scripts"), "", conflicts_view::Message::View(conflicts_view::View::Script)),
+                    conflicts(t!("Open Catalog"), "L", conflicts_view::Message::View(conflicts_view::View::Lookup)),
+                    conflicts(t!("Open Tech Tree Whiteboard"), "", conflicts_view::Message::OpenWhiteboard),
                     Command {
                         name: t!("Fix files the game will misread…"),
                         keys: "",

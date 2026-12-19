@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:49+0000\n"
+"POT-Creation-Date: 2026-12-19 17:54+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1266,7 +1266,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/tech_whiteboard_view.rs src/updates_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1340,7 +1340,7 @@ msgstr ""
 msgid "Merge with AI"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/preferences_view.rs src/preferences_view.rs
+#: src/behind_view.rs src/conflicts_view.rs src/file_merge_view.rs src/fix_view.rs src/preferences_view.rs src/preferences_view.rs src/tech_whiteboard_view.rs
 msgid "Save to Patch"
 msgstr ""
 
@@ -1474,6 +1474,87 @@ msgstr ""
 
 #: src/bulk_view.rs
 msgid "No Other Collections"
+msgstr ""
+
+#: src/catalog_view.rs src/tech_whiteboard_view.rs
+msgid "validation failed"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Could not send to patch: {error}"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Saved “{id}” to the merged patch."
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Building…"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Refresh Catalog"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Build Catalog"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Tech Whiteboard…"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Game Encyclopedia"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Resolving localisation, objects, and technology graph across vanilla and enabled mods…"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Build the resolved Encyclopedia to inspect winning game entities, localisation, provenance, and edit the Tech Tree Whiteboard."
+msgstr ""
+
+#. Center searchable list
+#: src/catalog_view.rs
+msgid "Search entries…"
+msgstr ""
+
+#: src/catalog_view.rs src/collections_view.rs src/conflicts_view.rs src/script_check_view.rs src/tech_whiteboard_view.rs src/whatif_view.rs
+msgid "All"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Overridden"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Modded"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Vanilla"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "{count} overridden"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Select an entry to inspect its resolved stats, provenance, and script."
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Send to Patch"
+msgstr ""
+
+#: src/catalog_view.rs src/script_check_view.rs
+msgid "Winner: {name}"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Overrides: {list}"
 msgstr ""
 
 #: src/collections_view.rs
@@ -2030,10 +2111,6 @@ msgstr ""
 
 #: src/collections_view.rs src/mod_details.rs
 msgid "Reset"
-msgstr ""
-
-#: src/collections_view.rs src/conflicts_view.rs src/script_check_view.rs src/whatif_view.rs
-msgid "All"
 msgstr ""
 
 #: src/collections_view.rs
@@ -2639,7 +2716,7 @@ msgid "Queue"
 msgstr ""
 
 #: src/conflicts_view/views.rs
-msgid "Look up"
+msgid "Catalog"
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -2806,7 +2883,7 @@ msgstr ""
 msgid "Not a single conflict left"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
 msgid "In game if ignored"
 msgstr ""
 
@@ -3000,7 +3077,7 @@ msgstr ""
 msgid "Edit by hand"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/logs_view.rs src/script_check_view.rs src/main.rs
+#: src/conflicts_view/views.rs src/logs_view.rs src/script_check_view.rs src/tech_whiteboard_view.rs src/main.rs
 msgid "Discard"
 msgstr ""
 
@@ -3064,7 +3141,7 @@ msgstr ""
 msgid "Take change"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/tech_whiteboard_view.rs
 msgid "Modified"
 msgstr ""
 
@@ -3266,30 +3343,6 @@ msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "Cannot compute a flip preview for these mods."
-msgstr ""
-
-#: src/conflicts_view/views.rs
-msgid "Open conflict"
-msgstr ""
-
-#: src/conflicts_view/views.rs
-msgid "Type part of a name to search every object your enabled mods define"
-msgstr ""
-
-#: src/conflicts_view/views.rs
-msgid "No enabled mod defines an object by that name"
-msgstr ""
-
-#: src/conflicts_view/views.rs
-msgid "Only the first {count} are shown. Type more of the name to narrow them."
-msgstr ""
-
-#: src/conflicts_view/views.rs
-msgid "Look up objects"
-msgstr ""
-
-#: src/conflicts_view/views.rs
-msgid "building_research_lab_1, tech_lasers, l_english:…"
 msgstr ""
 
 #: src/conflicts_view/views.rs src/library.rs src/library.rs src/library.rs src/main.rs
@@ -4279,7 +4332,7 @@ msgstr ""
 msgid "After"
 msgstr ""
 
-#: src/fix_view.rs src/mods_view.rs
+#: src/fix_view.rs src/mods_view.rs src/tech_whiteboard_view.rs
 msgid "Apply"
 msgstr ""
 
@@ -7571,10 +7624,6 @@ msgid "Override groups"
 msgstr ""
 
 #: src/script_check_view.rs
-msgid "Winner: {name}"
-msgstr ""
-
-#: src/script_check_view.rs
 msgid "Affected mods: {mods}"
 msgstr ""
 
@@ -7879,6 +7928,114 @@ msgstr ""
 #: src/steam_access_view.rs
 msgid "Allow Access to Steam"
 msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Prerequisites use nested logic (OR/AND/NOR/NOT); rewiring is locked for safety."
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Cycle detected: {path}"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs src/tech_whiteboard_view.rs
+msgid "{id}: {error}"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Aborted before write — {id}: {error}"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Could not back up patch before saving: {error}"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Saved {count} tech edit to the merged patch."
+msgid_plural "Saved {count} tech edits to the merged patch."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/tech_whiteboard_view.rs
+msgid "← Catalog"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Physics"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Society"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Engineering"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Search techs…"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Focus: {id} ×"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Tech Tree Whiteboard"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Rewire prerequisites for {id}"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Comma-separated tech ids"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Tier {tier}"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Untiered"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Rare"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Dangerous"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Repeat"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "No prerequisites"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Requires: {list}"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Locked"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Rewire"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "Focus"
+msgstr ""
+
+#: src/tech_whiteboard_view.rs
+msgid "{count} unsaved tech change"
+msgid_plural "{count} unsaved tech changes"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/updates_view.rs
 msgid "No Workshop mods are in the load order"
@@ -8518,6 +8675,14 @@ msgstr ""
 
 #: src/main.rs src/main.rs
 msgid "Go to Conflicts"
+msgstr ""
+
+#: src/main.rs src/main.rs
+msgid "Open Catalog"
+msgstr ""
+
+#: src/main.rs src/main.rs
+msgid "Open Tech Tree Whiteboard"
 msgstr ""
 
 #: src/main.rs src/main.rs
