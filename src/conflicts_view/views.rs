@@ -91,6 +91,7 @@ impl State {
             .overlay(p)
             .map(|element| element.map(Message::IgnoreRules))
             .or_else(|| self.smart_merge_sheet(p))
+            .or_else(|| self.flip_order_sheet(p))
             .or_else(|| self.ignore_sheet(p))
             .or_else(|| self.inline_sheet(p))
             .or_else(|| self.menu(p))
@@ -701,11 +702,27 @@ impl State {
             } else {
                 space().into()
             };
+            let flip_btn: Element<'a, Message> = if let Some(winner) = last
+                && !wins
+            {
+                button(text(t!("Flip Order…")).size(12))
+                    .padding([8, 12])
+                    .on_press(Message::OpenFlipOrder {
+                        path: f.path.clone(),
+                        mover_pos: m,
+                        anchor_pos: winner,
+                    })
+                    .style(move |_, s| ghost(p.on_window, s))
+                    .into()
+            } else {
+                space().width(0).into()
+            };
             container(
                 row![
                     text(format!("#{}", m + 1)).font(MONO).size(12).color(c(p.muted)),
                     text(a.names[m].as_str()).size(15).width(Fill),
                     badge,
+                    flip_btn,
                     button(text(tf!("Keep {name}'s", name = short(&a.names[m]))).size(13))
                         .padding([8, 14])
                         .on_press_maybe(a.roots[m].is_some().then_some(Message::KeepFile(m)))
@@ -2264,6 +2281,94 @@ impl State {
         }
 
         let card = container(body).width(780).padding(24).style(move |_| floating_bar(p));
+        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    }
+
+    fn flip_order_sheet<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let sheet = self.flip_order.as_ref()?;
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(move |_| container::Style {
+            background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+            ..container::Style::default()
+        }))
+        .on_press(Message::CloseFlipOrder);
+
+        let mut body = column![
+            row![
+                column![
+                    text(t!("Flip Order Preview")).size(20),
+                    text(sheet.path.clone()).font(MONO).size(12).color(c(p.muted)),
+                ]
+                .spacing(2)
+                .width(Fill),
+                button(text(t!("Close")).size(13))
+                    .padding([6, 12])
+                    .on_press(Message::CloseFlipOrder)
+                    .style(move |_, s| ghost(p.on_window, s)),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+            text(tf!(
+                "Move “{mover}” directly after “{anchor}” so it loads last and wins this file conflict.",
+                mover = sheet.mover_name.as_str(),
+                anchor = sheet.anchor_name.as_str()
+            ))
+            .size(13)
+            .color(c(p.muted)),
+        ]
+        .spacing(12);
+
+        if sheet.loading {
+            body = body.push(text(t!("Simulating side effects…")).size(13).color(c(p.muted)));
+        } else if let Some(r) = &sheet.report {
+            body = body.push(
+                row![
+                    chip(
+                        tf!("Files {delta}", delta = format!("{:+}", r.file_conflicts_delta)),
+                        if r.file_conflicts_delta > 0 { p.warning } else { p.success }
+                    ),
+                    chip(
+                        tf!("Objects {delta}", delta = format!("{:+}", r.object_conflicts_delta)),
+                        if r.object_conflicts_delta > 0 { p.warning } else { p.success }
+                    ),
+                    chip(tf!("Winners changed: {count}", count = r.winner_changes.len()), p.accent),
+                ]
+                .spacing(6),
+            );
+            let mut details = column![].spacing(4);
+            for w in &r.replace_path_warnings {
+                details = details.push(text(format!("⚠ {w}")).size(12).color(c(p.warning)));
+            }
+            for d in &r.new_dep_issues {
+                details = details.push(text(format!("⚠ {d}")).size(12).color(c(p.warning)));
+            }
+            for wc in r.winner_changes.iter().take(40) {
+                details = details.push(
+                    text(format!("[{}] {}: {} → {}", wc.kind, wc.target, wc.before_winner, wc.after_winner))
+                        .size(11)
+                        .font(MONO)
+                        .color(c(p.on_window)),
+                );
+            }
+            body = body.push(scrollable(details).height(260));
+            body = body.push(
+                row![
+                    space().width(Fill),
+                    button(centered(text(t!("Cancel")).size(13), 38.0))
+                        .padding([0, 14])
+                        .on_press(Message::CloseFlipOrder)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    button(centered(text(t!("Apply Flip")).size(13).color(c(p.on_accent)), 38.0))
+                        .padding([0, 16])
+                        .on_press(Message::ApplyFlipOrder)
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                ]
+                .spacing(8),
+            );
+        } else {
+            body = body.push(text(t!("Cannot compute a flip preview for these mods.")).size(13).color(c(p.error)));
+        }
+
+        let card = container(body).width(700).padding(24).style(move |_| floating_bar(p));
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
     }
 

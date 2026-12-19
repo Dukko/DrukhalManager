@@ -30,6 +30,7 @@ use crate::script_profile_view;
 use crate::smart_sort_view;
 use crate::style::{MONO, alpha, badge, c, card, centered, chip, field, filter_chip, ghost, icon, icons, info_chip, pill, search_field, surface, tile};
 use crate::thumbnails;
+use crate::whatif_view;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
@@ -135,6 +136,7 @@ pub struct State {
     thumbnails: RefCell<thumbnails::Cache>,
     collections: collections_view::State,
     housekeeping: housekeeping_view::State,
+    whatif: whatif_view::State,
     /// A mod's row menu, and where the right click happened.
     menu: Option<(usize, Point)>,
     /// The local mod the player asked to delete, by name, and what that removes.
@@ -260,6 +262,7 @@ pub enum Message {
     MoveToTyped(usize),
     Collections(collections_view::Message),
     Housekeeping(housekeeping_view::Message),
+    WhatIf(whatif_view::Message),
     /// Escape, to close an open sheet before it cancels a drag.
     Escape,
     /// Open a mod row's menu at the cursor.
@@ -312,6 +315,7 @@ impl State {
             thumbnails: RefCell::default(),
             collections: collections_view::State::new(),
             housekeeping: housekeeping_view::State::new(library),
+            whatif: whatif_view::State::new(),
             menu: None,
             deleting: None,
             removing: None,
@@ -945,9 +949,21 @@ impl State {
                 task = iced::widget::operation::focus(mod_details::NOTE_INPUT);
                 None
             }
+            Message::WhatIf(m) => {
+                let (t, n) = self.whatif.update(library, m);
+                task = t.map(Message::WhatIf);
+                if self.whatif.take_applied() {
+                    self.refresh(library);
+                }
+                n
+            }
             Message::Escape => {
                 // A sheet takes Escape first, then the row menu, then the
                 // bar's menu, then clearing a multi-selection and a drag.
+                if self.whatif.is_open() {
+                    let _ = self.whatif.update(library, whatif_view::Message::Close);
+                    return (Task::none(), None);
+                }
                 if self.deleting.take().is_some() || self.sort_menu.take().is_some() || self.menu.take().is_some() {
                     return (Task::none(), None);
                 }
@@ -971,6 +987,7 @@ impl State {
     /// The open sheet of the view that has one, drawn over the whole window.
     pub fn overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
         self.delete_overlay(p)
+            .or_else(|| self.whatif.overlay(library, p).map(|sheet| sheet.map(Message::WhatIf)))
             .or_else(|| self.sort_menu_overlay(library, p))
             .or_else(|| self.row_menu(library, p))
             .or_else(|| self.sort_overlay(library, p))
@@ -1764,6 +1781,7 @@ impl State {
                     false
                 )),
                 sort(t!("Sort Disabled…"), Message::OpenSortMenu(SortMenu::Disabled), false),
+                sort(t!("What-If & Risk…"), Message::WhatIf(whatif_view::Message::Open), false),
                 outdated_button,
                 tooltip(
                     checkbox(all_on)

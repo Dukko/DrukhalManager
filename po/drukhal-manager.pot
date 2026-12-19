@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:37+0000\n"
+"POT-Creation-Date: 2026-12-19 17:44+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1266,7 +1266,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1296,7 +1296,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/whatif_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -2146,7 +2146,7 @@ msgstr ""
 msgid "Open on the Steam Workshop to subscribe"
 msgstr ""
 
-#: src/collections_view.rs src/conflicts_view/views.rs src/health_view.rs src/housekeeping_view.rs
+#: src/collections_view.rs src/conflicts_view/views.rs src/health_view.rs src/housekeeping_view.rs src/whatif_view.rs
 msgid "Remove"
 msgstr ""
 
@@ -2710,6 +2710,10 @@ msgstr ""
 msgid "In game if ignored"
 msgstr ""
 
+#: src/conflicts_view/views.rs
+msgid "Flip Order…"
+msgstr ""
+
 #: src/conflicts_view/views.rs src/conflicts_view/views.rs
 msgid "Keep {name}'s"
 msgstr ""
@@ -3108,7 +3112,7 @@ msgstr ""
 msgid "Removed right"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/whatif_view.rs
 msgid "Conflict"
 msgstr ""
 
@@ -3130,6 +3134,38 @@ msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "Apply to Draft"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Flip Order Preview"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Move “{mover}” directly after “{anchor}” so it loads last and wins this file conflict."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Simulating side effects…"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/whatif_view.rs
+msgid "Files {delta}"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/whatif_view.rs
+msgid "Objects {delta}"
+msgstr ""
+
+#: src/conflicts_view/views.rs src/whatif_view.rs
+msgid "Winners changed: {count}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Apply Flip"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Cannot compute a flip preview for these mods."
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -3232,7 +3268,7 @@ msgstr ""
 msgid "Filter merges by key, folder, or mod…"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/whatif_view.rs
 msgid "Clear"
 msgstr ""
 
@@ -3422,7 +3458,7 @@ msgstr ""
 msgid "Somewhere, a Grand Admiral nods slowly at your load order."
 msgstr ""
 
-#: src/conflicts_view.rs src/script_check_view.rs
+#: src/conflicts_view.rs src/script_check_view.rs src/whatif_view.rs
 msgid "All"
 msgstr ""
 
@@ -3472,6 +3508,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "Smart Merge result placed in draft. Review and save."
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Order already matches preview."
 msgstr ""
 
 #: src/conflicts_view.rs
@@ -6424,6 +6464,10 @@ msgid "Sort Disabled…"
 msgstr ""
 
 #: src/mods_view.rs
+msgid "What-If & Risk…"
+msgstr ""
+
+#: src/mods_view.rs
 msgid "Enable All"
 msgstr ""
 
@@ -8046,6 +8090,114 @@ msgstr ""
 msgid "Change notes"
 msgstr ""
 
+#: src/whatif_view.rs
+msgid "Enable “{name}” at bottom"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Disable “{name}”"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Simulated order matches the current load order."
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Disabled Risk"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "What-If Sandbox ({count})"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "What-If & Disabled Risk"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Score disabled mods or preview load-order changes without touching disk."
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Blocked"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Caution"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Clean"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Scoring…"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Rescore"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Filter disabled mods…"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Scoring disabled mods against the active load order…"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Click Rescore to analyze disabled mods."
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "No disabled mods match the current filter."
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "No overlaps or warnings detected."
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "GP:{gp} Obj:{obj} Asset:{asset}"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Simulate Enable"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Staged changes"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Use “Simulate Enable” on Disabled Risk, or stage disabling an enabled mod below."
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Quick disable:"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Simulating…"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Run Simulation"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Apply to Load Order"
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "Run the simulation to inspect conflict, winner, and dependency deltas."
+msgstr ""
+
+#: src/whatif_view.rs
+msgid "New dep warnings: {count}"
+msgstr ""
+
 #: src/main.rs
 msgid "Updated to {version}"
 msgstr ""
@@ -8198,6 +8350,10 @@ msgstr ""
 
 #: src/main.rs
 msgid "Smart Sort…"
+msgstr ""
+
+#: src/main.rs
+msgid "What-If & Disabled Risk…"
 msgstr ""
 
 #: src/main.rs

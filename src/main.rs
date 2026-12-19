@@ -46,6 +46,7 @@ mod style;
 mod thumbnails;
 mod tool_ui;
 mod updates_view;
+mod whatif_view;
 
 use std::path::PathBuf;
 use std::time::SystemTime;
@@ -2133,6 +2134,7 @@ impl App {
                         run: Box::new(Message::Patches(compat_patch_view::Message::ReloadMods)),
                     },
                     mods(t!("Smart Sort…"), "", mods_view::Message::OpenSort),
+                    mods(t!("What-If & Disabled Risk…"), "", mods_view::Message::WhatIf(whatif_view::Message::Open)),
                     mods(t!("Go to Collections"), "", mods_view::Message::View(mods_view::View::Collections)),
                     mods(t!("Rename collection…"), "", mods_view::Message::Collections(collections_view::Message::Rename)),
                     mods(

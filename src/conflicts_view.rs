@@ -714,6 +714,7 @@ pub struct State {
     /// Read-only buffer for the Vanilla (Base) source tab when present.
     vanilla_editor: code_editor::Content,
     smart_merge: Option<SmartMergeSheet>,
+    flip_order: Option<FlipOrderSheet>,
     merging_simple: bool,
     /// A Merge All with AI is open or running; only one at a time.
     merge_all_busy: bool,
@@ -924,6 +925,15 @@ pub enum Message {
     ApplySmartMerge,
     /// Dismiss the Smart Merge sheet.
     CloseSmartMerge,
+    /// Open a guarded Flip-Order dry-run preview for a Tier-1 file conflict.
+    OpenFlipOrder {
+        path: String,
+        mover_pos: usize,
+        anchor_pos: usize,
+    },
+    FlipOrderDone(u64, Option<drukhal_core::merge::whatif::WhatIfReport>),
+    ApplyFlipOrder,
+    CloseFlipOrder,
     /// Close whatever a tool has open over the page.
     CloseSheet,
 }
@@ -937,6 +947,16 @@ struct SmartMergeSheet {
     preview: drukhal_core::merge::smart_merge::MergePreview,
     choices: HashMap<String, drukhal_core::merge::smart_merge::FieldChoice>,
     error: Option<String>,
+}
+
+#[derive(Debug, Clone)]
+struct FlipOrderSheet {
+    path: String,
+    mover_name: String,
+    anchor_name: String,
+    loading: bool,
+    run: u64,
+    report: Option<drukhal_core::merge::whatif::WhatIfReport>,
 }
 
 /// A resolution worked out off the UI thread: category, key, the script
@@ -1008,6 +1028,7 @@ impl State {
             ai_notes_expanded: false,
             vanilla_editor: code_editor::Content::new(),
             smart_merge: None,
+            flip_order: None,
             merging_simple: false,
             merge_all_busy: false,
             lookup: String::new(),
@@ -1092,6 +1113,7 @@ impl State {
         self.ignore.is_some()
             || self.inline_open.is_some()
             || self.smart_merge.is_some()
+            || self.flip_order.is_some()
             || self.patch_peek.is_some()
             || self.ignore_rules.has_sheet()
             || self.behind.has_sheet()
@@ -2116,9 +2138,89 @@ impl State {
                 self.smart_merge = None;
                 Task::none()
             }
+            Message::OpenFlipOrder { path, mover_pos, anchor_pos } => {
+                let Some(a) = &self.analysis else {
+                    return (Task::none(), None);
+                };
+                let (Some(mover_id), Some(anchor_id)) = (a.ids.get(mover_pos).cloned(), a.ids.get(anchor_pos).cloned()) else {
+                    return (Task::none(), None);
+                };
+                let mover_name = a.names.get(mover_pos).cloned().unwrap_or_default();
+                let anchor_name = a.names.get(anchor_pos).cloned().unwrap_or_default();
+                let run = self.flip_order.as_ref().map_or(1, |s| s.run.wrapping_add(1));
+                self.flip_order = Some(FlipOrderSheet {
+                    path,
+                    mover_name,
+                    anchor_name,
+                    loading: true,
+                    run,
+                    report: None,
+                });
+                let mods = library.state.mods.clone();
+                let enabled = library.state.enabled.clone();
+                let languages = library.settings.game.languages(&library.user_dir);
+                let version = library.game.as_ref().and_then(|g| g.version.clone());
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || {
+                            let cache_path = drukhal_core::merge::scan_cache::ScanCache::path();
+                            let mut cache = drukhal_core::merge::scan_cache::ScanCache::load(&cache_path);
+                            let report = drukhal_core::merge::whatif::preview_flip_order(
+                                &mods,
+                                &enabled,
+                                &mover_id,
+                                &anchor_id,
+                                &languages,
+                                version.as_deref(),
+                                &mut cache,
+                            );
+                            let _ = cache.save(&cache_path);
+                            report
+                        })
+                        .await
+                        .ok()
+                        .flatten()
+                    },
+                    move |report| Message::FlipOrderDone(run, report),
+                )
+            }
+            Message::FlipOrderDone(run, report) => {
+                if let Some(sheet) = &mut self.flip_order
+                    && sheet.run == run
+                {
+                    sheet.loading = false;
+                    sheet.report = report;
+                }
+                Task::none()
+            }
+            Message::ApplyFlipOrder => {
+                let Some(report) = self.flip_order.take().and_then(|s| s.report) else {
+                    return (Task::none(), None);
+                };
+                if !library.state.reorder(report.proposed_order) {
+                    return (Task::none(), Some((t!("Order already matches preview."), false)));
+                }
+                library.state.pin_patch();
+                library.recheck();
+                match library.save() {
+                    Ok(msg) => {
+                        notice = Some((msg, false));
+                        self.scan(library)
+                    }
+                    Err(e) => {
+                        notice = Some((e, true));
+                        Task::none()
+                    }
+                }
+            }
+            Message::CloseFlipOrder => {
+                self.flip_order = None;
+                Task::none()
+            }
             Message::CloseSheet => {
                 self.patch_peek = None;
                 self.smart_merge = None;
+                self.flip_order = None;
                 self.close_inline();
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();
