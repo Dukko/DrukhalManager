@@ -155,6 +155,9 @@ impl Library {
     /// collection, and the Paradox Launcher's playset. Returns what to
     /// tell the player.
     pub fn save(&mut self) -> Result<String, String> {
+        if drukhal_core::paradox::process::running_paradox().any() {
+            return Err(t!("Close Stellaris and the Paradox Launcher before saving the load order"));
+        }
         let ids = self.state.enabled_ids();
         mods::load_order::save(&self.user_dir, &self.backup_dir, &ids).map_err(|e| tf!("Could not save load order: {error}", error = e))?;
         let active = self.collections.active.clone();

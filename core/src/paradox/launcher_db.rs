@@ -7,6 +7,9 @@
 //! one playset of our own, lists its mods by the launcher's internal mod ids,
 //! and registers installed local and Steam Workshop mods the launcher hasn't
 //! seen yet.
+//! Never-overwritten `.orig.sqlite` backup preservation is adapted from
+//! Codex: Stellaris (MIT, © 2026 Stellaris Codex Contributors / ozzifan,
+//! https://github.com/ozzifan/codex-stellaris).
 
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -185,6 +188,10 @@ fn launcher_paths(user_dir: &Path, path: &Path, is_archive: bool) -> (String, Op
 /// A consistent copy, including anything still in the write-ahead log.
 fn backup(db: &Connection, dir: &Path) -> rusqlite::Result<()> {
     std::fs::create_dir_all(dir).map_err(|e| rusqlite::Error::ToSqlConversionFailure(Box::new(e)))?;
+    let orig = dir.join("launcher-v2.orig.sqlite");
+    if !orig.exists() {
+        db.execute("VACUUM INTO ?1", [orig.to_string_lossy()])?;
+    }
     let target = dir.join(format!("launcher-v2-{}.sqlite", now_ms()));
     db.execute("VACUUM INTO ?1", [target.to_string_lossy()])?;
 
@@ -468,7 +475,12 @@ mod tests {
             )
             .unwrap();
         assert_eq!(local, 1);
-        assert_eq!(std::fs::read_dir(dir.join("backups")).unwrap().count(), 2);
+        let backup_names: Vec<String> = std::fs::read_dir(dir.join("backups"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert!(backup_names.iter().any(|n| n == "launcher-v2.orig.sqlite"));
+        assert_eq!(backup_names.iter().filter(|n| n.starts_with("launcher-v2-")).count(), 2);
         drop(db);
 
         let listed = playsets(&dir).unwrap();
@@ -905,5 +917,30 @@ mod tests {
         drop(db);
 
         std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn orig_sqlite_backup_survives_rotation() {
+        let dir = std::env::temp_dir().join(format!("drukhal-launcher-orig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let backups = dir.join("backups");
+        std::fs::create_dir_all(&dir).unwrap();
+        let db = Connection::open(dir.join(FILE_NAME)).unwrap();
+        db.execute_batch(&format!(
+            "{SCHEMA}
+             INSERT INTO playsets (id, name, isActive, loadOrder, createdOn)
+                 VALUES ('p0', 'Original', 1, 'custom', 1);"
+        ))
+        .unwrap();
+        drop(db);
+
+        for i in 0..BACKUPS_KEPT + 3 {
+            sync(&dir, &backups, &format!("Set {i}"), &[]).unwrap().unwrap();
+        }
+        let orig = Connection::open(backups.join("launcher-v2.orig.sqlite")).unwrap();
+        let name: String = orig.query_row("SELECT name FROM playsets WHERE id = 'p0'", [], |r| r.get(0)).unwrap();
+        assert_eq!(name, "Original");
+        drop(orig);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-16 22:06+0000\n"
+"POT-Creation-Date: 2026-12-19 17:06+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -5097,6 +5097,10 @@ msgstr[1] ""
 
 #: src/library.rs src/library.rs src/library.rs src/library.rs
 msgid "The merged patch is moving…"
+msgstr ""
+
+#: src/library.rs
+msgid "Close Stellaris and the Paradox Launcher before saving the load order"
 msgstr ""
 
 #: src/library.rs

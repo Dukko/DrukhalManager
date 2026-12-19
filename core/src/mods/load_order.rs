@@ -1,5 +1,8 @@
 //! Reading and writing the launcher's `dlc_load.json`, which is the load
 //! order the game itself reads at startup.
+//! Never-overwritten `.orig.json` backup preservation is adapted from
+//! Codex: Stellaris (MIT, © 2026 Stellaris Codex Contributors / ozzifan,
+//! https://github.com/ozzifan/codex-stellaris).
 
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -80,6 +83,10 @@ fn write(user_dir: &Path, backup_dir: &Path, key: &str, list: &[String]) -> io::
 
 fn backup(dir: &Path, contents: &str) -> io::Result<PathBuf> {
     std::fs::create_dir_all(dir)?;
+    let orig = dir.join("dlc_load.orig.json");
+    if !orig.exists() {
+        std::fs::write(&orig, contents)?;
+    }
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_millis();
     let path = dir.join(format!("dlc_load-{stamp}.json"));
     std::fs::write(&path, contents)?;
@@ -140,6 +147,21 @@ mod tests {
         assert!(save(&user, &dir.join("backups"), &["mod/a.mod".into()]).unwrap().is_none());
         let saved: Value = serde_json::from_str(&std::fs::read_to_string(user.join(FILE_NAME)).unwrap()).unwrap();
         assert_eq!(saved, serde_json::json!({"enabled_mods": ["mod/a.mod"], "disabled_dlcs": []}));
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn orig_backup_is_never_overwritten_or_rotated() {
+        let dir = std::env::temp_dir().join(format!("drukhal-load-order-orig-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let backups = dir.join("backups");
+        let original = r#"{"disabled_dlcs":[],"enabled_mods":["mod/orig.mod"]}"#;
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FILE_NAME), original).unwrap();
+        for i in 0..BACKUPS_KEPT + 3 {
+            save(&dir, &backups, &[format!("mod/m{i}.mod")]).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(backups.join("dlc_load.orig.json")).unwrap(), original);
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

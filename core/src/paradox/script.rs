@@ -1,5 +1,8 @@
 //! Parser for Paradox (Clausewitz) script: `key = value`, `key = { ... }`,
 //! bare list items, quoted strings and `#` comments.
+//! Span-tokenizing helpers are adapted from Codex: Stellaris
+//! (MIT, © 2026 Stellaris Codex Contributors / ozzifan,
+//! https://github.com/ozzifan/codex-stellaris).
 
 use std::fmt;
 
@@ -282,6 +285,82 @@ impl<'a> Parser<'a> {
     }
 }
 
+/// Classification of a [`SpanToken`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TokenKind {
+    Atom,
+    Quoted,
+    Op(Op),
+    Open,
+    Close,
+}
+
+/// A lexical token with byte offsets (`start..end`) in the source text and its
+/// 1-based starting line number.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SpanToken {
+    pub kind: TokenKind,
+    pub value: String,
+    pub start: usize,
+    pub end: usize,
+    pub line: usize,
+}
+
+impl Op {
+    /// The operator text as written in Clausewitz script.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Op::Eq => "=",
+            Op::Lt => "<",
+            Op::Gt => ">",
+            Op::Le => "<=",
+            Op::Ge => ">=",
+            Op::Ne => "!=",
+            Op::SafeEq => "?=",
+        }
+    }
+}
+
+/// Tokenizes `src` into [`SpanToken`]s with exact UTF-8 byte spans while
+/// skipping whitespace and `#` comments.
+pub fn tokenize_spans(src: &str) -> Result<Vec<SpanToken>, ParseError> {
+    let mut lexer = Lexer::new(src);
+    let mut out = Vec::new();
+    while let Some((token, line, start)) = lexer.next_token()? {
+        let end = lexer.pos;
+        let (kind, value) = match token {
+            Token::Word(s) => (TokenKind::Atom, s),
+            Token::Quoted(s) => (TokenKind::Quoted, s),
+            Token::Op(op) => (TokenKind::Op(op), op.as_str().to_owned()),
+            Token::Open => (TokenKind::Open, "{".to_owned()),
+            Token::Close => (TokenKind::Close, "}".to_owned()),
+        };
+        out.push(SpanToken { kind, value, start, end, line });
+    }
+    Ok(out)
+}
+
+/// Returns the index of the `}` token matching the `{` token at `open_idx`.
+pub fn find_matching_close(tokens: &[SpanToken], open_idx: usize) -> Option<usize> {
+    if tokens.get(open_idx)?.kind != TokenKind::Open {
+        return None;
+    }
+    let mut depth = 0usize;
+    for (idx, tok) in tokens.iter().enumerate().skip(open_idx) {
+        match tok.kind {
+            TokenKind::Open => depth += 1,
+            TokenKind::Close => {
+                depth = depth.saturating_sub(1);
+                if depth == 0 {
+                    return Some(idx);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 pub fn parse(src: &str) -> Result<Vec<Entry>, ParseError> {
     Parser {
         lexer: Lexer::new(src),
@@ -511,5 +590,30 @@ mod tests {
     fn reports_unbalanced_braces() {
         assert_eq!(parse("a = {\n b = c").unwrap_err().message, "missing '}'");
         assert_eq!(parse("a = b\n}").unwrap_err().line, 2);
+    }
+
+    #[test]
+    fn tokenizes_spans_with_utf8_comments_quotes_and_matching_braces() {
+        let src = "# header\nkey ?= \"ü\\\"quoted\\\"\" # tail\nouter = { a >= 1 inner = { b != 2 } }\n";
+        let tokens = tokenize_spans(src).unwrap();
+        assert_eq!(tokens[0].kind, TokenKind::Atom);
+        assert_eq!(&src[tokens[0].start..tokens[0].end], "key");
+        assert_eq!(tokens[0].line, 2);
+        assert_eq!(tokens[1].kind, TokenKind::Op(Op::SafeEq));
+        assert_eq!(tokens[1].value, "?=");
+        assert_eq!(tokens[2].kind, TokenKind::Quoted);
+        assert_eq!(tokens[2].value, "ü\"quoted\"");
+        assert_eq!(&src[tokens[2].start..tokens[2].end], "\"ü\\\"quoted\\\"\"");
+
+        let outer_open = tokens.iter().position(|t| t.kind == TokenKind::Open).unwrap();
+        let outer_close = find_matching_close(&tokens, outer_open).unwrap();
+        assert_eq!(outer_close, tokens.len() - 1);
+        assert_eq!(&src[tokens[outer_close].start..tokens[outer_close].end], "}");
+
+        let inner_open = tokens.iter().skip(outer_open + 1).position(|t| t.kind == TokenKind::Open).unwrap() + outer_open + 1;
+        let inner_close = find_matching_close(&tokens, inner_open).unwrap();
+        assert!(inner_close < outer_close);
+        assert_eq!(find_matching_close(&tokens, 0), None);
+        assert_eq!(find_matching_close(&tokens[..tokens.len() - 1], outer_open), None);
     }
 }

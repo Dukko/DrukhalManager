@@ -1,8 +1,11 @@
 //! Cutting a single object's definition out of a mod's (or the game's) files,
 //! with its original comments and formatting.
+//! Transitive `@var` extraction and collision detection are adapted from
+//! Codex: Stellaris (MIT, © 2026 Stellaris Codex Contributors / ozzifan,
+//! https://github.com/ozzifan/codex-stellaris).
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -75,11 +78,9 @@ pub fn define_index(src: &str) -> Result<HashMap<String, String>, script::ParseE
             }
             let child_text = &inner[child_range];
             let mut definition = String::new();
-            for (var, var_text) in &vars {
-                if uses_variable(child_text, var) {
-                    definition.push_str(var_text);
-                    definition.push('\n');
-                }
+            for var_text in collect_referenced_vars(&vars, child_text) {
+                definition.push_str(var_text);
+                definition.push('\n');
             }
             definition.push_str(block);
             definition.push_str(" = {\n\t");
@@ -135,14 +136,14 @@ pub fn extract_parsed(category: &str, key: &str, src: &str, entries: &[(Entry, s
         .iter()
         .find(|(entry, _)| crate::merge::conflicts::object_key_for_entry(category, entry).as_deref() == Some(key))?;
     let text = &src[found.1.clone()];
-
-    let mut parts: Vec<&str> = entries
+    let vars: Vec<(&str, &str)> = entries
         .iter()
         .filter_map(|(entry, range)| match entry {
-            Entry::Assign { key: var, .. } if var.starts_with('@') && var != key && uses_variable(text, var) => Some(&src[range.clone()]),
+            Entry::Assign { key: var, .. } if var.starts_with('@') && var != key => Some((var.as_str(), &src[range.clone()])),
             _ => None,
         })
         .collect();
+    let mut parts = collect_referenced_vars(&vars, text);
     parts.push(text);
     Some(parts.join("\n"))
 }
@@ -257,11 +258,8 @@ pub fn index(category: &str, src: &str) -> HashMap<String, String> {
             continue;
         }
         let text = &src[range.clone()];
-        let mut parts: Vec<&str> = variables
-            .iter()
-            .filter(|(var, _)| *var != name && uses_variable(text, var))
-            .map(|(_, definition)| *definition)
-            .collect();
+        let vars: Vec<(&str, &str)> = variables.iter().copied().filter(|(var, _)| *var != name).collect();
+        let mut parts = collect_referenced_vars(&vars, text);
         parts.push(text);
         found.insert(name, parts.join("\n"));
     }
@@ -306,6 +304,104 @@ fn uses_variable(text: &str, var: &str) -> bool {
         let after = text[i + var.len()..].chars().next();
         !after.is_some_and(|c| c.is_alphanumeric() || c == '_')
     })
+}
+
+/// Follows `@var` references transitively across `vars` (cycle-safe) and
+/// returns the needed definitions in their original file order.
+pub fn collect_referenced_vars<'a>(vars: &[(&'a str, &'a str)], text: &str) -> Vec<&'a str> {
+    if vars.is_empty() {
+        return Vec::new();
+    }
+    let mut by_name: HashMap<&str, Vec<&str>> = HashMap::new();
+    for &(name, def) in vars {
+        by_name.entry(name).or_default().push(def);
+    }
+    let mut needed: HashSet<&str> = HashSet::new();
+    let mut queue: VecDeque<&str> = VecDeque::new();
+    for &(name, _) in vars {
+        if uses_variable(text, name) && needed.insert(name) {
+            queue.push_back(name);
+        }
+    }
+    while let Some(cur) = queue.pop_front() {
+        let Some(defs) = by_name.get(cur) else { continue };
+        for def in defs {
+            let rhs = def.split_once('=').map_or(*def, |(_, r)| r);
+            for &(name, _) in vars {
+                if uses_variable(rhs, name) && needed.insert(name) {
+                    queue.push_back(name);
+                }
+            }
+        }
+    }
+    vars.iter().filter(|(name, _)| needed.contains(name)).map(|(_, def)| *def).collect()
+}
+
+/// A local `@var` defined with different values in two files being merged.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VarCollision {
+    pub name: String,
+    pub left_value: String,
+    pub right_value: String,
+}
+
+fn top_level_var_values(file_text: &str) -> HashMap<String, String> {
+    let Ok(entries) = script::parse_with_spans(file_text) else {
+        return HashMap::new();
+    };
+    let mut out = HashMap::new();
+    for (entry, range) in entries {
+        if let Entry::Assign { key, .. } = entry
+            && key.starts_with('@')
+        {
+            let raw = &file_text[range];
+            if let Some((_, val)) = raw.split_once('=') {
+                out.insert(key, val.trim().to_owned());
+            }
+        }
+    }
+    out
+}
+
+fn referenced_var_map(file_text: &str, block_text: &str) -> HashMap<String, String> {
+    let Ok(entries) = script::parse_with_spans(file_text) else {
+        return HashMap::new();
+    };
+    let vars: Vec<(&str, &str)> = entries
+        .iter()
+        .filter_map(|(entry, range)| match entry {
+            Entry::Assign { key, .. } if key.starts_with('@') => Some((key.as_str(), &file_text[range.clone()])),
+            _ => None,
+        })
+        .collect();
+    let values = top_level_var_values(file_text);
+    collect_referenced_vars(&vars, block_text)
+        .into_iter()
+        .filter_map(|def| {
+            let name = def.split_once('=')?.0.trim();
+            Some((name.to_owned(), values.get(name)?.clone()))
+        })
+        .collect()
+}
+
+/// Compares top-level `@var` definitions transitively referenced by
+/// `left_block` and `right_block`, reporting any variable whose values differ.
+pub fn var_collisions(left_file: &str, left_block: &str, right_file: &str, right_block: &str) -> Vec<VarCollision> {
+    let left_vars = referenced_var_map(left_file, left_block);
+    let right_vars = referenced_var_map(right_file, right_block);
+    let mut collisions: Vec<VarCollision> = left_vars
+        .iter()
+        .filter_map(|(name, lval)| {
+            let rval = right_vars.get(name)?;
+            (lval != rval).then(|| VarCollision {
+                name: name.clone(),
+                left_value: lval.clone(),
+                right_value: rval.clone(),
+            })
+        })
+        .collect();
+    collisions.sort_by(|a, b| a.name.cmp(&b.name));
+    collisions
 }
 
 /// `key` is `l_english:some_key`, as produced by the conflict scan.
@@ -804,5 +900,29 @@ mod tests {
             }
         }
         println!("SURVEY defines files={} keys={keys}", std::fs::read_dir(&dir).unwrap().count());
+    }
+
+    #[test]
+    fn extracts_transitive_and_cyclic_vars_and_detects_collisions() {
+        let src = "@a = 10\n@b = @a\n@unused = 99\nbuilding_x = {\n\tcost = @b\n}\n";
+        let extracted = extract("common/buildings", "building_x", src).unwrap();
+        assert!(extracted.contains("@a = 10"), "{extracted}");
+        assert!(extracted.contains("@b = @a"), "{extracted}");
+        assert!(!extracted.contains("@unused"), "{extracted}");
+
+        let cyclic = "@x = @y\n@y = @x\nbuilding_c = {\n\tcost = @x\n}\n";
+        let extracted_c = extract("common/buildings", "building_c", cyclic).unwrap();
+        assert!(extracted_c.contains("@x = @y") && extracted_c.contains("@y = @x"));
+
+        let right = "@a = 20\n@b = @a\nbuilding_x = {\n\tcost = @b\n}\n";
+        let collisions = var_collisions(src, "building_x = { cost = @b }", right, "building_x = { cost = @b }");
+        assert_eq!(
+            collisions,
+            vec![VarCollision {
+                name: "@a".into(),
+                left_value: "10".into(),
+                right_value: "20".into(),
+            }]
+        );
     }
 }
