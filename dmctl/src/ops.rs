@@ -1124,6 +1124,7 @@ mod tests {
             exe: game_dir.join("stellaris.exe"),
             args: Vec::new(),
             version: None,
+            display_version: None,
         };
         assert_eq!(resolve_user_dir(Some(&override_dir), &[base.join("lib")], Some(&win_game)), override_dir);
         #[cfg(unix)]

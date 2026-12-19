@@ -37,6 +37,9 @@ pub struct Library {
     /// Each mod's problems (outdated, a requirement off or missing), by
     /// index into `state.mods`, for the current load order.
     pub issues: HashMap<usize, Vec<checks::Issue>>,
+    /// Cached Steam Workshop signals (delisted, deprecation, version confirm),
+    /// keyed by Workshop item id.
+    pub workshop_signals: HashMap<u64, mods::workshop_signals::Signal>,
     /// The active collection's merged patch, once it could be opened.
     pub patch: Option<Patch>,
     /// Its merges whose mods (or the game) changed since, from the last check.
@@ -117,6 +120,11 @@ impl Library {
         let requirements = mods::requirements::Cache::load(&mods::requirements::Cache::path());
         requirements.apply(&mut state.mods, &settings.ignored_requirements);
         let collections = load_collections(&state);
+        let workshop_signals = {
+            let gv = game.as_ref().and_then(|g| g.version.as_deref());
+            let gc = game.as_ref().and_then(|g| g.codename());
+            mods::workshop_signals::Cache::load(&mods::workshop_signals::Cache::path()).signals_for(gv, gc)
+        };
         let mut library = Self {
             user_dir,
             backup_dir: platform::data_dir().join("backups"),
@@ -128,6 +136,7 @@ impl Library {
             state,
             error,
             issues: HashMap::new(),
+            workshop_signals,
             patch: None,
             stale: Vec::new(),
             analysis: None,
@@ -144,7 +153,13 @@ impl Library {
     pub fn recheck(&mut self) {
         let version = self.game.as_ref().and_then(|g| g.version.as_deref());
         drukhal_core::merge::modernize::set_game_version(version);
-        self.issues = checks::check(&self.state.mods, &self.state.enabled, version);
+        self.issues = checks::check_with_signals(&self.state.mods, &self.state.enabled, version, &self.workshop_signals);
+    }
+
+    /// Replaces cached Workshop signals and re-evaluates mod checks.
+    pub fn set_workshop_signals(&mut self, signals: HashMap<u64, mods::workshop_signals::Signal>) {
+        self.workshop_signals = signals;
+        self.recheck();
     }
 
     pub fn game_version(&self) -> Option<&str> {
@@ -1677,6 +1692,7 @@ mod tests {
             state: State::new(Vec::new()),
             error: None,
             issues: HashMap::new(),
+            workshop_signals: HashMap::new(),
             patch: None,
             stale: Vec::new(),
             analysis: None,

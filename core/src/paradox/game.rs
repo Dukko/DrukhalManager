@@ -24,6 +24,8 @@ pub struct GameInstall {
     pub args: Vec<String>,
     /// e.g. `v4.5.3`
     pub version: Option<String>,
+    /// e.g. `Cygnus v4.5.3 (abcd)`
+    pub display_version: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -33,6 +35,7 @@ struct LauncherSettings {
     #[serde(default)]
     exe_args: Vec<String>,
     raw_version: Option<String>,
+    version: Option<String>,
 }
 
 /// Looks for Stellaris in each Steam library.
@@ -56,7 +59,8 @@ pub fn from_executable(exe: &Path) -> io::Result<GameInstall> {
     Ok(GameInstall {
         exe: exe.to_path_buf(),
         args: settings.as_ref().map(|s| s.exe_args.clone()).unwrap_or_default(),
-        version: settings.and_then(|s| s.raw_version),
+        version: settings.as_ref().and_then(|s| s.raw_version.clone()),
+        display_version: settings.and_then(|s| s.version),
         dir,
     })
 }
@@ -74,10 +78,40 @@ fn read_install(dir: &Path) -> io::Result<GameInstall> {
         exe,
         args: settings.exe_args,
         version: settings.raw_version,
+        display_version: settings.version,
     })
 }
 
+/// Extracts the leading release codename token from a display version string
+/// such as `"Cetus v4.5.3 (abcd)"` or `"Cygnus 4.6.2"`.
+pub fn extract_codename(display_version: &str) -> Option<&str> {
+    for raw in display_version.split_whitespace() {
+        let tok = raw.trim_matches(|c: char| matches!(c, '(' | ')' | '[' | ']' | ',' | ':' | ';' | '-'));
+        if tok.is_empty() {
+            continue;
+        }
+        let low = tok.to_ascii_lowercase();
+        if matches!(low.as_str(), "stellaris" | "version" | "patch" | "beta") {
+            continue;
+        }
+        let mut chars = tok.chars();
+        let Some(first) = chars.next() else { continue };
+        if first.is_ascii_digit() || ((first == 'v' || first == 'V') && chars.next().is_some_and(|c| c.is_ascii_digit())) {
+            continue;
+        }
+        if first.is_ascii_alphabetic() && tok.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-') {
+            return Some(tok);
+        }
+    }
+    None
+}
+
 impl GameInstall {
+    /// Extracts the release codename (e.g. `"Cetus"` from `"Cetus v4.5.3 (abcd)"`).
+    pub fn codename(&self) -> Option<&str> {
+        extract_codename(self.display_version.as_deref()?)
+    }
+
     /// Whether this install is the Windows build (`stellaris.exe`).
     pub fn is_windows_build(&self) -> bool {
         self.exe.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe"))
@@ -386,6 +420,7 @@ mod tests {
             exe: PathBuf::from("/games/Stellaris/stellaris"),
             args: vec!["-gdpr-compliant".to_owned()],
             version: None,
+            display_version: None,
         };
         let options = LaunchOptions {
             args: vec!["--continuelastsave".to_owned()],
@@ -422,6 +457,7 @@ mod tests {
             exe: PathBuf::from("/games/Stellaris/stellaris"),
             args: vec![],
             version: None,
+            display_version: None,
         };
         let options = LaunchOptions::parse("MY_VAR=1 %command%").unwrap();
         let display = vec![("DISPLAY".to_owned(), ":0".to_owned()), ("WAYLAND_DISPLAY".to_owned(), "wayland-1".to_owned())];
@@ -526,12 +562,20 @@ mod tests {
     }
 
     #[test]
+    fn extracts_game_codename_from_display_version() {
+        assert_eq!(extract_codename("Cetus v4.5.3 (abcd)"), Some("Cetus"));
+        assert_eq!(extract_codename("Stellaris Cygnus 4.6.2"), Some("Cygnus"));
+        assert_eq!(extract_codename("v4.6.2"), None);
+    }
+
+    #[test]
     fn launch_command_applies_env_and_wrapper() {
         let game = GameInstall {
             dir: PathBuf::from("/games/Stellaris"),
             exe: PathBuf::from("/games/Stellaris/stellaris"),
             args: vec!["-gdpr-compliant".to_owned()],
             version: None,
+            display_version: None,
         };
         let options = LaunchOptions::parse("MY_VAR=1 prime-run -v %command% -debug").unwrap();
 

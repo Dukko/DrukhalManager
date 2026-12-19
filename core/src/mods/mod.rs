@@ -18,6 +18,7 @@ pub mod requirements;
 pub mod saves;
 pub mod smart_sort;
 pub mod sync;
+pub mod workshop_signals;
 
 pub use descriptor::Descriptor;
 use load_order::DlcLoad;

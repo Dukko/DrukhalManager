@@ -329,8 +329,19 @@ fn prefer_enabled<K: std::hash::Hash + Eq>(found: &mut HashMap<K, usize>, key: K
     }
 }
 
-/// Issues per mod index.
+/// Issues per mod index (without Workshop metadata signals).
 pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> HashMap<usize, Vec<Issue>> {
+    check_with_signals(mods, enabled, game_version, &HashMap::new())
+}
+
+/// Issues per mod index, incorporating cached Steam Workshop signals
+/// (delisted items, author deprecation warnings, and version confirmations).
+pub fn check_with_signals(
+    mods: &[Mod],
+    enabled: &[usize],
+    game_version: Option<&str>,
+    signals: &HashMap<u64, super::workshop_signals::Signal>,
+) -> HashMap<usize, Vec<Issue>> {
     let candidates = mod_candidates(mods);
     let position: HashMap<usize, usize> = enabled.iter().enumerate().map(|(p, &i)| (i, p)).collect();
     let mut issues: HashMap<usize, Vec<Issue>> = HashMap::new();
@@ -413,21 +424,40 @@ pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> Has
             }
         }
     }
-    if let Some(game) = game_version {
-        for (i, m) in mods.iter().enumerate() {
-            let supported = m.descriptor.game_version();
-            if !supported.is_empty() && !version_matches(supported, game) {
+    for (i, m) in mods.iter().enumerate() {
+        let steam_id = super::collections::steam_id_of(&m.id).or(m.descriptor.remote_file_id);
+        let signal = steam_id.and_then(|id| signals.get(&id));
+        if let Some(sig) = signal {
+            if sig.delisted {
+                add(i, Severity::Warning, t!("Removed or hidden from Steam Workshop (delisted)"), false, None);
+            }
+            if let Some(warn) = &sig.author_warning {
                 add(
                     i,
-                    Severity::Info,
-                    tf!(
+                    Severity::Warning,
+                    tf!("Author deprecation notice on Workshop: {snippet}", snippet = warn),
+                    false,
+                    None,
+                );
+            }
+        }
+        if let Some(game) = game_version {
+            let supported = m.descriptor.game_version();
+            if !supported.is_empty() && !version_matches(supported, game) {
+                let message = match signal.and_then(|s| s.confirmed_for_game.as_deref()) {
+                    Some(token) => tf!(
+                        "Made for Stellaris {supported}; you have {installed}. Author confirmed compatibility with {token} on Workshop.",
+                        supported = supported,
+                        installed = game,
+                        token = token
+                    ),
+                    None => tf!(
                         "Made for Stellaris {supported}; you have {installed}. It may still work.",
                         supported = supported,
                         installed = game
                     ),
-                    false,
-                    None,
-                );
+                };
+                add(i, Severity::Info, message, false, None);
             }
         }
     }
@@ -966,5 +996,48 @@ mod tests {
         let cyclic = vec![m("A", &["B"], ""), m("B", &["A"], "")];
         let cyc_plan = plan_dependency_fix(&cyclic, &[0, 1], FixStrategy::Minimal);
         assert_eq!(cyc_plan.cycles.len(), 1);
+    }
+
+    #[test]
+    fn check_with_signals_reports_delisted_deprecated_and_confirmed() {
+        let mut delisted_mod = m("Delisted", &[], "4.6.*");
+        delisted_mod.id = "mod/ugc_101.mod".into();
+        let mut deprecated_mod = m("Deprecated", &[], "4.6.*");
+        deprecated_mod.id = "mod/ugc_102.mod".into();
+        let mut confirmed_mod = m("OldDesc", &[], "4.4.*");
+        confirmed_mod.id = "mod/ugc_103.mod".into();
+
+        let signals = HashMap::from([
+            (
+                101,
+                super::super::workshop_signals::Signal {
+                    delisted: true,
+                    ..Default::default()
+                },
+            ),
+            (
+                102,
+                super::super::workshop_signals::Signal {
+                    author_warning: Some("OBSOLETE - use v2".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                103,
+                super::super::workshop_signals::Signal {
+                    confirmed_for_game: Some("4.6".into()),
+                    ..Default::default()
+                },
+            ),
+        ]);
+
+        let issues = check_with_signals(&[delisted_mod, deprecated_mod, confirmed_mod], &[0, 1, 2], Some("v4.6.2"), &signals);
+        assert!(issues[&0].iter().any(|i| i.severity == Severity::Warning && i.message.contains("delisted")));
+        assert!(issues[&1].iter().any(|i| i.severity == Severity::Warning && i.message.contains("OBSOLETE")));
+        assert!(
+            issues[&2]
+                .iter()
+                .any(|i| i.severity == Severity::Info && i.message.contains("4.6") && i.message.contains("confirmed"))
+        );
     }
 }

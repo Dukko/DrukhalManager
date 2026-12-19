@@ -1136,6 +1136,7 @@ mod tests {
             state,
             error: None,
             issues: HashMap::new(),
+            workshop_signals: HashMap::new(),
             patch: None,
             stale: Vec::new(),
             analysis: None,

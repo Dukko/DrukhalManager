@@ -1558,6 +1558,7 @@ fn library_without_disk() -> Library {
         state: drukhal_core::load_order_state::State::new(Vec::new()),
         error: None,
         issues: HashMap::new(),
+        workshop_signals: HashMap::new(),
         patch: None,
         stale: Vec::new(),
         analysis: None,

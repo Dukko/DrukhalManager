@@ -93,6 +93,45 @@ fn main() -> iced::Result {
 
 /// On Linux, the app id names the window for the desktop, which finds the
 /// icon and the .desktop file by it.
+fn fetch_workshop_signals_task(library: &Library) -> Task<Message> {
+    let ids: Vec<u64> = library
+        .state
+        .mods
+        .iter()
+        .filter_map(|m| drukhal_core::mods::collections::steam_id_of(&m.id).or(m.descriptor.remote_file_id))
+        .collect();
+    if ids.is_empty() {
+        return Task::none();
+    }
+    let game_version = library.game.as_ref().and_then(|g| g.version.clone());
+    let game_codename = library.game.as_ref().and_then(|g| g.codename().map(str::to_owned));
+    Task::perform(
+        async move {
+            tokio::task::spawn_blocking(move || {
+                use drukhal_core::mods::workshop_signals::{self, Cache};
+                let cache_path = Cache::path();
+                let mut cache = Cache::load(&cache_path);
+                let now = workshop_signals::now_unix();
+                let stale = cache.stale_ids(&ids, now);
+                if stale.is_empty() {
+                    return std::collections::HashMap::new();
+                }
+                match drukhal_core::paradox::workshop::item_metadata(&stale) {
+                    Ok(fetched) if !fetched.is_empty() => {
+                        cache.update(fetched, now);
+                        let _ = cache.save(&cache_path);
+                        cache.signals_for(game_version.as_deref(), game_codename.as_deref())
+                    }
+                    _ => std::collections::HashMap::new(),
+                }
+            })
+            .await
+            .unwrap_or_default()
+        },
+        Message::WorkshopSignalsFetched,
+    )
+}
+
 fn platform_window() -> window::settings::PlatformSpecific {
     #[cfg(target_os = "linux")]
     return window::settings::PlatformSpecific {
@@ -455,6 +494,7 @@ enum Message {
     /// The keyring answered at start-up, with the saved AI and Steam keys.
     /// The settings problem, if the settings file couldn't be read there.
     ApiKeyLoaded(Option<(Box<settings::Keyring>, Option<String>)>),
+    WorkshopSignalsFetched(std::collections::HashMap<u64, drukhal_core::mods::workshop_signals::Signal>),
     OpenCommands,
     Command(String),
     RunCommand(Command),
@@ -607,7 +647,9 @@ impl App {
         // Zipped mods unpack in the background; what they hold shows once
         // the count comes back.
         let zips = app.mods.unpack_zips(&app.library).map(Message::Mods);
-        (app, Task::batch([shot, scan, check, previews, workshop, errors, zips, api_key]))
+        // Public Workshop metadata signals (delisted, deprecation, version confirm).
+        let ws_signals = fetch_workshop_signals_task(&app.library);
+        (app, Task::batch([shot, scan, check, previews, workshop, errors, zips, api_key, ws_signals]))
     }
 
     fn title(&self) -> String {
@@ -1236,6 +1278,11 @@ impl App {
                     if let Some(dir) = dir {
                         return self.update(Message::Mods(mods_view::Message::MoveSelected(dir)));
                     }
+                }
+            }
+            Message::WorkshopSignalsFetched(signals) => {
+                if !signals.is_empty() {
+                    self.library.set_workshop_signals(signals);
                 }
             }
             Message::ApiKeyLoaded(found) => {

@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:29+0000\n"
+"POT-Creation-Date: 2026-12-19 17:37+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -366,6 +366,18 @@ msgstr ""
 
 #: core/src/mods/checks.rs
 msgid "Requires “{name}”, which is disabled"
+msgstr ""
+
+#: core/src/mods/checks.rs
+msgid "Removed or hidden from Steam Workshop (delisted)"
+msgstr ""
+
+#: core/src/mods/checks.rs
+msgid "Author deprecation notice on Workshop: {snippet}"
+msgstr ""
+
+#: core/src/mods/checks.rs
+msgid "Made for Stellaris {supported}; you have {installed}. Author confirmed compatibility with {token} on Workshop."
 msgstr ""
 
 #: core/src/mods/checks.rs
@@ -5970,6 +5982,10 @@ msgid "“{name}” is no longer treated as required"
 msgstr ""
 
 #: src/mod_details.rs
+msgid "Workshop page mentions compatibility with {token}."
+msgstr ""
+
+#: src/mod_details.rs
 msgid "Not scanned"
 msgstr ""
 
@@ -6437,6 +6453,22 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "check"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Delisted"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Deprecated"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Confirmed {token}"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Workshop page mentions {token}"
 msgstr ""
 
 #: src/mods_view.rs

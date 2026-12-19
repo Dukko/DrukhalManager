@@ -115,11 +115,55 @@ struct FileDetails {
     #[serde(default)]
     title: String,
     #[serde(default)]
+    description: String,
+    #[serde(default)]
     consumer_app_id: u32,
     #[serde(default)]
     preview_url: String,
     #[serde(default)]
     time_updated: u64,
+}
+
+/// Public Workshop metadata returned by `GetPublishedFileDetails`, including
+/// delisted entries (`result == 9`).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ItemMeta {
+    pub result: u32,
+    pub title: String,
+    pub description: String,
+    pub time_updated: u64,
+}
+
+fn parse_item_metadata(json: &str) -> Result<HashMap<u64, ItemMeta>, String> {
+    let reply: Envelope<FileResponse> = serde_json::from_str(json).map_err(|e| format!("Unexpected reply from Steam: {e}"))?;
+    Ok(reply
+        .response
+        .publishedfiledetails
+        .into_iter()
+        .filter_map(|f| {
+            Some((
+                f.publishedfileid.parse().ok()?,
+                ItemMeta {
+                    result: f.result,
+                    title: f.title,
+                    description: f.description,
+                    time_updated: f.time_updated,
+                },
+            ))
+        })
+        .collect())
+}
+
+/// Fetches public Workshop metadata (title, description, update timestamp, and
+/// Steam `result`, preserving `result == 9` for delisted items). Needs no API
+/// key. Blocks; call off the main thread.
+pub fn item_metadata(ids: &[u64]) -> Result<HashMap<u64, ItemMeta>, String> {
+    let agent = agent();
+    let mut out = HashMap::new();
+    for batch in ids.chunks(ITEMS_PER_CALL) {
+        out.extend(parse_item_metadata(&post(&agent, "GetPublishedFileDetails", "itemcount", batch)?)?);
+    }
+    Ok(out)
 }
 
 fn parse_times(json: &str) -> Result<HashMap<u64, u64>, String> {
@@ -719,5 +763,15 @@ mod tests {
             HashMap::from([(1, 1_700_000_000)]),
             "missing and unknown items are left out"
         );
+    }
+
+    #[test]
+    fn reads_item_metadata_keeping_delisted_entries() {
+        let json = r#"{"response":{"publishedfiledetails":[{"publishedfileid":"1","result":1,"title":"Good Mod","description":"Updated for 4.6","time_updated":1700000000},{"publishedfileid":"2","result":9}]}}"#;
+        let meta = parse_item_metadata(json).unwrap();
+        assert_eq!(meta.len(), 2);
+        assert_eq!(meta[&1].title, "Good Mod");
+        assert_eq!(meta[&1].description, "Updated for 4.6");
+        assert_eq!(meta[&2].result, 9);
     }
 }

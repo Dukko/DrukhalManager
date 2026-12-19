@@ -208,9 +208,30 @@ pub fn inspector<'a>(
             .style(move |_| surface(p.container_high, p.on_window, 28.0)),
         );
     }
-    let has_attention = !found.is_empty() || extras.dismissed.is_some();
+    let ws_confirmed = drukhal_core::mods::collections::steam_id_of(&m.id)
+        .or(m.descriptor.remote_file_id)
+        .and_then(|id| library.workshop_signals.get(&id))
+        .and_then(|sig| sig.confirmed_for_game.as_deref());
+    let has_attention = !found.is_empty() || extras.dismissed.is_some() || ws_confirmed.is_some();
     for problem in found {
         problems = problems.push(issue_card(problem, p));
+    }
+    if let Some(token) = ws_confirmed {
+        problems = problems.push(
+            container(
+                row![
+                    icon(icons::OK, 16, p.success),
+                    text(tf!("Workshop page mentions compatibility with {token}.", token = token))
+                        .size(12)
+                        .color(c(p.success)),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .padding([10, 14])
+            .width(Fill)
+            .style(move |_| surface(p.container_high, p.on_window, 14.0)),
+        );
     }
 
     let overrides = match extras.conflicts {

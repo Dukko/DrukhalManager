@@ -1871,11 +1871,29 @@ impl State {
         }
         // Made for another game version: worth a glance, not an alarm.
         let supported = m.descriptor.game_version();
+        let steam_id = drukhal_core::mods::collections::steam_id_of(&m.id).or(m.descriptor.remote_file_id);
+        let ws_signal = steam_id.and_then(|id| library.workshop_signals.get(&id));
+        if let Some(sig) = ws_signal {
+            if sig.delisted {
+                flags = flags.push(chip(t!("Delisted"), p.error));
+            }
+            if let Some(warn) = &sig.author_warning {
+                flags = flags.push(hint(chip(t!("Deprecated"), p.warning), warn.clone(), p));
+            }
+        }
         let mismatched = library
             .game_version()
             .is_some_and(|game| !supported.is_empty() && !drukhal_core::mods::checks::version_matches(supported, game));
         if mismatched {
-            flags = flags.push(chip(tf!("for {version}", version = supported), p.warning));
+            if let Some(token) = ws_signal.and_then(|s| s.confirmed_for_game.as_deref()) {
+                flags = flags.push(hint(
+                    chip(tf!("Confirmed {token}", token = token), p.success),
+                    tf!("Workshop page mentions {token}", token = token),
+                    p,
+                ));
+            } else {
+                flags = flags.push(chip(tf!("for {version}", version = supported), p.warning));
+            }
         }
         if m.error.is_some() || m.content.is_none() {
             flags = flags.push(chip(t!("files missing"), p.error));
@@ -2430,6 +2448,7 @@ mod tests {
             state: drukhal_core::load_order_state::State::new(vec![needs]),
             error: None,
             issues: HashMap::new(),
+            workshop_signals: HashMap::new(),
             patch: None,
             stale: Vec::new(),
             analysis: None,
@@ -2510,6 +2529,7 @@ mod tests {
             state: LoadOrder::new(mods),
             error: None,
             issues: HashMap::new(),
+            workshop_signals: HashMap::new(),
             patch: None,
             stale: Vec::new(),
             analysis: None,
