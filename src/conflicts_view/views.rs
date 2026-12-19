@@ -90,6 +90,7 @@ impl State {
         self.ignore_rules
             .overlay(p)
             .map(|element| element.map(Message::IgnoreRules))
+            .or_else(|| self.smart_merge_sheet(p))
             .or_else(|| self.ignore_sheet(p))
             .or_else(|| self.inline_sheet(p))
             .or_else(|| self.menu(p))
@@ -1244,6 +1245,18 @@ impl State {
             }
             keep.into()
         };
+        let smart_eligible = v.sources.len() >= 2
+            && match item {
+                Item::Object(i) => {
+                    let cat = &a.report.objects[i].category;
+                    cat != "localisation"
+                        && !cat.starts_with("localisation/")
+                        && !conflicts::is_defines(cat)
+                        && !conflicts::vfs_paths_equal(cat, "common/scripted_variables")
+                        && !conflicts::repeats_across_files(cat)
+                }
+                Item::File(_) => false,
+            };
         let mut actions = row![
             button(centered(
                 row![
@@ -1272,6 +1285,14 @@ impl State {
                 }
             }),
         ];
+        if smart_eligible {
+            actions = actions.push(
+                button(centered(text(t!("Smart Merge")).size(13), 38.0))
+                    .padding([0, 14])
+                    .on_press_maybe((!running).then_some(Message::OpenSmartMerge))
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
+            );
+        }
         if running {
             actions = actions.push(
                 button(centered(text(t!("Stop")).size(13), 38.0))
@@ -2094,6 +2115,158 @@ impl State {
 
     /// Every object the enabled mods define, searchable: who defines it,
     /// and which version the game uses.
+    fn smart_merge_sheet<'a>(&'a self, p: &'a Palette) -> Option<Element<'a, Message>> {
+        let sheet = self.smart_merge.as_ref()?;
+        use drukhal_core::merge::smart_merge::{FieldChoice, FieldStatus};
+        let preview = &sheet.preview;
+        let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(move |_| container::Style {
+            background: Some(Background::Color(Color { a: 0.45, ..Color::BLACK })),
+            ..container::Style::default()
+        }))
+        .on_press(Message::CloseSmartMerge);
+
+        let mut body = column![
+            row![
+                column![
+                    text(t!("Smart Merge")).size(20),
+                    text(format!("{}/{}", sheet.category, sheet.key)).font(MONO).size(12).color(c(p.muted)),
+                ]
+                .spacing(2)
+                .width(Fill),
+                button(text(t!("Close")).size(13))
+                    .padding([6, 12])
+                    .on_press(Message::CloseSmartMerge)
+                    .style(move |_, s| ghost(p.on_window, s)),
+            ]
+            .align_y(iced::Center),
+        ]
+        .spacing(12);
+
+        if !preview.supported {
+            body = body.push(warning_banner(
+                p,
+                preview
+                    .reason
+                    .clone()
+                    .unwrap_or_else(|| t!("Smart Merge cannot handle this object; use raw editing or AI.")),
+            ));
+        } else {
+            let mode = if preview.is_three_way { t!("3-way") } else { t!("2-way") };
+            body = body.push(
+                row![
+                    info_chip(mode, p),
+                    info_chip(tf!("Agreed: {count}", count = preview.summary.agreed), p),
+                    info_chip(tf!("Auto-merged: {count}", count = preview.summary.auto_merged), p),
+                    chip(
+                        tf!("Conflicts: {count}", count = preview.summary.conflicts),
+                        if preview.summary.conflicts > 0 { p.warning } else { p.success }
+                    ),
+                ]
+                .spacing(6)
+                .wrap(),
+            );
+            for warn in &preview.var_warnings {
+                body = body.push(warning_banner(
+                    p,
+                    tf!(
+                        "Variable collision {name}: {left} vs {right}",
+                        name = warn.name.as_str(),
+                        left = warn.left_value.as_str(),
+                        right = warn.right_value.as_str()
+                    ),
+                ));
+            }
+            if let Some(err) = &sheet.error {
+                body = body.push(warning_banner(p, err.clone()));
+            }
+            let mut list = column![].spacing(6);
+            for field in &preview.fields {
+                let current = sheet.choices.get(&field.key).copied().unwrap_or(field.default_choice);
+                let status_label = match field.status {
+                    FieldStatus::Agreed => t!("Agreed"),
+                    FieldStatus::AutoLeft => t!("Auto (left)"),
+                    FieldStatus::AutoRight => t!("Auto (right)"),
+                    FieldStatus::AutoBoth => t!("Auto (both)"),
+                    FieldStatus::OnlyLeft => t!("Only left"),
+                    FieldStatus::OnlyRight => t!("Only right"),
+                    FieldStatus::RemovedLeft => t!("Removed left"),
+                    FieldStatus::RemovedRight => t!("Removed right"),
+                    FieldStatus::Conflict => t!("Conflict"),
+                };
+                let status_color = match field.status {
+                    FieldStatus::Conflict => p.warning,
+                    FieldStatus::Agreed => p.muted,
+                    _ => p.success,
+                };
+                let mut btns = row![].spacing(4);
+                let options: Vec<(FieldChoice, String, bool)> = vec![
+                    (
+                        FieldChoice::Left,
+                        tf!("Left ({name})", name = short(&sheet.left_label)),
+                        field.left_raw.is_some(),
+                    ),
+                    (
+                        FieldChoice::Right,
+                        tf!("Right ({name})", name = short(&sheet.right_label)),
+                        field.right_raw.is_some(),
+                    ),
+                    (FieldChoice::Both, t!("Both"), field.both_raw.is_some()),
+                    (FieldChoice::Base, t!("Base"), field.base_raw.is_some()),
+                    (FieldChoice::Omit, t!("Omit"), !field.required),
+                ];
+                for (choice, label, enabled) in options {
+                    if !enabled {
+                        continue;
+                    }
+                    let on = current == choice;
+                    let key_name = field.key.clone();
+                    btns = btns.push(
+                        button(text(label).size(11))
+                            .padding([4, 9])
+                            .on_press(Message::SmartMergeChoice(key_name, choice))
+                            .style(move |_, s| filter_chip(p, on, s)),
+                    );
+                }
+                let mut row_col = column![
+                    row![text(field.key.clone()).font(MONO).size(12).width(Fill), chip(status_label, status_color),]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    btns.wrap(),
+                ]
+                .spacing(6);
+                if current == FieldChoice::Both
+                    && let Some(warn) = field.both_warning
+                {
+                    row_col = row_col.push(text(warn).size(11).color(c(p.warning)));
+                }
+                list = list.push(
+                    container(row_col)
+                        .padding([8, 12])
+                        .width(Fill)
+                        .style(move |_| surface(p.container, p.on_window, 12.0)),
+                );
+            }
+            body = body.push(scrollable(list).height(Length::Fixed(380.0)));
+            body = body.push(
+                row![
+                    space().width(Fill),
+                    button(centered(text(t!("Cancel")).size(13), 38.0))
+                        .padding([0, 14])
+                        .on_press(Message::CloseSmartMerge)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    button(centered(text(t!("Apply to Draft")).size(13).color(c(p.on_accent)), 38.0))
+                        .padding([0, 16])
+                        .on_press(Message::ApplySmartMerge)
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                ]
+                .spacing(8),
+            );
+        }
+
+        let card = container(body).width(780).padding(24).style(move |_| floating_bar(p));
+        Some(stack![scrim, container(opaque(card)).center(Fill)].into())
+    }
+
     fn lookup_view<'a>(&'a self, p: &'a Palette, a: &'a Analysis) -> Element<'a, Message> {
         const LIMIT: usize = 100;
         let found = a.report.look_up(&self.lookup, LIMIT);

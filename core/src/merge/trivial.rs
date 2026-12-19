@@ -20,6 +20,30 @@ pub struct Resolved {
     pub reason: String,
 }
 
+/// An object merged without AI (either a single winning version or a clean
+/// deterministic field-level Smart Merge).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AutoMerge {
+    pub text: String,
+    pub reason: String,
+}
+
+/// Resolves an object conflict without AI, first checking whole-version rules
+/// ([`resolve_for`]) and then attempting a conflict-free field-level Smart Merge.
+pub fn resolve_or_smart_merge(category: &str, key: &str, vanilla: Option<&Source>, sources: &[Source], has_replace_path: bool) -> Option<AutoMerge> {
+    if let Some(r) = resolve_for(category, vanilla, sources, has_replace_path) {
+        return Some(AutoMerge {
+            text: sources[r.index].text.clone(),
+            reason: r.reason,
+        });
+    }
+    let merged = super::smart_merge::merge_clean(category, key, vanilla, sources, has_replace_path)?;
+    Some(AutoMerge {
+        text: merged,
+        reason: t!("Disjoint fields auto-merged without AI"),
+    })
+}
+
 /// Picks the version to use when no real merge is needed. `sources` are the
 /// mods' versions in load order.
 pub fn resolve(vanilla: Option<&Source>, sources: &[Source]) -> Option<Resolved> {
@@ -276,7 +300,7 @@ pub fn simple_conflicts_cached(
                     text,
                 });
             }
-            let reason = resolve_for(category, vanilla.get(&c.key), &sources, has_replace).map(|r| r.reason);
+            let reason = resolve_or_smart_merge(category, &c.key, vanilla.get(&c.key), &sources, has_replace).map(|r| r.reason);
             if let Some(print) = prints.remove(&i) {
                 cache.set_verdict(print, reason.clone());
             }

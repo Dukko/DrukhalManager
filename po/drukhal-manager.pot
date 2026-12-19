@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:12+0000\n"
+"POT-Creation-Date: 2026-12-19 17:17+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -230,6 +230,10 @@ msgstr ""
 
 #: core/src/merge/snapshot.rs
 msgid "The backup is gone"
+msgstr ""
+
+#: core/src/merge/trivial.rs
+msgid "Disjoint fields auto-merged without AI"
 msgstr ""
 
 #: core/src/merge/trivial.rs
@@ -1250,7 +1254,7 @@ msgid_plural "Update {count} Objects with AI?"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
+#: src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/crash_hunt_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/ignore_rules_view.rs src/ignore_rules_view.rs src/logs_view.rs src/mods_view.rs src/mods_view.rs src/preferences_view.rs src/saves_view.rs src/saves_view.rs src/updates_view.rs src/main.rs
 msgid "Cancel"
 msgstr ""
 
@@ -1280,7 +1284,7 @@ msgstr[1] ""
 msgid "Updated Copy"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/main.rs
+#: src/behind_view.rs src/behind_view.rs src/collections_view.rs src/collections_view.rs src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/crash_hunt_view.rs src/file_merge_view.rs src/fix_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/housekeeping_view.rs src/logs_view.rs src/merge_all_view.rs src/mods_view.rs src/script_check_view.rs src/steam_access_view.rs src/main.rs
 msgid "Close"
 msgstr ""
 
@@ -2860,6 +2864,10 @@ msgstr ""
 msgid "Re-merge with AI"
 msgstr ""
 
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
+msgid "Smart Merge"
+msgstr ""
+
 #: src/conflicts_view/views.rs
 msgid "Set up AI in settings"
 msgstr ""
@@ -2928,7 +2936,7 @@ msgstr ""
 msgid "{count} lines · Modified · Alt+S to save"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs
 msgid "Base"
 msgstr ""
 
@@ -3026,6 +3034,90 @@ msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "Ignored conflicts leave the queue. You can bring them back from Ignored."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Smart Merge cannot handle this object; use raw editing or AI."
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "3-way"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "2-way"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Agreed: {count}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Auto-merged: {count}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Conflicts: {count}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Variable collision {name}: {left} vs {right}"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Agreed"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Auto (left)"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Auto (right)"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Auto (both)"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Only left"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Only right"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Removed left"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Removed right"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Conflict"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Left ({name})"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Right ({name})"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Both"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Omit"
+msgstr ""
+
+#: src/conflicts_view/views.rs
+msgid "Apply to Draft"
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -3364,6 +3456,10 @@ msgstr ""
 
 #: src/conflicts_view.rs
 msgid "All ignored conflicts restored"
+msgstr ""
+
+#: src/conflicts_view.rs
+msgid "Smart Merge result placed in draft. Review and save."
 msgstr ""
 
 #: src/conflicts_view.rs

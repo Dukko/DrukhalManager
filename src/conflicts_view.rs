@@ -713,6 +713,7 @@ pub struct State {
     ai_notes_expanded: bool,
     /// Read-only buffer for the Vanilla (Base) source tab when present.
     vanilla_editor: code_editor::Content,
+    smart_merge: Option<SmartMergeSheet>,
     merging_simple: bool,
     /// A Merge All with AI is open or running; only one at a time.
     merge_all_busy: bool,
@@ -915,8 +916,27 @@ pub enum Message {
     ToggleAiNotes,
     /// Read-only selection/scroll actions inside the Vanilla tab editor.
     VanillaAction(text_editor::Action),
+    /// Open the deterministic field-level Smart Merge sheet for this conflict.
+    OpenSmartMerge,
+    /// Pick a side for one field in the Smart Merge sheet.
+    SmartMergeChoice(String, drukhal_core::merge::smart_merge::FieldChoice),
+    /// Write the assembled Smart Merge result into the draft pane.
+    ApplySmartMerge,
+    /// Dismiss the Smart Merge sheet.
+    CloseSmartMerge,
     /// Close whatever a tool has open over the page.
     CloseSheet,
+}
+
+#[derive(Debug, Clone)]
+struct SmartMergeSheet {
+    category: String,
+    key: String,
+    left_label: String,
+    right_label: String,
+    preview: drukhal_core::merge::smart_merge::MergePreview,
+    choices: HashMap<String, drukhal_core::merge::smart_merge::FieldChoice>,
+    error: Option<String>,
 }
 
 /// A resolution worked out off the UI thread: category, key, the script
@@ -987,6 +1007,7 @@ impl State {
             source_tab: SourceTab::Mod(0),
             ai_notes_expanded: false,
             vanilla_editor: code_editor::Content::new(),
+            smart_merge: None,
             merging_simple: false,
             merge_all_busy: false,
             lookup: String::new(),
@@ -1063,7 +1084,12 @@ impl State {
     }
 
     pub fn has_sheet(&self) -> bool {
-        self.ignore.is_some() || self.inline_open.is_some() || self.patch_peek.is_some() || self.ignore_rules.has_sheet() || self.behind.has_sheet()
+        self.ignore.is_some()
+            || self.inline_open.is_some()
+            || self.smart_merge.is_some()
+            || self.patch_peek.is_some()
+            || self.ignore_rules.has_sheet()
+            || self.behind.has_sheet()
     }
 
     /// Whether the current view has a field the keyboard is typing in, so
@@ -1981,8 +2007,94 @@ impl State {
                 notice = n;
                 task.map(Message::Script)
             }
+            Message::OpenSmartMerge => {
+                let (Some(a), Some(v)) = (&self.analysis, &self.versions) else {
+                    return (Task::none(), None);
+                };
+                let Item::Object(i) = v.item else {
+                    return (Task::none(), None);
+                };
+                if v.sources.len() < 2 {
+                    return (Task::none(), None);
+                }
+                let c = &a.report.objects[i];
+                let left_idx = v.sources.len() - 2;
+                let right_idx = v.sources.len() - 1;
+                let left_src = &v.sources[left_idx];
+                let right_src = &v.sources[right_idx];
+                let left_file = a
+                    .roots
+                    .get(v.positions[left_idx])
+                    .and_then(Option::as_deref)
+                    .and_then(|root| drukhal_core::merge::source::contained(root, &left_src.file))
+                    .and_then(|p| std::fs::read(p).ok())
+                    .map(|b| String::from_utf8_lossy(&b).into_owned());
+                let right_file = a
+                    .roots
+                    .get(v.positions[right_idx])
+                    .and_then(Option::as_deref)
+                    .and_then(|root| drukhal_core::merge::source::contained(root, &right_src.file))
+                    .and_then(|p| std::fs::read(p).ok())
+                    .map(|b| String::from_utf8_lossy(&b).into_owned());
+                let has_replace = !a.report.replace_path_mods(&c.category).is_empty();
+                let base_text = if has_replace { None } else { v.vanilla.as_ref().map(|s| s.text.as_str()) };
+                let preview = drukhal_core::merge::smart_merge::preview(
+                    &c.category,
+                    &c.key,
+                    &left_src.text,
+                    &right_src.text,
+                    base_text,
+                    left_file.as_deref(),
+                    right_file.as_deref(),
+                );
+                let choices = preview.fields.iter().map(|f| (f.key.clone(), f.default_choice)).collect();
+                self.smart_merge = Some(SmartMergeSheet {
+                    category: c.category.clone(),
+                    key: c.key.clone(),
+                    left_label: left_src.label.clone(),
+                    right_label: right_src.label.clone(),
+                    preview,
+                    choices,
+                    error: None,
+                });
+                Task::none()
+            }
+            Message::SmartMergeChoice(field_key, choice) => {
+                if let Some(sheet) = &mut self.smart_merge {
+                    sheet.choices.insert(field_key, choice);
+                    sheet.error = None;
+                }
+                Task::none()
+            }
+            Message::ApplySmartMerge => {
+                let Some(sheet) = self.smart_merge.clone() else {
+                    return (Task::none(), None);
+                };
+                match drukhal_core::merge::smart_merge::assemble(&sheet.preview, &sheet.choices, &sheet.category, &sheet.key) {
+                    Ok(assembled) => {
+                        self.undo.push(self.merged.clone());
+                        self.merged = Some(edited_merge_lines(&assembled));
+                        self.editing = true;
+                        self.merge_editor = code_editor::Content::with_text(&self.merge_lines().join("\n"));
+                        self.smart_merge = None;
+                        self.refocus();
+                        notice = Some((t!("Smart Merge result placed in draft. Review and save."), false));
+                    }
+                    Err(e) => {
+                        if let Some(s) = &mut self.smart_merge {
+                            s.error = Some(e);
+                        }
+                    }
+                }
+                Task::none()
+            }
+            Message::CloseSmartMerge => {
+                self.smart_merge = None;
+                Task::none()
+            }
             Message::CloseSheet => {
                 self.patch_peek = None;
+                self.smart_merge = None;
                 self.close_inline();
                 self.script.close_sheet();
                 self.ignore_rules.close_sheet();
@@ -3822,13 +3934,15 @@ impl State {
                     todo.into_iter()
                         .filter_map(|i| {
                             let v = load_versions(&a, i, game_dir.clone());
-                            let resolved = drukhal_core::merge::trivial::resolve(v.vanilla.as_ref(), &v.sources)?;
                             let c = &a.report.objects[i];
-                            let text = &v.sources[resolved.index].text;
-                            if drukhal_core::merge::validate::redundant_winner_label(&c.category, text, &v.sources).is_some() {
+                            let has_replace = !a.report.replace_path_mods(&c.category).is_empty();
+                            let resolved =
+                                drukhal_core::merge::trivial::resolve_or_smart_merge(&c.category, &c.key, v.vanilla.as_ref(), &v.sources, has_replace)?;
+                            let text = resolved.text;
+                            if drukhal_core::merge::validate::redundant_winner_label(&c.category, &text, &v.sources).is_some() {
                                 return None;
                             }
-                            Some((c.category.clone(), c.key.clone(), text.clone(), v.prints))
+                            Some((c.category.clone(), c.key.clone(), text, v.prints))
                         })
                         .collect::<Vec<_>>()
                 })
