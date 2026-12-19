@@ -32,6 +32,8 @@ pub struct Analysis {
     pub simple: HashMap<usize, String>,
     /// For each scanned mod, the mods it depends on.
     pub depends_on: Vec<BTreeSet<usize>>,
+    /// Single-mod FIOS objects silently beaten by vanilla's earlier filename.
+    pub vanilla_fios: Vec<super::vanilla_fios::VanillaWinsFios>,
     pub seconds: f32,
 }
 
@@ -89,7 +91,7 @@ fn run_inner(
     let started = std::time::Instant::now();
     let scanned: Vec<&Mod> = enabled.iter().filter_map(|&i| mods.get(i)).filter(|m| !patch::is_patch(&m.id)).collect();
     let names: Vec<String> = scanned.iter().map(|m| mods::display_name(m).to_owned()).collect();
-    let ids = scanned.iter().map(|m| m.id.clone()).collect();
+    let ids: Vec<String> = scanned.iter().map(|m| m.id.clone()).collect();
     let descriptor_names: Vec<String> = scanned.iter().map(|m| m.descriptor.name.clone()).collect();
     let dependencies: Vec<Vec<String>> = scanned.iter().map(|m| m.descriptor.dependencies.clone()).collect();
     let depends_on = conflicts::depends_on(&descriptor_names, &dependencies);
@@ -115,6 +117,7 @@ fn run_inner(
     let mut cache = ScanCache::load(&cache_path);
     let report = conflicts::analyze_cached(&inputs, Some(languages), &mut cache);
     let simple = super::trivial::simple_conflicts_cached(&report, &roots, &names, game_dir, game_version, &mut cache);
+    let vanilla_fios = game_dir.map(|dir| super::vanilla_fios::find(&report, &ids, &names, dir)).unwrap_or_default();
     let seconds = started.elapsed().as_secs_f32();
     crate::diagnostics::log!(
         "scan",
@@ -132,6 +135,7 @@ fn run_inner(
         report,
         simple,
         depends_on,
+        vanilla_fios,
         seconds,
     };
     let ignored_prints = match ignored {
@@ -695,6 +699,7 @@ mod tests {
             report,
             simple: HashMap::new(),
             depends_on,
+            vanilla_fios: Vec::new(),
             seconds: 0.0,
         }
     }

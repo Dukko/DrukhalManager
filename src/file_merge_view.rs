@@ -1353,6 +1353,7 @@ mod tests {
             report: Default::default(),
             simple: HashMap::new(),
             depends_on: Vec::new(),
+            vanilla_fios: Vec::new(),
             seconds: 0.0,
         };
         analysis.report.files = ["gfx/models/ship.mesh", BUILDINGS]

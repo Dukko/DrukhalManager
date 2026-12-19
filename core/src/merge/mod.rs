@@ -23,4 +23,5 @@ pub mod trivial;
 pub mod unused;
 pub mod update_all;
 pub mod validate;
+pub mod vanilla_fios;
 pub mod vocabulary;

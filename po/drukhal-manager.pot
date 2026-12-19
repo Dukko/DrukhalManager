@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:06+0000\n"
+"POT-Creation-Date: 2026-12-19 17:12+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2626,6 +2626,12 @@ msgid_plural "{count} ignored conflicts updated"
 msgstr[0] ""
 msgstr[1] ""
 
+#: src/conflicts_view/views.rs
+msgid "{count} mod FIOS object loses to vanilla"
+msgid_plural "{count} mod FIOS objects lose to vanilla"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/conflicts_view/views.rs src/script_check_view.rs
 msgid "Hide ignored"
 msgstr ""
@@ -4278,6 +4284,38 @@ msgstr ""
 #: src/health_view.rs
 msgid "{done} of {total} checks clear"
 msgstr ""
+
+#: src/health_view.rs
+msgid "! {count}"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Vanilla wins FIOS overrides"
+msgstr ""
+
+#: src/health_view.rs
+msgid "{count} mod object sorts after vanilla in a first-wins folder, so vanilla silently wins."
+msgid_plural "{count} mod objects sort after vanilla in first-wins folders, so vanilla silently wins."
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/health_view.rs
+msgid "Hide ▴"
+msgstr ""
+
+#: src/health_view.rs
+msgid "Show ▾"
+msgstr ""
+
+#: src/health_view.rs
+msgid "{mod_file} > {vanilla}"
+msgstr ""
+
+#: src/health_view.rs
+msgid "{count} more omitted"
+msgid_plural "{count} more omitted"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/health_view.rs
 msgid "Validating merged patch braces, duplicates, and prefixes…"
@@ -5972,8 +6010,22 @@ msgid "Already in alphabetical order"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Sorted mods after their dependencies"
-msgstr ""
+msgid "Already in order; {count} dependency cycle cannot be sorted"
+msgid_plural "Already in order; {count} dependency cycles cannot be sorted"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mods_view.rs
+msgid "Moved {count} mod after its dependencies ({cycles} cycle left as-is)"
+msgid_plural "Moved {count} mods after their dependencies ({cycles} cycles left as-is)"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/mods_view.rs
+msgid "Moved {count} mod after its dependencies"
+msgid_plural "Moved {count} mods after their dependencies"
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/mods_view.rs
 msgid "Already in dependency order"

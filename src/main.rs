@@ -2317,6 +2317,12 @@ impl App {
             active_collection: &self.library.collections.active,
             pinned_last,
             patch_exists,
+            vanilla_fios: self
+                .conflicts
+                .vanilla_fios()
+                .iter()
+                .filter(|item| !self.library.merged(&item.category, &item.key))
+                .collect(),
         }
     }
 

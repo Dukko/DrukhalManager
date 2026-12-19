@@ -339,13 +339,12 @@ impl Report {
 /// through other dependencies. `dependencies` are each mod's descriptor
 /// dependencies, which name other mods; `names` are the mods' names.
 pub fn depends_on(names: &[String], dependencies: &[Vec<String>]) -> Vec<BTreeSet<usize>> {
-    let by_name: std::collections::HashMap<String, usize> = names.iter().enumerate().map(|(i, n)| (n.trim().to_lowercase(), i)).collect();
     let direct: Vec<Vec<usize>> = dependencies
         .iter()
         .enumerate()
         .map(|(i, deps)| {
             deps.iter()
-                .filter_map(|d| by_name.get(&d.trim().to_lowercase()).copied())
+                .flat_map(|d| crate::mods::checks::match_dependency_indices(d, names))
                 .filter(|&d| d != i)
                 .collect()
         })

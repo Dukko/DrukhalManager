@@ -306,6 +306,14 @@ impl State {
         self.reorder(sorted)
     }
 
+    /// Computes a cycle-aware minimal-movement dependency fix plan and
+    /// applies it as a single undoable reorder.
+    pub fn sort_by_dependencies_minimal(&mut self) -> checks::DependencyFixPlan {
+        let plan = checks::plan_dependency_fix(&self.mods, &self.enabled, checks::FixStrategy::Minimal);
+        self.reorder(plan.order.clone());
+        plan
+    }
+
     /// Sorts the enabled mods by name, keeping each after the mods it
     /// depends on. Returns whether the order changed.
     pub fn sort_alphabetically(&mut self) -> bool {

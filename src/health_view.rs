@@ -29,6 +29,7 @@ pub struct Summary<'a> {
     pub active_collection: &'a str,
     pub pinned_last: bool,
     pub patch_exists: bool,
+    pub vanilla_fios: Vec<&'a drukhal_core::merge::vanilla_fios::VanillaWinsFios>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +62,7 @@ pub enum Message {
     FilterPatchFindings(Option<FindingKind>),
     ShowAllPatchFindings,
     TogglePatchOverrides,
+    ToggleVanillaFios,
     RefreshCrash,
     CrashLoaded(Option<CrashReport>),
     Act(Action),
@@ -74,6 +76,7 @@ pub struct State {
     patch_show_all: bool,
     patch_kind_filter: Option<FindingKind>,
     patch_overrides_open: bool,
+    vanilla_fios_open: bool,
     patch_undo_available: bool,
     crash_loading: bool,
     latest_crash: Option<CrashReport>,
@@ -96,6 +99,7 @@ impl State {
             patch_show_all: false,
             patch_kind_filter: None,
             patch_overrides_open: false,
+            vanilla_fios_open: false,
             patch_undo_available: false,
             crash_loading: false,
             latest_crash: None,
@@ -177,6 +181,10 @@ impl State {
             }
             Message::TogglePatchOverrides => {
                 self.patch_overrides_open = !self.patch_overrides_open;
+                (Task::none(), None)
+            }
+            Message::ToggleVanillaFios => {
+                self.vanilla_fios_open = !self.vanilla_fios_open;
                 (Task::none(), None)
             }
             Message::RefreshCrash => {
@@ -389,7 +397,8 @@ impl State {
         .spacing(10);
 
         let crash = self.crash_card(p);
-        let content = column![hero, steps, crash].spacing(14).max_width(1040);
+        let vanilla_fios = self.vanilla_fios_card(summary, p);
+        let content = column![hero, steps, vanilla_fios, crash].spacing(14).max_width(1040);
 
         container(
             scrollable(container(content).padding([4, 16]).center_x(Fill))
@@ -501,6 +510,80 @@ impl State {
         .width(Fill)
         .style(move |_| surface(p.container, p.on_window, 18.0))
         .into()
+    }
+
+    fn vanilla_fios_card<'a>(&'a self, summary: &Summary<'a>, p: &'a Palette) -> Element<'a, Message> {
+        if summary.vanilla_fios.is_empty() {
+            return space().height(0).into();
+        }
+        let count = summary.vanilla_fios.len();
+        let mut col = column![
+            row![
+                container(text(tf!("! {count}", count = count)).size(12).color(c(p.warning)))
+                    .padding([5, 10])
+                    .style(move |_| surface(p.container.mix(p.warning, 0.22), p.warning, 999.0)),
+                column![
+                    text(t!("Vanilla wins FIOS overrides")).size(15),
+                    text(tnf!(
+                        "{count} mod object sorts after vanilla in a first-wins folder, so vanilla silently wins.",
+                        "{count} mod objects sort after vanilla in first-wins folders, so vanilla silently wins.",
+                        count = count
+                    ))
+                    .size(12)
+                    .color(c(p.muted)),
+                ]
+                .spacing(3)
+                .width(Fill),
+                button(centered(text(if self.vanilla_fios_open { t!("Hide ▴") } else { t!("Show ▾") }).size(13), 34.0))
+                    .padding([0, 12])
+                    .on_press(Message::ToggleVanillaFios)
+                    .style(move |_, s| ghost(p.on_window, s)),
+            ]
+            .spacing(14)
+            .align_y(iced::Center),
+        ]
+        .spacing(8);
+
+        if self.vanilla_fios_open {
+            let mut list = column![].spacing(4);
+            for item in summary.vanilla_fios.iter().take(INITIAL_FINDING_LIMIT) {
+                list = list.push(
+                    container(
+                        row![
+                            text(format!("{}/{}", item.category, item.key)).font(MONO).size(12).width(Fill),
+                            text(item.mod_name.as_str()).size(12).color(c(p.on_window)),
+                            text(tf!("{mod_file} > {vanilla}", mod_file = &item.mod_file, vanilla = &item.vanilla_file))
+                                .font(MONO)
+                                .size(11)
+                                .color(c(p.muted)),
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Center),
+                    )
+                    .padding([8, 12])
+                    .width(Fill)
+                    .style(move |_| surface(p.container_high, p.on_window, 10.0)),
+                );
+            }
+            if summary.vanilla_fios.len() > INITIAL_FINDING_LIMIT {
+                list = list.push(
+                    text(tnf!(
+                        "{count} more omitted",
+                        "{count} more omitted",
+                        count = summary.vanilla_fios.len() - INITIAL_FINDING_LIMIT
+                    ))
+                    .size(12)
+                    .color(c(p.muted)),
+                );
+            }
+            col = col.push(list);
+        }
+
+        container(col)
+            .padding([14, 18])
+            .width(Fill)
+            .style(move |_| surface(p.container, p.on_window, 18.0))
+            .into()
     }
 
     fn patch_health_card<'a>(&'a self, summary: &Summary<'a>, p: &'a Palette) -> Element<'a, Message> {
@@ -1307,6 +1390,7 @@ mod tests {
             active_collection: "Default",
             pinned_last: true,
             patch_exists: false,
+            vanilla_fios: Vec::new(),
         }
     }
 

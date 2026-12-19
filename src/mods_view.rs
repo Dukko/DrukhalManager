@@ -633,11 +633,33 @@ impl State {
             }
             Message::SortDependencies => {
                 self.sort_menu = None;
-                if library.state.sort_by_dependencies() {
-                    Some((t!("Sorted mods after their dependencies"), false))
+                let plan = library.state.sort_by_dependencies_minimal();
+                let notice = if !plan.cycles.is_empty() {
+                    let cycles = plan.cycles.len();
+                    if plan.moves.is_empty() {
+                        tnf!(
+                            "Already in order; {count} dependency cycle cannot be sorted",
+                            "Already in order; {count} dependency cycles cannot be sorted",
+                            count = cycles
+                        )
+                    } else {
+                        tnf!(
+                            "Moved {count} mod after its dependencies ({cycles} cycle left as-is)",
+                            "Moved {count} mods after their dependencies ({cycles} cycles left as-is)",
+                            count = plan.moves.len(),
+                            cycles = cycles
+                        )
+                    }
+                } else if !plan.moves.is_empty() {
+                    tnf!(
+                        "Moved {count} mod after its dependencies",
+                        "Moved {count} mods after their dependencies",
+                        count = plan.moves.len()
+                    )
                 } else {
-                    Some((t!("Already in dependency order"), false))
-                }
+                    t!("Already in dependency order")
+                };
+                Some((notice, false))
             }
             Message::DisabledOrder(order) => {
                 self.sort_menu = None;

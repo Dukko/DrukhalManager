@@ -2,10 +2,15 @@
 //! older game version. Dependency handling (by mod name, dependencies first)
 //! follows Irony Mod Manager's `ModService`
 //! (MIT, © 2020 Mario, https://github.com/bcssov/IronyModManager).
+//! Fuzzy dependency matching, Tarjan cycle detection, and minimal-movement
+//! dependency fixing are adapted from Codex: Stellaris
+//! (MIT, © 2026 Stellaris Codex Contributors / ozzifan,
+//! https://github.com/ozzifan/codex-stellaris).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use super::Mod;
+use crate::merge::patch;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Severity {
@@ -54,13 +59,246 @@ pub fn version_matches(supported: &str, game: &str) -> bool {
     true
 }
 
+/// How a `.mod` dependency name matched an installed mod title.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DepMatchKind {
+    Exact,
+    Normalized,
+    Jaccard,
+}
+
+/// Strategy used by [`plan_dependency_fix`] to resolve late dependencies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FixStrategy {
+    Minimal,
+    MoveRequirementsUp,
+    MoveDependentsDown,
+}
+
+/// One mod movement planned by [`plan_dependency_fix`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyMove {
+    pub mod_index: usize,
+    pub from_pos: usize,
+    pub to_pos: usize,
+    pub anchor_index: usize,
+    pub match_kind: DepMatchKind,
+}
+
+/// Result of planning a minimal-movement dependency fix.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DependencyFixPlan {
+    pub strategy_used: FixStrategy,
+    pub order: Vec<usize>,
+    pub moves: Vec<DependencyMove>,
+    pub initial_late: usize,
+    pub remaining_late: usize,
+    pub cycles: Vec<Vec<usize>>,
+}
+
+const GENERIC_DEP_TOKENS: &[&str] = &[
+    "mod",
+    "mods",
+    "patch",
+    "patches",
+    "fix",
+    "fixes",
+    "addon",
+    "addons",
+    "dlc",
+    "version",
+    "for",
+    "and",
+    "the",
+    "of",
+    "in",
+    "to",
+    "a",
+    "an",
+    "with",
+    "edition",
+    "stellaris",
+];
+
+fn strip_quotes_ws(value: &str) -> &str {
+    value.trim().trim_matches(|c| c == '"' || c == '\'').trim()
+}
+
+fn strip_trailing_bracket(text: &str) -> Option<&str> {
+    let trimmed = text.trim_end();
+    if let Some(rest) = trimmed.strip_suffix(']') {
+        let open = rest.rfind('[')?;
+        return Some(rest[..open].trim_end());
+    }
+    if let Some(rest) = trimmed.strip_suffix(')') {
+        let open = rest.rfind('(')?;
+        return Some(rest[..open].trim_end());
+    }
+    None
+}
+
+fn is_version_token(tok: &str) -> bool {
+    let t = tok.strip_prefix(['v', 'V']).unwrap_or(tok);
+    let mut chars = t.chars();
+    let Some(first) = chars.next() else { return false };
+    first.is_ascii_digit() && t.chars().all(|c| c.is_ascii_digit() || c == '.' || c == '*' || c == '+')
+}
+
+fn strip_trailing_version(text: &str) -> Option<&str> {
+    let mut end = text.trim_end();
+    let mut saw_suffix = false;
+    loop {
+        let trimmed = end.trim_end();
+        let (head, last) = match trimmed.rfind(char::is_whitespace) {
+            Some(at) => (trimmed[..at].trim_end(), &trimmed[at + 1..]),
+            None => ("", trimmed),
+        };
+        let last_lc = last.to_ascii_lowercase();
+        if matches!(last_lc.as_str(), "playable" | "wip" | "hotfix" | "update" | "updated" | "edition" | "beta") {
+            end = head;
+            saw_suffix = true;
+            continue;
+        }
+        if is_version_token(last) {
+            let trimmed_head = head.trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '-' | '—' | ':' | '|'));
+            return Some(trimmed_head);
+        }
+        if saw_suffix {
+            return None;
+        }
+        return None;
+    }
+}
+
+/// Normalizes a mod title for fuzzy dependency matching by stripping trailing
+/// bracket/paren tags and version suffixes and collapsing punctuation.
+pub fn normalize_mod_name(value: &str) -> String {
+    let mut text = strip_quotes_ws(value);
+    loop {
+        let next = strip_trailing_bracket(text).or_else(|| strip_trailing_version(text));
+        match next {
+            Some(s) if s != text => text = s,
+            _ => break,
+        }
+    }
+    let mut out = String::new();
+    let mut need_space = false;
+    for ch in text.chars() {
+        if ch.is_ascii_alphanumeric() {
+            if need_space && !out.is_empty() {
+                out.push(' ');
+            }
+            out.push(ch.to_ascii_lowercase());
+            need_space = false;
+        } else {
+            need_space = true;
+        }
+    }
+    out
+}
+
+/// Matches `dep_name` against `(name, index)` pairs using 3-tier resolution:
+/// exact case-insensitive, normalized title, and token Jaccard (>= 0.65).
+pub fn match_dependency_name(dep_name: &str, candidates: &[(&str, usize)]) -> Option<(DepMatchKind, Vec<usize>)> {
+    let cleaned = strip_quotes_ws(dep_name);
+    if cleaned.is_empty() {
+        return None;
+    }
+    let dep_lc = cleaned.to_lowercase();
+    let mut exact = Vec::new();
+    for &(name, idx) in candidates {
+        if strip_quotes_ws(name).to_lowercase() == dep_lc && !exact.contains(&idx) {
+            exact.push(idx);
+        }
+    }
+    if !exact.is_empty() {
+        return Some((DepMatchKind::Exact, exact));
+    }
+
+    let dep_norm = normalize_mod_name(cleaned);
+    if dep_norm.is_empty() {
+        return None;
+    }
+    let mut norm_groups: HashMap<String, Vec<usize>> = HashMap::new();
+    for &(name, idx) in candidates {
+        let n = normalize_mod_name(name);
+        if !n.is_empty() {
+            let list = norm_groups.entry(n).or_default();
+            if !list.contains(&idx) {
+                list.push(idx);
+            }
+        }
+    }
+    if let Some(hits) = norm_groups.remove(&dep_norm) {
+        return Some((DepMatchKind::Normalized, hits));
+    }
+
+    let dep_tokens: HashSet<&str> = dep_norm.split_whitespace().collect();
+    let mut keys: Vec<&String> = norm_groups.keys().collect();
+    keys.sort();
+    let mut best_score = 0.0f64;
+    let mut best_ids: Option<Vec<usize>> = None;
+    for cand_norm in keys {
+        let cand_tokens: HashSet<&str> = cand_norm.split_whitespace().collect();
+        let inter_count = dep_tokens.intersection(&cand_tokens).count();
+        if inter_count == 0 {
+            continue;
+        }
+        let has_specific = dep_tokens.intersection(&cand_tokens).any(|t| !GENERIC_DEP_TOKENS.contains(t));
+        if inter_count < 2 && !has_specific {
+            continue;
+        }
+        let union_count = dep_tokens.union(&cand_tokens).count();
+        let score = inter_count as f64 / union_count as f64;
+        if score >= 0.65 && score > best_score {
+            best_score = score;
+            best_ids = norm_groups.get(cand_norm).cloned();
+        }
+    }
+    best_ids.map(|ids| (DepMatchKind::Jaccard, ids))
+}
+
+/// Matches `dep_name` against `names`, returning all matching indices.
+pub fn match_dependency_indices(dep_name: &str, names: &[String]) -> Vec<usize> {
+    let candidates: Vec<(&str, usize)> = names.iter().enumerate().map(|(i, n)| (n.as_str(), i)).collect();
+    match_dependency_name(dep_name, &candidates).map_or_else(Vec::new, |(_, ids)| ids)
+}
+
+fn mod_candidates(mods: &[Mod]) -> Vec<(&str, usize)> {
+    // Enabled copies first so frozen disabled twins never shadow active mods.
+    let mut ordered: Vec<(&str, usize)> = mods
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.load_position.is_some())
+        .map(|(i, m)| (m.descriptor.name.as_str(), i))
+        .collect();
+    ordered.extend(
+        mods.iter()
+            .enumerate()
+            .filter(|(_, m)| m.load_position.is_none())
+            .map(|(i, m)| (m.descriptor.name.as_str(), i)),
+    );
+    ordered
+}
+
+fn pick_preferred(mods: &[Mod], hits: &[usize]) -> Option<usize> {
+    hits.iter()
+        .copied()
+        .find(|&i| mods[i].load_position.is_some())
+        .or_else(|| hits.first().copied())
+}
+
 /// The mods `i` names as dependencies or Workshop required items, among
 /// the installed ones.
 pub fn dependencies_of(mods: &[Mod], i: usize) -> Vec<usize> {
-    let (names, steam_ids) = (by_name(mods), by_steam_id(mods));
-    let deps = mods[i].descriptor.dependencies.iter().filter_map(|d| names.get(&d.trim().to_lowercase()));
-    let required = mods[i].requires.iter().filter_map(|r| steam_ids.get(&r.steam_id));
-    let mut all: Vec<usize> = deps.chain(required).copied().filter(|&d| d != i).collect();
+    let (candidates, steam_ids) = (mod_candidates(mods), by_steam_id(mods));
+    let deps = mods[i]
+        .descriptor
+        .dependencies
+        .iter()
+        .filter_map(|d| match_dependency_name(d, &candidates).and_then(|(_, hits)| pick_preferred(mods, &hits)));
+    let required = mods[i].requires.iter().filter_map(|r| steam_ids.get(&r.steam_id).copied());
+    let mut all: Vec<usize> = deps.chain(required).filter(|&d| d != i).collect();
     all.sort_unstable();
     all.dedup();
     all
@@ -73,17 +311,6 @@ fn by_steam_id(mods: &[Mod]) -> HashMap<u64, usize> {
         if let Some(id) = m.descriptor.remote_file_id {
             prefer_enabled(&mut found, id, i, mods);
         }
-    }
-    found
-}
-
-/// Installed mods by name. A frozen copy keeps the original's name, so when
-/// a disabled twin exists, the enabled copy is the one dependencies point
-/// at.
-fn by_name(mods: &[Mod]) -> HashMap<String, usize> {
-    let mut found = HashMap::new();
-    for (i, m) in mods.iter().enumerate() {
-        prefer_enabled(&mut found, m.descriptor.name.trim().to_lowercase(), i, mods);
     }
     found
 }
@@ -104,7 +331,7 @@ fn prefer_enabled<K: std::hash::Hash + Eq>(found: &mut HashMap<K, usize>, key: K
 
 /// Issues per mod index.
 pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> HashMap<usize, Vec<Issue>> {
-    let names = by_name(mods);
+    let candidates = mod_candidates(mods);
     let position: HashMap<usize, usize> = enabled.iter().enumerate().map(|(p, &i)| (i, p)).collect();
     let mut issues: HashMap<usize, Vec<Issue>> = HashMap::new();
     let mut add = |i: usize, severity, message: String, fixed_by_sorting, requirement| {
@@ -120,7 +347,13 @@ pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> Has
     let mut late = std::collections::HashSet::new();
     for (p, &i) in enabled.iter().enumerate() {
         for dep in &mods[i].descriptor.dependencies {
-            match names.get(&dep.trim().to_lowercase()) {
+            let matched = match_dependency_name(dep, &candidates).and_then(|(_, hits)| {
+                hits.iter()
+                    .copied()
+                    .find(|&id| id != i && position.contains_key(&id))
+                    .or_else(|| hits.iter().copied().find(|&id| id != i))
+            });
+            match matched {
                 // Mods also list optional compatibility targets here, so a
                 // missing dependency isn't necessarily a problem.
                 None => add(
@@ -130,7 +363,7 @@ pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> Has
                     false,
                     None,
                 ),
-                Some(d) => match position.get(d) {
+                Some(d) => match position.get(&d) {
                     None => add(
                         i,
                         Severity::Info,
@@ -139,7 +372,7 @@ pub fn check(mods: &[Mod], enabled: &[usize], game_version: Option<&str>) -> Has
                         None,
                     ),
                     Some(&dp) if dp > p => {
-                        late.insert((i, *d));
+                        late.insert((i, d));
                         add(i, Severity::Warning, tf!("Should load after “{name}”", name = dep), true, None);
                     }
                     _ => {}
@@ -211,14 +444,14 @@ pub fn sort_by_dependencies(mods: &[Mod], enabled: &[usize]) -> Vec<usize> {
 /// earlier to satisfy another mod's dependencies or requirements (though a
 /// locked mod's own unlocked dependencies still load before it).
 pub fn sort_by_dependencies_except(mods: &[Mod], enabled: &[usize], locked: &std::collections::HashSet<usize>) -> Vec<usize> {
-    let names = by_name(mods);
+    let candidates = mod_candidates(mods);
     let steam_ids = by_steam_id(mods);
     let is_enabled: std::collections::HashSet<usize> = enabled.iter().copied().collect();
     let mut placed = Vec::with_capacity(enabled.len());
     let mut state: HashMap<usize, bool> = HashMap::new(); // false = visiting, true = placed
 
     struct Lookup<'a> {
-        names: &'a HashMap<String, usize>,
+        candidates: &'a [(&'a str, usize)],
         steam_ids: &'a HashMap<u64, usize>,
         is_enabled: &'a std::collections::HashSet<usize>,
         locked: &'a std::collections::HashSet<usize>,
@@ -228,13 +461,12 @@ pub fn sort_by_dependencies_except(mods: &[Mod], enabled: &[usize], locked: &std
             return; // placed already, or a dependency cycle
         }
         state.insert(i, false);
-        let deps = mods[i]
-            .descriptor
-            .dependencies
-            .iter()
-            .filter_map(|dep| by.names.get(&dep.trim().to_lowercase()));
-        let required = mods[i].requires.iter().filter_map(|r| by.steam_ids.get(&r.steam_id));
-        for &d in deps.chain(required) {
+        let deps = mods[i].descriptor.dependencies.iter().filter_map(|dep| {
+            let (_, hits) = match_dependency_name(dep, by.candidates)?;
+            hits.into_iter().find(|&id| id != i && by.is_enabled.contains(&id))
+        });
+        let required = mods[i].requires.iter().filter_map(|r| by.steam_ids.get(&r.steam_id).copied());
+        for d in deps.chain(required) {
             if by.is_enabled.contains(&d) && !by.locked.contains(&d) {
                 visit(d, mods, by, state, placed);
             }
@@ -243,7 +475,7 @@ pub fn sort_by_dependencies_except(mods: &[Mod], enabled: &[usize], locked: &std
         placed.push(i);
     }
     let by = Lookup {
-        names: &names,
+        candidates: &candidates,
         steam_ids: &steam_ids,
         is_enabled: &is_enabled,
         locked,
@@ -252,6 +484,287 @@ pub fn sort_by_dependencies_except(mods: &[Mod], enabled: &[usize], locked: &std
         visit(i, mods, &by, &mut state, &mut placed);
     }
     placed
+}
+
+/// Finds strongly connected components of size >= 2 (dependency cycles) using
+/// Tarjan's algorithm over `(requirement -> dependent)` edges.
+pub fn find_cycles(nodes: &[usize], adj: &HashMap<usize, Vec<usize>>) -> Vec<Vec<usize>> {
+    struct Tarjan<'a> {
+        adj: &'a HashMap<usize, Vec<usize>>,
+        next_index: usize,
+        indices: HashMap<usize, usize>,
+        lowlink: HashMap<usize, usize>,
+        stack: Vec<usize>,
+        on_stack: HashSet<usize>,
+        cycles: Vec<Vec<usize>>,
+    }
+    impl Tarjan<'_> {
+        fn visit(&mut self, node: usize) {
+            self.indices.insert(node, self.next_index);
+            self.lowlink.insert(node, self.next_index);
+            self.next_index += 1;
+            self.stack.push(node);
+            self.on_stack.insert(node);
+            if let Some(neighbors) = self.adj.get(&node) {
+                for &nxt in neighbors {
+                    if !self.indices.contains_key(&nxt) {
+                        self.visit(nxt);
+                        let low = self.lowlink[&node].min(self.lowlink[&nxt]);
+                        self.lowlink.insert(node, low);
+                    } else if self.on_stack.contains(&nxt) {
+                        let low = self.lowlink[&node].min(self.indices[&nxt]);
+                        self.lowlink.insert(node, low);
+                    }
+                }
+            }
+            if self.lowlink[&node] == self.indices[&node] {
+                let mut comp = Vec::new();
+                while let Some(w) = self.stack.pop() {
+                    self.on_stack.remove(&w);
+                    comp.push(w);
+                    if w == node {
+                        break;
+                    }
+                }
+                if comp.len() > 1 {
+                    comp.reverse();
+                    self.cycles.push(comp);
+                }
+            }
+        }
+    }
+    let mut t = Tarjan {
+        adj,
+        next_index: 0,
+        indices: HashMap::new(),
+        lowlink: HashMap::new(),
+        stack: Vec::new(),
+        on_stack: HashSet::new(),
+        cycles: Vec::new(),
+    };
+    for &n in nodes {
+        if !t.indices.contains_key(&n) {
+            t.visit(n);
+        }
+    }
+    t.cycles
+}
+
+#[derive(Debug, Clone)]
+struct ResolvedDep {
+    dependent: usize,
+    match_kind: DepMatchKind,
+    matches: Vec<usize>,
+}
+
+fn count_late(order: &[usize], deps: &[ResolvedDep]) -> usize {
+    let pos: HashMap<usize, usize> = order.iter().enumerate().map(|(p, &m)| (m, p)).collect();
+    deps.iter()
+        .filter(|d| {
+            d.matches
+                .iter()
+                .filter_map(|m| pos.get(m).copied())
+                .min()
+                .is_some_and(|min_req| min_req > pos[&d.dependent])
+        })
+        .count()
+}
+
+fn run_fix_strategy(
+    mods: &[Mod],
+    baseline: &[usize],
+    all_deps: &[ResolvedDep],
+    acyclic_deps: &[ResolvedDep],
+    strategy: FixStrategy,
+) -> (Vec<usize>, Vec<DependencyMove>, usize) {
+    let is_patch = |i: usize| patch::is_patch(&mods[i].id);
+    let mut order: Vec<usize> = baseline.iter().copied().filter(|&i| !is_patch(i)).collect();
+    let patches: Vec<usize> = baseline.iter().copied().filter(|&i| is_patch(i)).collect();
+    let non_patch_limit = order.len();
+    order.extend(patches);
+
+    let mut meta: HashMap<usize, (usize, DepMatchKind)> = HashMap::new();
+    let max_passes = order.len() + 1;
+    for _ in 0..max_passes {
+        let mut changed = false;
+        let snapshot = order.clone();
+        match strategy {
+            FixStrategy::MoveDependentsDown => {
+                for dep_mod in snapshot {
+                    if is_patch(dep_mod) {
+                        continue;
+                    }
+                    let pos: HashMap<usize, usize> = order.iter().enumerate().map(|(p, &m)| (m, p)).collect();
+                    let cur_idx = pos[&dep_mod];
+                    let mut best: Option<(usize, usize, DepMatchKind)> = None;
+                    for d in acyclic_deps.iter().filter(|d| d.dependent == dep_mod) {
+                        let Some(earliest) = d.matches.iter().filter_map(|m| pos.get(m).copied()).min() else {
+                            continue;
+                        };
+                        if earliest > cur_idx && best.is_none_or(|(b, _, _)| earliest > b) {
+                            best = Some((earliest, order[earliest], d.match_kind));
+                        }
+                    }
+                    let Some((anchor_idx, anchor_mod, kind)) = best else { continue };
+                    let target = anchor_idx.min(non_patch_limit.saturating_sub(1));
+                    if target <= cur_idx {
+                        continue;
+                    }
+                    order.remove(cur_idx);
+                    order.insert(target, dep_mod);
+                    meta.insert(dep_mod, (anchor_mod, kind));
+                    changed = true;
+                }
+            }
+            FixStrategy::MoveRequirementsUp | FixStrategy::Minimal => {
+                for req_mod in snapshot {
+                    if is_patch(req_mod) {
+                        continue;
+                    }
+                    let pos: HashMap<usize, usize> = order.iter().enumerate().map(|(p, &m)| (m, p)).collect();
+                    let cur_idx = pos[&req_mod];
+                    let mut best: Option<(usize, usize, DepMatchKind)> = None;
+                    for d in acyclic_deps {
+                        if d.matches.first() != Some(&req_mod) {
+                            continue;
+                        }
+                        let Some(earliest_req) = d.matches.iter().filter_map(|m| pos.get(m).copied()).min() else {
+                            continue;
+                        };
+                        let dep_idx = pos[&d.dependent];
+                        if earliest_req > dep_idx && best.is_none_or(|(b, _, _)| dep_idx < b) {
+                            best = Some((dep_idx, d.dependent, d.match_kind));
+                        }
+                    }
+                    let Some((target, anchor_mod, kind)) = best else { continue };
+                    if target >= cur_idx {
+                        continue;
+                    }
+                    order.remove(cur_idx);
+                    order.insert(target, req_mod);
+                    meta.insert(req_mod, (anchor_mod, kind));
+                    changed = true;
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+
+    let from_pos: HashMap<usize, usize> = baseline.iter().enumerate().map(|(p, &m)| (m, p)).collect();
+    let moves = order
+        .iter()
+        .enumerate()
+        .filter_map(|(to_pos, &idx)| {
+            let &(anchor_index, match_kind) = meta.get(&idx)?;
+            let from = from_pos[&idx];
+            (from != to_pos).then_some(DependencyMove {
+                mod_index: idx,
+                from_pos: from,
+                to_pos,
+                anchor_index,
+                match_kind,
+            })
+        })
+        .collect();
+    let remaining_late = count_late(&order, all_deps);
+    (order, moves, remaining_late)
+}
+
+/// Computes a cycle-aware minimal-movement dependency fix plan, keeping
+/// merged patch mods pinned last.
+pub fn plan_dependency_fix(mods: &[Mod], enabled: &[usize], strategy: FixStrategy) -> DependencyFixPlan {
+    let enabled_set: HashSet<usize> = enabled.iter().copied().collect();
+    let enabled_candidates: Vec<(&str, usize)> = enabled.iter().map(|&i| (mods[i].descriptor.name.as_str(), i)).collect();
+    let steam_ids = by_steam_id(mods);
+
+    let mut all_deps = Vec::new();
+    let mut adj: HashMap<usize, Vec<usize>> = HashMap::new();
+    for &dep_mod in enabled {
+        for dep_name in &mods[dep_mod].descriptor.dependencies {
+            let Some((kind, hits)) = match_dependency_name(dep_name, &enabled_candidates) else {
+                continue;
+            };
+            let active: Vec<usize> = hits.into_iter().filter(|&id| id != dep_mod && enabled_set.contains(&id)).collect();
+            if active.is_empty() {
+                continue;
+            }
+            for &req in &active {
+                adj.entry(req).or_default().push(dep_mod);
+            }
+            all_deps.push(ResolvedDep {
+                dependent: dep_mod,
+                match_kind: kind,
+                matches: active,
+            });
+        }
+        for req in &mods[dep_mod].requires {
+            if let Some(&req_mod) = steam_ids.get(&req.steam_id)
+                && req_mod != dep_mod
+                && enabled_set.contains(&req_mod)
+            {
+                adj.entry(req_mod).or_default().push(dep_mod);
+                all_deps.push(ResolvedDep {
+                    dependent: dep_mod,
+                    match_kind: DepMatchKind::Exact,
+                    matches: vec![req_mod],
+                });
+            }
+        }
+    }
+
+    let cycles = find_cycles(enabled, &adj);
+    let mut cyclic_edges: BTreeSet<(usize, usize)> = BTreeSet::new();
+    for comp in &cycles {
+        let comp_set: HashSet<usize> = comp.iter().copied().collect();
+        for &u in comp {
+            if let Some(vs) = adj.get(&u) {
+                for &v in vs {
+                    if comp_set.contains(&v) {
+                        cyclic_edges.insert((u, v));
+                    }
+                }
+            }
+        }
+    }
+    let acyclic_deps: Vec<ResolvedDep> = all_deps
+        .iter()
+        .filter_map(|d| {
+            let non_cyclic: Vec<usize> = d.matches.iter().copied().filter(|&req| !cyclic_edges.contains(&(req, d.dependent))).collect();
+            (!non_cyclic.is_empty()).then_some(ResolvedDep {
+                dependent: d.dependent,
+                match_kind: d.match_kind,
+                matches: non_cyclic,
+            })
+        })
+        .collect();
+    let initial_late = count_late(enabled, &all_deps);
+
+    let (strategy_used, order, moves, remaining_late) = match strategy {
+        FixStrategy::Minimal => {
+            let (up_order, up_moves, up_late) = run_fix_strategy(mods, enabled, &all_deps, &acyclic_deps, FixStrategy::MoveRequirementsUp);
+            let (dn_order, dn_moves, dn_late) = run_fix_strategy(mods, enabled, &all_deps, &acyclic_deps, FixStrategy::MoveDependentsDown);
+            if (up_late, up_moves.len()) <= (dn_late, dn_moves.len()) {
+                (FixStrategy::MoveRequirementsUp, up_order, up_moves, up_late)
+            } else {
+                (FixStrategy::MoveDependentsDown, dn_order, dn_moves, dn_late)
+            }
+        }
+        other => {
+            let (ord, mv, late) = run_fix_strategy(mods, enabled, &all_deps, &acyclic_deps, other);
+            (other, ord, mv, late)
+        }
+    };
+
+    DependencyFixPlan {
+        strategy_used,
+        order,
+        moves,
+        initial_late,
+        remaining_late,
+        cycles,
+    }
 }
 
 /// `enabled` in alphabetical order by name, ignoring case, except that
@@ -417,5 +930,41 @@ mod tests {
         // `A` pulls `UnlockedDep` before it, does NOT pull `Locked` earlier,
         // and `Locked` still pulls its own unlocked `LockedDep` before it.
         assert_eq!(sort_by_dependencies_except(&mods, &enabled, &locked), [2, 0, 3, 1]);
+    }
+
+    #[test]
+    fn fuzzy_matches_version_tagged_and_jaccard_dependencies() {
+        let candidates = [
+            ("Gigastructural Engineering & More (4.6)", 0usize),
+            ("UI Overhaul Dynamic [4.6.*]", 1),
+            ("Planetary Diversity - Exotic Worlds", 2),
+        ];
+        assert_eq!(
+            match_dependency_name("Gigastructural Engineering & More", &candidates),
+            Some((DepMatchKind::Normalized, vec![0]))
+        );
+        assert_eq!(
+            match_dependency_name("UI Overhaul Dynamic", &candidates),
+            Some((DepMatchKind::Normalized, vec![1]))
+        );
+        assert_eq!(
+            match_dependency_name("Planetary Diversity Exotic Worlds Patch", &candidates),
+            Some((DepMatchKind::Jaccard, vec![2]))
+        );
+        assert_eq!(match_dependency_name("Totally Unrelated Stellaris Mod", &candidates), None);
+    }
+
+    #[test]
+    fn minimal_dep_fix_picks_fewer_moves_and_reports_cycles() {
+        let mods = vec![m("Patch", &["Base"], ""), m("M1", &[], ""), m("M2", &[], ""), m("Base", &[], "")];
+        let plan = plan_dependency_fix(&mods, &[0, 1, 2, 3], FixStrategy::Minimal);
+        assert_eq!(plan.initial_late, 1);
+        assert_eq!(plan.remaining_late, 0);
+        assert_eq!(plan.moves.len(), 1);
+        assert!(plan.cycles.is_empty());
+
+        let cyclic = vec![m("A", &["B"], ""), m("B", &["A"], "")];
+        let cyc_plan = plan_dependency_fix(&cyclic, &[0, 1], FixStrategy::Minimal);
+        assert_eq!(cyc_plan.cycles.len(), 1);
     }
 }

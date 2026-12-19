@@ -960,6 +960,7 @@ fn analysis_of(objects: &[(&str, &[usize])], files: &[(&str, &[usize])]) -> Anal
         report,
         simple: Default::default(),
         depends_on: Vec::new(),
+        vanilla_fios: Vec::new(),
         seconds: 0.0,
     }
 }
@@ -1898,6 +1899,7 @@ fn disk_analysis(roots: &[(&str, &str, PathBuf)]) -> Analysis {
         report,
         simple: HashMap::new(),
         depends_on: vec![BTreeSet::new(); roots.len()],
+        vanilla_fios: Vec::new(),
         seconds: 0.0,
     }
 }

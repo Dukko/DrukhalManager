@@ -1016,6 +1016,10 @@ impl State {
     }
 
     /// Count of unignored live script issues from the Script Check view.
+    pub fn vanilla_fios(&self) -> &[drukhal_core::merge::vanilla_fios::VanillaWinsFios] {
+        self.analysis.as_deref().map_or(&[], |a| &a.vanilla_fios)
+    }
+
     pub fn script_issue_count(&self, library: &Library) -> Option<usize> {
         self.script.issue_count(library)
     }
@@ -2288,6 +2292,7 @@ impl State {
                         report: Default::default(),
                         simple: Default::default(),
                         depends_on: Vec::new(),
+                        vanilla_fios: Vec::new(),
                         seconds: 0.0,
                     }),
                     None,

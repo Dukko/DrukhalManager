@@ -287,6 +287,7 @@ impl State {
                 errors,
                 self.outdated_banner(library, p),
                 self.changed_ignored_banner(&standing, p),
+                self.vanilla_fios_banner(a, p),
                 text_input(&t!("Search objects and files"), &self.search)
                     .id(search_id())
                     .on_input(Message::Search)
@@ -478,6 +479,32 @@ impl State {
         .padding([6, 10])
         .on_press(Message::NextChangedIgnored)
         .style(move |_, s| pill(p.container_high, p.on_window, s))
+        .into()
+    }
+
+    fn vanilla_fios_banner<'a>(&self, a: &'a Analysis, p: &'a Palette) -> Element<'a, Message> {
+        let count = a.vanilla_fios.len();
+        if count == 0 {
+            return space().into();
+        }
+        container(
+            row![
+                icon(icons::WARNING, 14, p.warning),
+                text(tnf!(
+                    "{count} mod FIOS object loses to vanilla",
+                    "{count} mod FIOS objects lose to vanilla",
+                    count = count
+                ))
+                .size(12)
+                .color(c(p.warning))
+                .width(Fill),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
+        )
+        .width(Fill)
+        .padding([6, 10])
+        .style(move |_| surface(p.container.mix(p.warning, 0.14), p.warning, 12.0))
         .into()
     }
 
