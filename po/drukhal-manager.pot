@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 4.2.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 17:17+0000\n"
+"POT-Creation-Date: 2026-12-19 17:29+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2482,7 +2482,7 @@ msgstr ""
 msgid "This image can't be read"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/script_check_view.rs
 msgid "Scanning…"
 msgstr ""
 
@@ -2636,7 +2636,7 @@ msgid_plural "{count} mod FIOS objects lose to vanilla"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/conflicts_view/views.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Hide ignored"
 msgstr ""
 
@@ -2658,7 +2658,7 @@ msgstr ""
 msgid "Keep the existing merge as is and mark it up to date"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Ignore"
 msgstr ""
 
@@ -3410,7 +3410,7 @@ msgstr ""
 msgid "Somewhere, a Grand Admiral nods slowly at your load order."
 msgstr ""
 
-#: src/conflicts_view.rs
+#: src/conflicts_view.rs src/script_check_view.rs
 msgid "All"
 msgstr ""
 
@@ -4360,6 +4360,12 @@ msgstr ""
 #: src/health_view.rs
 msgid "Run Script Check"
 msgstr ""
+
+#: src/health_view.rs
+msgid "{count} override impact finding."
+msgid_plural "{count} override impact findings."
+msgstr[0] ""
+msgstr[1] ""
 
 #: src/health_view.rs
 msgid "Fix removed triggers & effects"
@@ -7267,6 +7273,10 @@ msgid "The script check failed"
 msgstr ""
 
 #: src/script_check_view.rs
+msgid "Scan conflicts first before running Override Impact."
+msgstr ""
+
+#: src/script_check_view.rs
 msgid "Report stopped"
 msgstr ""
 
@@ -7294,12 +7304,116 @@ msgstr ""
 msgid "The report failed"
 msgstr ""
 
-#: src/script_check_view.rs
-msgid "Checking your mods' scripts…"
+#: src/script_check_view.rs src/script_check_view.rs
+msgid "Script Check"
 msgstr ""
 
 #: src/script_check_view.rs
-msgid "Script Check"
+msgid "Override Impact"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Broken ref"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Dropped producer"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Overridden dep"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Missing ref"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Run Impact Scan"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Analyzing override impact…"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Checking active scripts, flags, and inline scripts."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Override Impact Analyzer"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Run an on-demand static scan to find broken references, dropped flag/event producers, overridden dependencies, and missing inline scripts or technologies."
+msgstr ""
+
+#: src/script_check_view.rs src/script_check_view.rs
+msgid "{count} finding"
+msgid_plural "{count} findings"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/script_check_view.rs
+msgid "Broken: {count}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Dropped: {count}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Overridden: {count}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Missing: {count}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Showing first {shown} of {total}"
+msgstr ""
+
+#: src/script_check_view.rs src/script_check_view.rs
+msgid "Show ignored"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Override groups"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Winner: {name}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Affected mods: {mods}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Symbols: {symbols}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "No impact findings match the current filter."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "{count} ref"
+msgid_plural "{count} refs"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/script_check_view.rs
+msgid "Open Conflict"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Unignore"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Checking your mods' scripts…"
 msgstr ""
 
 #: src/script_check_view.rs
@@ -7312,10 +7426,6 @@ msgstr ""
 
 #: src/script_check_view.rs
 msgid "The game's script documentation is from before its last update. Start Stellaris once to refresh it, then rescan."
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Show ignored"
 msgstr ""
 
 #: src/script_check_view.rs

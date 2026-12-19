@@ -17,6 +17,7 @@ pub mod patch;
 pub mod scan;
 pub mod scan_cache;
 pub mod script_check;
+pub mod script_impact;
 pub mod smart_merge;
 pub mod snapshot;
 pub mod source;

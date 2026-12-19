@@ -25,6 +25,7 @@ pub struct Summary<'a> {
     pub stale_merges_count: usize,
     pub behind_count: Option<usize>,
     pub script_issues_count: Option<usize>,
+    pub impact_findings_count: Option<usize>,
     pub has_scan: bool,
     pub active_collection: &'a str,
     pub pinned_last: bool,
@@ -362,7 +363,7 @@ impl State {
                 self.step_card(p, 5, tone, t!("Sync vanilla objects changed behind mods"), detail, cta, msg)
             },
             {
-                let (tone, detail, cta, msg) = match summary.script_issues_count {
+                let (tone, mut detail, cta, msg) = match summary.script_issues_count {
                     Some(0) => (
                         StepTone::Clear,
                         t!("No unignored removed triggers or effects found in enabled mods."),
@@ -390,6 +391,12 @@ impl State {
                         Message::Act(if summary.has_scan { Action::OpenScriptCheck } else { Action::ScanConflicts }),
                     ),
                 };
+                if let Some(impact) = summary.impact_findings_count
+                    && impact > 0
+                {
+                    detail.push_str("  ");
+                    detail.push_str(&tnf!("{count} override impact finding.", "{count} override impact findings.", count = impact));
+                }
                 self.step_card(p, 6, tone, t!("Fix removed triggers & effects"), detail, cta, msg)
             },
             self.patch_health_card(summary, p),
@@ -1386,6 +1393,7 @@ mod tests {
             stale_merges_count: 0,
             behind_count: Some(0),
             script_issues_count: Some(0),
+            impact_findings_count: None,
             has_scan: true,
             active_collection: "Default",
             pinned_last: true,

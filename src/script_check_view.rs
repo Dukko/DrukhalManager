@@ -9,7 +9,7 @@
 //! can be saved without theirs, and the AI can write a bug report for the
 //! mod's author.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +20,7 @@ use drukhal_core::merge::base_game;
 use drukhal_core::merge::patch::{Print, VANILLA};
 use drukhal_core::merge::scan::Analysis;
 use drukhal_core::merge::script_check::{self, Context, Ctx, Finding, Known, Problem};
+use drukhal_core::merge::script_impact::{self, ImpactFinding, ImpactKind, ImpactReport, ImpactSeverity};
 use drukhal_core::merge::source::{self, Source};
 use drukhal_core::merge_dialog;
 use drukhal_core::paradox::error_log;
@@ -33,7 +34,7 @@ use crate::code_editor::{self, code_editor};
 use crate::conflicts_view::{clamp_top, counterpart, rebuilt};
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, c, chip, field, filled_chip, filter_chip, ghost, icon, icons, pill, segment, segment_track, surface};
 use crate::tool_ui::{self, AiThinking, banner, note, placeholder};
 
 /// One object of one mod with its findings.
@@ -143,7 +144,23 @@ impl std::fmt::Debug for Data {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Tab {
+    Check,
+    Impact,
+}
+
 pub struct State {
+    tab: Tab,
+    last_analysis: Option<Arc<Analysis>>,
+    impact_report: Option<Arc<ImpactReport>>,
+    impact_loading: bool,
+    impact_run: u64,
+    impact_filter: Option<ImpactKind>,
+    impact_show_ignored: bool,
+    impact_expanded_groups: HashSet<String>,
+    impact_expanded_findings: HashSet<String>,
+    open_conflict: Option<(String, String, Option<String>)>,
     data: Option<Arc<Data>>,
     loading: bool,
     search: String,
@@ -260,6 +277,14 @@ pub enum Message {
     Unignore(String),
     /// Show or hide findings ignored by this tool.
     ToggleIgnored,
+    SwitchTab(Tab),
+    RunImpact,
+    ImpactLoaded(u64, Arc<ImpactReport>),
+    ImpactFilter(Option<ImpactKind>),
+    ImpactToggleIgnored,
+    ImpactToggleGroup(String),
+    ImpactToggleFinding(String),
+    ImpactOpenConflict(String, String, Option<String>),
 }
 
 #[derive(Debug, Clone)]
@@ -274,6 +299,16 @@ pub type Notice = Option<(String, bool)>;
 impl State {
     pub fn new() -> Self {
         Self {
+            tab: Tab::Check,
+            last_analysis: None,
+            impact_report: None,
+            impact_loading: false,
+            impact_run: 0,
+            impact_filter: None,
+            impact_show_ignored: false,
+            impact_expanded_groups: HashSet::new(),
+            impact_expanded_findings: HashSet::new(),
+            open_conflict: None,
             data: None,
             loading: false,
             search: String::new(),
@@ -299,6 +334,13 @@ impl State {
     }
 
     pub fn reset(&mut self) {
+        self.last_analysis = None;
+        self.impact_report = None;
+        self.impact_loading = false;
+        self.impact_run = self.impact_run.wrapping_add(1);
+        self.impact_expanded_groups.clear();
+        self.impact_expanded_findings.clear();
+        self.open_conflict = None;
         self.data = None;
         self.loading = false;
         self.search.clear();
@@ -363,8 +405,19 @@ impl State {
         Some(count)
     }
 
+    /// Takes a pending jump request to open an object or Tier-1 file conflict in the queue.
+    pub fn take_open_conflict(&mut self) -> Option<(String, String, Option<String>)> {
+        self.open_conflict.take()
+    }
+
+    /// Count of unignored override impact findings from the last impact scan.
+    pub fn impact_count(&self, ignored: &BTreeSet<String>) -> Option<usize> {
+        self.impact_report.as_ref().map(|r| r.active_count(ignored))
+    }
+
     /// Checks the enabled mods' scripts in the background, once per scan.
     pub fn load(&mut self, library: &mut Library, analysis: &Arc<Analysis>) -> Task<Message> {
+        self.last_analysis = Some(analysis.clone());
         if self.loading || self.data.as_ref().is_some_and(|d| d.revision == analysis.revision) {
             return Task::none();
         }
@@ -611,6 +664,74 @@ impl State {
             }
             Message::Unignore(key) => {
                 notice = library.unignore(Some(&key), None).err().map(|e| (e, true));
+                Task::none()
+            }
+            Message::SwitchTab(tab) => {
+                self.tab = tab;
+                Task::none()
+            }
+            Message::RunImpact => {
+                let Some(analysis) = self.last_analysis.clone() else {
+                    return (Task::none(), Some((t!("Scan conflicts first before running Override Impact."), true)));
+                };
+                if self.impact_loading {
+                    return (Task::none(), None);
+                }
+                self.impact_loading = true;
+                self.impact_run = self.impact_run.wrapping_add(1);
+                let run = self.impact_run;
+                let game_dir = library.game.as_ref().map(|g| g.dir.clone());
+                Task::perform(
+                    async move {
+                        tokio::task::spawn_blocking(move || script_impact::analyze(&analysis, game_dir.as_deref()))
+                            .await
+                            .ok()
+                    },
+                    move |res| match res {
+                        Some(report) => Message::ImpactLoaded(run, Arc::new(report)),
+                        None => Message::ImpactLoaded(
+                            run,
+                            Arc::new(ImpactReport {
+                                scanned_files: 0,
+                                total_findings: 0,
+                                truncated: false,
+                                counts_by_kind: [0; 4],
+                                groups: Vec::new(),
+                                findings: Vec::new(),
+                            }),
+                        ),
+                    },
+                )
+            }
+            Message::ImpactLoaded(run, report) => {
+                if run == self.impact_run {
+                    self.impact_loading = false;
+                    self.impact_report = Some(report);
+                }
+                Task::none()
+            }
+            Message::ImpactFilter(kind) => {
+                self.impact_filter = if self.impact_filter == kind { None } else { kind };
+                Task::none()
+            }
+            Message::ImpactToggleIgnored => {
+                self.impact_show_ignored = !self.impact_show_ignored;
+                Task::none()
+            }
+            Message::ImpactToggleGroup(key) => {
+                if !self.impact_expanded_groups.remove(&key) {
+                    self.impact_expanded_groups.insert(key);
+                }
+                Task::none()
+            }
+            Message::ImpactToggleFinding(id) => {
+                if !self.impact_expanded_findings.remove(&id) {
+                    self.impact_expanded_findings.insert(id);
+                }
+                Task::none()
+            }
+            Message::ImpactOpenConflict(cat, key, file) => {
+                self.open_conflict = Some((cat, key, file));
                 Task::none()
             }
             Message::Report(group) => self.report(library, group),
@@ -978,7 +1099,266 @@ impl State {
         ))
     }
 
+    fn tab_bar<'a>(&'a self, p: &'a Palette) -> Element<'a, Message> {
+        let on_check = self.tab == Tab::Check;
+        let on_impact = self.tab == Tab::Impact;
+        container(
+            row![
+                button(text(t!("Script Check")).size(13))
+                    .padding([6, 12])
+                    .on_press(Message::SwitchTab(Tab::Check))
+                    .style(move |_, s| segment(p, on_check, false, s)),
+                button(text(t!("Override Impact")).size(13))
+                    .padding([6, 12])
+                    .on_press(Message::SwitchTab(Tab::Impact))
+                    .style(move |_, s| segment(p, on_impact, false, s)),
+            ]
+            .spacing(2),
+        )
+        .padding(3)
+        .style(move |_| segment_track(p))
+        .into()
+    }
+
+    fn impact_kind_label(kind: ImpactKind) -> String {
+        match kind {
+            ImpactKind::BrokenReference => t!("Broken ref"),
+            ImpactKind::DroppedProducer => t!("Dropped producer"),
+            ImpactKind::OverriddenDependency => t!("Overridden dep"),
+            ImpactKind::MissingReference => t!("Missing ref"),
+        }
+    }
+
+    fn impact_view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        let run_btn = button(
+            row![
+                icon(icons::REFRESH, 14, p.on_accent),
+                text(if self.impact_loading { t!("Scanning…") } else { t!("Run Impact Scan") })
+                    .size(13)
+                    .color(c(p.on_accent)),
+            ]
+            .spacing(6)
+            .align_y(iced::Center),
+        )
+        .padding([7, 14])
+        .on_press_maybe((!self.impact_loading && self.last_analysis.is_some()).then_some(Message::RunImpact))
+        .style(move |_, s| pill(p.accent, p.on_accent, s));
+
+        let head = row![self.tab_bar(p), space().width(Fill), run_btn].spacing(10).align_y(iced::Center);
+
+        let Some(report) = &self.impact_report else {
+            let body = if self.impact_loading {
+                placeholder(p, t!("Analyzing override impact…"), t!("Checking active scripts, flags, and inline scripts."))
+            } else {
+                placeholder(
+                    p,
+                    t!("Override Impact Analyzer"),
+                    t!(
+                        "Run an on-demand static scan to find broken references, dropped flag/event producers, overridden dependencies, and missing inline scripts or technologies."
+                    ),
+                )
+            };
+            return column![head, body].spacing(12).height(Fill).into();
+        };
+
+        let ignored_count = report.findings.iter().filter(|f| library.settings.ignored.contains(&f.ignore_key())).count();
+        let active_total = report.findings.len().saturating_sub(ignored_count);
+
+        let summary_row = row![
+            chip(tnf!("{count} finding", "{count} findings", count = active_total), p.accent),
+            chip(
+                tf!("Broken: {count}", count = report.counts_by_kind[ImpactKind::BrokenReference.index()]),
+                p.error
+            ),
+            chip(
+                tf!("Dropped: {count}", count = report.counts_by_kind[ImpactKind::DroppedProducer.index()]),
+                p.warning
+            ),
+            chip(
+                tf!("Overridden: {count}", count = report.counts_by_kind[ImpactKind::OverriddenDependency.index()]),
+                p.muted
+            ),
+            chip(
+                tf!("Missing: {count}", count = report.counts_by_kind[ImpactKind::MissingReference.index()]),
+                p.error
+            ),
+            if report.truncated {
+                chip(
+                    tf!("Showing first {shown} of {total}", shown = report.findings.len(), total = report.total_findings),
+                    p.warning,
+                )
+            } else {
+                space().into()
+            },
+            space().width(Fill),
+            button(
+                row![
+                    icon(icons::HIDE, 14, p.muted),
+                    text(if self.impact_show_ignored { t!("Hide ignored") } else { t!("Show ignored") }).size(12)
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+            )
+            .padding([6, 10])
+            .on_press(Message::ImpactToggleIgnored)
+            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+
+        let mut filters = row![
+            button(text(t!("All")).size(12))
+                .padding([5, 10])
+                .on_press(Message::ImpactFilter(None))
+                .style(move |_, s| filter_chip(p, self.impact_filter.is_none(), s))
+        ]
+        .spacing(6);
+        for kind in [
+            ImpactKind::BrokenReference,
+            ImpactKind::DroppedProducer,
+            ImpactKind::OverriddenDependency,
+            ImpactKind::MissingReference,
+        ] {
+            let active = self.impact_filter == Some(kind);
+            filters = filters.push(
+                button(text(Self::impact_kind_label(kind)).size(12))
+                    .padding([5, 10])
+                    .on_press(Message::ImpactFilter(Some(kind)))
+                    .style(move |_, s| filter_chip(p, active, s)),
+            );
+        }
+
+        let mut list = column![].spacing(8);
+
+        if !report.groups.is_empty() && self.impact_filter.is_none() {
+            let mut groups_col = column![text(t!("Override groups")).size(14).color(c(p.muted))].spacing(6);
+            for g in report.groups.iter().take(25) {
+                let gkey = format!("{}:{}:{}", g.conflict_category, g.conflict_key, g.winner_mod);
+                let expanded = self.impact_expanded_groups.contains(&gkey);
+                let chevron = if expanded { "▾" } else { "▸" };
+                let g_header = button(
+                    row![
+                        text(chevron).size(12).color(c(p.muted)),
+                        text(format!("{} / {}", g.conflict_category, g.conflict_key)).size(13).font(MONO),
+                        space().width(Fill),
+                        if !g.winner_mod.is_empty() {
+                            chip(tf!("Winner: {name}", name = g.winner_mod.as_str()), p.accent)
+                        } else {
+                            space().into()
+                        },
+                        chip(tnf!("{count} finding", "{count} findings", count = g.finding_count), p.muted),
+                    ]
+                    .spacing(8)
+                    .align_y(iced::Center),
+                )
+                .width(Fill)
+                .padding([8, 12])
+                .on_press(Message::ImpactToggleGroup(gkey.clone()))
+                .style(move |_, s| ghost(p.on_window, s));
+
+                let mut g_card = column![g_header].spacing(4);
+                if expanded {
+                    let syms = g.symbols.join(", ");
+                    let mods = g.overridden_mods.join(", ");
+                    g_card = g_card.push(
+                        column![
+                            text(tf!("Affected mods: {mods}", mods = mods)).size(12).color(c(p.muted)),
+                            text(tf!("Symbols: {symbols}", symbols = syms)).size(12).font(MONO).color(c(p.on_window)),
+                        ]
+                        .spacing(3)
+                        .padding([0, 14]),
+                    );
+                }
+                groups_col = groups_col.push(container(g_card).width(Fill).padding(4).style(move |_| surface(p.container, p.on_window, 10.0)));
+            }
+            list = list.push(groups_col);
+        }
+
+        let visible: Vec<&ImpactFinding> = report
+            .findings
+            .iter()
+            .filter(|f| self.impact_filter.is_none_or(|k| f.kind == k))
+            .filter(|f| self.impact_show_ignored || !library.settings.ignored.contains(&f.ignore_key()))
+            .collect();
+
+        if visible.is_empty() {
+            list = list.push(note(p, t!("No impact findings match the current filter."), p.muted));
+        } else {
+            for f in visible {
+                let ikey = f.ignore_key();
+                let is_ign = library.settings.ignored.contains(&ikey);
+                let expanded = self.impact_expanded_findings.contains(&f.id);
+                let tone = match f.severity {
+                    ImpactSeverity::Error => p.error,
+                    ImpactSeverity::Warning => p.warning,
+                    ImpactSeverity::Info => p.muted,
+                };
+                let can_open_conflict = !f.overridden_by.is_empty()
+                    && self.last_analysis.as_ref().is_some_and(|a| {
+                        a.report.objects.iter().any(|o| o.category == f.conflict_category && o.key == f.conflict_key)
+                            || f.conflict_file.as_deref().is_some_and(|cf| a.report.files.iter().any(|fc| fc.path == cf))
+                    });
+
+                let mut header = row![
+                    chip(Self::impact_kind_label(f.kind), tone),
+                    text(f.summary.clone()).size(13),
+                    space().width(Fill),
+                    chip(tnf!("{count} ref", "{count} refs", count = f.total_call_sites), p.muted),
+                ]
+                .spacing(8)
+                .align_y(iced::Center);
+                if can_open_conflict {
+                    header = header.push(
+                        button(text(t!("Open Conflict")).size(12))
+                            .padding([4, 10])
+                            .on_press(Message::ImpactOpenConflict(
+                                f.conflict_category.clone(),
+                                f.conflict_key.clone(),
+                                f.conflict_file.clone(),
+                            ))
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    );
+                }
+                header = header.push(
+                    button(text(if is_ign { t!("Unignore") } else { t!("Ignore") }).size(12))
+                        .padding([4, 10])
+                        .on_press(if is_ign { Message::Unignore(ikey) } else { Message::Ignore(ikey) })
+                        .style(move |_, s| ghost(p.on_window, s)),
+                );
+
+                let toggle_btn = button(header)
+                    .width(Fill)
+                    .padding([8, 12])
+                    .on_press(Message::ImpactToggleFinding(f.id.clone()))
+                    .style(move |_, s| ghost(p.on_window, s));
+
+                let mut item = column![toggle_btn].spacing(4);
+                if expanded {
+                    let mut sites_col = column![text(f.detail.clone()).size(12).color(c(p.muted))].spacing(4).padding([0, 14]);
+                    for site in &f.call_sites {
+                        sites_col = sites_col.push(
+                            text(format!("{} — {}:{}  {}", site.mod_name, site.file, site.line, site.snippet))
+                                .size(11)
+                                .font(MONO)
+                                .color(c(p.on_window)),
+                        );
+                    }
+                    item = item.push(sites_col);
+                }
+                list = list.push(container(item).width(Fill).padding(4).style(move |_| surface(p.container, p.on_window, 10.0)));
+            }
+        }
+
+        column![head, summary_row, filters, scrollable(list).width(Fill).height(Fill),]
+            .spacing(10)
+            .height(Fill)
+            .into()
+    }
+
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+        if self.tab == Tab::Impact {
+            return self.impact_view(library, p);
+        }
         let Some(data) = &self.data else {
             let title = if self.loading {
                 t!("Checking your mods' scripts…")
@@ -989,7 +1369,7 @@ impl State {
                 .error
                 .clone()
                 .unwrap_or_else(|| t!("Scan the load order to check the effects, triggers and events your mods use."));
-            return placeholder(p, title, about);
+            return column![self.tab_bar(p), placeholder(p, title, about)].spacing(12).height(Fill).into();
         };
         let intro = {
             let mut intro = t!(
@@ -1016,6 +1396,7 @@ impl State {
         .on_press(Message::ToggleIgnored)
         .style(move |_, s| pill(p.container_high, p.on_window, s));
         let head = row![
+            self.tab_bar(p),
             text(t!("Script Problems")).size(20),
             if ignored > 0 {
                 chip(tnf!("{count} ignored", "{count} ignored", count = ignored), p.muted)

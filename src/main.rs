@@ -2313,6 +2313,7 @@ impl App {
             stale_merges_count: self.library.stale.len(),
             behind_count,
             script_issues_count: self.conflicts.script_issue_count(&self.library),
+            impact_findings_count: self.conflicts.impact_findings_count(&self.library),
             has_scan: self.conflicts.has_scan(),
             active_collection: &self.library.collections.active,
             pinned_last,

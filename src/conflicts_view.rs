@@ -1045,6 +1045,11 @@ impl State {
         self.script.issue_count(library)
     }
 
+    /// Count of unignored override script-impact findings, if analyzed.
+    pub fn impact_findings_count(&self, library: &Library) -> Option<usize> {
+        self.script.impact_count(&library.settings.ignored)
+    }
+
     /// Switches to `view` and ensures its data is loaded (scanning first if stale).
     pub fn open_view(&mut self, library: &mut Library, view: View) -> Task<Message> {
         self.view = view;
@@ -2005,7 +2010,26 @@ impl State {
             Message::Script(m) => {
                 let (task, n) = self.script.update(library, m);
                 notice = n;
-                task.map(Message::Script)
+                if let Some((cat, key, file)) = self.script.take_open_conflict()
+                    && let Some(item) = self.analysis.as_ref().and_then(|a| {
+                        a.report
+                            .objects
+                            .iter()
+                            .position(|o| o.category == cat && o.key == key)
+                            .map(Item::Object)
+                            .or_else(|| {
+                                file.as_deref()
+                                    .and_then(|cf| a.report.files.iter().position(|fc| fc.path == cf))
+                                    .map(Item::File)
+                            })
+                    })
+                {
+                    self.view = View::Queue;
+                    let select_task = self.select(library, item);
+                    Task::batch([task.map(Message::Script), select_task])
+                } else {
+                    task.map(Message::Script)
+                }
             }
             Message::OpenSmartMerge => {
                 let (Some(a), Some(v)) = (&self.analysis, &self.versions) else {
