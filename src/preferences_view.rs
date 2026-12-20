@@ -15,7 +15,7 @@ use iced::{Background, Color, Element, Fill, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, c, field, ghost, icon, icons, pill, segment_track, surface};
+use crate::style::{MONO, RADIUS_LG, RADIUS_MD, c, editor_field, ghost, icon, icons, input_field, pill, segment_track, surface};
 
 const WEBSITE: &str = "https://github.com/Dukko/DrukhalManager";
 const ISSUES: &str = "https://github.com/Dukko/DrukhalManager/issues";
@@ -789,7 +789,7 @@ impl Draft {
                 offset: Vector::new(0.0, 12.0),
                 blur_radius: 40.0,
             },
-            ..surface(p.container_high, p.on_window, 24.0)
+            ..surface(p.container_high, p.on_window, RADIUS_LG)
         });
         let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
             background: Some(Background::Color(Color::from_rgba(0.0, 0.0, 0.0, 0.5))),
@@ -801,9 +801,9 @@ impl Draft {
 
     fn group<'a>(&'a self, p: &'a Palette, title: String, rows: Vec<Element<'a, Message>>) -> Element<'a, Message> {
         container(column(std::iter::once(text(title).size(15).color(c(p.accent)).into()).chain(rows)).spacing(8))
-            .padding([14, 20])
+            .padding([14, 18])
             .width(Fill)
-            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .style(move |_| crate::style::panel(p))
             .into()
     }
 
@@ -814,9 +814,9 @@ impl Draft {
     fn input<'a>(&'a self, p: &'a Palette, placeholder: String, value: &'a str, on: fn(String) -> Message) -> Element<'a, Message> {
         text_input(&placeholder, value)
             .on_input(on)
-            .padding([8, 18])
+            .padding([8, 12])
             .width(Fill)
-            .style(move |_, _| field(p, 999.0, false))
+            .style(move |_, s| input_field(p, s))
             .into()
     }
 
@@ -980,7 +980,7 @@ impl Draft {
             t!("External merge tool"),
             vec![
                 self.label(p, t!("Merge Tool…, on the Conflicts page and when merging a file, opens two versions in this program, and uses what you save. {left}, {right}, {base} and {output} stand for the files.")),
-                text_input("meld {left} {right}", &self.merge_tool).on_input(Message::MergeTool).padding([8, 18]).width(Fill).font(MONO).style(move |_, _| field(p, 999.0, false)).into(),
+                text_input("meld {left} {right}", &self.merge_tool).on_input(Message::MergeTool).padding([8, 12]).width(Fill).font(MONO).style(move |_, s| input_field(p, s)).into(),
                 presets.into(),
             ],
         );
@@ -1022,9 +1022,9 @@ impl Draft {
             text_input(&key_hint, &self.api_key)
                 .on_input(Message::ApiKey)
                 .secure(true)
-                .padding([8, 18])
+                .padding([8, 12])
                 .width(Fill)
-                .style(move |_, _| field(p, 999.0, false))
+                .style(move |_, s| input_field(p, s))
                 .into(),
         ];
         match self.kind {
@@ -1111,9 +1111,11 @@ impl Draft {
                     p,
                     t!("Sent with every AI request. The default asks the model to work from the text it was given and keep its reasoning short."),
                 ),
-                container(text_editor(&self.instructions).on_action(Message::Instructions).padding(8).height(150))
-                    .width(Fill)
-                    .style(move |_| surface(p.container_low, p.on_window, 20.0))
+                text_editor(&self.instructions)
+                    .on_action(Message::Instructions)
+                    .padding(10)
+                    .height(150)
+                    .style(move |_, s| editor_field(p, s))
                     .into(),
                 row![
                     button(text(t!("Reset to default")).size(12))
@@ -1152,9 +1154,9 @@ impl Draft {
                     text_input(&placeholder, &self.steam_key)
                         .on_input(Message::SteamKey)
                         .secure(true)
-                        .padding([8, 18])
+                        .padding([8, 12])
                         .width(Fill)
-                        .style(move |_, _| field(p, 999.0, false))
+                        .style(move |_, s| input_field(p, s))
                         .into()
                 },
                 button(text(t!("Open the Steam Web API key page")).size(12))
@@ -1337,9 +1339,9 @@ fn appearance_page<'a>(p: &'a Palette) -> Element<'a, Message> {
         ]
         .spacing(8),
     )
-    .padding([14, 20])
+    .padding([14, 18])
     .width(Fill)
-    .style(move |_| surface(p.container, p.on_window, 28.0))
+    .style(move |_| surface(p.container, p.on_window, RADIUS_MD))
     .into()
 }
 

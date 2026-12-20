@@ -20,7 +20,7 @@ use iced::{Background, Color, Element, Fill, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, c, chip, field, ghost, icon, icons, outlined, pill, surface};
+use crate::style::{MONO, c, chip, ghost, icon, icons, outlined, pill, surface};
 
 /// The most names a card lists before summarising the rest.
 const NAMED: usize = 4;
@@ -590,7 +590,7 @@ impl State {
                     button(text(t!("Disable all")).size(14))
                         .padding([10, 18])
                         .on_press_maybe((!rows.is_empty()).then_some(Message::DisableAllUnused))
-                        .style(move |_, s| pill(p.error, p.on_accent, s)),
+                        .style(move |_, s| pill(p.error, p.on_error, s)),
                     button(text(t!("Close")).size(14))
                         .padding([10, 18])
                         .on_press(Message::Close)
@@ -759,8 +759,8 @@ impl State {
                 content = content.push(
                     text_input(&placeholder, key)
                         .on_input(Message::RequirementKey)
-                        .padding([8, 18])
-                        .style(move |_, _| field(p, 999.0, false))
+                        .padding([8, 12])
+                        .style(move |_, s| crate::style::input_field(p, s))
                         .secure(true),
                 );
                 if *fetching {

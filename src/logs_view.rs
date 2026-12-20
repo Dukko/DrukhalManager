@@ -1121,7 +1121,7 @@ fn fix_overlay<'a>(fix: &'a Fix, p: &'a Palette) -> Element<'a, Message> {
                 button(text(t!("Use It Anyway")).size(14))
                     .padding([10, 18])
                     .on_press(Message::FixUseAnyway)
-                    .style(move |_, s| pill(p.warning, p.on_window, s)),
+                    .style(move |_, s| pill(p.warning, p.on_warning, s)),
             );
         }
         buttons = buttons.push(

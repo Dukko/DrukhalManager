@@ -33,7 +33,7 @@ use crate::code_editor::{self, code_editor};
 use crate::conflicts_view::{clamp_top, counterpart, normalized, rebuilt};
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, alpha, c, chip, field, filled_chip, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, c, chip, filled_chip, ghost, icon, icons, pill, surface};
 use crate::tool_ui::{self, AiThinking, code_pane, note, placeholder};
 
 /// Everything the view needs from a scan, worked out off the UI thread.
@@ -2012,7 +2012,7 @@ impl State {
                 button(text(t!("Use It Anyway")).size(13))
                     .padding([10, 16])
                     .on_press(Message::UseAnyway)
-                    .style(move |_, s| pill(p.warning, p.on_window, s)),
+                    .style(move |_, s| pill(p.warning, p.on_warning, s)),
             );
         }
         actions = actions
@@ -2475,8 +2475,8 @@ impl State {
             .style(move |_, s| pill(p.container, p.on_window, s));
         let name = text_input(&t!("Save as script name"), &edit.name)
             .on_input(Message::InlineName)
-            .padding([8, 14])
-            .style(move |_, _| field(p, 999.0, false));
+            .padding([8, 12])
+            .style(move |_, s| crate::style::input_field(p, s));
         let banner: Element<'a, Message> = match &edit.banner {
             Some((message, failed)) => text(message.as_str()).size(12).color(c(if *failed { p.error } else { p.muted })).into(),
             None if running => text(t!("Merging…")).size(12).color(c(p.muted)).into(),

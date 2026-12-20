@@ -330,9 +330,9 @@ impl State {
                             .style(move |_, s| ghost(p.muted, s)),
                         column![text(title).size(15), text(subtitle).size(12).color(c(p.muted))].width(Fill),
                         if difference.is_empty() {
-                            filled_chip(t!("As it is now"), p.success, p.window)
+                            filled_chip(t!("As it is now"), p.success, p.on_success)
                         } else {
-                            filled_chip(t!("Differs"), p.warning, p.window)
+                            filled_chip(t!("Differs"), p.warning, p.on_warning)
                         },
                     ]
                     .spacing(10)
@@ -509,7 +509,7 @@ fn delete_overlay<'a>(file: &'a session::SaveFile, p: &'a Palette) -> Element<'a
                 button(text(t!("Delete")).size(14).color(c(p.on_accent)))
                     .padding([10, 18])
                     .on_press(Message::ConfirmDelete)
-                    .style(move |_, s| pill(p.error, p.on_accent, s)),
+                    .style(move |_, s| pill(p.error, p.on_error, s)),
             ]
             .spacing(8),
         ]

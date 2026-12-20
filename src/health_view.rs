@@ -10,7 +10,7 @@ use iced::{Border, Element, Fill, Task};
 
 use crate::library::Library;
 use crate::palette::{Palette, Rgb};
-use crate::style::{DISPLAY, MONO, alpha, c, card, centered, chip, filled_chip, filter_chip, ghost, icon, icons, pill, surface};
+use crate::style::{MONO, alpha, c, card, centered, chip, filled_chip, filter_chip, ghost, icon, icons, pill, surface};
 
 const TOTAL_STEPS: usize = 7;
 const INITIAL_FINDING_LIMIT: usize = 24;
@@ -446,7 +446,7 @@ impl State {
         container(
             row![
                 column![
-                    text(title).font(DISPLAY).size(22),
+                    text(title).size(20),
                     text(subtitle).size(13).color(c(p.muted)),
                     row![
                         progress,
@@ -805,7 +805,7 @@ impl State {
                     row![
                         text(t!("Verify Patch Health")).size(15),
                         if summary.patch_exists && !summary.pinned_last {
-                            filled_chip(t!("Not pinned last"), p.warning, p.on_accent)
+                            filled_chip(t!("Not pinned last"), p.warning, p.on_warning)
                         } else {
                             space().width(0).into()
                         },

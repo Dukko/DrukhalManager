@@ -23,7 +23,7 @@ use iced::{Background, Color, Element, Fill, Length, Shadow, Task, Vector};
 
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{DISPLAY, MONO, c, chip, field, filled_chip, filter_chip, ghost, icon, icons, outlined, pill, segment, surface};
+use crate::style::{MONO, c, chip, filled_chip, filter_chip, ghost, icon, icons, input_field, outlined, pill, segment, surface};
 
 /// How many mods and files a comparison lists before summarising the rest.
 const ROWS: usize = 60;
@@ -1646,8 +1646,8 @@ impl State {
                 let input = text_input(&placeholder, value)
                     .on_input(Message::NameEdited)
                     .on_submit(Message::NameConfirmed)
-                    .padding([10, 18])
-                    .style(move |_, _| field(p, 999.0, false));
+                    .padding([10, 14])
+                    .style(move |_, s| input_field(p, s));
                 (title.clone(), column![label, input].spacing(8).into())
             }
             Sheet::Confirm { title, body, danger, .. } => (
@@ -1736,11 +1736,11 @@ impl State {
                     ImportTab::File => {
                         let placeholder = t!("Path to a DrukhalManager, Irony or Launcher file, or a bundle zip");
                         let choose = button(text(t!("Choose File…")).size(14).color(c(p.on_accent))).padding([10, 18]).on_press(Message::ChooseFile).style(move |_, s| pill(p.accent, p.on_accent, s));
-                        content = content.push(row![text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 18]).style(move |_, _| field(p, 999.0, false)), choose].spacing(8).align_y(iced::Center));
+                        content = content.push(row![text_input(&placeholder, path).on_input(Message::PathEdited).padding([10, 14]).style(move |_, s| input_field(p, s)), choose].spacing(8).align_y(iced::Center));
                     }
                     ImportTab::Workshop => {
                         let placeholder = t!("Collection link or ID");
-                        content = content.push(text_input(&placeholder, link).on_input(Message::LinkEdited).padding([10, 18]).style(move |_, _| field(p, 999.0, false)));
+                        content = content.push(text_input(&placeholder, link).on_input(Message::LinkEdited).padding([10, 14]).style(move |_, s| input_field(p, s)));
                     }
                     ImportTab::Clipboard => content = content.push(text(t!("Reads a load order copied from a chat or forum post, or a collection file's text.")).size(13).color(c(p.muted))),
                 }
@@ -1774,8 +1774,8 @@ impl State {
                     text(t!("File")).size(12).color(c(p.muted)),
                     text_input(&placeholder, path)
                         .on_input(Message::PathEdited)
-                        .padding([10, 18])
-                        .style(move |_, _| field(p, 999.0, false)),
+                        .padding([10, 14])
+                        .style(move |_, s| input_field(p, s)),
                     row![toggler(*notes).on_toggle(Message::Notes).size(20), notes_label]
                         .spacing(12)
                         .align_y(iced::Center),
@@ -1804,11 +1804,11 @@ impl State {
                         let mut form = column![
                             text(t!("Playing together needs the same game version, mods, load order and mod files. Save your report and send it to the other players, or open one of theirs to see what differs.")).size(13).color(c(p.muted)),
                             text(t!("Save my report")).size(14),
-                            text_input(&t!("Path to write"), report).on_input(Message::ReportPath).padding([10, 18]).style(move |_, _| field(p, 999.0, false)),
+                            text_input(&t!("Path to write"), report).on_input(Message::ReportPath).padding([10, 14]).style(move |_, s| input_field(p, s)),
                             row![toggler(*all_files).on_toggle(Message::AllGameFiles).size(20), column![text(t!("Include all game files")).size(14), text(t!("Also localisation, interface and graphics, to find modified or damaged files outside the multiplayer checksum. Slow the first time.")).size(12).color(c(p.muted))].spacing(2)].spacing(12).align_y(iced::Center),
                             rule::horizontal(1).style(move |_| rule::Style { color: c(p.outline.mix(p.window, 0.5)), radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true }),
                             text(t!("Compare with a report")).size(14),
-                            text_input(&t!("Path to another player's report"), compare).on_input(Message::ComparePath).padding([10, 18]).style(move |_, _| field(p, 999.0, false)),
+                            text_input(&t!("Path to another player's report"), compare).on_input(Message::ComparePath).padding([10, 14]).style(move |_, s| input_field(p, s)),
                         ]
                         .spacing(10);
                         if library.game.as_ref().is_some_and(|g| Build::of(&g.exe) == Build::Linux) {
@@ -2005,7 +2005,7 @@ impl State {
                 .on_input(Message::CompareNewName)
                 .padding([8, 12])
                 .width(240)
-                .style(move |_, _| field(p, 10.0, false)),
+                .style(move |_, s| input_field(p, s)),
             button(text(t!("Create & Switch")).size(13))
                 .padding([8, 14])
                 .on_press_maybe((!new_name.trim().is_empty()).then_some(Message::CompareCreateSwitch))
@@ -2259,7 +2259,7 @@ impl State {
         let active_card = container(
             column![
                 row![
-                    text(active.clone()).font(DISPLAY).size(26),
+                    text(active.clone()).size(22),
                     space().width(Fill),
                     filled_chip(t!("Playing"), p.accent, p.on_accent)
                 ]

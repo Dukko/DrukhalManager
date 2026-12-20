@@ -34,7 +34,7 @@ use crate::code_editor::{self, code_editor};
 use crate::conflicts_view::{clamp_top, counterpart, rebuilt};
 use crate::library::Library;
 use crate::palette::Palette;
-use crate::style::{MONO, alpha, c, chip, field, filled_chip, filter_chip, ghost, icon, icons, pill, segment, segment_track, surface};
+use crate::style::{MONO, alpha, c, chip, filled_chip, filter_chip, ghost, icon, icons, pill, segment, segment_track, surface};
 use crate::tool_ui::{self, AiThinking, banner, note, placeholder};
 
 /// One object of one mod with its findings.
@@ -1675,7 +1675,7 @@ impl State {
                 text_input(&t!("Search mods, objects and files"), &self.search)
                     .on_input(Message::Search)
                     .padding([8, 12])
-                    .style(move |_, _| field(p, 999.0, false)),
+                    .style(move |_, s| crate::style::input_field(p, s)),
                 scrollable(list).height(Fill),
             ]
             .spacing(10),
@@ -1841,7 +1841,7 @@ impl State {
                         button(text(t!("Use It Anyway")).size(13))
                             .padding([10, 16])
                             .on_press(Message::UseAnyway)
-                            .style(move |_, s| pill(p.warning, p.on_window, s)),
+                            .style(move |_, s| pill(p.warning, p.on_warning, s)),
                     );
                 }
                 buttons = buttons.push(

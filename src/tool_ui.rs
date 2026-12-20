@@ -260,10 +260,10 @@ pub fn reasoning_pane<'a, Message: Clone + 'a>(
     if running && let Some(stop_msg) = on_stop {
         let label = if stopping { t!("Stopping…") } else { t!("Stop") };
         head = head.push(
-            button(text(label).size(12))
+            button(text(label).size(12).color(c(p.on_warning)))
                 .padding([6, 12])
                 .on_press_maybe((!stopping).then_some(stop_msg))
-                .style(move |_, s| pill(p.warning, p.on_window, s)),
+                .style(move |_, s| pill(p.warning, p.on_warning, s)),
         );
     }
     let mut body = column![head].spacing(6);

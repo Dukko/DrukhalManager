@@ -18,7 +18,7 @@ use iced::{Border, Element, Fill, Length};
 
 use crate::library::Library;
 use crate::palette::{Palette, Rgb};
-use crate::style::{MONO, c, chip, field, filter_chip, ghost, pill, search_field, surface};
+use crate::style::{MONO, c, chip, filter_chip, ghost, pill, search_field, surface};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AreaFilter {
@@ -441,7 +441,7 @@ impl State {
                         .on_submit(Message::ApplyRewire)
                         .padding([6, 10])
                         .width(Fill)
-                        .style(move |_, _| field(p, 8.0, true)),
+                        .style(move |_, s| crate::style::input_field(p, s)),
                     button(text(t!("Apply")).size(12).color(c(p.on_accent)))
                         .padding([6, 12])
                         .on_press(Message::ApplyRewire)

@@ -107,8 +107,11 @@ pub struct Palette {
     pub accent: Rgb,
     pub on_accent: Rgb,
     pub error: Rgb,
+    pub on_error: Rgb,
     pub success: Rgb,
+    pub on_success: Rgb,
     pub warning: Rgb,
+    pub on_warning: Rgb,
     /// Surface containers a step up from the window, tinted with the accent.
     pub container_low: Rgb,
     pub container: Rgb,
@@ -151,6 +154,9 @@ impl Palette {
         let light = light.unwrap_or(window.luminance() > 0.4);
         // The GTK app's `--m3-container*`: currentColor then accent mixed in.
         let tone = |fg: f32, ac: f32| window.mix(on_window, fg).mix(accent, ac);
+        let error = error.unwrap_or(if light { Rgb::new(0xba, 0x1a, 0x1a) } else { Rgb::new(0xff, 0xb4, 0xab) });
+        let success = success.unwrap_or(if light { Rgb::new(0x1b, 0x6e, 0x3a) } else { Rgb::new(0x8f, 0xd6, 0x9c) });
+        let warning = warning.unwrap_or(if light { Rgb::new(0x7d, 0x57, 0x00) } else { Rgb::new(0xf2, 0xc0, 0x5c) });
         Self {
             source,
             light,
@@ -158,9 +164,12 @@ impl Palette {
             on_window,
             accent,
             on_accent: accent.on(),
-            error: error.unwrap_or(if light { Rgb::new(0xba, 0x1a, 0x1a) } else { Rgb::new(0xff, 0xb4, 0xab) }),
-            success: success.unwrap_or(if light { Rgb::new(0x1b, 0x6e, 0x3a) } else { Rgb::new(0x8f, 0xd6, 0x9c) }),
-            warning: warning.unwrap_or(if light { Rgb::new(0x7d, 0x57, 0x00) } else { Rgb::new(0xf2, 0xc0, 0x5c) }),
+            on_error: error.on(),
+            error,
+            on_success: success.on(),
+            success,
+            on_warning: warning.on(),
+            warning,
             container_low: tone(0.03, 0.04),
             container: tone(0.06, 0.05),
             container_high: tone(0.10, 0.06),

@@ -8,11 +8,11 @@ use drukhal_core::merge::patch;
 use drukhal_core::mods::checks::{Issue, Severity};
 use drukhal_core::mods::{self, Mod, Source};
 use iced::widget::{button, column, container, row, rule, scrollable, space, text, text_editor, text_input};
-use iced::{Border, Element, Fill, Length};
+use iced::{Element, Fill, Length};
 
 use crate::library::Library;
 use crate::palette::{Palette, Rgb};
-use crate::style::{DISPLAY, c, field, ghost, icon, icons, pill, surface};
+use crate::style::{RADIUS_MD, c, editor_field, ghost, icon, icons, input_field, panel, pill, surface};
 use crate::thumbnails;
 
 /// Widget ids so a row menu can focus the name or note field.
@@ -135,7 +135,7 @@ pub fn inspector<'a>(
             .padding(20)
             .width(Length::FillPortion(2))
             .height(Fill)
-            .style(move |_| surface(p.container, p.on_window, 28.0))
+            .style(move |_| panel(p))
             .into();
     };
     let m = library.mod_at(i);
@@ -370,17 +370,9 @@ pub fn inspector<'a>(
                     .id(ALIAS_INPUT)
                     .on_input(Message::Alias)
                     .on_submit(Message::SaveAlias)
-                    .padding([8, 14])
+                    .padding([8, 12])
                     .width(Fill)
-                    .style(move |_, _| text_input::Style {
-                        background: iced::Background::Color(c(p.container_high)),
-                        border: Border {
-                            radius: 12.0.into(),
-                            width: 1.0,
-                            color: c(p.outline.mix(p.window, 0.45)),
-                        },
-                        ..field(p, 12.0, false)
-                    }),
+                    .style(move |_, s| input_field(p, s)),
                 button(text(t!("Save")).size(12).color(c(p.on_accent)))
                     .padding([8, 12])
                     .on_press(Message::SaveAlias)
@@ -395,23 +387,12 @@ pub fn inspector<'a>(
         )
         .push(text(t!("Notes on this mod")).size(12).color(c(p.muted)))
         .push(
-            container(
-                text_editor(note)
-                    .id(NOTE_INPUT)
-                    .on_action(Message::Note)
-                    .padding(10)
-                    .height(92)
-                    .style(move |_, _| text_editor_style(p)),
-            )
-            .width(Fill)
-            .style(move |_| iced::widget::container::Style {
-                border: Border {
-                    radius: 14.0.into(),
-                    width: 1.0,
-                    color: c(p.outline.mix(p.window, 0.45)),
-                },
-                ..surface(p.container_high, p.on_window, 14.0)
-            }),
+            text_editor(note)
+                .id(NOTE_INPUT)
+                .on_action(Message::Note)
+                .padding(10)
+                .height(92)
+                .style(move |_, s| editor_field(p, s)),
         )
         .push(
             row![
@@ -436,9 +417,7 @@ pub fn inspector<'a>(
                     text(if m.source == Source::Workshop { t!("WORKSHOP") } else { t!("LOCAL") })
                         .size(11)
                         .color(c(p.accent)),
-                    text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str))
-                        .font(DISPLAY)
-                        .size(19),
+                    text(library.settings.aliases.get(&m.id).map_or_else(|| real_name(library, i), String::as_str)).size(18),
                     text(subtitle).size(12).color(c(p.muted)),
                     text(when.join(" · ")).size(12).color(c(p.muted)),
                 ]
@@ -460,25 +439,9 @@ pub fn inspector<'a>(
     )
     .width(Length::FillPortion(2))
     .height(Fill)
-    .padding(18)
-    .style(move |_| surface(p.container, p.on_window, 28.0))
+    .padding(16)
+    .style(move |_| panel(p))
     .into()
-}
-
-/// The note editor's colours, so it reads as a field rather than a widget
-/// theme of its own.
-fn text_editor_style(p: &Palette) -> text_editor::Style {
-    text_editor::Style {
-        background: iced::Background::Color(c(p.container_high)),
-        border: iced::Border {
-            radius: 14.0.into(),
-            width: 0.0,
-            color: c(p.outline),
-        },
-        placeholder: c(p.muted),
-        value: c(p.on_window),
-        selection: c(p.secondary),
-    }
 }
 
 /// An issue with its fix: Sort where sorting cures it, Get and Not Needed
@@ -526,9 +489,9 @@ fn issue_card<'a>(problem: Problem<'a>, p: &'a Palette) -> Element<'a, Message> 
         line = line.push(fix);
     }
     container(line)
-        .padding([14, 20])
+        .padding([12, 16])
         .width(Fill)
-        .style(move |_| surface(p.container_high, p.on_window, 28.0))
+        .style(move |_| surface(p.container_high, p.on_window, RADIUS_MD))
         .into()
 }
 

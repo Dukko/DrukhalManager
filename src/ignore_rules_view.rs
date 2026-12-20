@@ -199,18 +199,14 @@ impl Editor {
                 }
             });
         let guide = if self.as_text {
-            let editor = container(
-                text_editor(&self.text)
-                    .on_action(Message::Edit)
-                    .placeholder(t!("# For example:\ngfx/**\nlocalisation/*\n!gfx/portraits/**"))
-                    .font(MONO)
-                    .size(13)
-                    .padding([10, 12])
-                    .height(160)
-                    .style(move |_, _| palette_editor(p)),
-            )
-            .width(Fill)
-            .style(move |_| surface(p.container, p.on_window, 28.0));
+            let editor = text_editor(&self.text)
+                .on_action(Message::Edit)
+                .placeholder(t!("# For example:\ngfx/**\nlocalisation/*\n!gfx/portraits/**"))
+                .font(MONO)
+                .size(13)
+                .padding([10, 12])
+                .height(160)
+                .style(move |_, s| crate::style::editor_field(p, s));
             column![
                 text(t!("One rule per line. A file override matches by its path, an object conflict by its folder and name (common/buildings/building_lab), or by its files when they all match.\n* matches within a folder, ** across folders, and a folder alone matches everything in it. Add | won by Mod A to apply a rule only while Mod A's version is the one the game uses, or | Mod A | Mod B to apply it only when exactly those mods conflict. Start a line with ! to show conflicts again, or # for a comment. Later lines win.")).size(12).color(c(p.muted)),
                 editor,
@@ -725,26 +721,7 @@ fn sheet<'a>(p: &'a Palette, title: String, body: Element<'a, Message>, close: M
 
 /// A card with one switch in it, for the dependency option.
 fn toggler_card<'a>(p: &'a Palette, content: Element<'a, Message>) -> Element<'a, Message> {
-    container(content)
-        .padding([12, 16])
-        .width(Fill)
-        .style(move |_| surface(p.container, p.on_window, 28.0))
-        .into()
-}
-
-/// The raw rules field's colours, to match the app's other text fields.
-fn palette_editor(p: &Palette) -> text_editor::Style {
-    text_editor::Style {
-        background: Background::Color(c(p.container)),
-        border: iced::Border {
-            radius: 20.0.into(),
-            width: 0.0,
-            color: c(p.outline),
-        },
-        placeholder: c(p.muted),
-        value: c(p.on_window),
-        selection: c(p.secondary),
-    }
+    container(content).padding([12, 16]).width(Fill).style(move |_| crate::style::panel(p)).into()
 }
 
 #[cfg(test)]

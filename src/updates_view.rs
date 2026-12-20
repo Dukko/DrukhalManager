@@ -699,7 +699,7 @@ impl State {
                     }) };
                     container(
                         column![
-                            row![text(if release.prerelease { tf!("Test version {version}", version = &release.version) } else { tf!("Version {version} is available", version = &release.version) }).size(17), if release.prerelease { filled_chip(t!("Test version"), p.warning, p.window) } else { filled_chip(t!("New"), p.accent, p.on_accent) }].spacing(8).align_y(iced::Center),
+                            row![text(if release.prerelease { tf!("Test version {version}", version = &release.version) } else { tf!("Version {version} is available", version = &release.version) }).size(17), if release.prerelease { filled_chip(t!("Test version"), p.warning, p.on_warning) } else { filled_chip(t!("New"), p.accent, p.on_accent) }].spacing(8).align_y(iced::Center),
                             container(scrollable(text(notes).size(12).font(MONO)).height(Length::Shrink)).max_height(180),
                             actions,
                             status,

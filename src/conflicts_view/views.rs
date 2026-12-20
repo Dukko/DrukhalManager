@@ -111,9 +111,9 @@ impl State {
                 .on_press(Message::View(v))
                 .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
             let button: Element<'a, Message> = if v == View::Patches && outdated > 0 {
-                let badge = container(text(outdated.to_string()).size(10).color(c(p.on_window)))
+                let badge = container(text(outdated.to_string()).size(10).color(c(p.on_warning)))
                     .padding([1, 5])
-                    .style(move |_| surface(p.warning, p.on_window, 999.0));
+                    .style(move |_| surface(p.warning, p.on_warning, 999.0));
                 stack![button, container(badge).width(52).align_x(iced::alignment::Horizontal::Right)].into()
             } else {
                 button.into()
@@ -558,7 +558,7 @@ impl State {
             filled_chip(t!("Editing"), p.accent, p.on_accent)
         } else {
             match status {
-                Status::NeedsMerge | Status::Stale | Status::Changed => filled_chip(label, p.warning, p.window),
+                Status::NeedsMerge | Status::Stale | Status::Changed => filled_chip(label, p.warning, p.on_warning),
                 Status::Done => filled_chip(label, p.container.mix(p.success, 0.25), p.success),
                 _ => filled_chip(label, p.container_high, p.muted),
             }
@@ -990,10 +990,10 @@ impl State {
         .align_y(iced::Center);
         if running {
             head = head.push(
-                button(text(t!("Stop")).size(12))
+                button(text(t!("Stop")).size(12).color(c(p.on_warning)))
                     .padding([6, 12])
                     .on_press(Message::AiStop)
-                    .style(move |_, s| pill(p.warning, p.on_window, s)),
+                    .style(move |_, s| pill(p.warning, p.on_warning, s)),
             );
         }
         let mut body = column![head].spacing(6);
@@ -1315,10 +1315,10 @@ impl State {
         }
         if running {
             actions = actions.push(
-                button(centered(text(t!("Stop")).size(13), 38.0))
+                button(centered(text(t!("Stop")).size(13).color(c(p.on_warning)), 38.0))
                     .padding([0, 14])
                     .on_press(Message::AiStop)
-                    .style(move |_, s| pill(p.warning, p.window, s)),
+                    .style(move |_, s| pill(p.warning, p.on_warning, s)),
             );
         }
         if !ai_ready {
@@ -1362,10 +1362,10 @@ impl State {
         if matches!(self.ai, Some(Ai::Rejected { .. })) {
             actions = actions
                 .push(
-                    button(centered(text(t!("Use It Anyway")).size(13), 38.0))
+                    button(centered(text(t!("Use It Anyway")).size(13).color(c(p.on_warning)), 38.0))
                         .padding([0, 14])
                         .on_press(Message::UseAiAnyway)
-                        .style(move |_, s| pill(p.warning, p.window, s)),
+                        .style(move |_, s| pill(p.warning, p.on_warning, s)),
                 )
                 .push(
                     button(centered(text(t!("Edit by hand")).size(13), 38.0))
@@ -2843,7 +2843,7 @@ impl State {
                     )
                     .padding([6, 12])
                     .on_press(Message::ConfirmClearPatch)
-                    .style(move |_, st| pill(p.error, p.on_accent, st)),
+                    .style(move |_, st| pill(p.error, p.on_error, st)),
                 );
                 header = header.push(
                     button(text(t!("Cancel")).size(12))
@@ -2982,7 +2982,7 @@ impl State {
                 button(text(t!("Remove selected")).size(12).color(c(p.on_accent)))
                     .padding([6, 12])
                     .on_press(Message::PatchRemoveSelected)
-                    .style(move |_, st| pill(p.error, p.on_accent, st)),
+                    .style(move |_, st| pill(p.error, p.on_error, st)),
             );
             sel_bar = sel_bar.push(
                 button(text(t!("Clear selection")).size(12))
@@ -3232,7 +3232,7 @@ impl State {
                 row![
                     icon(icons::WARNING, 18, p.warning),
                     column![
-                        row![text(label).size(14), filled_chip(t!("Updated"), p.warning, p.window)]
+                        row![text(label).size(14), filled_chip(t!("Updated"), p.warning, p.on_warning)]
                             .spacing(8)
                             .align_y(iced::Center),
                         text(detail).size(12).color(c(p.muted)),

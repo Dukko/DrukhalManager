@@ -28,7 +28,7 @@ use crate::mod_details;
 use crate::palette::Palette;
 use crate::script_profile_view;
 use crate::smart_sort_view;
-use crate::style::{MONO, alpha, badge, c, card, centered, chip, field, filter_chip, ghost, icon, icons, info_chip, pill, search_field, surface, tile};
+use crate::style::{MONO, alpha, badge, c, card, centered, chip, filter_chip, ghost, icon, icons, info_chip, pill, search_field, surface, tile};
 use crate::thumbnails;
 use crate::whatif_view;
 
@@ -1207,10 +1207,10 @@ impl State {
                 .padding([10, 18])
                 .on_press(Message::CancelDelete)
                 .style(move |_, s| ghost(p.on_window, s)),
-            button(text(t!("Delete")).size(14).color(c(p.on_accent)))
+            button(text(t!("Delete")).size(14).color(c(p.on_error)))
                 .padding([10, 18])
                 .on_press(Message::ConfirmDelete)
-                .style(move |_, s| pill(p.error, p.on_accent, s)),
+                .style(move |_, s| pill(p.error, p.on_error, s)),
         ]
         .spacing(8);
         let card = container(body.push(actions)).padding(24).width(560).style(move |_| container::Style {
@@ -1317,7 +1317,7 @@ impl State {
                     .size(13)
                     .padding([6, 10])
                     .width(70)
-                    .style(move |_, _| field(p, 999.0, false));
+                    .style(move |_, s| crate::style::input_field(p, s));
                 items = items.push(
                     container(
                         row![
@@ -2004,7 +2004,7 @@ impl State {
                     .on_submit(Message::CommitSectionTitle)
                     .padding([3, 8])
                     .width(220)
-                    .style(move |_, _| field(p, 8.0, true)),
+                    .style(move |_, s| crate::style::input_field(p, s)),
                 button(text(t!("Save")).size(11))
                     .padding([3, 8])
                     .on_press(Message::CommitSectionTitle)
