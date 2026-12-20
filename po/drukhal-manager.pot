@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 5.0.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-20 13:39+0000\n"
+"POT-Creation-Date: 2026-12-20 14:01+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -4428,6 +4428,16 @@ msgstr ""
 msgid "Apply"
 msgstr ""
 
+#: src/game_update_view.rs src/mods_view.rs
+msgid "Marked “{name}” as fine for {version}"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Marked {count} mod as fine for {version}"
+msgid_plural "Marked {count} mods as fine for {version}"
+msgstr[0] ""
+msgstr[1] ""
+
 #: src/game_update_view.rs
 msgid "The game's version couldn't be read"
 msgstr ""
@@ -4468,6 +4478,14 @@ msgstr ""
 
 #: src/game_update_view.rs
 msgid " · Updated since the game was"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Mark Fine"
+msgstr ""
+
+#: src/game_update_view.rs
+msgid "Mark All Fine"
 msgstr ""
 
 #: src/game_update_view.rs
@@ -6276,6 +6294,14 @@ msgid "“{name}” is no longer treated as required"
 msgstr ""
 
 #: src/mod_details.rs
+msgid "Marked as fine for Stellaris {version}."
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Unmark"
+msgstr ""
+
+#: src/mod_details.rs
 msgid "Workshop page mentions compatibility with {token}."
 msgstr ""
 
@@ -6387,6 +6413,10 @@ msgstr ""
 
 #: src/mod_details.rs
 msgid "Sort"
+msgstr ""
+
+#: src/mod_details.rs
+msgid "Mark as Fine"
 msgstr ""
 
 #: src/mod_details.rs
@@ -6663,6 +6693,18 @@ msgstr ""
 msgid "Move down"
 msgstr ""
 
+#: src/mods_view.rs
+msgid "Unmark as Fine"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Mark as Fine for {version}"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Unmarked “{name}” as fine"
+msgstr ""
+
 #: src/mods_view.rs src/saves_view.rs src/saves_view.rs
 msgid "Continue"
 msgstr ""
@@ -6781,6 +6823,14 @@ msgstr ""
 msgid "Deprecated"
 msgstr ""
 
+#: src/mods_view.rs src/order_check_view.rs
+msgid "Fine"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Marked as fine for {version}"
+msgstr ""
+
 #: src/mods_view.rs
 msgid "Confirmed {token}"
 msgstr ""
@@ -6883,10 +6933,6 @@ msgstr[1] ""
 
 #: src/order_check_view.rs
 msgid "Thrown away"
-msgstr ""
-
-#: src/order_check_view.rs
-msgid "Fine"
 msgstr ""
 
 #: src/order_check_view.rs

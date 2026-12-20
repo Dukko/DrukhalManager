@@ -43,6 +43,8 @@ pub enum Message {
     },
     Keep,
     Disable,
+    MarkFine(usize),
+    MarkAllFine,
     Workshop(u64),
 }
 
@@ -84,6 +86,47 @@ impl State {
                     Err(e) => (e, true),
                 })
             }
+            Message::MarkFine(index) => {
+                let version = library.game_version()?.to_owned();
+                let (id, name) = {
+                    let m = library.state.mods.get(index)?;
+                    (m.id.clone(), library.display_name(index).to_owned())
+                };
+                library.settings.set_fine_for(&id, &version, true);
+                if let Err(e) = library.save_settings() {
+                    return Some((e, true));
+                }
+                let short = format!("v{}", game_update::major_minor(&version));
+                if let Some(sheet) = &mut self.sheet {
+                    sheet.rows.retain(|r| r.index != index);
+                    if sheet.rows.is_empty() {
+                        self.sheet = None;
+                    }
+                }
+                Some((tf!("Marked “{name}” as fine for {version}", name = name, version = short), false))
+            }
+            Message::MarkAllFine => {
+                let version = library.game_version()?.to_owned();
+                let sheet = self.sheet.take()?;
+                let count = sheet.rows.len();
+                for r in &sheet.rows {
+                    if let Some(m) = library.state.mods.get(r.index) {
+                        library.settings.set_fine_for(&m.id, &version, true);
+                    }
+                }
+                if let Err(e) = library.save_settings() {
+                    return Some((e, true));
+                }
+                Some((
+                    tnf!(
+                        "Marked {count} mod as fine for {version}",
+                        "Marked {count} mods as fine for {version}",
+                        count = count,
+                        version = &sheet.short
+                    ),
+                    false,
+                ))
+            }
             Message::Workshop(id) => drukhal_core::platform::open(&workshop::page_url(id))
                 .err()
                 .map(|e| (tf!("Could not open the Workshop page: {error}", error = e), true)),
@@ -97,7 +140,10 @@ impl State {
         };
         // When Steam last updated the game.
         let game_updated = std::fs::metadata(&game.exe).and_then(|m| m.modified()).ok();
-        let outdated = game_update::outdated(&library.state.mods, &library.state.enabled, &version, game_updated);
+        let outdated: Vec<Outdated> = game_update::outdated(&library.state.mods, &library.state.enabled, &version, game_updated)
+            .into_iter()
+            .filter(|o| library.state.mods.get(o.index).is_none_or(|m| !library.settings.is_fine_for(&m.id, &version)))
+            .collect();
         let short = format!("v{}", game_update::major_minor(&version));
         if outdated.is_empty() {
             return (!after_update).then(|| (tf!("Every enabled mod supports Stellaris {version}", version = &short), false));
@@ -149,11 +195,16 @@ impl State {
                     .into(),
                 None => space().into(),
             };
+            let fine = button(text(t!("Mark Fine")).size(12))
+                .padding([5, 10])
+                .on_press(Message::MarkFine(r.index))
+                .style(move |_, s| pill(p.secondary, p.on_window, s));
             container(
                 row![
                     column![text(r.name.as_str()).size(14), text(subtitle).size(12).color(c(p.muted))]
                         .spacing(2)
                         .width(Fill),
+                    fine,
                     open
                 ]
                 .spacing(8)
@@ -161,11 +212,15 @@ impl State {
             )
             .padding([8, 12])
             .width(Fill)
-            .style(move |_| surface(p.container, p.on_window, 20.0))
+            .style(move |_| surface(p.container, p.on_window, crate::style::RADIUS_SM))
             .into()
         }))
         .spacing(4);
         let actions = row![
+            button(text(t!("Mark All Fine")).size(13))
+                .padding([10, 14])
+                .on_press(Message::MarkAllFine)
+                .style(move |_, s| pill(p.secondary, p.on_window, s)),
             space().width(Fill),
             button(text(t!("Keep Them Enabled")).size(14))
                 .padding([10, 18])

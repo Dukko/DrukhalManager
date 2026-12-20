@@ -1132,10 +1132,14 @@ impl App {
                 return task.map(Message::Updates);
             }
             Message::GameUpdate(m) => {
-                let disabled = matches!(m, game_update_view::Message::Disable);
+                let changed = matches!(
+                    m,
+                    game_update_view::Message::Disable | game_update_view::Message::MarkFine(_) | game_update_view::Message::MarkAllFine
+                );
                 let notice = self.game_update.update(&mut self.library, m);
                 self.tell(notice);
-                if disabled {
+                if changed {
+                    self.library.recheck();
                     self.mods.settings_changed(&self.library);
                 }
             }

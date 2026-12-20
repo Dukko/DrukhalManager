@@ -40,6 +40,8 @@ pub enum Message {
     /// Stop treating a Workshop item as required.
     NotNeeded(u64),
     UndoNotNeeded(u64),
+    /// Mark or unmark this outdated mod as fine for the installed game version.
+    MarkFine(bool),
     /// A problem's fix: the merges that went out of date are on the Conflicts page.
     ReviewMerges,
     /// The game's errors from last time are on the Logs page.
@@ -212,9 +214,33 @@ pub fn inspector<'a>(
         .or(m.descriptor.remote_file_id)
         .and_then(|id| library.workshop_signals.get(&id))
         .and_then(|sig| sig.confirmed_for_game.as_deref());
-    let has_attention = !found.is_empty() || extras.dismissed.is_some() || ws_confirmed.is_some();
+    let supported = m.descriptor.game_version();
+    let marked_fine_version = library.game_version().and_then(|game| {
+        let mismatched = !supported.is_empty() && !drukhal_core::mods::checks::version_matches(supported, game);
+        (mismatched && library.settings.is_fine_for(&m.id, game)).then(|| format!("v{}", drukhal_core::mods::game_update::major_minor(game)))
+    });
+    let has_attention = !found.is_empty() || extras.dismissed.is_some() || ws_confirmed.is_some() || marked_fine_version.is_some();
     for problem in found {
         problems = problems.push(issue_card(problem, p));
+    }
+    if let Some(version) = marked_fine_version {
+        problems = problems.push(
+            container(
+                row![
+                    icon(icons::OK, 16, p.success),
+                    text(tf!("Marked as fine for Stellaris {version}.", version = version))
+                        .size(12)
+                        .color(c(p.success))
+                        .width(Fill),
+                    small(t!("Unmark"), Message::MarkFine(false), false),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .padding([10, 14])
+            .width(Fill)
+            .style(move |_| surface(p.container_high, p.on_window, RADIUS_MD)),
+        );
     }
     if let Some(token) = ws_confirmed {
         problems = problems.push(
@@ -480,6 +506,8 @@ pub fn inspector<'a>(
 fn problem_of<'a>(issue: &Issue, m: &Mod, small: &impl Fn(String, Message, bool) -> button::Button<'a, Message>) -> Problem<'a> {
     let fix: Option<Element<'a, Message>> = if issue.fixed_by_sorting {
         Some(small(t!("Sort"), Message::SortDependencies, true).into())
+    } else if issue.outdated {
+        Some(small(t!("Mark as Fine"), Message::MarkFine(true), true).into())
     } else if let Some((steam_id, _)) = issue.requirement {
         let mut actions = column![small(t!("Get"), Message::GetRequired, true)].spacing(4);
         if let Some(required) = m.requires.iter().find(|r| r.steam_id == steam_id) {

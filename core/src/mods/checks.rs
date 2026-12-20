@@ -35,6 +35,8 @@ pub struct Issue {
     /// missing or disabled. This is what the UI acts on, so it doesn't
     /// have to read the (translated) message.
     pub requirement: Option<(u64, RequirementState)>,
+    /// The issue is a game-version mismatch that the player can mark as fine.
+    pub outdated: bool,
 }
 
 /// Whether a descriptor's `supported_version` (`v4.5.*`, `4.*`, `v4.5*`,
@@ -342,15 +344,28 @@ pub fn check_with_signals(
     game_version: Option<&str>,
     signals: &HashMap<u64, super::workshop_signals::Signal>,
 ) -> HashMap<usize, Vec<Issue>> {
+    check_with_signals_and_fine(mods, enabled, game_version, signals, &std::collections::BTreeMap::new())
+}
+
+/// Issues per mod index, incorporating cached Steam Workshop signals and
+/// mods the player marked as fine for the current game major.minor version.
+pub fn check_with_signals_and_fine(
+    mods: &[Mod],
+    enabled: &[usize],
+    game_version: Option<&str>,
+    signals: &HashMap<u64, super::workshop_signals::Signal>,
+    fine_for_game: &std::collections::BTreeMap<String, String>,
+) -> HashMap<usize, Vec<Issue>> {
     let candidates = mod_candidates(mods);
     let position: HashMap<usize, usize> = enabled.iter().enumerate().map(|(p, &i)| (i, p)).collect();
     let mut issues: HashMap<usize, Vec<Issue>> = HashMap::new();
-    let mut add = |i: usize, severity, message: String, fixed_by_sorting, requirement| {
+    let mut add = |i: usize, severity, message: String, fixed_by_sorting, requirement, outdated| {
         issues.entry(i).or_default().push(Issue {
             severity,
             message,
             fixed_by_sorting,
             requirement,
+            outdated,
         })
     };
 
@@ -373,6 +388,7 @@ pub fn check_with_signals(
                     tf!("Lists “{name}” as a dependency, but it isn't installed (it may be optional)", name = dep),
                     false,
                     None,
+                    false,
                 ),
                 Some(d) => match position.get(&d) {
                     None => add(
@@ -381,10 +397,11 @@ pub fn check_with_signals(
                         tf!("Lists “{name}” as a dependency, but it's disabled (it may be optional)", name = dep),
                         false,
                         None,
+                        false,
                     ),
                     Some(&dp) if dp > p => {
                         late.insert((i, d));
-                        add(i, Severity::Warning, tf!("Should load after “{name}”", name = dep), true, None);
+                        add(i, Severity::Warning, tf!("Should load after “{name}”", name = dep), true, None, false);
                     }
                     _ => {}
                 },
@@ -402,6 +419,7 @@ pub fn check_with_signals(
                     tf!("Requires “{name}” from the Workshop, which isn't installed", name = &r.name),
                     false,
                     Some((r.steam_id, RequirementState::Missing)),
+                    false,
                 ),
                 Some(d) => match position.get(d) {
                     None => add(
@@ -410,6 +428,7 @@ pub fn check_with_signals(
                         tf!("Requires “{name}”, which is disabled", name = &r.name),
                         false,
                         Some((r.steam_id, RequirementState::Disabled)),
+                        false,
                     ),
                     // Said once, if it's also a dependency by name.
                     Some(&dp) if dp > p && late.insert((i, *d)) => add(
@@ -418,6 +437,7 @@ pub fn check_with_signals(
                         tf!("Should load after “{name}”", name = mods[*d].descriptor.name.trim()),
                         true,
                         None,
+                        false,
                     ),
                     _ => {}
                 },
@@ -429,7 +449,7 @@ pub fn check_with_signals(
         let signal = steam_id.and_then(|id| signals.get(&id));
         if let Some(sig) = signal {
             if sig.delisted {
-                add(i, Severity::Warning, t!("Removed or hidden from Steam Workshop (delisted)"), false, None);
+                add(i, Severity::Warning, t!("Removed or hidden from Steam Workshop (delisted)"), false, None, false);
             }
             if let Some(warn) = &sig.author_warning {
                 add(
@@ -438,12 +458,15 @@ pub fn check_with_signals(
                     tf!("Author deprecation notice on Workshop: {snippet}", snippet = warn),
                     false,
                     None,
+                    false,
                 );
             }
         }
         if let Some(game) = game_version {
             let supported = m.descriptor.game_version();
-            if !supported.is_empty() && !version_matches(supported, game) {
+            let game_mm = super::game_update::major_minor(game);
+            let marked_fine = !game_mm.is_empty() && fine_for_game.get(&m.id).is_some_and(|v| *v == game_mm);
+            if !marked_fine && !supported.is_empty() && !version_matches(supported, game) {
                 let message = match signal.and_then(|s| s.confirmed_for_game.as_deref()) {
                     Some(token) => tf!(
                         "Made for Stellaris {supported}; you have {installed}. Author confirmed compatibility with {token} on Workshop.",
@@ -457,7 +480,7 @@ pub fn check_with_signals(
                         installed = game
                     ),
                 };
-                add(i, Severity::Info, message, false, None);
+                add(i, Severity::Info, message, false, None, true);
             }
         }
     }
@@ -1037,7 +1060,20 @@ mod tests {
         assert!(
             issues[&2]
                 .iter()
-                .any(|i| i.severity == Severity::Info && i.message.contains("4.6") && i.message.contains("confirmed"))
+                .any(|i| i.severity == Severity::Info && i.outdated && i.message.contains("4.6") && i.message.contains("confirmed"))
         );
+    }
+
+    #[test]
+    fn check_with_signals_and_fine_suppresses_outdated_for_matching_game_minor() {
+        let mut old_mod = m("OldMod", &[], "4.0.*");
+        old_mod.id = "mod/old.mod".into();
+        let fine = std::collections::BTreeMap::from([("mod/old.mod".to_owned(), "4.1".to_owned())]);
+
+        let cleared = check_with_signals_and_fine(std::slice::from_ref(&old_mod), &[0], Some("v4.1.2"), &HashMap::new(), &fine);
+        assert!(cleared.get(&0).is_none_or(|list| !list.iter().any(|i| i.outdated)));
+
+        let expired = check_with_signals_and_fine(&[old_mod], &[0], Some("v4.2.0"), &HashMap::new(), &fine);
+        assert!(expired[&0].iter().any(|i| i.outdated));
     }
 }

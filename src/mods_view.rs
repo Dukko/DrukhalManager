@@ -261,6 +261,8 @@ pub enum Message {
     OpenPreferences,
     /// Reload mods from empty state (routed by app).
     ReloadMods,
+    /// Mark or unmark an outdated mod as fine for the current game version.
+    MarkFine(usize, bool),
     /// Workshop previews finished downloading; ids Steam actually saved.
     PreviewsReady(Vec<u64>),
     /// Zipped mods were unpacked in the background; how many were.
@@ -420,7 +422,8 @@ impl State {
         for (i, m) in state.mods.iter().enumerate() {
             let enabled = state.enabled.contains(&i);
             let version = m.descriptor.game_version().to_owned();
-            let outdated = game.is_some_and(|game| !version.is_empty() && !drukhal_core::mods::checks::version_matches(&version, game));
+            let marked_fine = game.is_some_and(|game| library.settings.is_fine_for(&m.id, game));
+            let outdated = !marked_fine && game.is_some_and(|game| !version.is_empty() && !drukhal_core::mods::checks::version_matches(&version, game));
             let issues = library.issues.get(&i).map(Vec::as_slice).unwrap_or_default();
             let attention = m.error.is_some() || issues.iter().any(|issue| issue.severity == Severity::Warning);
             let mut text = vec![
@@ -622,6 +625,7 @@ impl State {
                 None
             }
             Message::OpenPreferences | Message::ReloadMods => None,
+            Message::MarkFine(i, fine) => self.mark_fine(library, i, fine),
             Message::MoveBy(pos, by) => {
                 let to = pos as isize + by;
                 if to >= 0
@@ -1411,6 +1415,19 @@ impl State {
         } else {
             items = items.push(item(t!("Enable"), icons::OK, Message::Toggle(i, true)));
         }
+        if let Some(game) = library.game_version() {
+            let supported = m.descriptor.game_version();
+            if !supported.is_empty() && !drukhal_core::mods::checks::version_matches(supported, game) {
+                let is_fine = library.settings.is_fine_for(&m.id, game);
+                let short = format!("v{}", drukhal_core::mods::game_update::major_minor(game));
+                let label = if is_fine {
+                    t!("Unmark as Fine")
+                } else {
+                    tf!("Mark as Fine for {version}", version = short)
+                };
+                items = items.push(item(label, icons::OK, Message::MarkFine(i, !is_fine)));
+            }
+        }
         if mods::remove::can_delete(m) {
             items = items.push(danger(t!("Delete…"), icons::TRASH, Message::AskDelete(i)));
         }
@@ -1524,6 +1541,7 @@ impl State {
                 cache.apply(&mut library.state.mods, &library.settings.ignored_requirements);
                 library.save_settings().err().map(|e| (e, true))
             }
+            mod_details::Message::MarkFine(fine) => self.selected.and_then(|i| self.mark_fine(library, i, fine)),
             // The app shows the Conflicts page.
             mod_details::Message::ReviewMerges => None,
             mod_details::Message::ShowLogs => {
@@ -1537,6 +1555,27 @@ impl State {
                 id.and_then(|id| self.update(library, Message::OpenWorkshop(id)).1)
             }
         }
+    }
+
+    fn mark_fine(&mut self, library: &mut Library, i: usize, fine: bool) -> Notice {
+        self.menu = None;
+        let game = library.game_version()?.to_owned();
+        let m = library.state.mods.get(i)?;
+        let id = m.id.clone();
+        let label = name(library, i).to_owned();
+        let short = format!("v{}", drukhal_core::mods::game_update::major_minor(&game));
+        library.settings.set_fine_for(&id, &game, fine);
+        if let Err(e) = library.save_settings() {
+            return Some((e, true));
+        }
+        library.recheck();
+        self.refresh(library);
+        let msg = if fine {
+            tf!("Marked “{name}” as fine for {version}", name = label, version = short)
+        } else {
+            tf!("Unmarked “{name}” as fine", name = label)
+        };
+        Some((msg, false))
     }
 
     /// The name of the mod being dragged, for the app to draw by the cursor.
@@ -2103,8 +2142,14 @@ impl State {
         let mismatched = library
             .game_version()
             .is_some_and(|game| !supported.is_empty() && !drukhal_core::mods::checks::version_matches(supported, game));
+        let marked_fine = mismatched && library.game_version().is_some_and(|game| library.settings.is_fine_for(&m.id, game));
         if mismatched {
-            if let Some(token) = ws_signal.and_then(|s| s.confirmed_for_game.as_deref()) {
+            if marked_fine {
+                let short = library
+                    .game_version()
+                    .map_or_else(String::new, |g| format!("v{}", drukhal_core::mods::game_update::major_minor(g)));
+                flags = flags.push(hint(chip(t!("Fine"), p.success), tf!("Marked as fine for {version}", version = short), p));
+            } else if let Some(token) = ws_signal.and_then(|s| s.confirmed_for_game.as_deref()) {
                 flags = flags.push(hint(
                     chip(tf!("Confirmed {token}", token = token), p.success),
                     tf!("Workshop page mentions {token}", token = token),
@@ -2118,7 +2163,7 @@ impl State {
             flags = flags.push(chip(t!("files missing"), p.error));
         }
         let has_error = issues.iter().any(|i| i.requirement.is_some()) || m.error.is_some() || m.content.is_none();
-        let has_warning = mismatched || issues.iter().any(|i| i.severity == Severity::Warning);
+        let has_warning = (mismatched && !marked_fine) || issues.iter().any(|i| i.severity == Severity::Warning);
         let status_dot: Element<'a, Message> = if has_error {
             container(space().width(6).height(6)).style(move |_| surface(p.error, p.error, 999.0)).into()
         } else if has_warning {

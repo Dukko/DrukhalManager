@@ -153,7 +153,13 @@ impl Library {
     pub fn recheck(&mut self) {
         let version = self.game.as_ref().and_then(|g| g.version.as_deref());
         drukhal_core::merge::modernize::set_game_version(version);
-        self.issues = checks::check_with_signals(&self.state.mods, &self.state.enabled, version, &self.workshop_signals);
+        self.issues = checks::check_with_signals_and_fine(
+            &self.state.mods,
+            &self.state.enabled,
+            version,
+            &self.workshop_signals,
+            &self.settings.fine_for_game,
+        );
     }
 
     /// Replaces cached Workshop signals and re-evaluates mod checks.

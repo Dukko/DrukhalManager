@@ -92,6 +92,11 @@ pub struct Settings {
     /// Hides the Smart Sort category headers in the load order.
     #[serde(default)]
     pub hide_category_headers: bool,
+    /// Mods the user marked as working fine despite an older descriptor
+    /// version, keyed by descriptor id -> game major.minor (e.g. `"4.1"`).
+    /// Automatically expires when the game updates to a newer major.minor.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub fine_for_game: std::collections::BTreeMap<String, String>,
 }
 
 /// How the game is found and launched, as in Irony Mod Manager's Game
@@ -241,6 +246,26 @@ impl Default for Settings {
             merge_tool: String::new(),
             ai_instructions: default_ai_instructions(),
             hide_category_headers: false,
+            fine_for_game: Default::default(),
+        }
+    }
+}
+
+impl Settings {
+    /// Whether the user marked `mod_id` as fine for the current game's
+    /// major.minor version.
+    pub fn is_fine_for(&self, mod_id: &str, game_version: &str) -> bool {
+        let target = crate::mods::game_update::major_minor(game_version);
+        !target.is_empty() && self.fine_for_game.get(mod_id).is_some_and(|v| *v == target)
+    }
+
+    /// Marks or unmarks `mod_id` as fine for `game_version`'s major.minor.
+    pub fn set_fine_for(&mut self, mod_id: &str, game_version: &str, fine: bool) {
+        let target = crate::mods::game_update::major_minor(game_version);
+        if fine && !target.is_empty() {
+            self.fine_for_game.insert(mod_id.to_owned(), target.to_owned());
+        } else {
+            self.fine_for_game.remove(mod_id);
         }
     }
 }
@@ -506,6 +531,7 @@ mod tests {
             merge_tool: "meld {left} {right}".into(),
             ai_instructions: "Answer briefly.".into(),
             hide_category_headers: true,
+            fine_for_game: [("mod/ugc_4.mod".to_owned(), "4.1".to_owned())].into(),
         };
         s.save(&path).unwrap();
         assert_eq!(Settings::load(&path), s);
@@ -742,5 +768,19 @@ mod tests {
         assert!(!fail.settings.key_in_keyring);
         assert_eq!(api_key_mut(&mut fail.settings.provider), "sk-legacy");
         assert!(!*deleted_legacy.borrow(), "must not clear legacy entry if migration write failed");
+    }
+
+    #[test]
+    fn fine_for_game_tracks_major_minor_and_expires_on_game_update() {
+        let mut settings = Settings::default();
+        assert!(!settings.is_fine_for("mod/old.mod", "v4.1.2"));
+
+        settings.set_fine_for("mod/old.mod", "v4.1.2", true);
+        assert!(settings.is_fine_for("mod/old.mod", "v4.1.2"));
+        assert!(settings.is_fine_for("mod/old.mod", "v4.1.9"));
+        assert!(!settings.is_fine_for("mod/old.mod", "v4.2.0"));
+
+        settings.set_fine_for("mod/old.mod", "v4.1.2", false);
+        assert!(!settings.is_fine_for("mod/old.mod", "v4.1.2"));
     }
 }
