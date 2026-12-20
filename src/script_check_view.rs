@@ -125,6 +125,10 @@ fn finding_is_fixed(library: &Library, f: &Finding) -> bool {
     f.object.as_ref().is_some_and(|(cat, key)| library.merged(cat, key)) || library.merged_file(&f.file)
 }
 
+fn object_is_fixed(library: &Library, object: &ObjectGroup) -> bool {
+    library.merged(&object.category, &object.key) || library.merged_file(&object.file)
+}
+
 /// What the check produced, from one scan.
 pub struct Data {
     pub revision: u64,
@@ -429,7 +433,7 @@ impl State {
                 continue;
             }
             for object in &group.objects {
-                if !is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key)) && !library.merged(&object.category, &object.key) {
+                if !is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key)) && !object_is_fixed(library, object) {
                     count += object.findings.iter().filter(|f| !f.unused).count();
                 }
             }
@@ -439,7 +443,7 @@ impl State {
                 }
             }
             for f in &group.loose {
-                if !is_ignored(library, &finding_ignore_key(mod_id, f)) {
+                if !is_ignored(library, &finding_ignore_key(mod_id, f)) && !finding_is_fixed(library, f) {
                     count += 1;
                 }
             }
@@ -1036,9 +1040,7 @@ impl State {
                 if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
                     continue;
                 }
-                let is_done = mod_ignored
-                    || is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key))
-                    || library.merged(&object.category, &object.key);
+                let is_done = mod_ignored || is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key)) || object_is_fixed(library, object);
                 if is_done {
                     addressed.push(Target::Object(gi, oi));
                 } else {
@@ -1060,9 +1062,7 @@ impl State {
                 if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
                     continue;
                 }
-                let is_done = mod_ignored
-                    || is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key))
-                    || library.merged(&object.category, &object.key);
+                let is_done = mod_ignored || is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key)) || object_is_fixed(library, object);
                 if is_done {
                     addressed.push(Target::Dead(gi, di));
                 } else if self.show_dead {
@@ -1908,7 +1908,7 @@ impl State {
                 }
                 let key = object_ignore_key(mod_id, &object.category, &object.key);
                 let ignored = is_ignored(library, &key);
-                let fixed = library.merged(&object.category, &object.key);
+                let fixed = object_is_fixed(library, object);
                 let row = object_row(Target::Object(gi, oi), object, key, ignored, fixed, false);
                 if mod_ignored || ignored || fixed {
                     addressed_rows = addressed_rows.push(row);
@@ -1975,7 +1975,7 @@ impl State {
                 }
                 let key = object_ignore_key(mod_id, &object.category, &object.key);
                 let ignored = is_ignored(library, &key);
-                let fixed = library.merged(&object.category, &object.key);
+                let fixed = object_is_fixed(library, object);
                 if mod_ignored || ignored || fixed {
                     addressed_rows = addressed_rows.push(object_row(Target::Dead(gi, di), object, key, ignored, fixed, true));
                     group_addressed_items += 1;
@@ -2184,7 +2184,7 @@ impl State {
         };
         let mod_name = data.names.get(item.position).cloned().unwrap_or_default();
         let fixed = match &item.object {
-            Some((cat, key)) if self.open_is_object => library.merged(cat, key),
+            Some((cat, key)) if self.open_is_object => library.merged(cat, key) || library.merged_file(&item.file),
             _ => library.merged_file(&item.file),
         };
         let ignored = is_ignored(library, &item.ignore_key);
@@ -3412,6 +3412,64 @@ mod tests {
         assert_eq!(
             state.visible_targets(&library),
             vec![Target::Object(1, 0), Target::Object(0, 0), Target::Object(0, 1)]
+        );
+
+        let _ = std::fs::remove_dir_all(&user_dir);
+    }
+
+    #[test]
+    fn file_override_marks_object_and_dead_addressed() {
+        let mut library = library_without_disk();
+        let user_dir = std::env::temp_dir().join(format!("drukhal-sc-file-override-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user_dir);
+        let target = patch::Target::new("test_patch", "Test");
+        let mut merged_patch = patch::Patch::open(&user_dir, &target).unwrap();
+        merged_patch
+            .save_file(&user_dir, None, "common/x/stub.txt", b"alpha = {}\n", Vec::new())
+            .unwrap();
+        library.patch = Some(merged_patch);
+
+        let mut alpha = finding(0, "bad_a", Problem::Unknown, Some(("common/x", "alpha")));
+        alpha.file = "common/x/stub.txt".into();
+        let mut beta = finding(0, "bad_b", Problem::Unknown, Some(("common/x", "beta")));
+        beta.file = "common/x/stub.txt".into();
+        beta.unused = true;
+        let mut gamma = finding(1, "bad_c", Problem::Unknown, Some(("common/y", "gamma")));
+        gamma.file = "common/y/other.txt".into();
+        let findings = vec![alpha, beta, gamma];
+        let groups = group(&findings);
+        let docs = script_docs::Docs {
+            effects: HashMap::new(),
+            triggers: HashMap::new(),
+            scopes: HashSet::new(),
+            modifiers: HashSet::new(),
+        };
+        let known = script_check::known(&docs, &[]);
+        let context: script_check::Context = serde_json::from_str(r#"{"version":"","anchors":{},"allowed":{}}"#).expect("empty script_check::Context");
+        let data = Data {
+            revision: 1,
+            names: vec!["Mod One".into(), "Mod Two".into()],
+            ids: vec!["mod/one.mod".into(), "mod/two.mod".into()],
+            roots: vec![None, None],
+            game_dir: PathBuf::new(),
+            docs_outdated: false,
+            findings,
+            groups,
+            context: Arc::new(context),
+            known: Arc::new(known),
+            docs: Arc::new(docs),
+        };
+
+        let mut state = State::new();
+        state.data = Some(Arc::new(data));
+
+        assert_eq!(state.issue_count(&library), Some(1));
+        assert_eq!(state.visible_targets(&library), vec![Target::Object(1, 0)]);
+
+        let _ = state.update(&mut library, Message::ToggleAddressed);
+        assert_eq!(
+            state.visible_targets(&library),
+            vec![Target::Object(1, 0), Target::Object(0, 0), Target::Dead(0, 0)]
         );
 
         let _ = std::fs::remove_dir_all(&user_dir);
