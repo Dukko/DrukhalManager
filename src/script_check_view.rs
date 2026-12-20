@@ -17,7 +17,8 @@ use std::time::Duration;
 use drukhal_core::diff::{self, Diff};
 use drukhal_core::merge::ai::{self, CancelToken};
 use drukhal_core::merge::base_game;
-use drukhal_core::merge::patch::{Print, VANILLA};
+use drukhal_core::merge::file_merge;
+use drukhal_core::merge::patch::{self, Print, VANILLA};
 use drukhal_core::merge::scan::Analysis;
 use drukhal_core::merge::script_check::{self, Context, Ctx, Finding, Known, Problem};
 use drukhal_core::merge::script_impact::{self, ImpactFinding, ImpactKind, ImpactReport, ImpactSeverity};
@@ -160,6 +161,18 @@ pub enum Target {
     Less(usize, usize),
 }
 
+struct EditableItem {
+    position: usize,
+    /// `Some((category, key))` when the finding belongs to an object.
+    object: Option<(String, String)>,
+    file: String,
+    title: String,
+    subtitle: String,
+    findings: Vec<Finding>,
+    ignore_key: String,
+    context_note: Option<String>,
+}
+
 pub struct State {
     tab: Tab,
     last_analysis: Option<Arc<Analysis>>,
@@ -176,6 +189,8 @@ pub struct State {
     search: String,
     /// The open item in the sidebar.
     open: Option<Target>,
+    /// Whether `mod_text` holds an extracted object (`true`) or the whole file (`false`).
+    open_is_object: bool,
     /// The open object's mod copy, read when it was opened.
     mod_text: Option<String>,
     /// Read-only buffer for the open object's mod copy.
@@ -330,6 +345,7 @@ impl State {
             loading: false,
             search: String::new(),
             open: None,
+            open_is_object: false,
             mod_text: None,
             mod_pane: None,
             finding_lines: Vec::new(),
@@ -364,6 +380,7 @@ impl State {
         self.loading = false;
         self.search.clear();
         self.open = None;
+        self.open_is_object = false;
         self.mod_text = None;
         self.mod_pane = None;
         self.finding_lines.clear();
@@ -463,6 +480,7 @@ impl State {
             Message::Loaded(result) => {
                 self.loading = false;
                 self.open = None;
+                self.open_is_object = false;
                 self.mod_text = None;
                 self.mod_pane = None;
                 self.finding_lines.clear();
@@ -520,6 +538,7 @@ impl State {
             }
             Message::Close => {
                 self.open = None;
+                self.open_is_object = false;
                 self.mod_text = None;
                 self.mod_pane = None;
                 self.finding_lines.clear();
@@ -892,8 +911,55 @@ impl State {
         }
     }
 
+    fn open_editable(&self) -> Option<(&Data, EditableItem)> {
+        let target = self.open?;
+        if let Some((data, group, object)) = self.open_object() {
+            let mod_id = data.ids.get(group.position).map_or("", String::as_str);
+            let context_note = matches!(target, Target::Dead(..))
+                .then(|| t!("Nothing in the game or your enabled mods calls this object, so these problems shouldn't run in game."));
+            return Some((
+                data,
+                EditableItem {
+                    position: object.position,
+                    object: Some((object.category.clone(), object.key.clone())),
+                    file: object.file.clone(),
+                    title: object.key.clone(),
+                    subtitle: object.category.clone(),
+                    findings: object.findings.clone(),
+                    ignore_key: object_ignore_key(mod_id, &object.category, &object.key),
+                    context_note,
+                },
+            ));
+        }
+        let (data, group, finding) = self.open_finding()?;
+        let mod_id = data.ids.get(group.position).map_or("", String::as_str);
+        let (subtitle, title) = match &finding.object {
+            Some((cat, key)) => (cat.clone(), key.clone()),
+            None => (finding.file.clone(), finding.name.clone()),
+        };
+        let context_note = match target {
+            Target::Elsewhere(..) => Some(t!("This name looks like a call to something from another mod that isn't enabled.")),
+            Target::Less(..) => Some(t!("Stellaris uses this key in another kind of block, so this check is less certain.")),
+            _ => None,
+        };
+        Some((
+            data,
+            EditableItem {
+                position: finding.mod_position,
+                object: finding.object.clone(),
+                file: finding.file.clone(),
+                title,
+                subtitle,
+                findings: vec![finding.clone()],
+                ignore_key: finding_ignore_key(mod_id, finding),
+                context_note,
+            },
+        ))
+    }
+
     fn open_target(&mut self, target: Target) {
         self.open = Some(target);
+        self.open_is_object = false;
         self.mod_text = None;
         self.mod_pane = None;
         self.finding_lines.clear();
@@ -904,29 +970,15 @@ impl State {
         if self.fixing != self.open {
             self.ai_thinking.clear();
         }
-        if let Some((data, _group, object)) = self.open_object()
-            && let Some((text, line_map, lines)) = read_mod_copy_with_lines(data, object)
+        if let Some((data, item)) = self.open_editable()
+            && let Some(copy) = read_item_copy_with_lines(data, &item)
         {
-            self.mod_pane = Some(code_editor::Content::with_text(&text));
-            self.mod_text = Some(text);
-            self.finding_line_for = line_map;
-            self.finding_lines = lines;
+            self.open_is_object = copy.is_object;
+            self.mod_pane = Some(code_editor::Content::with_text(&copy.text));
+            self.mod_text = Some(copy.text);
+            self.finding_line_for = copy.line_map;
+            self.finding_lines = copy.lines;
             if !self.finding_lines.is_empty() {
-                self.focus_finding(0);
-            }
-        } else if let Some((data, _group, finding)) = self.open_finding()
-            && let Some(root) = data.roots.get(finding.mod_position).and_then(Option::as_deref)
-            && let Ok(bytes) = std::fs::read(root.join(&finding.file))
-        {
-            let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned();
-            let pane = code_editor::Content::with_text(&text);
-            let line_count = pane.line_count();
-            let line = finding.line.saturating_sub(1);
-            self.mod_pane = Some(pane);
-            self.mod_text = Some(text);
-            if line < line_count {
-                self.finding_line_for = vec![Some(line)];
-                self.finding_lines = vec![line];
                 self.focus_finding(0);
             }
         }
@@ -1035,20 +1087,21 @@ impl State {
     }
 
     fn edit_by_hand(&mut self) -> Notice {
-        let (data, _group, object) = self.open_object()?;
-        let (mod_text, line_map, lines) = read_mod_copy_with_lines(data, object)?;
+        let (data, item) = self.open_editable()?;
+        let copy = read_item_copy_with_lines(data, &item)?;
         let focus = self.finding_cursor.unwrap_or(0);
         self.error = None;
-        self.mod_pane = Some(code_editor::Content::with_text(&mod_text));
-        self.finding_line_for = line_map;
-        self.finding_lines = lines;
+        self.open_is_object = copy.is_object;
+        self.mod_pane = Some(code_editor::Content::with_text(&copy.text));
+        self.finding_line_for = copy.line_map;
+        self.finding_lines = copy.lines;
         self.review = Some(Review::new(
-            &mod_text,
-            &mod_text,
+            &copy.text,
+            &copy.text,
             t!("Change the right-hand copy, then save it to the merged patch. Rescan to see what's left."),
             None,
         ));
-        self.mod_text = Some(mod_text);
+        self.mod_text = Some(copy.text);
         if !self.finding_lines.is_empty() {
             self.focus_finding(focus.min(self.finding_lines.len() - 1));
         }
@@ -1056,22 +1109,29 @@ impl State {
     }
 
     fn fix_ai(&mut self, library: &Library) -> Task<Message> {
-        let Some((data, _group, object)) = self.open_object() else {
+        let Some((data, item)) = self.open_editable() else {
+            return Task::none();
+        };
+        let Some((category, key)) = item.object.clone() else {
+            self.error = Some(t!("This finding is outside a single object. Use Edit by Hand to edit the file directly."));
             return Task::none();
         };
         if self.busy {
             return Task::none();
         }
-        let Some(mod_text) = read_mod_copy(data, object) else {
+        let Some(LoadedCopy {
+            text: mod_text,
+            is_object: true,
+            ..
+        }) = read_item_copy_with_lines(data, &item)
+        else {
             self.error = Some(t!("The mod's copy couldn't be read, so it can't be fixed here."));
             return Task::none();
         };
         let settings = library.settings.clone();
-        let position = object.position;
-        let category = object.category.clone();
-        let key = object.key.clone();
-        let file = object.file.clone();
-        let findings = object.findings.clone();
+        let position = item.position;
+        let file = item.file.clone();
+        let findings = item.findings.clone();
         let all = data.findings.clone();
         let docs = data.docs.clone();
         let known = data.known.clone();
@@ -1101,8 +1161,14 @@ impl State {
                         text: mod_text,
                     };
                     let problems = problems_for_model(&findings);
-                    // Names that may come from a mod that isn't installed.
-                    let leave: HashSet<String> = all.iter().filter(|f| f.problem == Problem::Elsewhere).map(|f| f.name.clone()).collect();
+                    let target_names: HashSet<String> = findings.iter().map(|f| f.name.clone()).collect();
+                    let check_unsure = findings.iter().any(|f| f.problem == Problem::Unsure);
+                    // Names that may come from a mod that isn't installed (excluding names the user explicitly asked to fix here).
+                    let leave: HashSet<String> = all
+                        .iter()
+                        .filter(|f| f.problem == Problem::Elsewhere && !target_names.contains(&f.name))
+                        .map(|f| f.name.clone())
+                        .collect();
                     // For missing events: each namespace's events that do exist.
                     let namespaces: HashMap<String, Vec<String>> = findings
                         .iter()
@@ -1119,7 +1185,9 @@ impl State {
                         let script = merge_dialog::validate(&category, &key, text)?;
                         let remaining: Vec<_> = script_check::check_text(&context, &known, &file, &script)
                             .into_iter()
-                            .filter(|(_, name, _, problem)| *problem != Problem::Unsure && !leave.contains(name))
+                            .filter(|(_, name, _, problem)| {
+                                (*problem != Problem::Unsure || (check_unsure && target_names.contains(name))) && !leave.contains(name)
+                            })
                             .collect();
                         let mut events: Vec<String> = script_check::fired_events(&file, &script)
                             .into_iter()
@@ -1190,38 +1258,63 @@ impl State {
     }
 
     fn save(&mut self, library: &mut Library) -> Notice {
-        let (data, _group, object) = self.open_object()?;
-        let category = object.category.clone();
-        let key = object.key.clone();
-        let file = object.file.clone();
-        let position = object.position;
+        let (data, item) = self.open_editable()?;
+        let file = item.file.clone();
+        let position = item.position;
         let Some(review) = &self.review else { return None };
         if review.problem.is_some() && !review.confirmed {
             return Some((t!("This result failed validation. Use It Anyway to save it, or fix it by hand."), true));
         }
         let text = review.content.text();
-        let script = match merge_dialog::validate(&category, &key, &text) {
-            Ok(script) => script,
-            Err(e) => return Some((e, true)),
-        };
-        let Some(mod_text) = read_mod_copy(data, object) else {
-            return Some((t!("The mod's copy couldn't be read, so it can't be fixed here."), true));
-        };
-        let mut prints = Vec::new();
-        if let Some(vanilla) = source::vanilla(&data.game_dir, &category, &key) {
-            prints.push(Print::new(VANILLA, "Vanilla", &vanilla.file, &vanilla.text));
-        }
         let name = data.names.get(position).cloned().unwrap_or_default();
         let id = data.ids.get(position).cloned().unwrap_or_default();
-        prints.push(Print::new(&id, &name, &file, &mod_text));
-        match library.save_merge(&category, &key, &script, prints) {
-            Ok(message) => {
-                self.review = None;
-                self.error = None;
-                self.ai_thinking.clear();
-                Some((message, false))
+        if self.open_is_object
+            && let Some((category, key)) = &item.object
+        {
+            let script = match merge_dialog::validate(category, key, &text) {
+                Ok(script) => script,
+                Err(e) => return Some((e, true)),
+            };
+            let Some(LoadedCopy {
+                text: mod_text,
+                is_object: true,
+                ..
+            }) = read_item_copy_with_lines(data, &item)
+            else {
+                return Some((t!("The mod's copy couldn't be read, so it can't be fixed here."), true));
+            };
+            let mut prints = Vec::new();
+            if let Some(vanilla) = source::vanilla(&data.game_dir, category, key) {
+                prints.push(Print::new(VANILLA, "Vanilla", &vanilla.file, &vanilla.text));
             }
-            Err(e) => Some((e, true)),
+            prints.push(Print::new(&id, &name, &file, &mod_text));
+            match library.save_merge(category, key, &script, prints) {
+                Ok(message) => {
+                    self.review = None;
+                    self.error = None;
+                    self.ai_thinking.clear();
+                    Some((message, false))
+                }
+                Err(e) => Some((e, true)),
+            }
+        } else {
+            let category = file_merge::category(&file);
+            if let Err(e) = file_merge::validate(&category, &text) {
+                return Some((e, true));
+            }
+            let Some(root) = data.roots.get(position).and_then(Option::as_ref) else {
+                return Some((t!("The mod's copy couldn't be read, so it can't be fixed here."), true));
+            };
+            let prints = patch::file_prints(&file, Some(&data.game_dir), &[(id, name, root.clone())]);
+            match library.save_file_merge(&file, text.as_bytes(), prints) {
+                Ok(message) => {
+                    self.review = None;
+                    self.error = None;
+                    self.ai_thinking.clear();
+                    Some((message, false))
+                }
+                Err(e) => Some((e, true)),
+            }
         }
     }
 
@@ -2009,120 +2102,24 @@ impl State {
         .spacing(6)
         .align_y(iced::Center);
 
-        if let Some((_data, group, finding)) = self.open_finding() {
-            let mod_name = data.names.get(group.position).cloned().unwrap_or_default();
-            let mod_id = data.ids.get(group.position).map_or("", String::as_str);
-            let ignore_key = finding_ignore_key(mod_id, finding);
-            let ignored = is_ignored(library, &ignore_key);
-            let head = row![
-                column![
-                    text(finding.file.as_str()).size(12).color(c(p.accent)),
-                    text(finding.name.as_str()).font(MONO).size(22)
-                ]
-                .spacing(2)
-                .width(Fill),
-                chip(mod_name.clone(), p.accent),
-                obj_nav,
-                button(text(t!("Back")).size(12))
-                    .padding([6, 12])
-                    .on_press(Message::Close)
-                    .style(move |_, s| ghost(p.on_window, s)),
-            ]
-            .spacing(8)
-            .align_y(iced::Center)
-            .padding([0, 4]);
-            let context_note: Option<Element<'a, Message>> = match self.open {
-                Some(Target::Elsewhere(..)) => Some(note(
-                    p,
-                    t!("This name looks like a call to something from another mod that isn't enabled."),
-                    p.muted,
-                )),
-                Some(Target::Less(..)) => Some(note(
-                    p,
-                    t!("Stellaris uses this key in another kind of block, so this check is less certain."),
-                    p.muted,
-                )),
-                _ => None,
-            };
-            let line_idx = finding.line.saturating_sub(1);
-            let described = button(
-                row![icon(icons::WARNING, 12, p.error), text(describe(finding)).size(12).color(c(p.on_window)),]
-                    .spacing(6)
-                    .align_y(iced::Center),
-            )
-            .width(Fill)
-            .padding([4, 8])
-            .on_press(Message::JumpFinding(line_idx))
-            .style(move |_, s| pill(p.secondary, p.on_window, s));
-            let Some(mod_pane) = &self.mod_pane else {
-                return column![head, described, note(p, t!("The mod's file couldn't be read."), p.warning)]
-                    .spacing(12)
-                    .width(Fill)
-                    .into();
-            };
-            let line_count = mod_pane.line_count();
-            let mut backgrounds = vec![None; line_count];
-            let mut bars = vec![None; line_count];
-            if line_idx < line_count {
-                backgrounds[line_idx] = Some(alpha(p.error, 0.24));
-                bars[line_idx] = Some(c(p.error));
-            }
-            let pane = script_pane(
-                p,
-                mod_name,
-                finding.file.clone(),
-                mod_pane,
-                backgrounds,
-                bars,
-                Vec::new(),
-                false,
-                Message::ModPaneAction,
-            );
-            let actions = container(
-                row![
-                    button(
-                        row![
-                            icon(if ignored { icons::OK } else { icons::HIDE }, 14, p.on_window),
-                            text(if ignored { t!("Show again") } else { t!("Ignore") }).size(13),
-                        ]
-                        .spacing(6)
-                        .align_y(iced::Center)
-                    )
-                    .padding([10, 16])
-                    .on_press(if ignored {
-                        Message::Unignore(ignore_key)
-                    } else {
-                        Message::Ignore(ignore_key)
-                    })
-                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
-                    space().width(Fill),
-                ]
-                .spacing(8)
-                .align_y(iced::Center),
-            )
-            .padding(12)
-            .width(Fill)
-            .style(move |_| crate::style::panel(p));
-            let mut page = column![head, described].spacing(12).width(Fill);
-            if let Some(extra) = context_note {
-                page = page.push(extra);
-            }
-            return page.push(pane).push(actions).height(Fill).into();
-        }
-
-        let Some((_data, group, object)) = self.open_object() else {
+        let Some((_data, item)) = self.open_editable() else {
             return placeholder(
                 p,
                 t!("Pick an object on the left"),
                 t!("Each row lists the problems in one object or file. Fixing one saves your corrected copy to the merged patch."),
             );
         };
-        let mod_name = data.names.get(group.position).cloned().unwrap_or_default();
-        let fixed = library.merged(&object.category, &object.key);
+        let mod_name = data.names.get(item.position).cloned().unwrap_or_default();
+        let fixed = match &item.object {
+            Some((cat, key)) if self.open_is_object => library.merged(cat, key),
+            _ => library.merged_file(&item.file),
+        };
+        let ignored = is_ignored(library, &item.ignore_key);
+        let can_fix_ai = self.open_is_object && item.object.is_some();
         let head = row![
             column![
-                text(object.category.as_str()).size(12).color(c(p.accent)),
-                text(object.key.as_str()).font(MONO).size(22)
+                text(item.subtitle.clone()).size(12).color(c(p.accent)),
+                text(item.title.clone()).font(MONO).size(22)
             ]
             .spacing(2)
             .width(Fill),
@@ -2142,7 +2139,7 @@ impl State {
         .align_y(iced::Center)
         .padding([0, 4]);
         let active_line = self.finding_cursor.and_then(|idx| self.finding_lines.get(idx).copied());
-        let described_items = column(object.findings.iter().enumerate().map(|(idx, f)| {
+        let described_items = column(item.findings.iter().enumerate().map(|(idx, f)| {
             let mapped_line = self.finding_line_for.get(idx).copied().flatten();
             let is_active = mapped_line.is_some() && mapped_line == active_line;
             let label = text(describe(f)).size(12).color(if is_active { c(p.on_window) } else { c(p.muted) });
@@ -2168,7 +2165,7 @@ impl State {
             }
         }))
         .spacing(2);
-        let described: Element<'a, Message> = if object.findings.len() > 4 {
+        let described: Element<'a, Message> = if item.findings.len() > 4 {
             container(scrollable(described_items)).max_height(128).width(Fill).into()
         } else {
             described_items.into()
@@ -2250,7 +2247,7 @@ impl State {
                 let left = script_pane(
                     p,
                     mod_name.clone(),
-                    object.file.clone(),
+                    item.file.clone(),
                     mod_pane,
                     tool_ui::diff_line_backgrounds(&review.diff, left_lines, true, review.change, p),
                     tool_ui::diff_gutter_bars(&review.diff, left_lines, true, review.change, p),
@@ -2262,7 +2259,7 @@ impl State {
                 let right = script_pane(
                     p,
                     t!("Fixed copy"),
-                    object.file.clone(),
+                    item.file.clone(),
                     &review.content,
                     tool_ui::diff_line_backgrounds(&review.diff, right_lines, false, review.change, p),
                     tool_ui::diff_gutter_bars(&review.diff, right_lines, false, review.change, p),
@@ -2292,7 +2289,7 @@ impl State {
                 let pane = script_pane(
                     p,
                     mod_name.clone(),
-                    object.file.clone(),
+                    item.file.clone(),
                     mod_pane,
                     backgrounds,
                     bars,
@@ -2308,12 +2305,8 @@ impl State {
             }
         };
         let mut notes = column![].spacing(6);
-        if matches!(self.open, Some(Target::Dead(..))) {
-            notes = notes.push(note(
-                p,
-                t!("Nothing in the game or your enabled mods calls this object, so these problems shouldn't run in game."),
-                p.muted,
-            ));
+        if let Some(extra) = item.context_note {
+            notes = notes.push(note(p, extra, p.muted));
         }
         if let Some(review) = &self.review
             && !review.notes.trim().is_empty()
@@ -2363,36 +2356,62 @@ impl State {
                 );
                 buttons.spacing(8).align_y(iced::Center).into()
             }
-            None => row![
-                button(
-                    row![
-                        icon(icons::AI, 18, p.on_accent),
-                        text(if self.busy {
-                            if self.stopping { t!("Stopping…") } else { t!("Fixing…") }
+            None => {
+                let mut row_btns = row![];
+                if can_fix_ai {
+                    row_btns = row_btns.push(
+                        button(
+                            row![
+                                icon(icons::AI, 18, p.on_accent),
+                                text(if self.busy {
+                                    if self.stopping { t!("Stopping…") } else { t!("Fixing…") }
+                                } else {
+                                    t!("Fix with AI")
+                                })
+                                .size(14)
+                                .color(c(p.on_accent))
+                            ]
+                            .spacing(8)
+                            .align_y(iced::Center),
+                        )
+                        .padding([10, 18])
+                        .on_press_maybe((!self.busy).then_some(Message::FixAi))
+                        .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    );
+                }
+                row_btns = row_btns
+                    .push(
+                        button(text(t!("Edit by Hand")).size(13))
+                            .padding([10, 16])
+                            .on_press_maybe((!self.busy).then_some(Message::Edit))
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    )
+                    .push(
+                        button(text(t!("Stop")).size(13))
+                            .padding([10, 16])
+                            .on_press_maybe(self.busy.then_some(Message::StopFix))
+                            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    )
+                    .push(space().width(Fill))
+                    .push(
+                        button(
+                            row![
+                                icon(if ignored { icons::OK } else { icons::HIDE }, 14, p.on_window),
+                                text(if ignored { t!("Show again") } else { t!("Ignore") }).size(13),
+                            ]
+                            .spacing(6)
+                            .align_y(iced::Center),
+                        )
+                        .padding([10, 14])
+                        .on_press(if ignored {
+                            Message::Unignore(item.ignore_key)
                         } else {
-                            t!("Fix with AI")
+                            Message::Ignore(item.ignore_key)
                         })
-                        .size(14)
-                        .color(c(p.on_accent))
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Center)
-                )
-                .padding([10, 18])
-                .on_press_maybe((!self.busy).then_some(Message::FixAi))
-                .style(move |_, s| pill(p.accent, p.on_accent, s)),
-                button(text(t!("Edit by Hand")).size(13))
-                    .padding([10, 16])
-                    .on_press_maybe((!self.busy).then_some(Message::Edit))
-                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
-                button(text(t!("Stop")).size(13))
-                    .padding([10, 16])
-                    .on_press_maybe(self.busy.then_some(Message::StopFix))
-                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
-            ]
-            .spacing(8)
-            .align_y(iced::Center)
-            .into(),
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    );
+                row_btns.spacing(8).align_y(iced::Center).into()
+            }
         };
         let actions = container(actions).padding(12).width(Fill).style(move |_| crate::style::panel(p));
         let mut page = column![head, described, body, notes].spacing(12).width(Fill);
@@ -2853,24 +2872,45 @@ fn descriptor_versions(roots: &[Option<PathBuf>], position: usize) -> (Option<St
     (non_empty(descriptor.version), non_empty(descriptor.supported_version))
 }
 
-/// The mod's copy of the object as it is on disk now.
-fn read_mod_copy(data: &Data, object: &ObjectGroup) -> Option<String> {
-    let root = data.roots.get(object.position)?.as_deref()?;
-    let bytes = std::fs::read(root.join(&object.file)).ok()?;
-    source::extract(&object.category, &object.key, String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'))
+struct LoadedCopy {
+    text: String,
+    line_map: Vec<Option<usize>>,
+    lines: Vec<usize>,
+    is_object: bool,
 }
 
-fn read_mod_copy_with_lines(data: &Data, object: &ObjectGroup) -> Option<(String, Vec<Option<usize>>, Vec<usize>)> {
-    let root = data.roots.get(object.position)?.as_deref()?;
-    let bytes = std::fs::read(root.join(&object.file)).ok()?;
+/// Reads the open item's object (or full file when no single object can be
+/// extracted) along with its finding line mappings.
+fn read_item_copy_with_lines(data: &Data, item: &EditableItem) -> Option<LoadedCopy> {
+    let root = data.roots.get(item.position)?.as_deref()?;
+    let bytes = std::fs::read(root.join(&item.file)).ok()?;
     let full = String::from_utf8_lossy(&bytes);
     let full = full.trim_start_matches('\u{feff}');
-    let extracted = source::extract(&object.category, &object.key, full)?;
-    let line_map = locate_finding_line_map(full, &extracted, &object.findings);
+    if let Some((category, key)) = &item.object
+        && let Some(extracted) = source::extract(category, key, full)
+    {
+        let line_map = locate_finding_line_map(full, &extracted, &item.findings);
+        let mut lines: Vec<usize> = line_map.iter().copied().flatten().collect();
+        lines.sort_unstable();
+        lines.dedup();
+        return Some(LoadedCopy {
+            text: extracted,
+            line_map,
+            lines,
+            is_object: true,
+        });
+    }
+    let line_count = full.lines().count().max(1);
+    let line_map: Vec<Option<usize>> = item.findings.iter().map(|f| f.line.checked_sub(1).filter(|&l| l < line_count)).collect();
     let mut lines: Vec<usize> = line_map.iter().copied().flatten().collect();
     lines.sort_unstable();
     lines.dedup();
-    Some((extracted, line_map, lines))
+    Some(LoadedCopy {
+        text: full.to_owned(),
+        line_map,
+        lines,
+        is_object: false,
+    })
 }
 
 /// Maps each finding in `findings` to its 0-based line index inside `extracted`,
@@ -3196,5 +3236,55 @@ mod tests {
         let _ = state.update(&mut library, Message::StepObject(1));
         assert_eq!(state.open, Some(Target::Less(0, 0)));
         assert!(state.open_finding().is_some());
+        assert!(state.open_editable().is_some());
+    }
+
+    #[test]
+    fn elsewhere_finding_opens_object_for_hand_edit() {
+        let mut library = library_without_disk();
+        let mod_root = std::env::temp_dir().join(format!("drukhal-sc-elsewhere-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&mod_root);
+        let rel = "common/personalities/test.txt";
+        std::fs::create_dir_all(mod_root.join("common/personalities")).unwrap();
+        std::fs::write(mod_root.join(rel), "test_personality = {\n\tallow = {\n\t\thas_megacorp = no\n\t}\n}\n").unwrap();
+
+        let mut f = finding(0, "has_megacorp", Problem::Elsewhere, Some(("common/personalities", "test_personality")));
+        f.file = rel.into();
+        f.line = 3;
+        let findings = vec![f];
+        let groups = group(&findings);
+        let docs = script_docs::Docs {
+            effects: HashMap::new(),
+            triggers: HashMap::new(),
+            scopes: HashSet::new(),
+            modifiers: HashSet::new(),
+        };
+        let known = script_check::known(&docs, &[]);
+        let context: script_check::Context = serde_json::from_str(r#"{"version":"","anchors":{},"allowed":{}}"#).expect("empty script_check::Context");
+        let data = Data {
+            revision: 1,
+            names: vec!["More AI Personalities".into()],
+            ids: vec!["mod/map.mod".into()],
+            roots: vec![Some(mod_root.clone())],
+            game_dir: PathBuf::new(),
+            docs_outdated: false,
+            findings,
+            groups,
+            context: Arc::new(context),
+            known: Arc::new(known),
+            docs: Arc::new(docs),
+        };
+        let mut state = State::new();
+        state.data = Some(Arc::new(data));
+        state.show_elsewhere = true;
+
+        let _ = state.update(&mut library, Message::Open(Target::Elsewhere(0, 0)));
+        assert!(state.open_is_object);
+        assert_eq!(state.finding_lines, vec![2]);
+
+        let _ = state.update(&mut library, Message::Edit);
+        assert!(state.review.is_some());
+
+        let _ = std::fs::remove_dir_all(&mod_root);
     }
 }

@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 5.0.0-beta.1\n"
+"Project-Id-Version: DrukhalManager 5.0.0-beta.2\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-20 14:18+0000\n"
+"POT-Creation-Date: 2026-12-20 15:11+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -7733,10 +7733,26 @@ msgid "Copied the bug report to the clipboard"
 msgstr ""
 
 #: src/script_check_view.rs
+msgid "Nothing in the game or your enabled mods calls this object, so these problems shouldn't run in game."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "This name looks like a call to something from another mod that isn't enabled."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Stellaris uses this key in another kind of block, so this check is less certain."
+msgstr ""
+
+#: src/script_check_view.rs
 msgid "Change the right-hand copy, then save it to the merged patch. Rescan to see what's left."
 msgstr ""
 
-#: src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/script_check_view.rs
+msgid "This finding is outside a single object. Use Edit by Hand to edit the file directly."
+msgstr ""
+
+#: src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "The mod's copy couldn't be read, so it can't be fixed here."
 msgstr ""
 
@@ -7934,28 +7950,16 @@ msgstr ""
 msgid "Prev"
 msgstr ""
 
-#: src/script_check_view.rs src/script_check_view.rs
-msgid "Back"
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "This name looks like a call to something from another mod that isn't enabled."
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Stellaris uses this key in another kind of block, so this check is less certain."
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "The mod's file couldn't be read."
-msgstr ""
-
 #: src/script_check_view.rs
 msgid "Pick an object on the left"
 msgstr ""
 
 #: src/script_check_view.rs
 msgid "Each row lists the problems in one object or file. Fixing one saves your corrected copy to the merged patch."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Back"
 msgstr ""
 
 #: src/script_check_view.rs
@@ -7986,10 +7990,6 @@ msgstr ""
 
 #: src/script_check_view.rs
 msgid "Fixed copy"
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Nothing in the game or your enabled mods calls this object, so these problems shouldn't run in game."
 msgstr ""
 
 #: src/script_check_view.rs
