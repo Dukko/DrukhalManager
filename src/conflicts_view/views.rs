@@ -79,9 +79,16 @@ impl State {
                 },
             ),
             (View::Ignored, Some(_)) => self.ignored(library, p),
-            (View::Queue, Some(a)) => row![self.queue_pane(library, p, a), self.detail(library, p, a)].spacing(12).into(),
+            (View::Queue, Some(a)) => row![self.queue_pane(library, p, a), self.detail(library, p, a)].spacing(10).into(),
         };
-        row![self.rail(library, p), main].spacing(12).height(Fill).into()
+        // Encyclopedia is a dedicated top-level Activity Bar destination;
+        // Conflicts tools use a compact horizontal sub-tab strip so we never
+        // stack two vertical rails side by side.
+        if self.view == View::Lookup {
+            main
+        } else {
+            column![self.sub_tabs(library, p), container(main).height(Fill)].spacing(8).height(Fill).into()
+        }
     }
 
     /// What the app draws over everything: the context menu, the ignore
@@ -100,42 +107,36 @@ impl State {
             .or_else(|| self.script.overlay(p).map(|element| element.map(Message::Script)))
     }
 
-    fn rail<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
+    fn sub_tabs<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         let outdated = outdated_count(&library.stale);
-        let item = |v: View, label: String, glyph: &'static [u8]| {
+        let tab = |v: View, label: String, glyph: &'static [u8]| -> Element<'a, Message> {
             let selected = v == self.view;
             let fg = if selected { p.on_window } else { p.muted };
-            let button = button(container(icon(glyph, 20, fg)).center_x(Fill))
-                .width(52)
-                .padding([6, 0])
+            let mut content = row![icon(glyph, 15, fg), text(label).size(12).color(c(fg))].spacing(6).align_y(iced::Center);
+            if v == View::Patches && outdated > 0 {
+                content = content.push(filled_chip(outdated.to_string(), p.warning, p.on_warning));
+            }
+            button(content)
+                .padding([6, 12])
                 .on_press(Message::View(v))
-                .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
-            let button: Element<'a, Message> = if v == View::Patches && outdated > 0 {
-                let badge = container(text(outdated.to_string()).size(10).color(c(p.on_warning)))
-                    .padding([1, 5])
-                    .style(move |_| surface(p.warning, p.on_warning, 999.0));
-                stack![button, container(badge).width(52).align_x(iced::alignment::Horizontal::Right)].into()
-            } else {
-                button.into()
-            };
-            column![button, text(label).size(11).color(c(fg))].spacing(4).align_x(iced::Center)
+                .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                .into()
         };
         container(
-            column![
-                item(View::Queue, t!("Queue"), icons::WARNING),
-                item(View::Lookup, t!("Catalog"), icons::SEARCH),
-                item(View::Patches, t!("Patch"), icons::PATCH),
-                item(View::Ignored, t!("Ignored"), icons::HIDE),
-                item(View::Behind, t!("Game update"), icons::GAMES),
-                item(View::Order, t!("Load order"), icons::LIST),
-                item(View::Script, t!("Scripts"), icons::INFO),
+            row![
+                tab(View::Queue, t!("Queue"), icons::WARNING),
+                tab(View::Patches, t!("Patch"), icons::PATCH),
+                tab(View::Ignored, t!("Ignored"), icons::HIDE),
+                tab(View::Behind, t!("Game changes"), icons::GAMES),
+                tab(View::Order, t!("Order check"), icons::LIST),
+                tab(View::Script, t!("Scripts"), icons::INFO),
             ]
-            .spacing(10)
-            .align_x(iced::Center),
+            .spacing(4)
+            .align_y(iced::Center)
+            .wrap(),
         )
-        .width(76)
-        .height(Fill)
-        .padding([14, 8])
+        .padding([4, 8])
+        .width(Fill)
         .style(move |_| card(p))
         .into()
     }

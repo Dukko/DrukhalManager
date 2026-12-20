@@ -54,12 +54,12 @@ use std::path::PathBuf;
 use std::time::SystemTime;
 
 use drukhal_core::{diagnostics, platform, settings, update};
-use iced::widget::{button, column, container, mouse_area, opaque, row, space, stack, text, text_input};
+use iced::widget::{button, column, container, mouse_area, opaque, row, rule, space, stack, text, text_input, tooltip};
 use iced::{Background, Color, Element, Fill, Shadow, Subscription, Task, Theme, Vector, keyboard, window};
 
 use library::Library;
 use palette::Palette;
-use style::{MONO, SANS, TITLE, c, filled_chip, ghost, icon, icons, pill, surface};
+use style::{MONO, RADIUS_LG, RADIUS_SM, SANS, TITLE, c, card, ghost, hairline, icon, icons, pill, surface};
 
 fn main() -> iced::Result {
     // Before any UI, so the first string the app shows is translated too.
@@ -296,7 +296,7 @@ struct App {
     /// Everything the status line said lately, behind the bell.
     history: notices::History,
     history_open: bool,
-    command: Option<String>,
+    command: Option<CommandPalette>,
     /// The preferences sheet, while open.
     settings: Option<preferences_view::Draft>,
     /// Where the mouse is, for the dragged row.
@@ -500,10 +500,14 @@ enum Message {
     WorkshopSignalsFetched(std::collections::HashMap<u64, drukhal_core::mods::workshop_signals::Signal>),
     OpenCommands,
     Command(String),
+    CommandStep(isize),
     RunCommand(Command),
     CloseCommands,
+    OpenModsPage(mods_view::View),
+    OpenEncyclopedia,
+    JumpToMod(usize),
     DismissNotice,
-    NoticeInput,
+    CopyNotice,
     ToggleHistory,
     CloseHistory,
     ClearHistory,
@@ -519,9 +523,17 @@ enum Message {
 /// A command palette entry: what it does, as a message to run.
 #[derive(Debug, Clone)]
 struct Command {
+    category: String,
     name: String,
     keys: &'static str,
     run: Box<Message>,
+}
+
+/// Live query and keyboard selection state for the `Ctrl+K` omni-bar palette.
+#[derive(Debug, Clone, Default)]
+struct CommandPalette {
+    query: String,
+    selected: usize,
 }
 
 impl App {
@@ -681,7 +693,13 @@ impl App {
     fn step(&mut self, message: Message) -> Task<Message> {
         match message {
             Message::Palette(p) => self.palette = p,
-            Message::Mode(_) | Message::OpenSettings | Message::OpenCommands | Message::RunCommand(_)
+            Message::Mode(_)
+            | Message::OpenModsPage(_)
+            | Message::OpenEncyclopedia
+            | Message::JumpToMod(_)
+            | Message::OpenSettings
+            | Message::OpenCommands
+            | Message::RunCommand(_)
                 if self.fix.is_some() || self.file_merge.is_some() || self.merge_all.as_ref().is_some_and(merge_all_view::State::is_visible) => {}
             Message::Mods(m) if self.merge_all.is_some() && swaps_patch(&m) => self.say(t!("Wait for Merge All to finish or stop it first"), true),
             Message::Mods(m) if self.file_merge.is_some() && swaps_patch(&m) => self.say(t!("Close the file merge first"), true),
@@ -708,8 +726,13 @@ impl App {
                 self.mode = m;
                 self.command = None;
                 // Conflicts describe the load order as it is now.
-                if m == Mode::Conflicts && self.conflicts.stale(&self.library) {
-                    return self.conflicts.scan(&self.library).map(Message::Conflicts);
+                if m == Mode::Conflicts {
+                    if self.conflicts.view == conflicts_view::View::Lookup {
+                        let _ = self.conflicts.open_view(&mut self.library, conflicts_view::View::Queue);
+                    }
+                    if self.conflicts.stale(&self.library) {
+                        return self.conflicts.scan(&self.library).map(Message::Conflicts);
+                    }
                 }
                 if m == Mode::Mods {
                     self.script.refresh(&self.library);
@@ -718,6 +741,25 @@ impl App {
                     self.library.open_patch();
                     return self.health.refresh(&mut self.library).map(Message::Health);
                 }
+            }
+            Message::OpenModsPage(view) => {
+                self.mode = Mode::Mods;
+                self.command = None;
+                self.mods.show(view);
+                self.refresh_page();
+            }
+            Message::OpenEncyclopedia => {
+                self.mode = Mode::Conflicts;
+                self.command = None;
+                return self
+                    .conflicts
+                    .open_view(&mut self.library, conflicts_view::View::Lookup)
+                    .map(Message::Conflicts);
+            }
+            Message::JumpToMod(i) => {
+                self.mode = Mode::Mods;
+                self.command = None;
+                self.mods.select_mod(&self.library, i);
             }
             Message::Modifiers(modifiers) => self.mods.modifiers(modifiers),
             Message::Conflicts(conflicts_view::Message::OpenProblems) => return self.update(Message::OpenFix),
@@ -1182,6 +1224,11 @@ impl App {
                     }
                 }
             },
+            Message::Key(key, _modifiers) if self.command.is_some() => match key.as_ref() {
+                keyboard::Key::Named(keyboard::key::Named::ArrowDown) => return self.update(Message::CommandStep(1)),
+                keyboard::Key::Named(keyboard::key::Named::ArrowUp) => return self.update(Message::CommandStep(-1)),
+                _ => {}
+            },
             Message::Key(key, modifiers) if self.fix.is_some() => {
                 let message = match key.as_ref() {
                     keyboard::Key::Character("s") if modifiers.command() => Some(fix_view::Message::Save),
@@ -1368,17 +1415,33 @@ impl App {
                 return task.map(Message::Settings);
             }
             Message::OpenCommands => {
-                self.command = Some(String::new());
+                self.command = Some(CommandPalette::default());
                 return iced::widget::operation::focus(COMMAND_INPUT);
             }
-            Message::Command(s) => self.command = Some(s),
+            Message::Command(s) => {
+                self.command = Some(CommandPalette { query: s, selected: 0 });
+            }
+            Message::CommandStep(delta) => {
+                if let Some(palette) = &self.command {
+                    let len = self.filtered_commands(&palette.query).len();
+                    if len > 0
+                        && let Some(palette) = &mut self.command
+                    {
+                        palette.selected = (palette.selected as isize + delta).rem_euclid(len as isize) as usize;
+                    }
+                }
+            }
             Message::RunCommand(cmd) => {
                 self.command = None;
                 return self.update(*cmd.run);
             }
             Message::CloseCommands => self.command = None,
             Message::DismissNotice => self.notice = None,
-            Message::NoticeInput => {}
+            Message::CopyNotice => {
+                if let Some((message, _)) = &self.notice {
+                    return iced::clipboard::write(message.clone());
+                }
+            }
             Message::ToggleHistory if self.history_open => self.close_history(),
             Message::ToggleHistory => {
                 self.history_open = true;
@@ -1631,9 +1694,10 @@ impl App {
             let key = conflicts_view::normalized(&key, physical_key, modifiers);
             match key.as_ref() {
                 keyboard::Key::Character("k") if modifiers.command() => Some(Message::OpenCommands),
-                keyboard::Key::Character("1") if modifiers.command() => Some(Message::Mode(Mode::Mods)),
+                keyboard::Key::Character("1") if modifiers.command() => Some(Message::OpenModsPage(mods_view::View::LoadOrder)),
                 keyboard::Key::Character("2") if modifiers.command() => Some(Message::Mode(Mode::Conflicts)),
                 keyboard::Key::Character("3") if modifiers.command() => Some(Message::Mode(Mode::Health)),
+                keyboard::Key::Character("4") if modifiers.command() => Some(Message::OpenEncyclopedia),
                 keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Escape),
                 _ => Some(Message::Key(key.clone(), modifiers)),
             }
@@ -1687,62 +1751,25 @@ impl App {
     fn view(&self) -> Element<'_, Message> {
         let p = &self.palette;
         let body: Element<'_, Message> = match self.mode {
-            Mode::Mods => {
-                let page: Element<'_, Message> = match self.mods.page() {
-                    mods_view::View::Logs => self.logs.view(&self.library, p).map(Message::Logs),
-                    mods_view::View::Saves => self.saves.view(&self.library, p).map(Message::Saves),
-                    mods_view::View::ScriptProfile => self.script.view(&self.library, p).map(Message::Script),
-                    mods_view::View::Updates => self.updates.view(&self.library, p).map(Message::Updates),
-                    _ => self.mods.body(&self.library, p).map(Message::Mods),
-                };
-                row![self.mods.rail(&self.library, p).map(Message::Mods), page].spacing(12).height(Fill).into()
-            }
+            Mode::Mods => match self.mods.page() {
+                mods_view::View::Logs => self.logs.view(&self.library, p).map(Message::Logs),
+                mods_view::View::Saves => self.saves.view(&self.library, p).map(Message::Saves),
+                mods_view::View::ScriptProfile => self.script.view(&self.library, p).map(Message::Script),
+                mods_view::View::Updates => self.updates.view(&self.library, p).map(Message::Updates),
+                _ => self.mods.body(&self.library, p).map(Message::Mods),
+            },
             Mode::Conflicts => self.conflicts.view(&self.library, p).map(Message::Conflicts),
             Mode::Health => {
                 let summary = self.health_summary();
                 self.health.view(&summary, p).map(Message::Health)
             }
         };
-        let status: Element<'_, Message> = match &self.notice {
-            Some((message, error)) => {
-                let tone = if *error { p.error } else { p.on_window };
-                row![
-                    text_input("", message.as_str())
-                        .on_input(|_| Message::NoticeInput)
-                        .size(12)
-                        .padding(0)
-                        .width(Fill)
-                        .style(move |_, _| text_input::Style {
-                            background: Background::Color(Color::TRANSPARENT),
-                            border: iced::Border::default(),
-                            icon: c(p.muted),
-                            placeholder: c(p.muted),
-                            value: c(tone),
-                            selection: c(p.secondary),
-                        }),
-                    button(text(t!("Dismiss")).size(12))
-                        .padding([2, 8])
-                        .on_press(Message::DismissNotice)
-                        .style(move |_, s| ghost(p.muted, s)),
-                ]
-                .spacing(8)
-                .align_y(iced::Center)
-                .into()
-            }
-            None => text(match self.mode {
-                Mode::Mods => self.mods.status(&self.library),
-                Mode::Conflicts => self.conflicts.status_line(&self.library),
-                Mode::Health => self.health.status(&self.health_summary()),
-            })
-            .size(12)
-            .color(c(p.muted))
-            .into(),
-        };
-        let mut page = column![self.header()].spacing(12).padding(12);
+        let workspace = row![self.activity_bar(), container(body).width(Fill).height(Fill)].spacing(10).height(Fill);
+        let mut page = column![self.header()].spacing(8).padding([8, 10]);
         if self.restore {
             page = page.push(self.restore_banner());
         }
-        let page = page.push(container(body).height(Fill)).push(status);
+        let page = page.push(workspace).push(self.status_bar());
         let main = container(page).width(Fill).height(Fill).style(move |_| surface(p.window, p.on_window, 0.0));
         let mut layers = stack![main];
         if self.mode == Mode::Conflicts
@@ -1819,8 +1846,8 @@ impl App {
         if self.history_open {
             layers = layers.push(self.history_panel());
         }
-        if let Some(query) = &self.command {
-            layers = layers.push(self.commands(query));
+        if let Some(palette) = &self.command {
+            layers = layers.push(self.commands(palette));
         }
         if let Some(pending) = &self.pending {
             layers = layers.push(self.unsaved_sheet(pending));
@@ -1913,14 +1940,219 @@ impl App {
         stack![scrim, container(opaque(card)).center(Fill)].into()
     }
 
+    /// Dedicated 52px Activity Bar on the far left of the window across all modes.
+    fn activity_bar(&self) -> Element<'_, Message> {
+        let p = &self.palette;
+        let is_mods = |v: mods_view::View| self.mode == Mode::Mods && self.mods.page() == v;
+        let is_encyclopedia = self.mode == Mode::Conflicts && self.conflicts.view == conflicts_view::View::Lookup;
+        let is_conflicts = self.mode == Mode::Conflicts && !is_encyclopedia;
+        let is_health = self.mode == Mode::Health;
+
+        let act_btn =
+            |glyph: &'static [u8], tip: String, active: bool, badge: Option<(String, palette::Rgb, palette::Rgb)>, msg: Message| -> Element<'_, Message> {
+                let fg = if active { p.on_accent } else { p.muted };
+                let btn = button(container(icon(glyph, 19, fg)).center(Fill))
+                    .width(40)
+                    .height(40)
+                    .padding(0)
+                    .on_press(msg)
+                    .style(move |_, s| if active { pill(p.accent, p.on_accent, s) } else { ghost(p.on_window, s) });
+                let face: Element<'_, Message> = if let Some((label, bg, text_fg)) = badge {
+                    let chip = container(text(label).size(10).color(c(text_fg)))
+                        .padding([1, 4])
+                        .style(move |_| surface(bg, text_fg, 999.0));
+                    stack![btn, container(chip).width(40).align_x(iced::alignment::Horizontal::Right)].into()
+                } else {
+                    btn.into()
+                };
+                tooltip(
+                    face,
+                    container(text(tip).size(12))
+                        .padding([5, 10])
+                        .style(move |_| surface(p.container_high, p.on_window, RADIUS_SM)),
+                    tooltip::Position::Right,
+                )
+                .into()
+            };
+
+        let stale = self.library.stale.iter().filter(|s| !s.untracked).count();
+        let conflict_badge = (stale > 0).then(|| (stale.to_string(), p.warning, p.on_warning));
+        let updates_count = self.updates.workshop_update_count();
+        let updates_badge = (updates_count > 0).then(|| (updates_count.to_string(), p.accent, p.on_accent));
+        let unseen = self.history.unseen();
+        let bell_badge = (unseen > 0).then(|| {
+            let label = if unseen > 99 { "99+".to_owned() } else { unseen.to_string() };
+            (label, p.accent, p.on_accent)
+        });
+
+        let top_group = column![
+            act_btn(
+                icons::LIST,
+                t!("Load Order (Ctrl+1)"),
+                is_mods(mods_view::View::LoadOrder),
+                None,
+                Message::OpenModsPage(mods_view::View::LoadOrder),
+            ),
+            act_btn(
+                icons::COLLECTIONS,
+                t!("Collections"),
+                is_mods(mods_view::View::Collections),
+                None,
+                Message::OpenModsPage(mods_view::View::Collections),
+            ),
+            act_btn(
+                icons::WARNING,
+                t!("Conflicts (Ctrl+2)"),
+                is_conflicts,
+                conflict_badge,
+                Message::Mode(Mode::Conflicts),
+            ),
+            act_btn(
+                icons::SEARCH,
+                t!("Game Encyclopedia & Tech Tree (Ctrl+4)"),
+                is_encyclopedia,
+                None,
+                Message::OpenEncyclopedia,
+            ),
+            act_btn(icons::OK, t!("Health & Pre-Flight (Ctrl+3)"), is_health, None, Message::Mode(Mode::Health)),
+            act_btn(
+                icons::TOOLS,
+                t!("Housekeeping"),
+                is_mods(mods_view::View::Housekeeping),
+                None,
+                Message::OpenModsPage(mods_view::View::Housekeeping),
+            ),
+            act_btn(
+                icons::REFRESH,
+                t!("Updates"),
+                is_mods(mods_view::View::Updates),
+                updates_badge,
+                Message::OpenModsPage(mods_view::View::Updates),
+            ),
+        ]
+        .spacing(4)
+        .align_x(iced::Center);
+
+        let mut bottom_group = column![
+            act_btn(
+                icons::SAVE,
+                t!("Saves"),
+                is_mods(mods_view::View::Saves),
+                None,
+                Message::OpenModsPage(mods_view::View::Saves),
+            ),
+            act_btn(
+                icons::INFO,
+                t!("Game Logs"),
+                is_mods(mods_view::View::Logs),
+                None,
+                Message::OpenModsPage(mods_view::View::Logs),
+            ),
+        ]
+        .spacing(4)
+        .align_x(iced::Center);
+        if let Some(label) = script_profile_view::profile_label(&self.library.user_dir) {
+            bottom_group = bottom_group.push(act_btn(
+                icons::TOOLS,
+                label,
+                is_mods(mods_view::View::ScriptProfile),
+                None,
+                Message::OpenModsPage(mods_view::View::ScriptProfile),
+            ));
+        }
+        bottom_group = bottom_group
+            .push(act_btn(icons::BELL, t!("Notifications"), self.history_open, bell_badge, Message::ToggleHistory))
+            .push(act_btn(
+                icons::SETTINGS,
+                t!("Preferences (Ctrl+,)"),
+                self.settings.is_some(),
+                None,
+                Message::OpenSettings,
+            ));
+
+        let divider = rule::horizontal(1).style(move |_| rule::Style {
+            color: hairline(p),
+            radius: 0.0.into(),
+            fill_mode: rule::FillMode::Full,
+            snap: true,
+        });
+
+        container(column![top_group, space().height(Fill), divider, bottom_group].spacing(8).align_x(iced::Center))
+            .width(56)
+            .height(Fill)
+            .padding([8, 6])
+            .style(move |_| card(p))
+            .into()
+    }
+
+    /// Permanent split status bar: library/conflict summary on the left,
+    /// dismissible notice pill (with real Copy button) and Undo/Redo on the right.
+    fn status_bar(&self) -> Element<'_, Message> {
+        let p = &self.palette;
+        let summary = text(match self.mode {
+            Mode::Mods => self.mods.status(&self.library),
+            Mode::Conflicts => self.conflicts.status_line(&self.library),
+            Mode::Health => self.health.status(&self.health_summary()),
+        })
+        .size(12)
+        .color(c(p.muted));
+
+        let mut right = row![].spacing(8).align_y(iced::Center);
+        if let Some((message, error)) = &self.notice {
+            let tone = if *error { p.error } else { p.on_window };
+            let notice_pill = container(
+                row![
+                    text(message.as_str()).size(12).color(c(tone)),
+                    button(text(t!("Copy")).size(11).color(c(p.muted)))
+                        .padding([2, 6])
+                        .on_press(Message::CopyNotice)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                    button(text("✕").size(11).color(c(p.muted)))
+                        .padding([2, 6])
+                        .on_press(Message::DismissNotice)
+                        .style(move |_, s| ghost(p.on_window, s)),
+                ]
+                .spacing(6)
+                .align_y(iced::Center),
+            )
+            .padding([3, 10])
+            .style(move |_| container::Style {
+                border: iced::Border {
+                    radius: RADIUS_SM.into(),
+                    width: 1.0,
+                    color: if *error { c(p.error) } else { hairline(p) },
+                },
+                ..surface(p.container, p.on_window, RADIUS_SM)
+            });
+            right = right.push(notice_pill);
+        }
+        if self.mode == Mode::Mods {
+            right = right
+                .push(
+                    button(text(t!("Undo")).size(11))
+                        .padding([3, 8])
+                        .on_press_maybe(self.library.state.can_undo().then_some(Message::Mods(mods_view::Message::Undo)))
+                        .style(move |_, s| pill(p.container, p.on_window, s)),
+                )
+                .push(
+                    button(text(t!("Redo")).size(11))
+                        .padding([3, 8])
+                        .on_press_maybe(self.library.state.can_redo().then_some(Message::Mods(mods_view::Message::Redo)))
+                        .style(move |_, s| pill(p.container, p.on_window, s)),
+                );
+        }
+        row![summary, space().width(Fill), right].spacing(12).align_y(iced::Center).into()
+    }
+
     fn header(&self) -> Element<'_, Message> {
         iced::widget::responsive(move |size| self.header_bar(size.width))
             .height(iced::Length::Shrink)
             .into()
     }
 
-    /// One row while everything fits, with the page's actions on a second row
-    /// below `width` instead of running off the edge.
+    /// Compact 44px Command Omni-bar header: wordmark + collection switcher on
+    /// the left, clickable Ctrl+K omni-bar in the center, contextual actions on
+    /// the right.
     fn header_bar(&self, width: f32) -> Element<'_, Message> {
         let p = &self.palette;
         let problems = (self.mode == Mode::Conflicts)
@@ -1933,34 +2165,55 @@ impl App {
             })
             .flatten();
         let merging = self.merge_all.as_ref().filter(|m| m.is_running() && !m.is_visible()).and_then(|m| m.progress());
-        let crowded = if self.mode == Mode::Conflicts { 1150.0 } else { 1250.0 }
-            + if problems.is_some() { 200.0 } else { 0.0 }
-            + if merging.is_some() { 300.0 } else { 0.0 };
+        let crowded = 1040.0 + if problems.is_some() { 160.0 } else { 0.0 } + if merging.is_some() { 260.0 } else { 0.0 };
         let stacked = width < crowded;
-        let tight = !stacked && width < 1500.0;
-        // The switch between the two halves. No counts on it: someone who
-        // only manages mods shouldn't be told about conflicts.
-        let segment = |mode: Mode, label: String, glyph: &'static [u8]| {
-            let on = self.mode == mode;
-            let fg = if on { p.on_accent } else { p.on_window };
-            button(style::centered(
-                row![icon(glyph, 17, fg), text(label).size(14).color(c(fg))].spacing(7).align_y(iced::Center),
-                40.0,
-            ))
-            .padding([0, 14])
-            .on_press(Message::Mode(mode))
-            .style(move |_, s| style::segment(p, on, false, s))
-        };
-        let switch = container(
+        let tight = !stacked && width < 1360.0;
+
+        let title = text("Drukhal").font(TITLE).size(20);
+        let collection = button(style::centered(
             row![
-                segment(Mode::Mods, t!("Mods"), icons::LIST),
-                segment(Mode::Conflicts, t!("Conflicts"), icons::WARNING),
-                segment(Mode::Health, t!("Health"), icons::OK)
+                icon(icons::COLLECTIONS, 14, p.muted),
+                text(&self.library.collections.active).size(13),
+                text("▾").size(11).color(c(p.muted)),
             ]
-            .spacing(4),
+            .spacing(6)
+            .align_y(iced::Center),
+            34.0,
+        ))
+        .padding([0, 10])
+        .on_press(Message::OpenModsPage(mods_view::View::Collections))
+        .style(move |_, s| pill(p.container, p.on_window, s));
+
+        let omni_hint = if tight {
+            t!("Jump to mod or command…")
+        } else {
+            t!("Jump to mod, conflict, or command…")
+        };
+        let omni = button(
+            row![
+                icon(icons::SEARCH, 14, p.muted),
+                text(omni_hint).size(12).color(c(p.muted)).width(Fill),
+                container(text("Ctrl+K").font(MONO).size(11).color(c(p.muted)))
+                    .padding([2, 6])
+                    .style(move |_| surface(p.container, p.muted, 6.0)),
+            ]
+            .spacing(8)
+            .align_y(iced::Center),
         )
-        .padding(4)
-        .style(move |_| style::segment_track(p));
+        .padding([6, 10])
+        .width(Fill)
+        .on_press(Message::OpenCommands)
+        .style(move |_, s| {
+            let mut st = pill(p.window.mix(p.container_low, 0.5), p.on_window, s);
+            st.border = iced::Border {
+                radius: RADIUS_SM.into(),
+                width: 1.0,
+                color: if matches!(s, button::Status::Hovered) { c(p.accent) } else { hairline(p) },
+            };
+            st
+        });
+        let omni_box = container(omni).max_width(480).width(Fill);
+
         let mut actions: Element<'_, Message> = match self.mode {
             Mode::Mods => self.mods.header_actions(&self.library, p, tight).map(Message::Mods),
             Mode::Conflicts => self.conflicts.header_actions(p, tight).map(Message::Conflicts),
@@ -1968,70 +2221,39 @@ impl App {
         };
         if let Some(problems) = problems {
             let label = tnf!("{count} problem", "{count} problems", count = problems);
-            let button = button(row![icon(icons::WARNING, 16, p.warning), text(label).size(14)].spacing(8).align_y(iced::Center))
-                .padding([10, 18])
+            let button = button(row![icon(icons::WARNING, 15, p.warning), text(label).size(13)].spacing(6).align_y(iced::Center))
+                .padding([8, 12])
                 .on_press(Message::OpenFix)
                 .style(move |_, s| pill(p.container_high, p.on_window, s));
-            actions = row![button, actions].spacing(12).align_y(iced::Center).into();
+            actions = row![button, actions].spacing(8).align_y(iced::Center).into();
         }
         if let Some((done, total)) = merging {
             let label = tf!("Merging {done} of {total}…", done = done, total = total);
-            let reopen = button(row![icon(icons::AI, 16, p.accent), text(label).size(14)].spacing(8).align_y(iced::Center))
-                .padding([10, 18])
+            let reopen = button(row![icon(icons::AI, 15, p.accent), text(label).size(13)].spacing(6).align_y(iced::Center))
+                .padding([8, 12])
                 .on_press(Message::MergeAll(merge_all_view::Message::Reopen))
                 .style(move |_, s| pill(p.container_high, p.on_window, s));
-            let stop = button(text(t!("Stop")).size(14))
-                .padding([10, 18])
+            let stop = button(text(t!("Stop")).size(13))
+                .padding([8, 12])
                 .on_press(Message::MergeAll(merge_all_view::Message::Stop))
                 .style(move |_, s| ghost(p.on_window, s));
             actions = row![row![reopen, stop].spacing(4).align_y(iced::Center), actions]
-                .spacing(12)
+                .spacing(8)
                 .align_y(iced::Center)
                 .into();
         }
-        let kbd = button(style::centered(text("Ctrl K").size(12).font(MONO).color(c(p.muted)), 36.0))
-            .padding([0, 12])
-            .on_press(Message::OpenCommands)
-            .style(move |_, s| style::filter_chip(p, false, s));
-        let unseen = self.history.unseen();
-        let bell_icon = icon(icons::BELL, 20, p.on_window);
-        let bell_face: Element<'_, Message> = if unseen > 0 {
-            let count = if unseen > 99 { "99+".to_owned() } else { unseen.to_string() };
-            row![bell_icon, filled_chip(count, p.accent, p.on_accent)]
-                .spacing(4)
-                .align_y(iced::Center)
-                .into()
-        } else {
-            bell_icon
-        };
-        let bell = button(container(bell_face).center(Fill))
-            .padding([0, if unseen > 0 { 12 } else { 0 }])
-            .width(if unseen > 0 { iced::Length::Shrink } else { iced::Length::Fixed(44.0) })
-            .height(44)
-            .on_press(Message::ToggleHistory)
-            .style(move |_, s| ghost(p.on_window, s));
-        let gear = button(container(icon(icons::SETTINGS, 20, p.on_window)).center(Fill))
-            .padding(0)
-            .width(44)
-            .height(44)
-            .on_press(Message::OpenSettings)
-            .style(move |_, s| ghost(p.on_window, s));
-        let title = text("Drukhal").font(TITLE).size(26);
-        if stacked {
+
+        let inner: Element<'_, Message> = if stacked {
             column![
-                row![title, space().width(12), switch, space().width(Fill), kbd, bell, gear]
-                    .spacing(10)
-                    .align_y(iced::Center),
-                row![space().width(Fill), actions].align_y(iced::Center)
+                row![title, collection, omni_box].spacing(10).align_y(iced::Center),
+                row![space().width(Fill), actions].align_y(iced::Center),
             ]
-            .spacing(8)
+            .spacing(6)
             .into()
         } else {
-            row![title, space().width(12), switch, space().width(Fill), actions, kbd, bell, gear]
-                .spacing(10)
-                .align_y(iced::Center)
-                .into()
-        }
+            row![title, collection, omni_box, actions].spacing(10).align_y(iced::Center).into()
+        };
+        container(inner).padding([6, 10]).width(Fill).style(move |_| card(p)).into()
     }
 
     /// The notices the status line has said, newest first, as a card under
@@ -2098,264 +2320,300 @@ impl App {
         .into()
     }
 
-    /// The current mode's commands, plus going to the other mode.
+    /// Unified cross-mode command list with current-mode actions ranked first.
     fn command_list(&self) -> Vec<Command> {
-        let mods = |name: String, keys: &'static str, m: mods_view::Message| Command {
+        let mods_cmd = |name: String, keys: &'static str, m: mods_view::Message| Command {
+            category: t!("Mods"),
             name,
             keys,
             run: Box::new(Message::Mods(m)),
         };
-        match self.mode {
-            Mode::Mods => {
-                let mut list = vec![
-                    mods(t!("Launch Stellaris"), "Ctrl Enter", mods_view::Message::Launch { resume: false }),
-                    mods(t!("Continue last save"), "", mods_view::Message::Launch { resume: true }),
-                    mods(t!("Show game errors"), "", mods_view::Message::View(mods_view::View::Logs)),
-                    mods(t!("Saves"), "", mods_view::Message::View(mods_view::View::Saves)),
-                    mods(t!("Script performance"), "", mods_view::Message::View(mods_view::View::ScriptProfile)),
-                    mods(t!("Mod updates"), "", mods_view::Message::View(mods_view::View::Updates)),
-                    mods(t!("Mods not updated for this game…"), "", mods_view::Message::OutdatedMods),
-                    mods(t!("Save load order"), "Ctrl S", mods_view::Message::Save),
-                    mods(t!("Undo"), "Ctrl Z", mods_view::Message::Undo),
-                    mods(t!("Redo"), "Ctrl Shift Z", mods_view::Message::Redo),
-                    mods(t!("New collection from this load order"), "", mods_view::Message::NewCollection),
-                    Command {
-                        name: t!("Find Compatibility Patches…"),
-                        keys: "",
-                        run: Box::new(Message::Patches(compat_patch_view::Message::Open)),
-                    },
-                    Command {
-                        name: t!("Find the crashing mod"),
-                        keys: "",
-                        run: Box::new(Message::Crash(crash_hunt_view::Message::Open)),
-                    },
-                    Command {
-                        name: t!("Check for a DrukhalManager update"),
-                        keys: "",
-                        run: Box::new(Message::Updates(updates_view::Message::CheckNow)),
-                    },
-                    Command {
-                        name: t!("Reload mods"),
-                        keys: "F5",
-                        run: Box::new(Message::Patches(compat_patch_view::Message::ReloadMods)),
-                    },
-                    mods(t!("Smart Sort…"), "", mods_view::Message::OpenSort),
-                    mods(t!("What-If & Disabled Risk…"), "", mods_view::Message::WhatIf(whatif_view::Message::Open)),
-                    mods(t!("Go to Collections"), "", mods_view::Message::View(mods_view::View::Collections)),
-                    mods(t!("Rename collection…"), "", mods_view::Message::Collections(collections_view::Message::Rename)),
-                    mods(
-                        t!("Duplicate collection…"),
-                        "",
-                        mods_view::Message::Collections(collections_view::Message::Duplicate),
-                    ),
-                    mods(t!("Merge into One Mod…"), "", mods_view::Message::Collections(collections_view::Message::Merge)),
-                    mods(
-                        t!("Move the merged patch"),
-                        "",
-                        mods_view::Message::Collections(collections_view::Message::MovePatch),
-                    ),
-                    mods(
-                        t!("Import a collection…"),
-                        "",
-                        mods_view::Message::Collections(collections_view::Message::Import),
-                    ),
-                    mods(
-                        t!("Export this collection…"),
-                        "",
-                        mods_view::Message::Collections(collections_view::Message::Export),
-                    ),
-                    mods(t!("Go to Housekeeping"), "", mods_view::Message::View(mods_view::View::Housekeeping)),
-                    mods(
-                        t!("Repair descriptors"),
-                        "",
-                        mods_view::Message::Housekeeping(housekeeping_view::Message::OpenRepair),
-                    ),
-                    mods(t!("Unused mods"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenUnused)),
-                    mods(
-                        t!("Merged patch backups"),
-                        "",
-                        mods_view::Message::Housekeeping(housekeeping_view::Message::OpenBackups),
-                    ),
-                    mods(t!("DLCs"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenDlcs)),
-                    mods(
-                        t!("Mod requirements"),
-                        "",
-                        mods_view::Message::Housekeeping(housekeeping_view::Message::OpenRequirements),
-                    ),
-                ];
-                for coll in &self.library.collections.list {
-                    if coll.name != self.library.collections.active {
-                        list.push(mods(
-                            tf!("Switch to {name}", name = coll.name.as_str()),
-                            "",
-                            mods_view::Message::SwitchCollection(coll.name.clone()),
-                        ));
-                    }
-                }
-                list.push(Command {
-                    name: t!("Settings"),
-                    keys: "Ctrl ,",
-                    run: Box::new(Message::OpenSettings),
-                });
-                list.push(Command {
-                    name: t!("Notifications"),
-                    keys: "",
-                    run: Box::new(Message::ToggleHistory),
-                });
-                list.push(Command {
-                    name: t!("Copy Diagnostics"),
-                    keys: "",
-                    run: Box::new(Message::CopyDiagnostics),
-                });
-                list.push(Command {
-                    name: t!("Go to Conflicts"),
-                    keys: "Ctrl 2",
-                    run: Box::new(Message::Mode(Mode::Conflicts)),
-                });
-                list.push(Command {
-                    name: t!("Open Catalog"),
-                    keys: "",
-                    run: Box::new(Message::Conflicts(conflicts_view::Message::View(conflicts_view::View::Lookup))),
-                });
-                list.push(Command {
-                    name: t!("Open Tech Tree Whiteboard"),
-                    keys: "",
-                    run: Box::new(Message::Conflicts(conflicts_view::Message::OpenWhiteboard)),
-                });
-                list.push(Command {
-                    name: t!("Go to Health"),
-                    keys: "Ctrl 3",
-                    run: Box::new(Message::Mode(Mode::Health)),
-                });
-                list
-            }
-            Mode::Conflicts => {
-                let conflicts = |name: String, keys: &'static str, m: conflicts_view::Message| Command {
-                    name,
-                    keys,
-                    run: Box::new(Message::Conflicts(m)),
-                };
-                vec![
-                    conflicts(t!("Toggle queue"), "Ctrl B", conflicts_view::Message::ToggleQueue),
-                    conflicts(t!("Rescan"), "Ctrl R", conflicts_view::Message::Scan),
-                    conflicts(t!("Merge with AI"), "Alt M", conflicts_view::Message::MergeAi),
-                    conflicts(t!("Use It Anyway"), "Ctrl Y", conflicts_view::Message::UseAiAnyway),
-                    conflicts(t!("Merge every simple conflict"), "", conflicts_view::Message::MergeSimple),
-                    conflicts(t!("Show the merged patch"), "", conflicts_view::Message::View(conflicts_view::View::Patches)),
-                    conflicts(
-                        t!("Objects the game update changed"),
-                        "",
-                        conflicts_view::Message::View(conflicts_view::View::Behind),
-                    ),
-                    conflicts(t!("Check the load order"), "", conflicts_view::Message::View(conflicts_view::View::Order)),
-                    conflicts(t!("Check the scripts"), "", conflicts_view::Message::View(conflicts_view::View::Script)),
-                    conflicts(t!("Open Catalog"), "L", conflicts_view::Message::View(conflicts_view::View::Lookup)),
-                    conflicts(t!("Open Tech Tree Whiteboard"), "", conflicts_view::Message::OpenWhiteboard),
-                    Command {
-                        name: t!("Fix files the game will misread…"),
-                        keys: "",
-                        run: Box::new(Message::OpenFix),
-                    },
-                    Command {
-                        name: t!("Mods not updated for this game…"),
-                        keys: "",
-                        run: Box::new(Message::GameUpdate(game_update_view::Message::Open { after_update: false })),
-                    },
-                    conflicts(t!("Look up an object…"), "Ctrl L", conflicts_view::Message::View(conflicts_view::View::Lookup)),
-                    conflicts(t!("Save merge"), "Alt S", conflicts_view::Message::SaveMerge),
-                    conflicts(t!("Undo Last Step"), "Alt Z", conflicts_view::Message::Undo),
-                    conflicts(t!("Merge Tool…"), "Alt E", conflicts_view::Message::MergeTool),
-                    conflicts(t!("Take change"), "Alt T", conflicts_view::Message::TakeChange),
-                    conflicts(t!("Copy This Over"), "Alt C", conflicts_view::Message::CopyOver),
-                    conflicts(t!("Next change"), "Alt Down", conflicts_view::Message::StepChange(1)),
-                    conflicts(t!("Previous change"), "Alt Up", conflicts_view::Message::StepChange(-1)),
-                    conflicts(t!("Next block"), "Alt ]", conflicts_view::Message::StepBlock(1)),
-                    conflicts(t!("Previous block"), "Alt [", conflicts_view::Message::StepBlock(-1)),
-                    conflicts(t!("Add above"), "Alt A", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Above)),
-                    conflicts(t!("Add below"), "Alt B", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Below)),
-                    conflicts(t!("Replace"), "Alt R", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Replace)),
-                    conflicts(
-                        t!("Use the Left Version"),
-                        "Alt Left",
-                        conflicts_view::Message::UseVersion(conflicts_view::Side::Left),
-                    ),
-                    conflicts(
-                        t!("Use the Right Version"),
-                        "Alt Right",
-                        conflicts_view::Message::UseVersion(conflicts_view::Side::Right),
-                    ),
-                    conflicts(t!("Next conflict"), "Alt PgDn", conflicts_view::Message::Step(1)),
-                    conflicts(t!("Previous conflict"), "Alt PgUp", conflicts_view::Message::Step(-1)),
-                    conflicts(t!("Ignore this conflict…"), "Alt I", conflicts_view::Message::OpenIgnore),
-                    conflicts(t!("Edit ignore rules…"), "", conflicts_view::Message::OpenRules),
-                    conflicts(t!("Show ignored conflicts"), "", conflicts_view::Message::View(conflicts_view::View::Ignored)),
-                    Command {
-                        name: t!("Settings"),
-                        keys: "Ctrl ,",
-                        run: Box::new(Message::OpenSettings),
-                    },
-                    Command {
-                        name: t!("Notifications"),
-                        keys: "",
-                        run: Box::new(Message::ToggleHistory),
-                    },
-                    Command {
-                        name: t!("Copy Diagnostics"),
-                        keys: "",
-                        run: Box::new(Message::CopyDiagnostics),
-                    },
-                    Command {
-                        name: t!("Go to Mods"),
-                        keys: "Ctrl 1",
-                        run: Box::new(Message::Mode(Mode::Mods)),
-                    },
-                    Command {
-                        name: t!("Go to Health"),
-                        keys: "Ctrl 3",
-                        run: Box::new(Message::Mode(Mode::Health)),
-                    },
-                ]
-            }
-            Mode::Health => {
-                vec![
-                    Command {
-                        name: t!("Run Health Check"),
-                        keys: "",
-                        run: Box::new(Message::Health(health_view::Message::RunPatchCheck)),
-                    },
-                    Command {
-                        name: t!("Snapshot Collection"),
-                        keys: "",
-                        run: Box::new(Message::Health(health_view::Message::Act(health_view::Action::SnapshotCollection))),
-                    },
-                    Command {
-                        name: t!("Settings"),
-                        keys: "Ctrl ,",
-                        run: Box::new(Message::OpenSettings),
-                    },
-                    Command {
-                        name: t!("Notifications"),
-                        keys: "",
-                        run: Box::new(Message::ToggleHistory),
-                    },
-                    Command {
-                        name: t!("Copy Diagnostics"),
-                        keys: "",
-                        run: Box::new(Message::CopyDiagnostics),
-                    },
-                    Command {
-                        name: t!("Go to Mods"),
-                        keys: "Ctrl 1",
-                        run: Box::new(Message::Mode(Mode::Mods)),
-                    },
-                    Command {
-                        name: t!("Go to Conflicts"),
-                        keys: "Ctrl 2",
-                        run: Box::new(Message::Mode(Mode::Conflicts)),
-                    },
-                ]
+        let conflicts_cmd = |name: String, keys: &'static str, m: conflicts_view::Message| Command {
+            category: t!("Conflicts"),
+            name,
+            keys,
+            run: Box::new(Message::Conflicts(m)),
+        };
+
+        let mut mods_list = vec![
+            mods_cmd(t!("Launch Stellaris"), "Ctrl Enter", mods_view::Message::Launch { resume: false }),
+            mods_cmd(t!("Continue last save"), "", mods_view::Message::Launch { resume: true }),
+            Command {
+                category: t!("Mods"),
+                name: t!("Go to Load Order"),
+                keys: "Ctrl 1",
+                run: Box::new(Message::OpenModsPage(mods_view::View::LoadOrder)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Go to Collections"),
+                keys: "",
+                run: Box::new(Message::OpenModsPage(mods_view::View::Collections)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Show game errors"),
+                keys: "",
+                run: Box::new(Message::OpenModsPage(mods_view::View::Logs)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Saves"),
+                keys: "",
+                run: Box::new(Message::OpenModsPage(mods_view::View::Saves)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Script performance"),
+                keys: "",
+                run: Box::new(Message::OpenModsPage(mods_view::View::ScriptProfile)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Mod updates"),
+                keys: "",
+                run: Box::new(Message::OpenModsPage(mods_view::View::Updates)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Go to Housekeeping"),
+                keys: "",
+                run: Box::new(Message::OpenModsPage(mods_view::View::Housekeeping)),
+            },
+            mods_cmd(t!("Mods not updated for this game…"), "", mods_view::Message::OutdatedMods),
+            mods_cmd(t!("Save load order"), "Ctrl S", mods_view::Message::Save),
+            mods_cmd(t!("Undo"), "Ctrl Z", mods_view::Message::Undo),
+            mods_cmd(t!("Redo"), "Ctrl Shift Z", mods_view::Message::Redo),
+            mods_cmd(t!("New collection from this load order"), "", mods_view::Message::NewCollection),
+            Command {
+                category: t!("Mods"),
+                name: t!("Find Compatibility Patches…"),
+                keys: "",
+                run: Box::new(Message::Patches(compat_patch_view::Message::Open)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Find the crashing mod"),
+                keys: "",
+                run: Box::new(Message::Crash(crash_hunt_view::Message::Open)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Check for a DrukhalManager update"),
+                keys: "",
+                run: Box::new(Message::Updates(updates_view::Message::CheckNow)),
+            },
+            Command {
+                category: t!("Mods"),
+                name: t!("Reload mods"),
+                keys: "F5",
+                run: Box::new(Message::Patches(compat_patch_view::Message::ReloadMods)),
+            },
+            mods_cmd(t!("Smart Sort…"), "", mods_view::Message::OpenSort),
+            mods_cmd(t!("What-If & Disabled Risk…"), "", mods_view::Message::WhatIf(whatif_view::Message::Open)),
+            mods_cmd(t!("Rename collection…"), "", mods_view::Message::Collections(collections_view::Message::Rename)),
+            mods_cmd(
+                t!("Duplicate collection…"),
+                "",
+                mods_view::Message::Collections(collections_view::Message::Duplicate),
+            ),
+            mods_cmd(t!("Merge into One Mod…"), "", mods_view::Message::Collections(collections_view::Message::Merge)),
+            mods_cmd(
+                t!("Move the merged patch"),
+                "",
+                mods_view::Message::Collections(collections_view::Message::MovePatch),
+            ),
+            mods_cmd(
+                t!("Import a collection…"),
+                "",
+                mods_view::Message::Collections(collections_view::Message::Import),
+            ),
+            mods_cmd(
+                t!("Export this collection…"),
+                "",
+                mods_view::Message::Collections(collections_view::Message::Export),
+            ),
+            mods_cmd(
+                t!("Repair descriptors"),
+                "",
+                mods_view::Message::Housekeeping(housekeeping_view::Message::OpenRepair),
+            ),
+            mods_cmd(t!("Unused mods"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenUnused)),
+            mods_cmd(
+                t!("Merged patch backups"),
+                "",
+                mods_view::Message::Housekeeping(housekeeping_view::Message::OpenBackups),
+            ),
+            mods_cmd(t!("DLCs"), "", mods_view::Message::Housekeeping(housekeeping_view::Message::OpenDlcs)),
+            mods_cmd(
+                t!("Mod requirements"),
+                "",
+                mods_view::Message::Housekeeping(housekeeping_view::Message::OpenRequirements),
+            ),
+        ];
+        for coll in &self.library.collections.list {
+            if coll.name != self.library.collections.active {
+                mods_list.push(mods_cmd(
+                    tf!("Switch to {name}", name = coll.name.as_str()),
+                    "",
+                    mods_view::Message::SwitchCollection(coll.name.clone()),
+                ));
             }
         }
+
+        let conflicts_list = vec![
+            Command {
+                category: t!("Conflicts"),
+                name: t!("Go to Conflicts"),
+                keys: "Ctrl 2",
+                run: Box::new(Message::Mode(Mode::Conflicts)),
+            },
+            Command {
+                category: t!("Catalog"),
+                name: t!("Open Catalog"),
+                keys: "Ctrl 4",
+                run: Box::new(Message::OpenEncyclopedia),
+            },
+            conflicts_cmd(t!("Open Tech Tree Whiteboard"), "", conflicts_view::Message::OpenWhiteboard),
+            conflicts_cmd(t!("Toggle queue"), "Ctrl B", conflicts_view::Message::ToggleQueue),
+            conflicts_cmd(t!("Rescan"), "Ctrl R", conflicts_view::Message::Scan),
+            conflicts_cmd(t!("Merge with AI"), "Alt M", conflicts_view::Message::MergeAi),
+            conflicts_cmd(t!("Use It Anyway"), "Ctrl Y", conflicts_view::Message::UseAiAnyway),
+            conflicts_cmd(t!("Merge every simple conflict"), "", conflicts_view::Message::MergeSimple),
+            conflicts_cmd(t!("Show the merged patch"), "", conflicts_view::Message::View(conflicts_view::View::Patches)),
+            conflicts_cmd(
+                t!("Objects the game update changed"),
+                "",
+                conflicts_view::Message::View(conflicts_view::View::Behind),
+            ),
+            conflicts_cmd(t!("Check the load order"), "", conflicts_view::Message::View(conflicts_view::View::Order)),
+            conflicts_cmd(t!("Check the scripts"), "", conflicts_view::Message::View(conflicts_view::View::Script)),
+            Command {
+                category: t!("Conflicts"),
+                name: t!("Fix files the game will misread…"),
+                keys: "",
+                run: Box::new(Message::OpenFix),
+            },
+            conflicts_cmd(t!("Save merge"), "Alt S", conflicts_view::Message::SaveMerge),
+            conflicts_cmd(t!("Undo Last Step"), "Alt Z", conflicts_view::Message::Undo),
+            conflicts_cmd(t!("Merge Tool…"), "Alt E", conflicts_view::Message::MergeTool),
+            conflicts_cmd(t!("Take change"), "Alt T", conflicts_view::Message::TakeChange),
+            conflicts_cmd(t!("Copy This Over"), "Alt C", conflicts_view::Message::CopyOver),
+            conflicts_cmd(t!("Next change"), "Alt Down", conflicts_view::Message::StepChange(1)),
+            conflicts_cmd(t!("Previous change"), "Alt Up", conflicts_view::Message::StepChange(-1)),
+            conflicts_cmd(t!("Next block"), "Alt ]", conflicts_view::Message::StepBlock(1)),
+            conflicts_cmd(t!("Previous block"), "Alt [", conflicts_view::Message::StepBlock(-1)),
+            conflicts_cmd(t!("Add above"), "Alt A", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Above)),
+            conflicts_cmd(t!("Add below"), "Alt B", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Below)),
+            conflicts_cmd(t!("Replace"), "Alt R", conflicts_view::Message::ApplyFocused(conflicts_view::Op::Replace)),
+            conflicts_cmd(
+                t!("Use the Left Version"),
+                "Alt Left",
+                conflicts_view::Message::UseVersion(conflicts_view::Side::Left),
+            ),
+            conflicts_cmd(
+                t!("Use the Right Version"),
+                "Alt Right",
+                conflicts_view::Message::UseVersion(conflicts_view::Side::Right),
+            ),
+            conflicts_cmd(t!("Next conflict"), "Alt PgDn", conflicts_view::Message::Step(1)),
+            conflicts_cmd(t!("Previous conflict"), "Alt PgUp", conflicts_view::Message::Step(-1)),
+            conflicts_cmd(t!("Ignore this conflict…"), "Alt I", conflicts_view::Message::OpenIgnore),
+            conflicts_cmd(t!("Edit ignore rules…"), "", conflicts_view::Message::OpenRules),
+            conflicts_cmd(t!("Show ignored conflicts"), "", conflicts_view::Message::View(conflicts_view::View::Ignored)),
+        ];
+
+        let health_list = vec![
+            Command {
+                category: t!("Health"),
+                name: t!("Go to Health"),
+                keys: "Ctrl 3",
+                run: Box::new(Message::Mode(Mode::Health)),
+            },
+            Command {
+                category: t!("Health"),
+                name: t!("Run Health Check"),
+                keys: "",
+                run: Box::new(Message::Health(health_view::Message::RunPatchCheck)),
+            },
+            Command {
+                category: t!("Health"),
+                name: t!("Snapshot Collection"),
+                keys: "",
+                run: Box::new(Message::Health(health_view::Message::Act(health_view::Action::SnapshotCollection))),
+            },
+        ];
+
+        let global_list = vec![
+            Command {
+                category: t!("Global"),
+                name: t!("Settings"),
+                keys: "Ctrl ,",
+                run: Box::new(Message::OpenSettings),
+            },
+            Command {
+                category: t!("Global"),
+                name: t!("Notifications"),
+                keys: "",
+                run: Box::new(Message::ToggleHistory),
+            },
+            Command {
+                category: t!("Global"),
+                name: t!("Copy Diagnostics"),
+                keys: "",
+                run: Box::new(Message::CopyDiagnostics),
+            },
+        ];
+
+        let mut all = Vec::new();
+        match self.mode {
+            Mode::Mods => {
+                all.extend(mods_list);
+                all.extend(conflicts_list);
+                all.extend(health_list);
+            }
+            Mode::Conflicts => {
+                all.extend(conflicts_list);
+                all.extend(mods_list);
+                all.extend(health_list);
+            }
+            Mode::Health => {
+                all.extend(health_list);
+                all.extend(mods_list);
+                all.extend(conflicts_list);
+            }
+        }
+        all.extend(global_list);
+        all
+    }
+
+    fn filtered_commands(&self, query: &str) -> Vec<Command> {
+        let q = query.trim().to_lowercase();
+        let mut matches: Vec<Command> = self
+            .command_list()
+            .into_iter()
+            .filter(|cmd| q.is_empty() || cmd.name.to_lowercase().contains(&q) || cmd.category.to_lowercase().contains(&q))
+            .collect();
+        // When typing a query, also surface matching installed mods as quick-jump targets.
+        if !q.is_empty() {
+            let mut mod_hits = 0usize;
+            for i in 0..self.library.state.mods.len() {
+                let label = self.library.display_name(i);
+                if label.to_lowercase().contains(&q) {
+                    matches.push(Command {
+                        category: t!("Mod"),
+                        name: label.to_owned(),
+                        keys: "",
+                        run: Box::new(Message::JumpToMod(i)),
+                    });
+                    mod_hits += 1;
+                    if mod_hits >= 15 {
+                        break;
+                    }
+                }
+            }
+        }
+        matches
     }
 
     fn health_summary(&self) -> health_view::Summary<'_> {
@@ -2394,49 +2652,59 @@ impl App {
         }
     }
 
-    fn commands<'a>(&'a self, query: &'a str) -> Element<'a, Message> {
+    fn commands<'a>(&'a self, palette: &'a CommandPalette) -> Element<'a, Message> {
         let p = &self.palette;
-        let q = query.to_lowercase();
-        let matches: Vec<Command> = self.command_list().into_iter().filter(|cmd| cmd.name.to_lowercase().contains(&q)).collect();
-        let first = matches.first().cloned();
+        let matches = self.filtered_commands(&palette.query);
+        let selected = palette.selected.min(matches.len().saturating_sub(1));
+        let chosen = matches.get(selected).cloned();
         let list = column(matches.into_iter().enumerate().map(|(n, cmd)| {
-            let top = n == 0;
-            button(row![
-                text(cmd.name.clone()).size(14),
-                space().width(Fill),
-                text(cmd.keys).size(12).font(MONO).color(c(p.muted))
-            ])
-            .padding([10, 16])
+            let active = n == selected;
+            let cat = container(text(cmd.category.clone()).size(11).color(c(p.muted)))
+                .padding([2, 6])
+                .style(move |_| surface(p.container, p.muted, 6.0));
+            button(
+                row![
+                    cat,
+                    text(cmd.name.clone()).size(13),
+                    space().width(Fill),
+                    text(cmd.keys).size(12).font(MONO).color(c(p.muted))
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .padding([8, 12])
             .width(Fill)
             .on_press(Message::RunCommand(cmd))
-            .style(move |_, s| {
-                let mut st = pill(if top { p.secondary } else { p.container_high }, p.on_window, s);
-                st.border.radius = 12.0.into();
-                st
-            })
+            .style(move |_, s| pill(if active { p.secondary } else { p.container_high }, p.on_window, s))
             .into()
         }))
         .spacing(2);
-        let mut input = text_input(&t!("Type a command"), query)
+        let mut input = text_input(&t!("Type a command or mod name…"), &palette.query)
             .id(COMMAND_INPUT)
             .on_input(Message::Command)
-            .padding([12, 16])
-            .size(16)
-            .style(move |_, _| style::field(p, 14.0, true));
-        if let Some(cmd) = first {
+            .padding([10, 14])
+            .size(14)
+            .style(move |_, _| style::field(p, RADIUS_SM, true));
+        if let Some(cmd) = chosen {
             input = input.on_submit(Message::RunCommand(cmd));
         }
-        let card = container(column![input, iced::widget::scrollable(list).height(iced::Length::Shrink)].spacing(10))
+        let footer = text(t!("↑/↓ navigate · Enter run · Esc close")).size(11).color(c(p.muted));
+        let card = container(column![input, iced::widget::scrollable(list).height(iced::Length::Shrink), footer].spacing(8))
             .padding(14)
-            .width(560)
+            .width(600)
             .max_height(520)
             .style(move |_| container::Style {
+                border: iced::Border {
+                    radius: RADIUS_LG.into(),
+                    width: 1.0,
+                    color: hairline(p),
+                },
                 shadow: Shadow {
                     color: Color::from_rgba(0.0, 0.0, 0.0, 0.45),
                     offset: Vector::new(0.0, 12.0),
                     blur_radius: 40.0,
                 },
-                ..surface(p.container_high, p.on_window, 24.0)
+                ..surface(p.container_high, p.on_window, RADIUS_LG)
             });
         // A scrim; clicking it closes the palette.
         let scrim = mouse_area(container(space()).width(Fill).height(Fill).style(|_| container::Style {
@@ -2449,7 +2717,7 @@ impl App {
             container(opaque(card))
                 .width(Fill)
                 .padding(iced::Padding {
-                    top: 110.0,
+                    top: 96.0,
                     ..iced::Padding::ZERO
                 })
                 .center_x(Fill)

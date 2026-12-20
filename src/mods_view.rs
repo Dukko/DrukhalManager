@@ -26,9 +26,8 @@ use crate::housekeeping_view;
 use crate::library::Library;
 use crate::mod_details;
 use crate::palette::Palette;
-use crate::script_profile_view;
 use crate::smart_sort_view;
-use crate::style::{MONO, alpha, badge, c, card, centered, chip, filter_chip, ghost, icon, icons, info_chip, pill, search_field, surface, tile};
+use crate::style::{MONO, alpha, badge, c, centered, chip, filter_chip, ghost, icon, icons, info_chip, pill, search_field, surface, tile};
 use crate::thumbnails;
 use crate::whatif_view;
 
@@ -41,42 +40,6 @@ pub enum View {
     Saves,
     ScriptProfile,
     Updates,
-}
-
-impl View {
-    const ALL: [View; 7] = [
-        View::LoadOrder,
-        View::Collections,
-        View::Housekeeping,
-        View::Logs,
-        View::Saves,
-        View::ScriptProfile,
-        View::Updates,
-    ];
-
-    fn label(self) -> String {
-        match self {
-            View::LoadOrder => t!("Load order"),
-            View::Collections => t!("Collections"),
-            View::Housekeeping => t!("Housekeeping"),
-            View::Logs => t!("Logs"),
-            View::Saves => t!("Saves"),
-            View::ScriptProfile => t!("Script performance"),
-            View::Updates => t!("Updates"),
-        }
-    }
-
-    fn icon(self) -> &'static [u8] {
-        match self {
-            View::LoadOrder => icons::LIST,
-            View::Collections => icons::COLLECTIONS,
-            View::Housekeeping => icons::TOOLS,
-            View::Logs => icons::INFO,
-            View::Saves => icons::PATCH,
-            View::ScriptProfile => icons::INFO,
-            View::Updates => icons::REFRESH,
-        }
-    }
 }
 
 /// A mod being dragged in the load order, by load position.
@@ -1478,64 +1441,46 @@ impl State {
         Some(name(library, i))
     }
 
-    pub fn header_actions<'a>(&'a self, library: &'a Library, p: &'a Palette, tight: bool) -> Element<'a, Message> {
-        let caption: Element<'a, Message> = if tight {
-            space().width(0).into()
-        } else {
-            text(t!("Collection")).size(13).color(c(p.muted)).into()
-        };
-        let collection = button(centered(
-            row![caption, text(&library.collections.active).size(14)]
-                .spacing(if tight { 0 } else { 8 })
-                .align_y(iced::Center),
-            44.0,
-        ))
-        .padding([0, 12])
-        .on_press(Message::View(View::Collections))
-        .style(move |_, s| pill(p.container_high, p.on_window, s));
-        let search_width = if tight { 155 } else { 220 };
-        let search: Element<'a, Message> = if self.view == View::LoadOrder {
-            text_input(&t!("Search mods"), &self.search)
-                .id(SEARCH_INPUT)
-                .on_input(Message::Search)
-                .padding([12, 16])
-                .width(search_width)
-                .style(move |_, s| search_field(p, s))
-                .into()
-        } else {
-            space().width(search_width).into()
-        };
+    pub fn header_actions<'a>(&'a self, library: &'a Library, p: &'a Palette, _tight: bool) -> Element<'a, Message> {
         let save = button(centered(
             row![
-                icon(icons::OK, 17, p.on_window),
-                text(if library.state.dirty { t!("Save") } else { t!("Saved") }).size(14)
+                icon(icons::OK, 15, if library.state.dirty { p.on_window } else { p.muted }),
+                text(if library.state.dirty { t!("Save") } else { t!("Saved") })
+                    .size(13)
+                    .color(c(if library.state.dirty { p.on_window } else { p.muted }))
             ]
             .spacing(6)
             .align_y(iced::Center),
-            44.0,
+            36.0,
         ))
         .padding([0, 12])
         .on_press_maybe(library.state.dirty.then_some(Message::Save))
-        .style(move |_, s| pill(p.container_high, p.on_window, s));
+        .style(move |_, s| {
+            if library.state.dirty {
+                pill(p.secondary, p.on_window, s)
+            } else {
+                pill(p.container, p.muted, s)
+            }
+        });
         let resume = button(centered(
-            row![icon(icons::PLAY, 15, p.on_window), text(t!("Continue")).size(14)]
+            row![icon(icons::PLAY, 14, p.on_window), text(t!("Continue")).size(13)]
                 .spacing(6)
                 .align_y(iced::Center),
-            44.0,
+            36.0,
         ))
         .padding([0, 12])
         .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume: true }))
         .style(move |_, s| pill(p.secondary, p.on_window, s));
         let launch = button(centered(
-            row![icon(icons::PLAY, 17, p.on_accent), text(t!("Launch Stellaris")).size(14).color(c(p.on_accent))]
+            row![icon(icons::PLAY, 15, p.on_accent), text(t!("Launch Stellaris")).size(13).color(c(p.on_accent))]
                 .spacing(6)
                 .align_y(iced::Center),
-            44.0,
+            36.0,
         ))
-        .padding([0, 16])
+        .padding([0, 14])
         .on_press_maybe(library.game.is_some().then_some(Message::Launch { resume: false }))
         .style(move |_, s| pill(p.accent, p.on_accent, s));
-        row![collection, search, save, resume, launch].spacing(8).align_y(iced::Center).into()
+        row![save, resume, launch].spacing(6).align_y(iced::Center).into()
     }
 
     pub fn status(&self, library: &Library) -> String {
@@ -1565,6 +1510,19 @@ impl State {
     /// Selects a page, for the app to show another module's.
     pub fn show(&mut self, view: View) {
         self.view = view;
+    }
+
+    /// Jumps to Load Order and focuses mod `i` (used by the Ctrl+K omni-bar).
+    pub fn select_mod(&mut self, library: &Library, i: usize) {
+        if i >= library.state.mods.len() {
+            return;
+        }
+        self.view = View::LoadOrder;
+        self.filter = filter::View::All;
+        self.search.clear();
+        self.bulk.clear();
+        self.selected = Some(i);
+        self.sync_details(library);
     }
 
     /// Number of enabled mods currently flagged as outdated for this game version.
@@ -1647,58 +1605,6 @@ impl State {
         }))
         .on_press(Message::SortClose);
         Some(stack![scrim, container(opaque(card)).center(Fill)].into())
-    }
-
-    pub fn rail<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
-        // The script profile's entry appears only when the game wrote one.
-        let profile = script_profile_view::profile_label(&library.user_dir);
-        let items = View::ALL.iter().filter(|&&v| v != View::ScriptProfile || profile.is_some()).map(|&v| {
-            let selected = v == self.view;
-            let fg = if selected { p.on_window } else { p.muted };
-            let label = if v == View::ScriptProfile {
-                profile.clone().unwrap_or_else(|| v.label())
-            } else {
-                v.label()
-            };
-            let size = if v == View::ScriptProfile { 12 } else { 14 };
-            button(centered(
-                row![icon(v.icon(), 20, fg), text(label).size(size).color(c(fg))]
-                    .spacing(12)
-                    .align_y(iced::Center),
-                44.0,
-            ))
-            .width(Fill)
-            .padding([0, 16])
-            .on_press(Message::View(v))
-            .style(move |_, s| if selected { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
-            .into()
-        });
-        let history = row![
-            button(text(t!("Undo")).size(13))
-                .padding([8, 14])
-                .on_press_maybe(library.state.can_undo().then_some(Message::Undo))
-                .style(move |_, s| pill(p.container, p.on_window, s)),
-            button(text(t!("Redo")).size(13))
-                .padding([8, 14])
-                .on_press_maybe(library.state.can_redo().then_some(Message::Redo))
-                .style(move |_, s| pill(p.container, p.on_window, s)),
-        ]
-        .spacing(6);
-        let find: Element<'a, Message> = if self.categories.contains(&Some(Category::Patches)) {
-            space().height(0).into()
-        } else {
-            button(text(t!("Find Compatibility Patches…")).size(12).color(c(p.accent)))
-                .padding([8, 12])
-                .on_press(Message::FindPatches)
-                .style(move |_, s| ghost(p.accent, s))
-                .into()
-        };
-        container(column![column(items).spacing(4), find, space().height(Fill), history].spacing(8))
-            .width(200)
-            .height(Fill)
-            .padding(8)
-            .style(move |_| card(p))
-            .into()
     }
 
     fn load_order<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
@@ -1861,10 +1767,16 @@ impl State {
         let game = library
             .game_version()
             .map_or_else(|| t!("Stellaris not found"), |v| tf!("Stellaris {version}", version = v));
+        let search_input = text_input(&t!("Search mods (Ctrl+F)"), &self.search)
+            .id(SEARCH_INPUT)
+            .on_input(Message::Search)
+            .padding([7, 12])
+            .width(220)
+            .style(move |_, s| search_field(p, s));
         let head = column![
             row![
-                text(t!("Load order")).size(20),
-                text(game).size(14).color(c(p.muted)),
+                text(t!("Load order")).size(18),
+                text(game).size(13).color(c(p.muted)),
                 info_chip(
                     tf!(
                         "{on} of {installed} enabled",
@@ -1874,9 +1786,10 @@ impl State {
                     p
                 ),
                 space().width(Fill),
-                library.state.dirty.then(|| chip(t!("Unsaved changes · Ctrl+S"), p.warning)),
+                library.state.dirty.then(|| chip(t!("Unsaved · Ctrl+S"), p.warning)),
+                search_input,
             ]
-            .spacing(10)
+            .spacing(8)
             .align_y(iced::Center),
             row![
                 sort(t!("Sort Collection…"), Message::OpenSortMenu(SortMenu::Collection), true),
