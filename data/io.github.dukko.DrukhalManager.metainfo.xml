@@ -36,6 +36,14 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="5.0.0-beta.4" date="2026-12-20" type="development">
+      <description>
+        <p>Fourth beta of the v5.0.0 series organizing fixed and ignored Script Check items into a collapsible Addressed section at the bottom of the list.</p>
+        <ul>
+          <li>Grouped Script Check items fixed in the merged patch (by hand, AI, or BOM fix) or ignored into a collapsible Addressed section at the bottom of the sidebar, removing empty mod cards from the active queue</li>
+        </ul>
+      </description>
+    </release>
     <release version="5.0.0-beta.3" date="2026-12-20" type="development">
       <description>
         <p>Third beta of the v5.0.0 series adding horizontal scrolling for overflowing conflict source tabs and full editing/AI-fixing support for all Script Check finding categories.</p>
