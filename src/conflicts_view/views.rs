@@ -1510,7 +1510,33 @@ impl State {
                             .style(move |_, st| if on { pill(p.accent, p.on_accent, st) } else { filter_chip(p, false, st) }),
                     );
                 }
-                let tab_bar = container(scrollable(tabs).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::hidden())))
+                let total_tabs = usize::from(v.vanilla.is_some()) + v.sources.len();
+                let tab_strip: Element<'a, Message> = scrollable(tabs)
+                    .id(source_tabs_id())
+                    .width(Fill)
+                    .direction(scrollable::Direction::Horizontal(
+                        scrollable::Scrollbar::new().width(6).scroller_width(6).spacing(4),
+                    ))
+                    .into();
+                let tab_content: Element<'a, Message> = if total_tabs > 2 {
+                    row![
+                        button(icon(icons::PREVIOUS, 14, p.on_window))
+                            .padding([5, 6])
+                            .on_press(Message::ScrollSourceTabs(-240.0))
+                            .style(move |_, s| ghost(p.on_window, s)),
+                        tab_strip,
+                        button(icon(icons::NEXT, 14, p.on_window))
+                            .padding([5, 6])
+                            .on_press(Message::ScrollSourceTabs(240.0))
+                            .style(move |_, s| ghost(p.on_window, s)),
+                    ]
+                    .spacing(4)
+                    .align_y(iced::Center)
+                    .into()
+                } else {
+                    tab_strip
+                };
+                let tab_bar = container(tab_content)
                     .padding([4, 8])
                     .width(Fill)
                     .style(move |_| surface(p.container, p.on_window, 16.0));
@@ -1856,7 +1882,11 @@ impl State {
             }))
             .spacing(6);
             body = body.push(
-                container(scrollable(script_pills).direction(scrollable::Direction::Horizontal(scrollable::Scrollbar::hidden()))).padding(iced::Padding {
+                container(scrollable(script_pills).width(Fill).direction(scrollable::Direction::Horizontal(
+                    scrollable::Scrollbar::new().width(6).scroller_width(6).spacing(4),
+                )))
+                .width(Fill)
+                .padding(iced::Padding {
                     top: 0.0,
                     right: 14.0,
                     bottom: 4.0,

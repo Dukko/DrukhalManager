@@ -333,6 +333,10 @@ fn patch_search_id() -> iced::widget::Id {
     iced::widget::Id::new("patch-search")
 }
 
+fn source_tabs_id() -> iced::widget::Id {
+    iced::widget::Id::new("conflicts-source-tabs")
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum PatchEntryId {
     Object(String, String, String),
@@ -967,6 +971,8 @@ pub enum Message {
     ToggleQueue,
     /// Switch active tab in Focused source viewer.
     SelectSourceTab(SourceTab),
+    /// Scroll the horizontal source tab strip by a pixel delta.
+    ScrollSourceTabs(f32),
     /// Apply the hunk at `shown_line` in read-only source pane `source_idx`.
     InlineHunkAction(usize, usize),
     /// Expand or collapse AI notes inside the draft review strip.
@@ -2415,6 +2421,9 @@ impl State {
                     self.last_pane = Some(n);
                 }
                 Task::none()
+            }
+            Message::ScrollSourceTabs(delta) => {
+                iced::widget::operation::scroll_by(source_tabs_id(), iced::widget::operation::AbsoluteOffset { x: delta, y: 0.0 })
             }
             Message::InlineHunkAction(n, shown_line) => {
                 let line = self.version_line(n, shown_line);
