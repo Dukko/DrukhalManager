@@ -77,10 +77,10 @@ pub struct Context {
     /// The events the game defines, as [`event_id`] gives them.
     #[serde(default)]
     events: HashSet<String>,
-    /// The game's inline scripts that define an event, by script path,
-    /// with the parameters that hold its id.
+    /// The game's `common/inline_scripts/` templates, by normalized script name,
+    /// so mod calls to vanilla inline scripts can be expanded during checks.
     #[serde(default)]
-    event_templates: HashMap<String, Vec<String>>,
+    inline_scripts: HashMap<String, String>,
 }
 
 impl Context {
@@ -315,7 +315,7 @@ fn walk_parsed(anchors: &HashMap<String, Ctx>, known: &Known, rel: &str, nodes: 
         let (Some(key), Some(kids)) = (node.key.as_deref(), &node.kids) else {
             continue;
         };
-        if key.starts_with('@') {
+        if key.starts_with('@') || key.eq_ignore_ascii_case("inline_script") {
             continue;
         }
         walk_nodes(anchors, known, kids, &anchor, ctx, f);
@@ -393,8 +393,9 @@ fn read_text(path: &Path) -> Option<String> {
     Some(String::from_utf8_lossy(&std::fs::read(path).ok()?).into_owned())
 }
 
-/// The top-level names the files in `folder` of `root` define.
-fn scripted_names(root: &Path, folder: &str, out: &mut HashSet<String>) {
+/// The top-level names the files in `folder` of `root` define, after expanding
+/// any `inline_script` blocks using VFS-resolved `inline_scripts`.
+fn scripted_names(root: &Path, folder: &str, inline_scripts: &HashMap<String, String>, out: &mut HashSet<String>) {
     let mut files = Vec::new();
     let dir = root.join("common").join(folder);
     if dir.is_dir() {
@@ -408,12 +409,19 @@ fn scripted_names(root: &Path, folder: &str, out: &mut HashSet<String>) {
         }
     }) {
         let Some(text) = read_text(&root.join(file)) else { continue };
-        let Ok(entries) = script::parse(&text) else { continue };
-        for entry in entries {
-            if let Entry::Assign { key, .. } = entry
+        let Ok(nodes) = script::parse_lines(&text) else { continue };
+        let expanded = if has_inline_script(&nodes) {
+            Some(expand_inline_scripts(&nodes, inline_scripts))
+        } else {
+            None
+        };
+        for node in expanded.as_deref().unwrap_or(&nodes) {
+            if let Some(key) = &node.key
                 && !key.starts_with('@')
+                && !key.eq_ignore_ascii_case("inline_script")
+                && !key.eq_ignore_ascii_case("namespace")
             {
-                out.insert(key);
+                out.insert(key.clone());
             }
         }
     }
@@ -751,9 +759,10 @@ pub fn known(docs: &Docs, roots: &[&Path]) -> Known {
         .filter(|n| ["any_", "count_"].iter().any(|p| n.starts_with(p)))
         .cloned()
         .collect();
+    let inline_scripts = collect_inline_scripts(roots, None);
     for root in roots {
-        scripted_names(root, "scripted_effects", &mut effects);
-        scripted_names(root, "scripted_triggers", &mut triggers);
+        scripted_names(root, "scripted_effects", &inline_scripts, &mut effects);
+        scripted_names(root, "scripted_triggers", &inline_scripts, &mut triggers);
     }
     let effects_lower = effects.iter().map(|n| n.to_lowercase()).collect();
     let triggers_lower = triggers.iter().map(|n| n.to_lowercase()).collect();
@@ -809,13 +818,18 @@ fn collect_keys(nodes: &[Node], out: &mut HashSet<String>) {
 
 /// Every key the game's script files use, in any block, except the names of
 /// top-level objects.
-fn vanilla_keys(game_dir: &Path, known: &Known) -> (HashSet<String>, HashSet<String>) {
+fn vanilla_keys(game_dir: &Path, known: &Known, inline_scripts: &HashMap<String, String>) -> (HashSet<String>, HashSet<String>) {
     let mut keys = HashSet::new();
     let mut used = HashSet::new();
     for file in &all_files(game_dir) {
         let Some(text) = read_text(&game_dir.join(file)) else { continue };
         let Ok(nodes) = script::parse_lines(&text) else { continue };
-        collect_used(known, file, &nodes, &mut used);
+        let expanded = if has_inline_script(&nodes) {
+            Some(expand_inline_scripts(&nodes, inline_scripts))
+        } else {
+            None
+        };
+        collect_used(known, file, expanded.as_deref().unwrap_or(&nodes), &mut used);
         for node in &nodes {
             if let Some(kids) = &node.kids {
                 collect_keys(kids, &mut keys);
@@ -859,8 +873,9 @@ pub fn learn(game_dir: &Path, docs: &Docs, version: &str) -> Context {
         }
         (tallies, allowed)
     };
-    let (seen, used) = vanilla_keys(game_dir, &known);
-    let (events, event_templates) = vanilla_events(game_dir);
+    let inline_scripts = collect_inline_scripts(&[game_dir], None);
+    let (seen, used) = vanilla_keys(game_dir, &known, &inline_scripts);
+    let events = vanilla_events(game_dir, &inline_scripts);
     // The traversal depends on the anchors, so they're learned in two passes.
     let (first, _) = pass(&HashMap::new(), false);
     let first = learn_anchors(&first);
@@ -879,7 +894,7 @@ pub fn learn(game_dir: &Path, docs: &Docs, version: &str) -> Context {
             seen,
             used,
             events,
-            event_templates,
+            inline_scripts,
         }
         .indexed();
     }
@@ -891,14 +906,14 @@ pub fn learn(game_dir: &Path, docs: &Docs, version: &str) -> Context {
         seen,
         used,
         events,
-        event_templates,
+        inline_scripts,
     }
     .indexed()
 }
 
 /// Part of the saved context's name. Bump whenever learn() or the Context
 /// layout changes, so a context learned by older rules isn't used.
-const CONTEXT_RULES: u32 = 4;
+const CONTEXT_RULES: u32 = 5;
 
 fn context_path(cache_dir: &Path, version: &str) -> PathBuf {
     let safe: String = version
@@ -1090,79 +1105,287 @@ fn inline_script_name(rel: &str) -> Option<String> {
     }
 }
 
-/// The parameters an inline script uses as an event's `id`, as in
-/// `id = $EVENT_ID$`.
-fn id_parameters(nodes: &[Node], out: &mut Vec<String>) {
-    for node in nodes {
-        if node.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("id"))
-            && let Some(param) = node.value.as_deref().and_then(|v| v.strip_prefix('$')?.strip_suffix('$'))
-            && !out.iter().any(|p| p == param)
-        {
-            out.push(param.to_owned());
+/// Maximum nesting depth when recursively expanding `inline_script` blocks.
+const MAX_INLINE_DEPTH: usize = 16;
+
+/// Normalizes a `script = ...` or `inline_script = ...` reference to the key
+/// used in the inline script VFS index (strips quotes, leading `/`, optional
+/// `.txt`, normalizes separators and OS case sensitivity).
+fn normalize_inline_script_name(raw: &str) -> String {
+    let trimmed = raw.trim().trim_matches('"').trim();
+    let norm = trimmed.replace('\\', "/");
+    let norm = norm.trim_start_matches('/');
+    let norm = if conflicts::PATHS_CASE_SENSITIVE {
+        norm.strip_prefix("common/inline_scripts/").unwrap_or(norm)
+    } else if norm.len() >= "common/inline_scripts/".len() && norm[.."common/inline_scripts/".len()].eq_ignore_ascii_case("common/inline_scripts/") {
+        &norm["common/inline_scripts/".len()..]
+    } else {
+        norm
+    };
+    let stripped = if conflicts::PATHS_CASE_SENSITIVE {
+        norm.strip_suffix(".txt").unwrap_or(norm)
+    } else {
+        norm.strip_suffix(".txt").or_else(|| norm.strip_suffix(".TXT")).unwrap_or(norm)
+    };
+    conflicts::vfs_path_key(stripped)
+}
+
+/// Indexes `common/inline_scripts/*.txt` across `roots` in VFS load order
+/// (later roots override earlier roots and `base`).
+fn collect_inline_scripts(roots: &[&Path], base: Option<&HashMap<String, String>>) -> HashMap<String, String> {
+    let mut map = base.cloned().unwrap_or_default();
+    for root in roots {
+        let dir = root.join("common").join("inline_scripts");
+        if !dir.is_dir() {
+            continue;
         }
-        if let Some(kids) = &node.kids {
-            id_parameters(kids, out);
+        let mut files = Vec::new();
+        let _ = conflicts::walk(root, &dir, &mut files);
+        files.sort();
+        for file in files {
+            let is_txt = if conflicts::PATHS_CASE_SENSITIVE {
+                file.ends_with(".txt")
+            } else {
+                file.to_lowercase().ends_with(".txt")
+            };
+            if !is_txt {
+                continue;
+            }
+            if let Some(name) = inline_script_name(&file)
+                && let Some(text) = read_text(&root.join(&file))
+            {
+                map.insert(name, text);
+            }
+        }
+    }
+    map
+}
+
+fn has_inline_script(nodes: &[Node]) -> bool {
+    nodes
+        .iter()
+        .any(|n| n.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("inline_script")) || n.kids.as_deref().is_some_and(has_inline_script))
+}
+
+fn format_scalar_for_block(value: &str) -> String {
+    let needs_quotes = value.is_empty()
+        || value
+            .chars()
+            .any(|c| c.is_whitespace() || matches!(c, '{' | '}' | '=' | '<' | '>' | '!' | '?' | '#' | '"'));
+    if needs_quotes {
+        let escaped = value.replace('\\', "\\\\").replace('"', "\\\"");
+        format!("\"{escaped}\"")
+    } else {
+        value.to_owned()
+    }
+}
+
+fn render_node_block(kids: &[Node]) -> String {
+    let mut out = String::from("{ ");
+    for kid in kids {
+        match (&kid.key, &kid.value, &kid.kids) {
+            (Some(k), Some(v), None) => {
+                out.push_str(k);
+                out.push_str(" = ");
+                out.push_str(&format_scalar_for_block(v));
+                out.push(' ');
+            }
+            (Some(k), None, Some(sub)) => {
+                out.push_str(k);
+                out.push_str(" = ");
+                out.push_str(&render_node_block(sub));
+                out.push(' ');
+            }
+            (None, Some(v), None) => {
+                out.push_str(&format_scalar_for_block(v));
+                out.push(' ');
+            }
+            (None, None, Some(sub)) => {
+                out.push_str(&render_node_block(sub));
+                out.push(' ');
+            }
+            _ => {}
+        }
+    }
+    out.push('}');
+    out
+}
+
+/// Extracts `(normalized_script_name, params)` from an `inline_script` node.
+/// Supports both shorthand (`inline_script = path/to/script`) and block
+/// (`inline_script = { script = path/to/script PARAM = val ... }`) forms.
+fn parse_inline_call(node: &Node) -> Option<(String, HashMap<String, String>)> {
+    if let Some(raw) = node.value.as_deref()
+        && node.kids.is_none()
+    {
+        let name = normalize_inline_script_name(raw);
+        return (!name.is_empty()).then_some((name, HashMap::new()));
+    }
+    let kids = node.kids.as_deref()?;
+    let mut script = None;
+    let mut params = HashMap::new();
+    for kid in kids {
+        let Some(k) = kid.key.as_deref() else { continue };
+        if k.eq_ignore_ascii_case("script") {
+            if let Some(v) = kid.value.as_deref() {
+                let name = normalize_inline_script_name(v);
+                if !name.is_empty() {
+                    script = Some(name);
+                }
+            }
+        } else if let Some(v) = kid.value.as_deref() {
+            // `script::parse_lines` already strips outer quotes from quoted string values.
+            params.insert(k.to_owned(), v.to_owned());
+        } else if let Some(sub) = &kid.kids {
+            params.insert(k.to_owned(), render_node_block(sub));
+        }
+    }
+    Some((script?, params))
+}
+
+/// Single-pass `$PARAM$` substitution across an inline script template body.
+/// Skips `#` comments outside quoted strings and preserves unmatched `$...$`
+/// tokens untouched.
+fn substitute_inline_params(template: &str, params: &HashMap<String, String>) -> String {
+    if params.is_empty() || !template.contains('$') {
+        return template.to_owned();
+    }
+    let bytes = template.as_bytes();
+    let mut out = String::with_capacity(template.len());
+    let mut i = 0;
+    let mut in_quote = false;
+    let mut in_comment = false;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if in_comment {
+            let start = i;
+            while i < bytes.len() && bytes[i] != b'\n' {
+                i += 1;
+            }
+            out.push_str(&template[start..i]);
+            in_comment = false;
+            continue;
+        }
+        if b == b'\\' && in_quote && i + 1 < bytes.len() {
+            let ch_len = template[i + 1..].chars().next().map_or(1, char::len_utf8);
+            out.push_str(&template[i..i + 1 + ch_len]);
+            i += 1 + ch_len;
+            continue;
+        }
+        if b == b'"' {
+            in_quote = !in_quote;
+            out.push('"');
+            i += 1;
+            continue;
+        }
+        if b == b'#' && !in_quote {
+            in_comment = true;
+            out.push('#');
+            i += 1;
+            continue;
+        }
+        if b == b'$' {
+            let start = i + 1;
+            if let Some(rel_end) = bytes[start..].iter().position(|&c| c == b'$' || c == b'\n' || c == b'\r') {
+                let end = start + rel_end;
+                if bytes[end] == b'$' && end > start {
+                    let token = &template[start..end];
+                    if let Some(replacement) = params.get(token) {
+                        out.push_str(replacement);
+                        i = end + 1;
+                        continue;
+                    }
+                }
+            }
+        }
+        let ch_len = template[i..].chars().next().map_or(1, char::len_utf8);
+        out.push_str(&template[i..i + ch_len]);
+        i += ch_len;
+    }
+    out
+}
+
+fn set_node_line(nodes: &mut [Node], line: usize) {
+    for node in nodes {
+        node.line = line;
+        if let Some(kids) = &mut node.kids {
+            set_node_line(kids, line);
         }
     }
 }
 
-/// An inline script used at the top of an events file: its path and the
-/// parameters it's given, keeping exact parameter casing.
-type InlineUse = (String, HashMap<String, String>);
+/// Expands `inline_script` statements anywhere in `nodes` using `scripts`,
+/// splicing the re-parsed AST nodes in place with caller line numbers preserved.
+/// Protects against cycles and excessive nesting (`MAX_INLINE_DEPTH`), leaving
+/// missing or unparseable scripts unexpanded without failing.
+fn expand_inline_scripts(nodes: &[Node], scripts: &HashMap<String, String>) -> Vec<Node> {
+    if scripts.is_empty() || !has_inline_script(nodes) {
+        return nodes.to_vec();
+    }
+    let mut stack = Vec::new();
+    expand_nodes(nodes, scripts, 0, &mut stack)
+}
 
-/// The events an events file defines: each top-level block's `id`. Top-level
-/// inline scripts may define events too; they're returned for resolving
-/// once every template is known.
-fn event_definitions(rel: &str, nodes: &[Node], ids: &mut HashSet<String>, inline: &mut Vec<InlineUse>) {
+fn expand_nodes(nodes: &[Node], scripts: &HashMap<String, String>, depth: usize, stack: &mut Vec<String>) -> Vec<Node> {
+    let mut out = Vec::with_capacity(nodes.len());
+    for node in nodes {
+        if node.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("inline_script"))
+            && depth < MAX_INLINE_DEPTH
+            && let Some((script_name, params)) = parse_inline_call(node)
+            && !stack.iter().any(|active| active == &script_name)
+            && let Some(template) = scripts.get(&script_name)
+        {
+            let substituted = substitute_inline_params(template, &params);
+            if let Ok(mut parsed) = script::parse_lines(&substituted) {
+                set_node_line(&mut parsed, node.line);
+                stack.push(script_name);
+                let expanded = expand_nodes(&parsed, scripts, depth + 1, stack);
+                stack.pop();
+                out.extend(expanded);
+                continue;
+            }
+        }
+        let mut cloned = node.clone();
+        if let Some(kids) = &node.kids {
+            cloned.kids = Some(expand_nodes(kids, scripts, depth, stack));
+        }
+        out.push(cloned);
+    }
+    out
+}
+
+/// The events an events file defines: each top-level block's `id` (after
+/// `inline_script` expansion), inheriting the file's `namespace` when needed.
+fn event_definitions(rel: &str, nodes: &[Node], ids: &mut HashSet<String>) {
     if !is_events_file(rel) {
         return;
     }
+    let mut current_namespace: Option<&str> = None;
     for node in nodes {
-        let (Some(key), Some(kids)) = (node.key.as_deref(), &node.kids) else {
+        let Some(key) = node.key.as_deref() else { continue };
+        if key.eq_ignore_ascii_case("namespace") {
+            if let Some(ns) = node.value.as_deref().map(str::trim).filter(|s| !s.is_empty() && !s.contains(['$', '@'])) {
+                current_namespace = Some(ns);
+            }
             continue;
-        };
+        }
+        let Some(kids) = &node.kids else { continue };
         if key.eq_ignore_ascii_case("inline_script") {
-            let mut script = None;
-            let mut params = HashMap::new();
-            for kid in kids {
-                let (Some(k), Some(v)) = (kid.key.as_deref(), kid.value.as_deref()) else {
-                    continue;
-                };
-                if k.eq_ignore_ascii_case("script") {
-                    let norm = v.replace('\\', "/");
-                    let trimmed = norm.trim_start_matches('/');
-                    let stripped = if conflicts::PATHS_CASE_SENSITIVE {
-                        trimmed.strip_suffix(".txt").unwrap_or(trimmed)
-                    } else {
-                        trimmed.strip_suffix(".txt").or_else(|| trimmed.strip_suffix(".TXT")).unwrap_or(trimmed)
-                    };
-                    script = Some(conflicts::vfs_path_key(stripped));
-                } else {
-                    params.insert(k.to_owned(), v.to_owned());
-                }
-            }
-            if let Some(script) = script {
-                inline.push((script, params));
-            }
             continue;
         }
         let id = kids
             .iter()
             .find(|k| k.key.as_deref().is_some_and(|k| k.eq_ignore_ascii_case("id")))
             .and_then(|k| k.value.as_deref());
-        if let Some(id) = id.and_then(event_id) {
-            ids.insert(id);
-        }
-    }
-}
-
-/// The ids the inline scripts in `inline` define, given each template's id
-/// parameters.
-fn resolve_inline(inline: &[InlineUse], templates: &HashMap<String, Vec<String>>, ids: &mut HashSet<String>) {
-    for (script, params) in inline {
-        for param in templates.get(script).into_iter().flatten() {
-            if let Some(id) = params.get(param).and_then(|v| event_id(v)) {
-                ids.insert(id);
+        if let Some(raw_id) = id {
+            if let Some(resolved) = event_id(raw_id) {
+                ids.insert(resolved);
+            } else if let Some(ns) = current_namespace {
+                let trimmed = raw_id.trim();
+                if !trimmed.is_empty() && !trimmed.contains(['$', '@', '.']) && trimmed.chars().all(|c| c.is_ascii_digit()) {
+                    let num = trimmed.parse::<u64>().map(|n| n.to_string()).unwrap_or_else(|_| trimmed.to_owned());
+                    ids.insert(format!("{ns}.{num}"));
+                }
             }
         }
     }
@@ -1204,26 +1427,24 @@ pub fn fired_events(rel: &str, text: &str) -> Vec<String> {
     out.into_iter().map(|(_, id)| id).collect()
 }
 
-/// The events the base game defines, and its inline scripts that define
-/// events with the parameters holding their ids.
-fn vanilla_events(game_dir: &Path) -> (HashSet<String>, HashMap<String, Vec<String>>) {
+/// The events the base game defines, after expanding top-level `inline_script`
+/// calls in `events/`.
+fn vanilla_events(game_dir: &Path, inline_scripts: &HashMap<String, String>) -> HashSet<String> {
     let mut ids = HashSet::new();
-    let mut inline = Vec::new();
-    let mut templates = HashMap::new();
     for file in &all_files(game_dir) {
+        if !is_events_file(file) {
+            continue;
+        }
         let Some(text) = read_text(&game_dir.join(file)) else { continue };
         let Ok(nodes) = script::parse_lines(&text) else { continue };
-        event_definitions(file, &nodes, &mut ids, &mut inline);
-        if let Some(name) = inline_script_name(file) {
-            let mut params = Vec::new();
-            id_parameters(&nodes, &mut params);
-            if !params.is_empty() {
-                templates.insert(name, params);
-            }
-        }
+        let expanded = if has_inline_script(&nodes) {
+            Some(expand_inline_scripts(&nodes, inline_scripts))
+        } else {
+            None
+        };
+        event_definitions(file, expanded.as_deref().unwrap_or(&nodes), &mut ids);
     }
-    resolve_inline(&inline, &templates, &mut ids);
-    (ids, templates)
+    ids
 }
 
 /// A file's top-level entries with their spans, parsed on the first lookup
@@ -1374,35 +1595,41 @@ struct Checked {
     bom: bool,
     used: HashSet<String>,
     events: HashSet<String>,
-    inline: Vec<InlineUse>,
-    /// An inline script's event id parameters, by script name.
-    template: Option<(String, Vec<String>)>,
     fires: Vec<(usize, String)>,
     found: Vec<Finding>,
 }
 
 /// Parses a file once, for the check and for what it calls. `None` when it
 /// can't be read or parsed.
-fn check_file(context: &Context, known: &Known, report: &Report, position: usize, root: &Path, file: &str) -> Option<Checked> {
+fn check_file(
+    context: &Context,
+    known: &Known,
+    inline_scripts: &HashMap<String, String>,
+    report: &Report,
+    position: usize,
+    root: &Path,
+    file: &str,
+) -> Option<Checked> {
     let bytes = std::fs::read(root.join(file)).ok()?;
     let bom = bytes.starts_with(&BOM);
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let Ok(nodes) = script::parse_lines(&text) else {
         return bom.then(|| Checked { bom, ..Checked::default() });
     };
+    let expanded = if has_inline_script(&nodes) {
+        Some(expand_inline_scripts(&nodes, inline_scripts))
+    } else {
+        None
+    };
+    let indexed = expanded.as_deref().unwrap_or(&nodes);
     let mut used = HashSet::new();
-    collect_used(known, file, &nodes, &mut used);
+    collect_used(known, file, indexed, &mut used);
     let mut events = HashSet::new();
-    let mut inline = Vec::new();
-    event_definitions(file, &nodes, &mut events, &mut inline);
-    // A mod's copy replaces the game's, even without an event.
-    let template = inline_script_name(file).map(|name| {
-        let mut params = Vec::new();
-        id_parameters(&nodes, &mut params);
-        (name, params)
-    });
+    event_definitions(file, indexed, &mut events);
     let mut fires = Vec::new();
-    event_references(file, &nodes, &mut fires);
+    event_references(file, indexed, &mut fires);
+    fires.sort();
+    fires.dedup();
     let mut found = Vec::new();
     let mut objects = Objects::default();
     for (line, name, ctx, problem, call) in check_shaped(context, known, file, &nodes) {
@@ -1426,8 +1653,6 @@ fn check_file(context: &Context, known: &Known, report: &Report, position: usize
         bom,
         used,
         events,
-        inline,
-        template,
         fires,
         found,
     })
@@ -1480,8 +1705,12 @@ pub fn check_mods(
                 .map(|file| (position, root.as_path(), file.as_str())),
         );
     }
-    // Files are checked on several threads and merged in the order of `work`,
-    // so a later mod's inline script still replaces an earlier one's.
+    let mut vfs_roots: Vec<&Path> = roots.iter().filter_map(|r| r.as_deref()).collect();
+    if let Some(patch) = patch {
+        vfs_roots.push(patch);
+    }
+    let inline_scripts = collect_inline_scripts(&vfs_roots, Some(&context.inline_scripts));
+    // Files are checked on several threads and merged in the order of `work`.
     let next = AtomicUsize::new(0);
     let threads = std::thread::available_parallelism().map_or(1, |n| n.get()).min(work.len()).max(1);
     let mut checked: Vec<(usize, Checked)> = std::thread::scope(|scope| {
@@ -1492,7 +1721,7 @@ pub fn check_mods(
                     loop {
                         let index = next.fetch_add(1, Ordering::Relaxed);
                         let Some(&(position, root, file)) = work.get(index) else { break };
-                        if let Some(result) = check_file(context, known, report, position, root, file) {
+                        if let Some(result) = check_file(context, known, &inline_scripts, report, position, root, file) {
                             done.push((index, result));
                         }
                     }
@@ -1509,8 +1738,6 @@ pub fn check_mods(
     let mut found = Vec::new();
     let mut used = context.used.clone();
     let mut events = context.events.clone();
-    let mut inline = Vec::new();
-    let mut templates = context.event_templates.clone();
     // The events each file fires: (position, file, line, id). Most exist,
     // so the object each is in is only looked up for those that don't.
     let mut fired: Vec<(usize, String, usize, String)> = Vec::new();
@@ -1518,8 +1745,6 @@ pub fn check_mods(
         let (position, _, file) = work[index];
         used.extend(result.used);
         events.extend(result.events);
-        inline.extend(result.inline);
-        templates.extend(result.template);
         fired.extend(result.fires.into_iter().map(|(line, id)| (position, file.to_owned(), line, id)));
         found.extend(result.found);
         if result.bom
@@ -1563,7 +1788,6 @@ pub fn check_mods(
     }
     // Events nothing defines. A namespace nothing has belongs to a mod
     // that isn't installed, often on purpose for compatibility.
-    resolve_inline(&inline, &templates, &mut events);
     let mut by_namespace: HashMap<&str, Vec<&str>> = HashMap::new();
     let mut events_lower: HashMap<String, Vec<&str>> = HashMap::new();
     for id in &events {
@@ -1867,22 +2091,22 @@ mod tests {
     fn finds_events_fired_and_defined() {
         let events = "namespace = a\ncarrier_event = { id = a.1 immediate = { country_event = { id = a.2 days = 5 } planet_event = { id = $P$ } } }\ncountry_event = { id = \"a.03\" }\ninline_script = { script = events/maker EVENT_ID = a.7 OTHER = x }";
         let nodes = script::parse_lines(events).unwrap();
-        let (mut ids, mut inline) = (HashSet::new(), Vec::new());
-        event_definitions("events/a.txt", &nodes, &mut ids, &mut inline);
+        let scripts = HashMap::from([(
+            "events/maker".to_owned(),
+            "country_event = { id = $EVENT_ID$ trigger = { has_flag = $OTHER$ } }".to_owned(),
+        )]);
+        let expanded = expand_inline_scripts(&nodes, &scripts);
+        let mut ids = HashSet::new();
+        event_definitions("events/a.txt", &expanded, &mut ids);
         let mut sorted: Vec<_> = ids.iter().cloned().collect();
         sorted.sort();
-        assert_eq!(sorted, ["a.1", "a.3"]);
-        let template = script::parse_lines("country_event = { id = $EVENT_ID$ trigger = { has_flag = $OTHER$ } }").unwrap();
-        let mut params = Vec::new();
-        id_parameters(&template, &mut params);
-        assert_eq!(params, ["EVENT_ID"]);
-        resolve_inline(&inline, &HashMap::from([("events/maker".to_owned(), params.clone())]), &mut ids);
-        assert!(ids.contains("a.7"));
+        assert_eq!(sorted, ["a.1", "a.3", "a.7"]);
 
         // Mismatched macro parameter casing (`event_id` vs `$EVENT_ID$`) does not resolve.
+        let wrong_case = script::parse_lines("inline_script = { script = events/maker event_id = a.9 OTHER = x }").unwrap();
+        let expanded_bad_case = expand_inline_scripts(&wrong_case, &scripts);
         let mut ids_bad_case = HashSet::new();
-        let wrong_param = vec![("events/maker".to_owned(), HashMap::from([("event_id".to_owned(), "a.9".to_owned())]))];
-        resolve_inline(&wrong_param, &HashMap::from([("events/maker".to_owned(), params)]), &mut ids_bad_case);
+        event_definitions("events/a.txt", &expanded_bad_case, &mut ids_bad_case);
         assert!(!ids_bad_case.contains("a.9"));
 
         let expected_inline_name = if conflicts::PATHS_CASE_SENSITIVE { "Events/Maker" } else { "events/maker" };
@@ -2226,7 +2450,7 @@ mod tests {
             seen: HashSet::new(),
             used: HashSet::new(),
             events: HashSet::new(),
-            event_templates: HashMap::new(),
+            inline_scripts: HashMap::new(),
         };
         let known = Known {
             effects: HashSet::new(),
@@ -2479,9 +2703,9 @@ mod tests {
             );
         }
         println!(
-            "{} game events, {} game inline scripts define events; the game fires {} it doesn't define: {dead:?}",
+            "{} game events, {} game inline scripts; the game fires {} it doesn't define: {dead:?}",
             context.events.len(),
-            context.event_templates.len(),
+            context.inline_scripts.len(),
             dead.len()
         );
 
@@ -2725,5 +2949,126 @@ mzilli_star_crisis_heat_planets = {
         assert_eq!(cap, [("mymod_do_thing", vec![]), ("borigins.1", vec!["Borigins.1".to_owned()]),]);
         let _ = std::fs::remove_dir_all(game);
         let _ = std::fs::remove_dir_all(mod_root);
+    }
+
+    #[test]
+    fn expands_top_level_inline_script_parade_events_and_flags_missing() {
+        let game = game("inline-parade");
+        let docs = docs();
+        let context = learn(&game, &docs, "4.0");
+        let mod_root = temp("inline-parade-mod");
+
+        let mut events_txt = String::from("namespace = mem_levithan_parade\nnamespace = emex_civic\ncountry_event = { id = emex_civic.1 }\n");
+        let mut situations_txt = String::from("mem_leviathan_celebration_opportunity = {\n\tstage_1 = {\n\t\ton_first_enter = {\n");
+        for id in 1045..=1070 {
+            events_txt.push_str(&format!(
+                "inline_script = {{ script = mem_inline/parade_events ID = {id} LABEL = \"parade {id}\" }}\n"
+            ));
+            situations_txt.push_str(&format!("\t\t\tsituation_event = {{ id = mem_levithan_parade.{id} }}\n"));
+        }
+        // Genuinely undefined event in an existing namespace must still be flagged.
+        situations_txt.push_str("\t\t\tcountry_event = { id = emex_civic.8 }\n\t\t}\n\t}\n}\n");
+
+        write(
+            &mod_root,
+            &[
+                (
+                    "common/inline_scripts/mem_inline/parade_events.txt",
+                    "situation_event = {\n\tid = mem_levithan_parade.$ID$\n\ttitle = \"$LABEL$\"\n\timmediate = { set_flag = parade_$ID$ }\n}\n",
+                ),
+                ("events/mem_events.txt", &events_txt),
+                ("common/situations/mem_situations.txt", &situations_txt),
+            ],
+        );
+
+        let known = known(&docs, &[&game, &mod_root]);
+        let found = check_mods(&context, &known, &[Some(mod_root.clone())], &Report::default(), None, &HashMap::new());
+        let missing_events: Vec<&str> = found.iter().filter(|f| f.problem == Problem::NoEvent).map(|f| f.name.as_str()).collect();
+        assert_eq!(
+            missing_events,
+            vec!["emex_civic.8"],
+            "parade events 1045..=1070 must resolve cleanly while genuinely missing emex_civic.8 is flagged"
+        );
+
+        let _ = std::fs::remove_dir_all(game);
+        let _ = std::fs::remove_dir_all(mod_root);
+    }
+
+    #[test]
+    fn expands_shorthand_nested_block_params_namespace_and_vfs_override() {
+        let game = game("inline-nested");
+        write(&game, &[("common/inline_scripts/shared/maker.txt", "country_event = { id = overridden.1 }\n")]);
+        let docs = docs();
+        let context = learn(&game, &docs, "4.0");
+
+        let mod_a = temp("inline-nested-a");
+        write(
+            &mod_a,
+            &[
+                (
+                    "common/inline_scripts/shared/maker.txt",
+                    "inline_script = { script = \"shared/inner.txt\" EVENT_NUM = $NUM$ EXTRA = $BODY$ }\n",
+                ),
+                (
+                    "common/inline_scripts/shared/inner.txt",
+                    "country_event = { id = $EVENT_NUM$ immediate = $EXTRA$ }\n",
+                ),
+                ("common/inline_scripts/shared/shorthand_event.txt", "country_event = { id = nested_ns.99 }\n"),
+                ("common/inline_scripts/shared/fx_gen.txt", "generated_scripted_$NAME$ = { set_flag = $NAME$ }\n"),
+                ("common/scripted_effects/gen.txt", "inline_script = { script = shared/fx_gen NAME = alpha }\n"),
+                (
+                    "events/nested.txt",
+                    "namespace = nested_ns\ninline_script = shared/shorthand_event\ninline_script = { script = shared/maker NUM = 42 BODY = { generated_scripted_alpha = yes } }\ncountry_event = { id = nested_ns.1 immediate = { country_event = { id = nested_ns.42 } country_event = { id = nested_ns.99 } generated_scripted_alpha = yes } }\n",
+                ),
+            ],
+        );
+
+        // Verify caller line number is retained on spliced nodes.
+        let scripts = collect_inline_scripts(&[&game, &mod_a], None);
+        let raw_nodes = script::parse_lines("namespace = nested_ns\n\ninline_script = { script = shared/maker NUM = 42 BODY = { set_flag = ok } }\n").unwrap();
+        let expanded = expand_inline_scripts(&raw_nodes, &scripts);
+        let spliced = expanded.iter().find(|n| n.key.as_deref() == Some("country_event")).unwrap();
+        assert_eq!(spliced.line, 3, "spliced nodes must retain caller line number");
+
+        let known = known(&docs, &[&game, &mod_a]);
+        assert!(known.effects.contains("generated_scripted_alpha"));
+
+        let found = check_mods(&context, &known, &[Some(mod_a.clone())], &Report::default(), None, &HashMap::new());
+        assert!(
+            found.is_empty(),
+            "nested, shorthand, block-param, namespace-inherited, and scripted_effect inline expansions should have zero findings: {found:?}"
+        );
+
+        let _ = std::fs::remove_dir_all(game);
+        let _ = std::fs::remove_dir_all(mod_a);
+    }
+
+    #[test]
+    fn inline_script_cycle_max_depth_and_missing_do_not_crash() {
+        let mut scripts = HashMap::new();
+        scripts.insert("cycle/a".to_owned(), "inline_script = cycle/b\ncountry_event = { id = cyc.1 }".to_owned());
+        scripts.insert("cycle/b".to_owned(), "inline_script = cycle/a\ncountry_event = { id = cyc.2 }".to_owned());
+        for i in 0..25 {
+            scripts.insert(format!("deep/s{i}"), format!("inline_script = deep/s{}", i + 1));
+        }
+        scripts.insert("deep/s25".to_owned(), "country_event = { id = deep.99 }".to_owned());
+
+        let nodes = script::parse_lines("inline_script = cycle/a\ninline_script = deep/s0\ninline_script = missing/does_not_exist\n").unwrap();
+        let expanded = expand_inline_scripts(&nodes, &scripts);
+
+        let mut ids = HashSet::new();
+        event_definitions("events/test.txt", &expanded, &mut ids);
+        assert!(ids.contains("cyc.1"));
+        assert!(ids.contains("cyc.2"));
+        assert!(
+            !ids.contains("deep.99"),
+            "chain deeper than MAX_INLINE_DEPTH must stop before expanding depth 25"
+        );
+        assert!(
+            expanded
+                .iter()
+                .any(|n| n.key.as_deref() == Some("inline_script") && n.value.as_deref() == Some("missing/does_not_exist")),
+            "missing inline_script must remain unexpanded without crashing"
+        );
     }
 }
