@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 5.0.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-20 14:06+0000\n"
+"POT-Creation-Date: 2026-12-20 14:18+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2855,7 +2855,7 @@ msgstr ""
 msgid "Keep the existing merge as is and mark it up to date"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Ignore"
 msgstr ""
 
@@ -3569,7 +3569,7 @@ msgstr[1] ""
 msgid "Ignore…"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Show again"
 msgstr ""
 
@@ -7931,19 +7931,31 @@ msgid "Search mods, objects and files"
 msgstr ""
 
 #: src/script_check_view.rs
+msgid "Prev"
+msgstr ""
+
+#: src/script_check_view.rs src/script_check_view.rs
+msgid "Back"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "This name looks like a call to something from another mod that isn't enabled."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Stellaris uses this key in another kind of block, so this check is less certain."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "The mod's file couldn't be read."
+msgstr ""
+
+#: src/script_check_view.rs
 msgid "Pick an object on the left"
 msgstr ""
 
 #: src/script_check_view.rs
 msgid "Each row lists the problems in one object or file. Fixing one saves your corrected copy to the merged patch."
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Prev"
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Back"
 msgstr ""
 
 #: src/script_check_view.rs
@@ -7974,6 +7986,10 @@ msgstr ""
 
 #: src/script_check_view.rs
 msgid "Fixed copy"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Nothing in the game or your enabled mods calls this object, so these problems shouldn't run in game."
 msgstr ""
 
 #: src/script_check_view.rs

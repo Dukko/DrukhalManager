@@ -150,6 +150,16 @@ pub enum Tab {
     Impact,
 }
 
+/// An item opened from the Script Check sidebar.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    Object(usize, usize),
+    Dead(usize, usize),
+    Loose(usize, usize),
+    Elsewhere(usize, usize),
+    Less(usize, usize),
+}
+
 pub struct State {
     tab: Tab,
     last_analysis: Option<Arc<Analysis>>,
@@ -164,8 +174,8 @@ pub struct State {
     data: Option<Arc<Data>>,
     loading: bool,
     search: String,
-    /// The open object: its mod group and its place in that group's list.
-    open: Option<(usize, usize)>,
+    /// The open item in the sidebar.
+    open: Option<Target>,
     /// The open object's mod copy, read when it was opened.
     mod_text: Option<String>,
     /// Read-only buffer for the open object's mod copy.
@@ -179,7 +189,7 @@ pub struct State {
     review: Option<Review>,
     /// The object whose fix is running, so a slow result doesn't land on
     /// another object opened meanwhile.
-    fixing: Option<(usize, usize)>,
+    fixing: Option<Target>,
     fix_run: u64,
     ai_thinking: AiThinking,
     /// The token the running fix listens to, for the Stop button.
@@ -245,7 +255,7 @@ struct ReportSheet {
 pub enum Message {
     Loaded(Result<Arc<Data>, String>),
     Search(String),
-    Open(usize, usize),
+    Open(Target),
     StepObject(isize),
     StepFinding(isize),
     JumpFinding(usize),
@@ -476,15 +486,15 @@ impl State {
                 self.search = query;
                 Task::none()
             }
-            Message::Open(group, object) => {
-                self.open_target(group, object);
+            Message::Open(target) => {
+                self.open_target(target);
                 Task::none()
             }
             Message::StepObject(by) => {
-                let visible = self.visible_objects(library);
+                let visible = self.visible_targets(library);
                 let current = self.open.and_then(|open| visible.iter().position(|&item| item == open));
-                if let Some((group, object)) = step_change(current, visible.len(), by).and_then(|idx| visible.get(idx).copied()) {
-                    self.open_target(group, object);
+                if let Some(target) = step_change(current, visible.len(), by).and_then(|idx| visible.get(idx).copied()) {
+                    self.open_target(target);
                 }
                 Task::none()
             }
@@ -850,13 +860,40 @@ impl State {
 
     fn open_object(&self) -> Option<(&Data, &ModGroup, &ObjectGroup)> {
         let data = self.data.as_deref()?;
-        let (group, object) = self.open?;
-        let group = data.groups.get(group)?;
-        Some((data, group, group.objects.get(object)?))
+        match self.open? {
+            Target::Object(group, object) => {
+                let group = data.groups.get(group)?;
+                Some((data, group, group.objects.get(object)?))
+            }
+            Target::Dead(group, object) => {
+                let group = data.groups.get(group)?;
+                Some((data, group, group.dead.get(object)?))
+            }
+            _ => None,
+        }
     }
 
-    fn open_target(&mut self, group: usize, object: usize) {
-        self.open = Some((group, object));
+    fn open_finding(&self) -> Option<(&Data, &ModGroup, &Finding)> {
+        let data = self.data.as_deref()?;
+        match self.open? {
+            Target::Loose(group, idx) => {
+                let group = data.groups.get(group)?;
+                Some((data, group, group.loose.get(idx)?))
+            }
+            Target::Elsewhere(group, idx) => {
+                let group = data.groups.get(group)?;
+                Some((data, group, group.elsewhere.get(idx)?))
+            }
+            Target::Less(group, idx) => {
+                let group = data.groups.get(group)?;
+                Some((data, group, group.less.get(idx)?))
+            }
+            _ => None,
+        }
+    }
+
+    fn open_target(&mut self, target: Target) {
+        self.open = Some(target);
         self.mod_text = None;
         self.mod_pane = None;
         self.finding_lines.clear();
@@ -875,6 +912,21 @@ impl State {
             self.finding_line_for = line_map;
             self.finding_lines = lines;
             if !self.finding_lines.is_empty() {
+                self.focus_finding(0);
+            }
+        } else if let Some((data, _group, finding)) = self.open_finding()
+            && let Some(root) = data.roots.get(finding.mod_position).and_then(Option::as_deref)
+            && let Ok(bytes) = std::fs::read(root.join(&finding.file))
+        {
+            let text = String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}').to_owned();
+            let pane = code_editor::Content::with_text(&text);
+            let line_count = pane.line_count();
+            let line = finding.line.saturating_sub(1);
+            self.mod_pane = Some(pane);
+            self.mod_text = Some(text);
+            if line < line_count {
+                self.finding_line_for = vec![Some(line)];
+                self.finding_lines = vec![line];
                 self.focus_finding(0);
             }
         }
@@ -898,7 +950,7 @@ impl State {
         }
     }
 
-    fn visible_objects(&self, library: &Library) -> Vec<(usize, usize)> {
+    fn visible_targets(&self, library: &Library) -> Vec<Target> {
         let Some(data) = &self.data else {
             return Vec::new();
         };
@@ -914,21 +966,69 @@ impl State {
             if is_ignored(library, &mod_ignore_key(mod_id)) && !self.show_ignored {
                 continue;
             }
-            if !matches(mod_name)
+            let mod_matches = matches(mod_name);
+            if !mod_matches
                 && !group.objects.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file))
                 && !group.boms.iter().any(|f| matches(&f.file))
+                && !group.loose.iter().any(|f| matches(&f.file) || matches(&f.name))
+                && !group.dead.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file))
+                && !group.elsewhere.iter().any(|f| matches(&f.file) || matches(&f.name))
+                && !group.less.iter().any(|f| matches(&f.file) || matches(&f.name))
             {
                 continue;
             }
             for (oi, object) in group.objects.iter().enumerate() {
-                if !(matches(&object.key) || matches(&object.category) || matches(&object.file)) {
+                if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
                     continue;
                 }
                 let key = object_ignore_key(mod_id, &object.category, &object.key);
                 if is_ignored(library, &key) && !self.show_ignored {
                     continue;
                 }
-                out.push((gi, oi));
+                out.push(Target::Object(gi, oi));
+            }
+            for (li, f) in group.loose.iter().enumerate() {
+                if !(mod_matches || matches(&f.file) || matches(&f.name)) {
+                    continue;
+                }
+                if is_ignored(library, &finding_ignore_key(mod_id, f)) && !self.show_ignored {
+                    continue;
+                }
+                out.push(Target::Loose(gi, li));
+            }
+            if self.show_dead {
+                for (di, object) in group.dead.iter().enumerate() {
+                    if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
+                        continue;
+                    }
+                    let key = object_ignore_key(mod_id, &object.category, &object.key);
+                    if is_ignored(library, &key) && !self.show_ignored {
+                        continue;
+                    }
+                    out.push(Target::Dead(gi, di));
+                }
+            }
+            if self.show_elsewhere {
+                for (ei, f) in group.elsewhere.iter().enumerate() {
+                    if !(mod_matches || matches(&f.file) || matches(&f.name)) {
+                        continue;
+                    }
+                    if is_ignored(library, &finding_ignore_key(mod_id, f)) && !self.show_ignored {
+                        continue;
+                    }
+                    out.push(Target::Elsewhere(gi, ei));
+                }
+            }
+            if self.show_less {
+                for (si, f) in group.less.iter().enumerate() {
+                    if !(mod_matches || matches(&f.file) || matches(&f.name)) {
+                        continue;
+                    }
+                    if is_ignored(library, &finding_ignore_key(mod_id, f)) && !self.show_ignored {
+                        continue;
+                    }
+                    out.push(Target::Less(gi, si));
+                }
             }
         }
         out
@@ -1565,9 +1665,14 @@ impl State {
             if mod_ignored && !self.show_ignored {
                 continue;
             }
-            if !matches(&mod_name)
+            let mod_matches = matches(&mod_name);
+            if !mod_matches
                 && !group.objects.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file))
                 && !group.boms.iter().any(|f| matches(&f.file))
+                && !group.loose.iter().any(|f| matches(&f.file) || matches(&f.name))
+                && !group.dead.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file))
+                && !group.elsewhere.iter().any(|f| matches(&f.file) || matches(&f.name))
+                && !group.less.iter().any(|f| matches(&f.file) || matches(&f.name))
             {
                 continue;
             }
@@ -1596,7 +1701,7 @@ impl State {
                 .into();
             let mut rows = column![header].spacing(2);
             for (oi, object) in group.objects.iter().enumerate() {
-                if !(matches(&object.key) || matches(&object.category) || matches(&object.file)) {
+                if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
                     continue;
                 }
                 let key = object_ignore_key(mod_id, &object.category, &object.key);
@@ -1604,7 +1709,8 @@ impl State {
                 if ignored && !self.show_ignored {
                     continue;
                 }
-                let open = self.open == Some((gi, oi));
+                let target = Target::Object(gi, oi);
+                let open = self.open == Some(target);
                 let fixed = library.merged(&object.category, &object.key);
                 let problems = tnf!("{count} problem", "{count} problems", count = object.findings.len());
                 let subtitle = tf!("{category} · {problems}", category = object.category.as_str(), problems = problems);
@@ -1628,7 +1734,7 @@ impl State {
                 )
                 .width(Fill)
                 .padding([8, 10])
-                .on_press(Message::Open(gi, oi))
+                .on_press(Message::Open(target))
                 .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
                 let row: Element<'a, Message> = if ignored {
                     row![open_button, ignore_button(t!("Show again"), key, true)].spacing(4).into()
@@ -1668,8 +1774,8 @@ impl State {
                     .align_y(iced::Center),
                 );
             }
-            for f in &group.loose {
-                if !matches(&f.file) {
+            for (li, f) in group.loose.iter().enumerate() {
+                if !(mod_matches || matches(&f.file) || matches(&f.name)) {
                     continue;
                 }
                 let key = finding_ignore_key(mod_id, f);
@@ -1677,13 +1783,29 @@ impl State {
                 if ignored && !self.show_ignored {
                     continue;
                 }
-                rows = rows.push(
+                let target = Target::Loose(gi, li);
+                let open = self.open == Some(target);
+                let open_button = button(
                     row![
-                        text(format!("{}:{}", f.file, f.line)).font(MONO).size(11).width(Fill),
-                        text(describe(f)).size(11).color(c(p.muted)),
-                        ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
+                        column![
+                            text(format!("{}:{}", f.file, f.line)).font(MONO).size(11),
+                            text(describe(f)).size(11).color(c(p.muted)),
+                        ]
+                        .spacing(2)
+                        .width(Fill),
+                        icon(icons::NEXT, 12, p.muted),
                     ]
-                    .spacing(8),
+                    .spacing(6)
+                    .align_y(iced::Center),
+                )
+                .width(Fill)
+                .padding([5, 8])
+                .on_press(Message::Open(target))
+                .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+                rows = rows.push(
+                    row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),]
+                        .spacing(4)
+                        .align_y(iced::Center),
                 );
             }
             let toggle = |label: String, open: bool, message: Message| -> Element<'a, Message> {
@@ -1702,9 +1824,12 @@ impl State {
             let visible_dead: Vec<_> = group
                 .dead
                 .iter()
-                .filter(|o| {
-                    let key = object_ignore_key(mod_id, &o.category, &o.key);
-                    !is_ignored(library, &key) || self.show_ignored
+                .enumerate()
+                .filter(|(_, o)| {
+                    (mod_matches || matches(&o.key) || matches(&o.category) || matches(&o.file)) && {
+                        let key = object_ignore_key(mod_id, &o.category, &o.key);
+                        !is_ignored(library, &key) || self.show_ignored
+                    }
                 })
                 .collect();
             if !visible_dead.is_empty() {
@@ -1714,25 +1839,43 @@ impl State {
                     Message::ToggleDead,
                 ));
                 if self.show_dead {
-                    for object in visible_dead {
+                    for (di, object) in visible_dead {
                         let key = object_ignore_key(mod_id, &object.category, &object.key);
                         let ignored = is_ignored(library, &key);
+                        let target = Target::Dead(gi, di);
+                        let open = self.open == Some(target);
                         let problems = tnf!("{count} problem", "{count} problems", count = object.findings.len());
-                        rows = rows.push(row![
-                            text(tf!("{key} · {problems}", key = object.key.as_str(), problems = problems))
-                                .font(MONO)
-                                .size(11)
-                                .color(c(p.muted))
-                                .width(Fill),
-                            ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
-                        ]);
+                        let open_button = button(
+                            row![
+                                text(tf!("{key} · {problems}", key = object.key.as_str(), problems = problems))
+                                    .font(MONO)
+                                    .size(11)
+                                    .color(if open { c(p.on_window) } else { c(p.muted) })
+                                    .width(Fill),
+                                icon(icons::NEXT, 12, p.muted),
+                            ]
+                            .spacing(6)
+                            .align_y(iced::Center),
+                        )
+                        .width(Fill)
+                        .padding([5, 8])
+                        .on_press(Message::Open(target))
+                        .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+                        rows = rows.push(
+                            row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),]
+                                .spacing(4)
+                                .align_y(iced::Center),
+                        );
                     }
                 }
             }
             let visible_elsewhere: Vec<_> = group
                 .elsewhere
                 .iter()
-                .filter(|f| !is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored)
+                .enumerate()
+                .filter(|(_, f)| {
+                    (mod_matches || matches(&f.file) || matches(&f.name)) && (!is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored)
+                })
                 .collect();
             if !visible_elsewhere.is_empty() {
                 rows = rows.push(toggle(
@@ -1741,24 +1884,42 @@ impl State {
                     Message::ToggleElsewhere,
                 ));
                 if self.show_elsewhere {
-                    for f in visible_elsewhere {
+                    for (ei, f) in visible_elsewhere {
                         let key = finding_ignore_key(mod_id, f);
                         let ignored = is_ignored(library, &key);
-                        rows = rows.push(row![
-                            text(format!("{}:{} · {}", f.file, f.line, f.name))
-                                .font(MONO)
-                                .size(11)
-                                .color(c(p.muted))
-                                .width(Fill),
-                            ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
-                        ]);
+                        let target = Target::Elsewhere(gi, ei);
+                        let open = self.open == Some(target);
+                        let open_button = button(
+                            row![
+                                text(format!("{}:{} · {}", f.file, f.line, f.name))
+                                    .font(MONO)
+                                    .size(11)
+                                    .color(if open { c(p.on_window) } else { c(p.muted) })
+                                    .width(Fill),
+                                icon(icons::NEXT, 12, p.muted),
+                            ]
+                            .spacing(6)
+                            .align_y(iced::Center),
+                        )
+                        .width(Fill)
+                        .padding([5, 8])
+                        .on_press(Message::Open(target))
+                        .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+                        rows = rows.push(
+                            row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),]
+                                .spacing(4)
+                                .align_y(iced::Center),
+                        );
                     }
                 }
             }
             let visible_less: Vec<_> = group
                 .less
                 .iter()
-                .filter(|f| !is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored)
+                .enumerate()
+                .filter(|(_, f)| {
+                    (mod_matches || matches(&f.file) || matches(&f.name)) && (!is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored)
+                })
                 .collect();
             if !visible_less.is_empty() {
                 rows = rows.push(toggle(
@@ -1767,17 +1928,32 @@ impl State {
                     Message::ToggleLess,
                 ));
                 if self.show_less {
-                    for f in visible_less {
+                    for (si, f) in visible_less {
                         let key = finding_ignore_key(mod_id, f);
                         let ignored = is_ignored(library, &key);
-                        rows = rows.push(row![
-                            text(format!("{}:{} · {}", f.file, f.line, f.name))
-                                .font(MONO)
-                                .size(11)
-                                .color(c(p.muted))
-                                .width(Fill),
-                            ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
-                        ]);
+                        let target = Target::Less(gi, si);
+                        let open = self.open == Some(target);
+                        let open_button = button(
+                            row![
+                                text(format!("{}:{} · {}", f.file, f.line, f.name))
+                                    .font(MONO)
+                                    .size(11)
+                                    .color(if open { c(p.on_window) } else { c(p.muted) })
+                                    .width(Fill),
+                                icon(icons::NEXT, 12, p.muted),
+                            ]
+                            .spacing(6)
+                            .align_y(iced::Center),
+                        )
+                        .width(Fill)
+                        .padding([5, 8])
+                        .on_press(Message::Open(target))
+                        .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+                        rows = rows.push(
+                            row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),]
+                                .spacing(4)
+                                .align_y(iced::Center),
+                        );
                     }
                 }
             }
@@ -1804,16 +1980,7 @@ impl State {
     }
 
     fn detail<'a>(&'a self, library: &'a Library, p: &'a Palette, data: &'a Data) -> Element<'a, Message> {
-        let Some((_data, group, object)) = self.open_object() else {
-            return placeholder(
-                p,
-                t!("Pick an object on the left"),
-                t!("Each row lists the problems in one object or file. Fixing one saves your corrected copy to the merged patch."),
-            );
-        };
-        let mod_name = data.names.get(group.position).cloned().unwrap_or_default();
-        let fixed = library.merged(&object.category, &object.key);
-        let visible = self.visible_objects(library);
+        let visible = self.visible_targets(library);
         let obj_pos = self.open.and_then(|open| visible.iter().position(|&item| item == open));
         let can_step_obj = visible.len() > 1;
         let obj_nav = row![
@@ -1841,6 +2008,117 @@ impl State {
         ]
         .spacing(6)
         .align_y(iced::Center);
+
+        if let Some((_data, group, finding)) = self.open_finding() {
+            let mod_name = data.names.get(group.position).cloned().unwrap_or_default();
+            let mod_id = data.ids.get(group.position).map_or("", String::as_str);
+            let ignore_key = finding_ignore_key(mod_id, finding);
+            let ignored = is_ignored(library, &ignore_key);
+            let head = row![
+                column![
+                    text(finding.file.as_str()).size(12).color(c(p.accent)),
+                    text(finding.name.as_str()).font(MONO).size(22)
+                ]
+                .spacing(2)
+                .width(Fill),
+                chip(mod_name.clone(), p.accent),
+                obj_nav,
+                button(text(t!("Back")).size(12))
+                    .padding([6, 12])
+                    .on_press(Message::Close)
+                    .style(move |_, s| ghost(p.on_window, s)),
+            ]
+            .spacing(8)
+            .align_y(iced::Center)
+            .padding([0, 4]);
+            let context_note: Option<Element<'a, Message>> = match self.open {
+                Some(Target::Elsewhere(..)) => Some(note(
+                    p,
+                    t!("This name looks like a call to something from another mod that isn't enabled."),
+                    p.muted,
+                )),
+                Some(Target::Less(..)) => Some(note(
+                    p,
+                    t!("Stellaris uses this key in another kind of block, so this check is less certain."),
+                    p.muted,
+                )),
+                _ => None,
+            };
+            let line_idx = finding.line.saturating_sub(1);
+            let described = button(
+                row![icon(icons::WARNING, 12, p.error), text(describe(finding)).size(12).color(c(p.on_window)),]
+                    .spacing(6)
+                    .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([4, 8])
+            .on_press(Message::JumpFinding(line_idx))
+            .style(move |_, s| pill(p.secondary, p.on_window, s));
+            let Some(mod_pane) = &self.mod_pane else {
+                return column![head, described, note(p, t!("The mod's file couldn't be read."), p.warning)]
+                    .spacing(12)
+                    .width(Fill)
+                    .into();
+            };
+            let line_count = mod_pane.line_count();
+            let mut backgrounds = vec![None; line_count];
+            let mut bars = vec![None; line_count];
+            if line_idx < line_count {
+                backgrounds[line_idx] = Some(alpha(p.error, 0.24));
+                bars[line_idx] = Some(c(p.error));
+            }
+            let pane = script_pane(
+                p,
+                mod_name,
+                finding.file.clone(),
+                mod_pane,
+                backgrounds,
+                bars,
+                Vec::new(),
+                false,
+                Message::ModPaneAction,
+            );
+            let actions = container(
+                row![
+                    button(
+                        row![
+                            icon(if ignored { icons::OK } else { icons::HIDE }, 14, p.on_window),
+                            text(if ignored { t!("Show again") } else { t!("Ignore") }).size(13),
+                        ]
+                        .spacing(6)
+                        .align_y(iced::Center)
+                    )
+                    .padding([10, 16])
+                    .on_press(if ignored {
+                        Message::Unignore(ignore_key)
+                    } else {
+                        Message::Ignore(ignore_key)
+                    })
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    space().width(Fill),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .padding(12)
+            .width(Fill)
+            .style(move |_| crate::style::panel(p));
+            let mut page = column![head, described].spacing(12).width(Fill);
+            if let Some(extra) = context_note {
+                page = page.push(extra);
+            }
+            return page.push(pane).push(actions).height(Fill).into();
+        }
+
+        let Some((_data, group, object)) = self.open_object() else {
+            return placeholder(
+                p,
+                t!("Pick an object on the left"),
+                t!("Each row lists the problems in one object or file. Fixing one saves your corrected copy to the merged patch."),
+            );
+        };
+        let mod_name = data.names.get(group.position).cloned().unwrap_or_default();
+        let fixed = library.merged(&object.category, &object.key);
         let head = row![
             column![
                 text(object.category.as_str()).size(12).color(c(p.accent)),
@@ -2030,6 +2308,13 @@ impl State {
             }
         };
         let mut notes = column![].spacing(6);
+        if matches!(self.open, Some(Target::Dead(..))) {
+            notes = notes.push(note(
+                p,
+                t!("Nothing in the game or your enabled mods calls this object, so these problems shouldn't run in game."),
+                p.muted,
+            ));
+        }
         if let Some(review) = &self.review
             && !review.notes.trim().is_empty()
         {
@@ -2756,7 +3041,7 @@ mod tests {
         let mod_text = "a = {\n\tbad_a = 1\n\tok = 2\n\tbad_b = 3\n}\n";
         let fixed_text = "a = {\n\tgood_a = 1\n\tok = 2\n\tgood_b = 3\n}\n";
         let mut state = State::new();
-        state.open = Some((0, 0));
+        state.open = Some(Target::Object(0, 0));
         state.mod_text = Some(mod_text.to_owned());
         state.mod_pane = Some(code_editor::Content::with_text(mod_text));
         state.review = Some(Review::new(fixed_text, mod_text, String::new(), None));
@@ -2773,8 +3058,8 @@ mod tests {
     fn fix_stream_ignores_stale_runs_and_buffers_current() {
         let mut library = library_without_disk();
         let mut state = State::new();
-        state.open = Some((0, 0));
-        state.fixing = Some((0, 0));
+        state.open = Some(Target::Object(0, 0));
+        state.fixing = Some(Target::Object(0, 0));
         state.fix_run = 2;
 
         let _ = state.update(&mut library, Message::FixStream(1, ai::Progress::Thinking("stale".into())));
@@ -2783,7 +3068,7 @@ mod tests {
         let _ = state.update(&mut library, Message::FixStream(2, ai::Progress::Thinking("checking trigger".into())));
         assert_eq!(state.ai_thinking.latest(), "checking trigger");
 
-        state.open = Some((0, 1));
+        state.open = Some(Target::Object(0, 1));
         let _ = state.update(&mut library, Message::FixStream(2, ai::Progress::Thinking("wrong item".into())));
         assert_eq!(state.ai_thinking.latest(), "checking trigger");
     }
@@ -2844,27 +3129,72 @@ mod tests {
         };
         let mut state = State::new();
         state.data = Some(Arc::new(data));
-        state.open = Some((0, 0));
+        state.open = Some(Target::Object(0, 0));
 
-        assert_eq!(state.visible_objects(&library), vec![(0, 0), (0, 1), (1, 0)]);
-
-        let _ = state.update(&mut library, Message::StepObject(1));
-        assert_eq!(state.open, Some((0, 1)));
-
-        let _ = state.update(&mut library, Message::StepObject(1));
-        assert_eq!(state.open, Some((1, 0)));
+        assert_eq!(
+            state.visible_targets(&library),
+            vec![Target::Object(0, 0), Target::Object(0, 1), Target::Object(1, 0)]
+        );
 
         let _ = state.update(&mut library, Message::StepObject(1));
-        assert_eq!(state.open, Some((0, 0)));
+        assert_eq!(state.open, Some(Target::Object(0, 1)));
+
+        let _ = state.update(&mut library, Message::StepObject(1));
+        assert_eq!(state.open, Some(Target::Object(1, 0)));
+
+        let _ = state.update(&mut library, Message::StepObject(1));
+        assert_eq!(state.open, Some(Target::Object(0, 0)));
 
         let _ = state.update(&mut library, Message::StepObject(-1));
-        assert_eq!(state.open, Some((1, 0)));
+        assert_eq!(state.open, Some(Target::Object(1, 0)));
 
         // Ignored object is skipped unless show_ignored is enabled.
         library.settings.ignored.insert(object_ignore_key("mod/one.mod", "common/x", "beta"));
-        assert_eq!(state.visible_objects(&library), vec![(0, 0), (1, 0)]);
-        state.open = Some((0, 0));
+        assert_eq!(state.visible_targets(&library), vec![Target::Object(0, 0), Target::Object(1, 0)]);
+        state.open = Some(Target::Object(0, 0));
         let _ = state.update(&mut library, Message::StepObject(1));
-        assert_eq!(state.open, Some((1, 0)));
+        assert_eq!(state.open, Some(Target::Object(1, 0)));
+    }
+
+    #[test]
+    fn dead_and_less_certain_targets_open_and_step() {
+        let mut library = library_without_disk();
+        let mut dead_finding = finding(0, "bad_dead", Problem::Unknown, Some(("common/scripted_effects", "unused_fx")));
+        dead_finding.unused = true;
+        let unsure_finding = finding(0, "position", Problem::Unsure, Some(("events", "ev.1")));
+        let findings = vec![dead_finding, unsure_finding];
+        let groups = group(&findings);
+        let docs = script_docs::Docs {
+            effects: HashMap::new(),
+            triggers: HashMap::new(),
+            scopes: HashSet::new(),
+            modifiers: HashSet::new(),
+        };
+        let known = script_check::known(&docs, &[]);
+        let context: script_check::Context = serde_json::from_str(r#"{"version":"","anchors":{},"allowed":{}}"#).expect("empty script_check::Context");
+        let data = Data {
+            revision: 1,
+            names: vec!["Mod One".into()],
+            ids: vec!["mod/one.mod".into()],
+            roots: vec![None],
+            game_dir: PathBuf::new(),
+            docs_outdated: false,
+            findings,
+            groups,
+            context: Arc::new(context),
+            known: Arc::new(known),
+            docs: Arc::new(docs),
+        };
+        let mut state = State::new();
+        state.data = Some(Arc::new(data));
+        state.show_dead = true;
+        state.show_less = true;
+
+        assert_eq!(state.visible_targets(&library), vec![Target::Dead(0, 0), Target::Less(0, 0)]);
+        let _ = state.update(&mut library, Message::Open(Target::Dead(0, 0)));
+        assert!(state.open_object().is_some());
+        let _ = state.update(&mut library, Message::StepObject(1));
+        assert_eq!(state.open, Some(Target::Less(0, 0)));
+        assert!(state.open_finding().is_some());
     }
 }
