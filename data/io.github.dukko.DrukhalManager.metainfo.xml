@@ -36,6 +36,15 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="5.0.0-beta.6" date="2026-12-20" type="development">
+      <description>
+        <p>Sixth beta of the v5.0.0 series eliminating the Keep As Is / Prune Redundant loop between game-update reviews and Patch Health.</p>
+        <ul>
+          <li>Recorded Keep As Is game-update decisions as versioned acknowledgments instead of writing redundant patch copies, automatically re-opening if vanilla or the winning mod changes</li>
+          <li>Preserved game-update acknowledgments when pruning redundant merges in Verify Patch Health so both steps clear together</li>
+        </ul>
+      </description>
+    </release>
     <release version="5.0.0-beta.5" date="2026-12-20" type="development">
       <description>
         <p>Fifth beta of the v5.0.0 series recognizing file-level patch overrides as addressed in Script Check.</p>
