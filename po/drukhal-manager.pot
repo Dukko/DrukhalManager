@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 4.3.1\n"
+"Project-Id-Version: DrukhalManager 5.0.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-19 19:14+0000\n"
+"POT-Creation-Date: 2026-12-20 13:39+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -1282,7 +1282,7 @@ msgstr ""
 msgid "You can stop the run; the results already in will still be shown for review."
 msgstr ""
 
-#: src/behind_view.rs
+#: src/behind_view.rs src/main.rs
 msgid "Mod"
 msgstr ""
 
@@ -1320,7 +1320,7 @@ msgstr ""
 msgid "Cut"
 msgstr ""
 
-#: src/behind_view.rs src/conflicts_view/views.rs
+#: src/behind_view.rs src/conflicts_view/views.rs src/main.rs
 msgid "Copy"
 msgstr ""
 
@@ -1504,7 +1504,7 @@ msgstr ""
 msgid "Tech Whiteboard…"
 msgstr ""
 
-#: src/catalog_view.rs
+#: src/catalog_view.rs src/preferences_view.rs
 msgid "Game Encyclopedia"
 msgstr ""
 
@@ -1539,6 +1539,10 @@ msgstr ""
 
 #: src/catalog_view.rs
 msgid "{count} overridden"
+msgstr ""
+
+#: src/catalog_view.rs
+msgid "Showing 200 of {total} — narrow your search"
 msgstr ""
 
 #: src/catalog_view.rs
@@ -1625,7 +1629,7 @@ msgstr ""
 msgid "Delete “{collection}”?"
 msgstr ""
 
-#: src/collections_view.rs src/collections_view.rs src/mods_view.rs src/mods_view.rs src/saves_view.rs src/saves_view.rs
+#: src/collections_view.rs src/collections_view.rs src/mods_view.rs src/saves_view.rs src/saves_view.rs
 msgid "Delete"
 msgstr ""
 
@@ -2105,7 +2109,7 @@ msgstr ""
 msgid "Stage All Missing →"
 msgstr ""
 
-#: src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/health_view.rs src/mod_details.rs src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
+#: src/collections_view.rs src/compat_patch_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/health_view.rs src/mod_details.rs src/preferences_view.rs src/preferences_view.rs src/main.rs src/main.rs
 msgid "Undo"
 msgstr ""
 
@@ -2209,7 +2213,7 @@ msgstr ""
 msgid "Unfreeze…"
 msgstr ""
 
-#: src/collections_view.rs src/mods_view.rs
+#: src/collections_view.rs src/main.rs
 msgid "Collections"
 msgstr ""
 
@@ -2487,7 +2491,7 @@ msgstr ""
 msgid "Try Again"
 msgstr ""
 
-#: src/compat_patch_view.rs
+#: src/compat_patch_view.rs src/mods_view.rs
 msgid "Open Preferences"
 msgstr ""
 
@@ -2533,7 +2537,7 @@ msgid_plural "Show {count} Dismissed Items Again"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/compat_patch_view.rs src/preferences_view.rs
+#: src/compat_patch_view.rs src/mods_view.rs src/preferences_view.rs
 msgid "Reload Mods"
 msgstr ""
 
@@ -2551,7 +2555,7 @@ msgstr[1] ""
 msgid "updated {when}"
 msgstr ""
 
-#: src/compat_patch_view.rs src/main.rs src/main.rs src/main.rs
+#: src/compat_patch_view.rs src/main.rs src/main.rs
 msgid "Dismiss"
 msgstr ""
 
@@ -2700,23 +2704,23 @@ msgid "Scanning your mods…"
 msgstr ""
 
 #: src/conflicts_view/views.rs
-msgid "Not scanned yet"
+msgid "Reading every enabled mod's files. A big load order takes a minute the first time; later scans only read what changed."
 msgstr ""
 
 #: src/conflicts_view/views.rs
-msgid "Reading every enabled mod's files. A big load order takes a minute the first time; later scans only read what changed."
+msgid "Not scanned yet"
 msgstr ""
 
 #: src/conflicts_view/views.rs
 msgid "Scan the load order to find where mods overwrite each other."
 msgstr ""
 
-#: src/conflicts_view/views.rs
-msgid "Queue"
+#: src/conflicts_view/views.rs src/health_view.rs src/health_view.rs
+msgid "Scan Conflicts"
 msgstr ""
 
 #: src/conflicts_view/views.rs
-msgid "Catalog"
+msgid "Queue"
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -2728,11 +2732,11 @@ msgid "Ignored"
 msgstr ""
 
 #: src/conflicts_view/views.rs
-msgid "Game update"
+msgid "Game changes"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/mods_view.rs src/mods_view.rs
-msgid "Load order"
+#: src/conflicts_view/views.rs
+msgid "Order check"
 msgstr ""
 
 #: src/conflicts_view/views.rs
@@ -2820,8 +2824,8 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/conflicts_view/views.rs
-msgid "{count} mod FIOS object loses to vanilla"
-msgid_plural "{count} mod FIOS objects lose to vanilla"
+msgid "{count} mod object loses to vanilla (first-file rule)"
+msgid_plural "{count} mod objects lose to vanilla (first-file rule)"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -4500,7 +4504,7 @@ msgstr ""
 msgid "Run Health Check"
 msgstr ""
 
-#: src/health_view.rs src/health_view.rs src/health_view.rs src/main.rs
+#: src/health_view.rs src/health_view.rs src/main.rs
 msgid "Snapshot Collection"
 msgstr ""
 
@@ -4587,7 +4591,7 @@ msgid "No merged mod objects sit behind newer vanilla definitions."
 msgstr ""
 
 #: src/health_view.rs
-msgid "Open Behind"
+msgid "Review Game Changes"
 msgstr ""
 
 #: src/health_view.rs
@@ -4610,10 +4614,6 @@ msgstr ""
 
 #: src/health_view.rs
 msgid "Check Changes"
-msgstr ""
-
-#: src/health_view.rs src/health_view.rs
-msgid "Scan Conflicts"
 msgstr ""
 
 #: src/health_view.rs
@@ -4673,6 +4673,16 @@ msgid "Collection “{collection}” · {enabled} mods enabled · {game}"
 msgstr ""
 
 #: src/health_view.rs
+msgid "All checks clear"
+msgstr ""
+
+#: src/health_view.rs
+msgid "{count} item needs review"
+msgid_plural "{count} items need review"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/health_view.rs
 msgid "{done} of {total} checks clear"
 msgstr ""
 
@@ -4681,16 +4691,16 @@ msgid "! {count}"
 msgstr ""
 
 #: src/health_view.rs
-msgid "Vanilla wins FIOS overrides"
+msgid "Vanilla overrides mod (first-file rule)"
 msgstr ""
 
 #: src/health_view.rs
-msgid "{count} mod object sorts after vanilla in a first-wins folder, so vanilla silently wins."
-msgid_plural "{count} mod objects sort after vanilla in first-wins folders, so vanilla silently wins."
+msgid "{count} mod object sorts after vanilla in a first-file-wins folder, so vanilla silently wins."
+msgid_plural "{count} mod objects sort after vanilla in first-file-wins folders, so vanilla silently wins."
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/health_view.rs
+#: src/health_view.rs src/main.rs
 msgid "Inspect & Fix"
 msgstr ""
 
@@ -5300,7 +5310,7 @@ msgstr ""
 msgid "Reload now"
 msgstr ""
 
-#: src/housekeeping_view.rs src/mods_view.rs
+#: src/housekeeping_view.rs src/main.rs
 msgid "Housekeeping"
 msgstr ""
 
@@ -5383,11 +5393,11 @@ msgid "Hides {hidden} of {total}"
 msgstr ""
 
 #: src/ignore_rules_view.rs
-msgid "Show Rules"
+msgid "Hide text editor"
 msgstr ""
 
 #: src/ignore_rules_view.rs
-msgid "Edit as Text"
+msgid "Edit as text"
 msgstr ""
 
 #: src/ignore_rules_view.rs
@@ -5398,8 +5408,15 @@ msgid "# For example:\n"
 msgstr ""
 
 #: src/ignore_rules_view.rs
-msgid "One rule per line. A file override matches by its path, an object conflict by its folder and name (common/buildings/building_lab), or by its files when they all match.\n"
-"* matches within a folder, ** across folders, and a folder alone matches everything in it. Add | won by Mod A to apply a rule only while Mod A's version is the one the game uses, or | Mod A | Mod B to apply it only when exactly those mods conflict. Start a line with ! to show conflicts again, or # for a comment. Later lines win."
+msgid "Whole folder (or * / **)"
+msgstr ""
+
+#: src/ignore_rules_view.rs
+msgid "Only when Mod A wins"
+msgstr ""
+
+#: src/ignore_rules_view.rs
+msgid "Show conflicts again"
 msgstr ""
 
 #: src/ignore_rules_view.rs
@@ -5846,7 +5863,7 @@ msgstr ""
 msgid "No errors"
 msgstr ""
 
-#: src/logs_view.rs src/mods_view.rs
+#: src/logs_view.rs
 msgid "Logs"
 msgstr ""
 
@@ -6084,7 +6101,7 @@ msgid_plural "Merge {count} Objects"
 msgstr[0] ""
 msgstr[1] ""
 
-#: src/merge_all_view.rs
+#: src/merge_all_view.rs src/main.rs
 msgid "Hide"
 msgstr ""
 
@@ -6276,7 +6293,7 @@ msgstr[1] ""
 msgid "Last game"
 msgstr ""
 
-#: src/mod_details.rs src/preferences_view.rs src/preferences_view.rs src/main.rs
+#: src/mod_details.rs src/preferences_view.rs src/preferences_view.rs src/main.rs src/main.rs src/main.rs
 msgid "Conflicts"
 msgstr ""
 
@@ -6325,10 +6342,6 @@ msgid "Needs attention"
 msgstr ""
 
 #: src/mod_details.rs
-msgid "game version"
-msgstr ""
-
-#: src/mod_details.rs
 msgid "mod version"
 msgstr ""
 
@@ -6337,7 +6350,15 @@ msgid "in load order"
 msgstr ""
 
 #: src/mod_details.rs
+msgid "updated"
+msgstr ""
+
+#: src/mod_details.rs
 msgid "Your name for it"
+msgstr ""
+
+#: src/mod_details.rs src/mod_details.rs src/mods_view.rs
+msgid "Saved"
 msgstr ""
 
 #: src/mod_details.rs
@@ -6378,18 +6399,6 @@ msgstr ""
 
 #: src/mod_details.rs
 msgid "Stop treating “{name}” as required"
-msgstr ""
-
-#: src/mods_view.rs src/saves_view.rs src/main.rs
-msgid "Saves"
-msgstr ""
-
-#: src/mods_view.rs src/script_profile_view.rs src/main.rs
-msgid "Script performance"
-msgstr ""
-
-#: src/mods_view.rs src/preferences_view.rs src/preferences_view.rs src/updates_view.rs
-msgid "Updates"
 msgstr ""
 
 #: src/mods_view.rs
@@ -6466,28 +6475,12 @@ msgstr[1] ""
 msgid "New Section"
 msgstr ""
 
-#: src/mods_view.rs
-msgid "Sort Disabled Mods"
+#: src/mods_view.rs src/mods_view.rs
+msgid "Sort Load Order"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Sort Collection"
-msgstr ""
-
-#: src/mods_view.rs src/preferences_view.rs
-msgid "By name"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Order mods not in the load order by name or alias"
-msgstr ""
-
-#: src/mods_view.rs src/preferences_view.rs
-msgid "Recently updated"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Newest Workshop update first; mods without an update last"
+msgid "Load Order Tools"
 msgstr ""
 
 #: src/mods_view.rs
@@ -6512,6 +6505,62 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "Move each mod after the mods it depends on"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Disabled: By name"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Order disabled mods alphabetically"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Disabled: Recently updated"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Order disabled mods by newest Workshop update"
+msgstr ""
+
+#: src/mods_view.rs src/main.rs
+msgid "What-If & Disabled Risk…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Simulate toggling mods and review risk before launching"
+msgstr ""
+
+#: src/mods_view.rs src/main.rs
+msgid "Find Compatibility Patches…"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Search Steam Workshop for patches between enabled mods"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Select All Shown"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Select every mod matching the current search and filter"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Disable all mods"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Enable all mods"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Turn off every mod in this collection (undoable with Ctrl+Z)"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Turn on every installed mod in this collection"
 msgstr ""
 
 #: src/mods_view.rs
@@ -6614,18 +6663,6 @@ msgstr ""
 msgid "Move down"
 msgstr ""
 
-#: src/mods_view.rs
-msgid "Collection"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Search mods"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Saved"
-msgstr ""
-
 #: src/mods_view.rs src/saves_view.rs src/saves_view.rs
 msgid "Continue"
 msgstr ""
@@ -6640,18 +6677,6 @@ msgstr ""
 
 #: src/mods_view.rs
 msgid "{installed} mods installed · {on} in the load order · {game}"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Sort Load Order"
-msgstr ""
-
-#: src/mods_view.rs src/preferences_view.rs src/main.rs
-msgid "Redo"
-msgstr ""
-
-#: src/mods_view.rs src/main.rs
-msgid "Find Compatibility Patches…"
 msgstr ""
 
 #: src/mods_view.rs
@@ -6671,6 +6696,10 @@ msgid "Nothing matches."
 msgstr ""
 
 #: src/mods_view.rs
+msgid "Clear filters"
+msgstr ""
+
+#: src/mods_view.rs
 msgid "{label} ({count})"
 msgstr ""
 
@@ -6679,33 +6708,29 @@ msgid "this game"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "{count} mod not updated for {version}…"
-msgid_plural "{count} mods not updated for {version}…"
+msgid "{count} outdated ({version})…"
+msgid_plural "{count} outdated ({version})…"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/mods_view.rs
+msgid "Search mods (Ctrl+F)"
+msgstr ""
+
+#: src/mods_view.rs
+msgid "Load order"
+msgstr ""
 
 #: src/mods_view.rs
 msgid "{on} of {installed} enabled"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Unsaved changes · Ctrl+S"
+msgid "Unsaved · Ctrl+S"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Sort Collection…"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Select All Shown"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Sort Disabled…"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "What-If & Risk…"
+msgid "Sort ▾"
 msgstr ""
 
 #: src/mods_view.rs
@@ -6713,11 +6738,7 @@ msgid "+ Section"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Enable All"
-msgstr ""
-
-#: src/mods_view.rs
-msgid "Enable or disable every mod"
+msgid "Tools ▾"
 msgstr ""
 
 #: src/mods_view.rs
@@ -6741,7 +6762,7 @@ msgid "Section name"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "Color"
+msgid "Cycle section color"
 msgstr ""
 
 #: src/mods_view.rs
@@ -6785,7 +6806,7 @@ msgid "Local mod"
 msgstr ""
 
 #: src/mods_view.rs
-msgid "These are counted from the last conflict scan."
+msgid "Click to filter Conflicts to this mod"
 msgstr ""
 
 #: src/mods_view.rs
@@ -6905,6 +6926,18 @@ msgid "Preferences"
 msgstr ""
 
 #: src/preferences_view.rs
+msgid "Focus Search"
+msgstr ""
+
+#: src/preferences_view.rs src/main.rs
+msgid "Toggle Bottom Drawer"
+msgstr ""
+
+#: src/preferences_view.rs src/main.rs src/main.rs src/main.rs
+msgid "Health"
+msgstr ""
+
+#: src/preferences_view.rs
 msgid "Close or Go Back"
 msgstr ""
 
@@ -6912,8 +6945,28 @@ msgstr ""
 msgid "Save Load Order"
 msgstr ""
 
+#: src/preferences_view.rs src/main.rs src/main.rs
+msgid "Redo"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Select Previous / Next Mod"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Toggle Selected Mod"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Move Selected Mod"
+msgstr ""
+
 #: src/preferences_view.rs
 msgid "Launch the Game"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Toggle Queue Panel"
 msgstr ""
 
 #: src/preferences_view.rs
@@ -7048,6 +7101,10 @@ msgstr ""
 msgid "Backups"
 msgstr ""
 
+#: src/preferences_view.rs src/preferences_view.rs src/updates_view.rs src/main.rs
+msgid "Updates"
+msgstr ""
+
 #: src/preferences_view.rs
 msgid "Keyboard Shortcuts"
 msgstr ""
@@ -7174,6 +7231,14 @@ msgstr ""
 
 #: src/preferences_view.rs
 msgid "How the mods you turned off are ordered"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "By name"
+msgstr ""
+
+#: src/preferences_view.rs
+msgid "Recently updated"
 msgstr ""
 
 #: src/preferences_view.rs
@@ -7432,7 +7497,7 @@ msgstr ""
 msgid "Paste the diagnostics into a bug report. They hold versions, the system and the end of the log, never keys or file contents."
 msgstr ""
 
-#: src/preferences_view.rs src/main.rs src/main.rs src/main.rs
+#: src/preferences_view.rs src/main.rs
 msgid "Copy Diagnostics"
 msgstr ""
 
@@ -7466,6 +7531,10 @@ msgstr ""
 
 #: src/saves_view.rs
 msgid "Deleted {name}"
+msgstr ""
+
+#: src/saves_view.rs src/main.rs src/main.rs
+msgid "Saves"
 msgstr ""
 
 #: src/saves_view.rs
@@ -7911,6 +7980,10 @@ msgstr ""
 msgid "Could not read the script profile: {error}"
 msgstr ""
 
+#: src/script_profile_view.rs src/main.rs
+msgid "Script performance"
+msgstr ""
+
 #: src/script_profile_view.rs
 msgid "How long the game spent in each mod's scripts"
 msgstr ""
@@ -7947,7 +8020,7 @@ msgstr ""
 msgid "The base game"
 msgstr ""
 
-#: src/script_profile_view.rs src/main.rs
+#: src/script_profile_view.rs src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs src/main.rs
 msgid "Mods"
 msgstr ""
 
@@ -8656,7 +8729,63 @@ msgid "Save Changes?"
 msgstr ""
 
 #: src/main.rs
-msgid "Health"
+msgid "Load Order (Ctrl+1)"
+msgstr ""
+
+#: src/main.rs
+msgid "Conflicts (Ctrl+2)"
+msgstr ""
+
+#: src/main.rs
+msgid "Game Encyclopedia & Tech Tree (Ctrl+4)"
+msgstr ""
+
+#: src/main.rs
+msgid "Health & Pre-Flight (Ctrl+3)"
+msgstr ""
+
+#: src/main.rs src/main.rs
+msgid "Game Logs"
+msgstr ""
+
+#: src/main.rs src/main.rs src/main.rs
+msgid "Notifications"
+msgstr ""
+
+#: src/main.rs
+msgid "Preferences (Ctrl+,)"
+msgstr ""
+
+#: src/main.rs
+msgid "Drawer · {count} override"
+msgstr ""
+
+#: src/main.rs
+msgid "Drawer (Ctrl+J)"
+msgstr ""
+
+#: src/main.rs
+msgid "Script Profile"
+msgstr ""
+
+#: src/main.rs
+msgid "Vanilla Overrides ({count})"
+msgstr ""
+
+#: src/main.rs
+msgid "No mod objects are being overridden by vanilla in first-file-wins folders."
+msgstr ""
+
+#: src/main.rs
+msgid "Vanilla files load first in these folders, silently overriding the mod copy."
+msgstr ""
+
+#: src/main.rs
+msgid "Jump to mod or command…"
+msgstr ""
+
+#: src/main.rs
+msgid "Jump to mod, conflict, or command…"
 msgstr ""
 
 #: src/main.rs
@@ -8665,10 +8794,6 @@ msgstr ""
 
 #: src/main.rs
 msgid "Clear All"
-msgstr ""
-
-#: src/main.rs src/main.rs src/main.rs src/main.rs
-msgid "Notifications"
 msgstr ""
 
 #: src/main.rs
@@ -8682,10 +8807,22 @@ msgstr[0] ""
 msgstr[1] ""
 
 #: src/main.rs
+msgid "Go to Load Order"
+msgstr ""
+
+#: src/main.rs
+msgid "Go to Collections"
+msgstr ""
+
+#: src/main.rs
 msgid "Show game errors"
 msgstr ""
 
-#: src/main.rs src/main.rs
+#: src/main.rs
+msgid "Go to Housekeeping"
+msgstr ""
+
+#: src/main.rs
 msgid "Mods not updated for this game…"
 msgstr ""
 
@@ -8703,14 +8840,6 @@ msgstr ""
 
 #: src/main.rs
 msgid "Smart Sort…"
-msgstr ""
-
-#: src/main.rs
-msgid "What-If & Disabled Risk…"
-msgstr ""
-
-#: src/main.rs
-msgid "Go to Collections"
 msgstr ""
 
 #: src/main.rs
@@ -8738,10 +8867,6 @@ msgid "Export this collection…"
 msgstr ""
 
 #: src/main.rs
-msgid "Go to Housekeeping"
-msgstr ""
-
-#: src/main.rs
 msgid "DLCs"
 msgstr ""
 
@@ -8753,24 +8878,20 @@ msgstr ""
 msgid "Switch to {name}"
 msgstr ""
 
-#: src/main.rs src/main.rs src/main.rs
-msgid "Settings"
-msgstr ""
-
-#: src/main.rs src/main.rs
+#: src/main.rs
 msgid "Go to Conflicts"
 msgstr ""
 
-#: src/main.rs src/main.rs
+#: src/main.rs
+msgid "Catalog"
+msgstr ""
+
+#: src/main.rs
 msgid "Open Catalog"
 msgstr ""
 
-#: src/main.rs src/main.rs
+#: src/main.rs
 msgid "Open Tech Tree Whiteboard"
-msgstr ""
-
-#: src/main.rs src/main.rs
-msgid "Go to Health"
 msgstr ""
 
 #: src/main.rs
@@ -8799,10 +8920,6 @@ msgstr ""
 
 #: src/main.rs
 msgid "Fix files the game will misread…"
-msgstr ""
-
-#: src/main.rs
-msgid "Look up an object…"
 msgstr ""
 
 #: src/main.rs
@@ -8841,12 +8958,24 @@ msgstr ""
 msgid "Show ignored conflicts"
 msgstr ""
 
-#: src/main.rs src/main.rs
-msgid "Go to Mods"
+#: src/main.rs
+msgid "Go to Health"
+msgstr ""
+
+#: src/main.rs src/main.rs src/main.rs src/main.rs
+msgid "Global"
 msgstr ""
 
 #: src/main.rs
-msgid "Type a command"
+msgid "Settings"
+msgstr ""
+
+#: src/main.rs
+msgid "Type a command or mod name…"
+msgstr ""
+
+#: src/main.rs
+msgid "↑/↓ navigate · Enter run · Esc close"
 msgstr ""
 
 #: src/main.rs

@@ -36,6 +36,19 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="5.0.0-beta.1" date="2026-12-20" type="development">
+      <description>
+        <p>First beta of the redesigned Stellaris Command desktop interface (Option B: 8px/12px/16px softer tonal surfaces, 52px Activity Bar, Command Omni-bar, collapsible bottom drawer, and accessibility/UX polish).</p>
+        <ul>
+          <li>Unified 52px Activity Bar across all workspaces with compact 44px Command Header, collection switcher, and clickable <code>Ctrl+K</code> omni-bar</li>
+          <li>Arrow-navigable cross-mode <code>Ctrl+K</code> Command Palette with category badges and instant mod quick-jumps</li>
+          <li>Recessed focus-ring text inputs and styled multi-line editors across Preferences, Collections, Ignore Rules, and Mod Details, plus WCAG-safe semantic contrast tokens (<code>on_warning</code>, <code>on_error</code>, <code>on_success</code>)</li>
+          <li>Compact 52px Load Order rows with leading status indicators, clickable conflict jump badges, trimmed <code>Sort</code>/<code>Tools</code> toolbar, <code>Ctrl+Up/Down/Space</code> keyboard navigation, and auto-saved Alias &amp; Notes on mod switch</li>
+          <li>Collapsible bottom workbench drawer (<code>Ctrl+J</code>) for Game Logs, Script Profile, and Vanilla Overrides without leaving your workspace</li>
+          <li>Actionable empty states, ellipsized Conflicts queue rows, horizontal Conflicts sub-tabs, plain-language FIOS and Ignore Rules copy, Catalog truncation indicator, and synced Keyboard Shortcuts reference</li>
+        </ul>
+      </description>
+    </release>
     <release version="4.3.1" date="2026-12-19">
       <description>
         <p>Makes the vanilla-wins FIOS warning actionable in both Conflicts and Health views, showing exactly which mod object and file lose to which vanilla file with one-click and batch Save-to-Patch fixes.</p>
