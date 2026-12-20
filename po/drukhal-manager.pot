@@ -8,7 +8,7 @@ msgid ""
 msgstr ""
 "Project-Id-Version: DrukhalManager 5.0.0-beta.1\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-20 14:01+0000\n"
+"POT-Creation-Date: 2026-12-20 14:06+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -3017,7 +3017,7 @@ msgstr ""
 msgid "Previous"
 msgstr ""
 
-#: src/conflicts_view/views.rs
+#: src/conflicts_view/views.rs src/script_check_view.rs
 msgid "Next"
 msgstr ""
 
@@ -7939,7 +7939,37 @@ msgid "Each row lists the problems in one object or file. Fixing one saves your 
 msgstr ""
 
 #: src/script_check_view.rs
+msgid "Prev"
+msgstr ""
+
+#: src/script_check_view.rs
 msgid "Back"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "No issue lines located"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Issue {number} of {total}"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "{count} issue"
+msgid_plural "{count} issues"
+msgstr[0] ""
+msgstr[1] ""
+
+#: src/script_check_view.rs
+msgid "Prev issue"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Next issue"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Line {line}"
 msgstr ""
 
 #: src/script_check_view.rs

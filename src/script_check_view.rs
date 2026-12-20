@@ -172,6 +172,10 @@ pub struct State {
     mod_pane: Option<code_editor::Content>,
     /// 0-based line indices inside the extracted mod copy that have findings.
     finding_lines: Vec<usize>,
+    /// 0-based line index inside the extracted mod copy for each finding in the open object.
+    finding_line_for: Vec<Option<usize>>,
+    /// Index into `finding_lines` for the currently focused issue.
+    finding_cursor: Option<usize>,
     review: Option<Review>,
     /// The object whose fix is running, so a slow result doesn't land on
     /// another object opened meanwhile.
@@ -242,6 +246,9 @@ pub enum Message {
     Loaded(Result<Arc<Data>, String>),
     Search(String),
     Open(usize, usize),
+    StepObject(isize),
+    StepFinding(isize),
+    JumpFinding(usize),
     Close,
     FixAi,
     FixStream(u64, ai::Progress),
@@ -316,6 +323,8 @@ impl State {
             mod_text: None,
             mod_pane: None,
             finding_lines: Vec::new(),
+            finding_line_for: Vec::new(),
+            finding_cursor: None,
             review: None,
             fixing: None,
             fix_run: 0,
@@ -348,6 +357,8 @@ impl State {
         self.mod_text = None;
         self.mod_pane = None;
         self.finding_lines.clear();
+        self.finding_line_for.clear();
+        self.finding_cursor = None;
         self.review = None;
         self.fixing = None;
         self.fix_run = self.fix_run.wrapping_add(1);
@@ -445,6 +456,8 @@ impl State {
                 self.mod_text = None;
                 self.mod_pane = None;
                 self.finding_lines.clear();
+                self.finding_line_for.clear();
+                self.finding_cursor = None;
                 self.review = None;
                 self.fixing = None;
                 self.fix_run = self.fix_run.wrapping_add(1);
@@ -464,21 +477,34 @@ impl State {
                 Task::none()
             }
             Message::Open(group, object) => {
-                self.open = Some((group, object));
-                self.mod_text = None;
-                self.mod_pane = None;
-                self.finding_lines.clear();
-                self.review = None;
-                self.error = None;
-                if self.fixing != self.open {
-                    self.ai_thinking.clear();
+                self.open_target(group, object);
+                Task::none()
+            }
+            Message::StepObject(by) => {
+                let visible = self.visible_objects(library);
+                let current = self.open.and_then(|open| visible.iter().position(|&item| item == open));
+                if let Some((group, object)) = step_change(current, visible.len(), by).and_then(|idx| visible.get(idx).copied()) {
+                    self.open_target(group, object);
                 }
-                if let Some((data, _group, object)) = self.open_object()
-                    && let Some((text, lines)) = read_mod_copy_with_lines(data, object)
-                {
-                    self.mod_pane = Some(code_editor::Content::with_text(&text));
-                    self.mod_text = Some(text);
-                    self.finding_lines = lines;
+                Task::none()
+            }
+            Message::StepFinding(by) => {
+                if let Some(next) = step_change(self.finding_cursor, self.finding_lines.len(), by) {
+                    self.focus_finding(next);
+                }
+                Task::none()
+            }
+            Message::JumpFinding(line) => {
+                if let Some(idx) = self.finding_lines.iter().position(|&l| l == line) {
+                    self.focus_finding(idx);
+                } else {
+                    let target = line.saturating_sub(3);
+                    if let Some(mod_pane) = &mut self.mod_pane {
+                        mod_pane.scroll_to_line(target);
+                    }
+                    if let Some(review) = &mut self.review {
+                        review.content.scroll_to_line(target);
+                    }
                 }
                 Task::none()
             }
@@ -487,6 +513,8 @@ impl State {
                 self.mod_text = None;
                 self.mod_pane = None;
                 self.finding_lines.clear();
+                self.finding_line_for.clear();
+                self.finding_cursor = None;
                 self.review = None;
                 self.error = None;
                 self.ai_thinking.clear();
@@ -526,7 +554,15 @@ impl State {
                     Ok(fixed) => {
                         self.error = None;
                         let mod_str = self.mod_text.as_deref().unwrap_or_default();
-                        self.review = Some(Review::new(&fixed.script, mod_str, fixed.notes, fixed.problem));
+                        let mut review = Review::new(&fixed.script, mod_str, fixed.notes, fixed.problem);
+                        if let Some(first) = review.diff.hunks.first() {
+                            review.change = Some(0);
+                            review.content.scroll_to_line(first.left.start.saturating_sub(3));
+                            if let Some(mod_pane) = &mut self.mod_pane {
+                                follow(&review.diff.rows, true, &review.content, mod_pane);
+                            }
+                        }
+                        self.review = Some(review);
                     }
                     Err(e) => self.error = Some(e),
                 }
@@ -819,11 +855,92 @@ impl State {
         Some((data, group, group.objects.get(object)?))
     }
 
+    fn open_target(&mut self, group: usize, object: usize) {
+        self.open = Some((group, object));
+        self.mod_text = None;
+        self.mod_pane = None;
+        self.finding_lines.clear();
+        self.finding_line_for.clear();
+        self.finding_cursor = None;
+        self.review = None;
+        self.error = None;
+        if self.fixing != self.open {
+            self.ai_thinking.clear();
+        }
+        if let Some((data, _group, object)) = self.open_object()
+            && let Some((text, line_map, lines)) = read_mod_copy_with_lines(data, object)
+        {
+            self.mod_pane = Some(code_editor::Content::with_text(&text));
+            self.mod_text = Some(text);
+            self.finding_line_for = line_map;
+            self.finding_lines = lines;
+            if !self.finding_lines.is_empty() {
+                self.focus_finding(0);
+            }
+        }
+    }
+
+    fn focus_finding(&mut self, index: usize) {
+        let Some(&line) = self.finding_lines.get(index) else {
+            return;
+        };
+        self.finding_cursor = Some(index);
+        let target = line.saturating_sub(3);
+        if let Some(mod_pane) = &mut self.mod_pane {
+            mod_pane.scroll_to_line(target);
+            if let Some(review) = &mut self.review {
+                if let Some(mapped) = counterpart(&review.diff.rows, false, line) {
+                    review.content.scroll_to_line(mapped.saturating_sub(3));
+                } else {
+                    review.content.scroll_to_line(target);
+                }
+            }
+        }
+    }
+
+    fn visible_objects(&self, library: &Library) -> Vec<(usize, usize)> {
+        let Some(data) = &self.data else {
+            return Vec::new();
+        };
+        let query = self.search.trim().to_lowercase();
+        let matches = |haystack: &str| query.is_empty() || haystack.to_lowercase().contains(&query);
+        let mut out = Vec::new();
+        for (gi, group) in data.groups.iter().enumerate() {
+            if group.empty() {
+                continue;
+            }
+            let mod_name = data.names.get(group.position).map_or("", String::as_str);
+            let mod_id = data.ids.get(group.position).map_or("", String::as_str);
+            if is_ignored(library, &mod_ignore_key(mod_id)) && !self.show_ignored {
+                continue;
+            }
+            if !matches(mod_name)
+                && !group.objects.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file))
+                && !group.boms.iter().any(|f| matches(&f.file))
+            {
+                continue;
+            }
+            for (oi, object) in group.objects.iter().enumerate() {
+                if !(matches(&object.key) || matches(&object.category) || matches(&object.file)) {
+                    continue;
+                }
+                let key = object_ignore_key(mod_id, &object.category, &object.key);
+                if is_ignored(library, &key) && !self.show_ignored {
+                    continue;
+                }
+                out.push((gi, oi));
+            }
+        }
+        out
+    }
+
     fn edit_by_hand(&mut self) -> Notice {
         let (data, _group, object) = self.open_object()?;
-        let (mod_text, lines) = read_mod_copy_with_lines(data, object)?;
+        let (mod_text, line_map, lines) = read_mod_copy_with_lines(data, object)?;
+        let focus = self.finding_cursor.unwrap_or(0);
         self.error = None;
         self.mod_pane = Some(code_editor::Content::with_text(&mod_text));
+        self.finding_line_for = line_map;
         self.finding_lines = lines;
         self.review = Some(Review::new(
             &mod_text,
@@ -832,6 +949,9 @@ impl State {
             None,
         ));
         self.mod_text = Some(mod_text);
+        if !self.finding_lines.is_empty() {
+            self.focus_finding(focus.min(self.finding_lines.len() - 1));
+        }
         None
     }
 
@@ -1661,11 +1781,7 @@ impl State {
                     }
                 }
             }
-            list = list.push(
-                container(column![rows].spacing(2))
-                    .padding(10)
-                    .style(move |_| surface(p.container, p.on_window, 28.0)),
-            );
+            list = list.push(container(column![rows].spacing(2)).padding(10).style(move |_| crate::style::card(p)));
         }
         if data.groups.iter().all(|g| g.empty()) {
             list = list.push(text(t!("Nothing found: the scripts use only names this game has.")).size(13).color(c(p.muted)));
@@ -1683,7 +1799,7 @@ impl State {
         .width(420)
         .height(Fill)
         .padding(14)
-        .style(move |_| surface(p.container_low, p.on_window, 28.0))
+        .style(move |_| crate::style::panel(p))
         .into()
     }
 
@@ -1697,6 +1813,34 @@ impl State {
         };
         let mod_name = data.names.get(group.position).cloned().unwrap_or_default();
         let fixed = library.merged(&object.category, &object.key);
+        let visible = self.visible_objects(library);
+        let obj_pos = self.open.and_then(|open| visible.iter().position(|&item| item == open));
+        let can_step_obj = visible.len() > 1;
+        let obj_nav = row![
+            button(
+                row![icon(icons::PREVIOUS, 14, p.on_window), text(t!("Prev")).size(12)]
+                    .spacing(4)
+                    .align_y(iced::Center)
+            )
+            .padding([5, 10])
+            .on_press_maybe(can_step_obj.then_some(Message::StepObject(-1)))
+            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+            if let Some(pos) = obj_pos {
+                Element::from(text(format!("{}/{}", pos + 1, visible.len())).size(12).color(c(p.muted)))
+            } else {
+                space().into()
+            },
+            button(
+                row![text(t!("Next")).size(12), icon(icons::NEXT, 14, p.on_window)]
+                    .spacing(4)
+                    .align_y(iced::Center)
+            )
+            .padding([5, 10])
+            .on_press_maybe(can_step_obj.then_some(Message::StepObject(1)))
+            .style(move |_, s| pill(p.container_high, p.on_window, s)),
+        ]
+        .spacing(6)
+        .align_y(iced::Center);
         let head = row![
             column![
                 text(object.category.as_str()).size(12).color(c(p.accent)),
@@ -1706,10 +1850,11 @@ impl State {
             .width(Fill),
             chip(mod_name.clone(), p.accent),
             if fixed {
-                filled_chip(t!("Fixed in the merged patch"), p.success, p.on_window)
+                filled_chip(t!("Fixed in the merged patch"), p.success, p.on_success)
             } else {
                 space().into()
             },
+            obj_nav,
             button(text(t!("Back")).size(12))
                 .padding([6, 12])
                 .on_press(Message::Close)
@@ -1718,12 +1863,84 @@ impl State {
         .spacing(8)
         .align_y(iced::Center)
         .padding([0, 4]);
-        let described = column(object.findings.iter().map(|f| text(describe(f)).size(12).color(c(p.muted)).into())).spacing(3);
+        let active_line = self.finding_cursor.and_then(|idx| self.finding_lines.get(idx).copied());
+        let described_items = column(object.findings.iter().enumerate().map(|(idx, f)| {
+            let mapped_line = self.finding_line_for.get(idx).copied().flatten();
+            let is_active = mapped_line.is_some() && mapped_line == active_line;
+            let label = text(describe(f)).size(12).color(if is_active { c(p.on_window) } else { c(p.muted) });
+            if let Some(line) = mapped_line {
+                button(
+                    row![icon(icons::WARNING, 12, if is_active { p.error } else { p.warning }), label]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                )
+                .width(Fill)
+                .padding([4, 8])
+                .on_press(Message::JumpFinding(line))
+                .style(move |_, s| {
+                    if is_active {
+                        pill(p.secondary, p.on_window, s)
+                    } else {
+                        ghost(p.on_window, s)
+                    }
+                })
+                .into()
+            } else {
+                container(label).padding([2, 8]).into()
+            }
+        }))
+        .spacing(2);
+        let described: Element<'a, Message> = if object.findings.len() > 4 {
+            container(scrollable(described_items)).max_height(128).width(Fill).into()
+        } else {
+            described_items.into()
+        };
         let Some(mod_pane) = &self.mod_pane else {
             return column![head, note(p, t!("The mod's copy couldn't be read, so it can't be fixed here."), p.warning)]
                 .spacing(12)
                 .width(Fill)
                 .into();
+        };
+        let issue_total = self.finding_lines.len();
+        let issue_nav = |compact: bool| -> Element<'a, Message> {
+            let issue_count = match (issue_total, self.finding_cursor) {
+                (0, _) => t!("No issue lines located"),
+                (total, Some(at)) => tf!("Issue {number} of {total}", number = at + 1, total = total),
+                (total, None) => tnf!("{count} issue", "{count} issues", count = total),
+            };
+            let prev_content: Element<'a, Message> = if compact {
+                icon(icons::UP, 14, p.on_window)
+            } else {
+                row![icon(icons::UP, 14, p.on_window), text(t!("Prev issue")).size(12)]
+                    .spacing(4)
+                    .align_y(iced::Center)
+                    .into()
+            };
+            let next_content: Element<'a, Message> = if compact {
+                icon(icons::DOWN_ARROW, 14, p.on_window)
+            } else {
+                row![icon(icons::DOWN_ARROW, 14, p.on_window), text(t!("Next issue")).size(12)]
+                    .spacing(4)
+                    .align_y(iced::Center)
+                    .into()
+            };
+            let mut bar = row![
+                button(prev_content)
+                    .padding([4, 8])
+                    .on_press_maybe((issue_total > 0).then_some(Message::StepFinding(-1)))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                button(next_content)
+                    .padding([4, 8])
+                    .on_press_maybe((issue_total > 0).then_some(Message::StepFinding(1)))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                text(issue_count).size(12).color(c(p.muted)),
+            ]
+            .spacing(6)
+            .align_y(iced::Center);
+            if let Some(line) = active_line {
+                bar = bar.push(text(tf!("Line {line}", line = line + 1)).font(MONO).size(11).color(c(p.muted)));
+            }
+            bar.into()
         };
         let body: Element<'a, Message> = match &self.review {
             Some(review) => {
@@ -1743,10 +1960,13 @@ impl State {
                     .padding([5, 10])
                     .on_press_maybe(review.change.map(|_| Message::TakeChange))
                     .style(move |_, s| pill(p.container_high, p.on_window, s));
-                let change_bar = row![nav(icons::UP, -1), nav(icons::DOWN_ARROW, 1), text(count).size(12).color(c(p.muted)), take]
+                let mut change_bar = row![nav(icons::UP, -1), nav(icons::DOWN_ARROW, 1), text(count).size(12).color(c(p.muted)), take]
                     .spacing(6)
                     .align_y(iced::Center)
                     .padding([0, 4]);
+                if issue_total > 0 {
+                    change_bar = change_bar.push(space().width(Fill)).push(issue_nav(true));
+                }
 
                 let left_lines = mod_pane.line_count();
                 let left = script_pane(
@@ -1786,11 +2006,12 @@ impl State {
                 let mut bars = vec![None; line_count];
                 for &line in &self.finding_lines {
                     if line < line_count {
-                        backgrounds[line] = Some(alpha(p.warning, 0.18));
-                        bars[line] = Some(c(p.warning));
+                        let is_active = Some(line) == active_line;
+                        backgrounds[line] = Some(if is_active { alpha(p.error, 0.24) } else { alpha(p.warning, 0.16) });
+                        bars[line] = Some(if is_active { c(p.error) } else { c(p.warning) });
                     }
                 }
-                script_pane(
+                let pane = script_pane(
                     p,
                     mod_name.clone(),
                     object.file.clone(),
@@ -1800,7 +2021,12 @@ impl State {
                     Vec::new(),
                     false,
                     Message::ModPaneAction,
-                )
+                );
+                if issue_total > 0 {
+                    column![container(issue_nav(false)).padding([0, 4]), pane].spacing(8).height(Fill).into()
+                } else {
+                    pane
+                }
             }
         };
         let mut notes = column![].spacing(6);
@@ -1883,10 +2109,7 @@ impl State {
             .align_y(iced::Center)
             .into(),
         };
-        let actions = container(actions)
-            .padding(12)
-            .width(Fill)
-            .style(move |_| surface(p.container_high, p.on_window, 28.0));
+        let actions = container(actions).padding(12).width(Fill).style(move |_| crate::style::panel(p));
         let mut page = column![head, described, body, notes].spacing(12).width(Fill);
         if let Some(thinking) = tool_ui::reasoning_pane(
             p,
@@ -2352,23 +2575,26 @@ fn read_mod_copy(data: &Data, object: &ObjectGroup) -> Option<String> {
     source::extract(&object.category, &object.key, String::from_utf8_lossy(&bytes).trim_start_matches('\u{feff}'))
 }
 
-fn read_mod_copy_with_lines(data: &Data, object: &ObjectGroup) -> Option<(String, Vec<usize>)> {
+fn read_mod_copy_with_lines(data: &Data, object: &ObjectGroup) -> Option<(String, Vec<Option<usize>>, Vec<usize>)> {
     let root = data.roots.get(object.position)?.as_deref()?;
     let bytes = std::fs::read(root.join(&object.file)).ok()?;
     let full = String::from_utf8_lossy(&bytes);
     let full = full.trim_start_matches('\u{feff}');
     let extracted = source::extract(&object.category, &object.key, full)?;
-    let lines = locate_finding_lines(full, &extracted, &object.findings);
-    Some((extracted, lines))
+    let line_map = locate_finding_line_map(full, &extracted, &object.findings);
+    let mut lines: Vec<usize> = line_map.iter().copied().flatten().collect();
+    lines.sort_unstable();
+    lines.dedup();
+    Some((extracted, line_map, lines))
 }
 
-/// Maps 1-based file line numbers in `findings` to 0-based line indices inside
-/// `extracted`, falling back to name matching when the exact snippet offset
-/// isn't found.
-fn locate_finding_lines(full_file: &str, extracted: &str, findings: &[Finding]) -> Vec<usize> {
+/// Maps each finding in `findings` to its 0-based line index inside `extracted`,
+/// falling back to name matching when the exact snippet offset isn't found.
+fn locate_finding_line_map(full_file: &str, extracted: &str, findings: &[Finding]) -> Vec<Option<usize>> {
     let full_norm = full_file.replace("\r\n", "\n");
     let ext_norm = extracted.replace("\r\n", "\n");
-    let line_count = ext_norm.lines().count();
+    let ext_lines: Vec<&str> = ext_norm.lines().collect();
+    let line_count = ext_lines.len();
     let mut start_1based = None;
     if !ext_norm.is_empty() {
         let mut search_from = 0;
@@ -2385,24 +2611,30 @@ fn locate_finding_lines(full_file: &str, extracted: &str, findings: &[Finding]) 
             search_from = abs + ext_norm.len().max(1);
         }
     }
-    let mut out = Vec::new();
-    if let Some(start) = start_1based {
-        for f in findings {
-            if f.line >= start {
+    findings
+        .iter()
+        .map(|f| {
+            if let Some(start) = start_1based
+                && f.line >= start
+            {
                 let rel = f.line - start;
                 if rel < line_count {
-                    out.push(rel);
+                    return Some(rel);
                 }
             }
-        }
-    }
-    if out.is_empty() {
-        for (idx, line) in ext_norm.lines().enumerate() {
-            if findings.iter().any(|f| !f.name.is_empty() && line.contains(&f.name)) {
-                out.push(idx);
+            if !f.name.is_empty() {
+                return ext_lines.iter().position(|line| line.contains(&f.name));
             }
-        }
-    }
+            None
+        })
+        .collect()
+}
+
+/// Maps 1-based file line numbers in `findings` to sorted, deduplicated 0-based
+/// line indices inside `extracted`.
+#[cfg(test)]
+fn locate_finding_lines(full_file: &str, extracted: &str, findings: &[Finding]) -> Vec<usize> {
+    let mut out: Vec<usize> = locate_finding_line_map(full_file, extracted, findings).into_iter().flatten().collect();
     out.sort_unstable();
     out.dedup();
     out
@@ -2554,5 +2786,85 @@ mod tests {
         state.open = Some((0, 1));
         let _ = state.update(&mut library, Message::FixStream(2, ai::Progress::Thinking("wrong item".into())));
         assert_eq!(state.ai_thinking.latest(), "checking trigger");
+    }
+
+    #[test]
+    fn step_finding_and_jump_wrap_and_track_cursor() {
+        let mut library = library_without_disk();
+        let text = (0..30).map(|i| format!("line_{i} = yes")).collect::<Vec<_>>().join("\n");
+        let mut state = State::new();
+        state.mod_pane = Some(code_editor::Content::with_text(&text));
+        state.finding_lines = vec![4, 15, 25];
+
+        let _ = state.update(&mut library, Message::StepFinding(1));
+        assert_eq!(state.finding_cursor, Some(0));
+
+        let _ = state.update(&mut library, Message::StepFinding(1));
+        assert_eq!(state.finding_cursor, Some(1));
+
+        let _ = state.update(&mut library, Message::StepFinding(-1));
+        assert_eq!(state.finding_cursor, Some(0));
+
+        let _ = state.update(&mut library, Message::StepFinding(-1));
+        assert_eq!(state.finding_cursor, Some(2));
+
+        let _ = state.update(&mut library, Message::JumpFinding(15));
+        assert_eq!(state.finding_cursor, Some(1));
+    }
+
+    #[test]
+    fn step_object_walks_visible_objects_with_filters() {
+        let mut library = library_without_disk();
+        let findings = vec![
+            finding(0, "bad_a", Problem::Unknown, Some(("common/x", "alpha"))),
+            finding(0, "bad_b", Problem::Unknown, Some(("common/x", "beta"))),
+            finding(1, "bad_c", Problem::Unknown, Some(("common/y", "gamma"))),
+        ];
+        let groups = group(&findings);
+        let docs = script_docs::Docs {
+            effects: HashMap::new(),
+            triggers: HashMap::new(),
+            scopes: HashSet::new(),
+            modifiers: HashSet::new(),
+        };
+        let known = script_check::known(&docs, &[]);
+        let context: script_check::Context = serde_json::from_str(r#"{"version":"","anchors":{},"allowed":{}}"#).expect("empty script_check::Context");
+        let data = Data {
+            revision: 1,
+            names: vec!["Mod One".into(), "Mod Two".into()],
+            ids: vec!["mod/one.mod".into(), "mod/two.mod".into()],
+            roots: vec![None, None],
+            game_dir: PathBuf::new(),
+            docs_outdated: false,
+            findings,
+            groups,
+            context: Arc::new(context),
+            known: Arc::new(known),
+            docs: Arc::new(docs),
+        };
+        let mut state = State::new();
+        state.data = Some(Arc::new(data));
+        state.open = Some((0, 0));
+
+        assert_eq!(state.visible_objects(&library), vec![(0, 0), (0, 1), (1, 0)]);
+
+        let _ = state.update(&mut library, Message::StepObject(1));
+        assert_eq!(state.open, Some((0, 1)));
+
+        let _ = state.update(&mut library, Message::StepObject(1));
+        assert_eq!(state.open, Some((1, 0)));
+
+        let _ = state.update(&mut library, Message::StepObject(1));
+        assert_eq!(state.open, Some((0, 0)));
+
+        let _ = state.update(&mut library, Message::StepObject(-1));
+        assert_eq!(state.open, Some((1, 0)));
+
+        // Ignored object is skipped unless show_ignored is enabled.
+        library.settings.ignored.insert(object_ignore_key("mod/one.mod", "common/x", "beta"));
+        assert_eq!(state.visible_objects(&library), vec![(0, 0), (1, 0)]);
+        state.open = Some((0, 0));
+        let _ = state.update(&mut library, Message::StepObject(1));
+        assert_eq!(state.open, Some((1, 0)));
     }
 }
