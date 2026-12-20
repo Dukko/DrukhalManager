@@ -1115,8 +1115,8 @@ impl State {
     }
 
     /// Summary of any game update comparison from the Behind view.
-    pub fn behind_summary(&self) -> Option<(Option<(String, String)>, usize)> {
-        self.behind.summary()
+    pub fn behind_summary(&self, library: &Library) -> Option<(Option<(String, String)>, usize)> {
+        self.behind.summary(library)
     }
 
     /// Count of unignored live script issues from the Script Check view.

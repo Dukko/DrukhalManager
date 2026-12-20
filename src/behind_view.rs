@@ -618,9 +618,12 @@ impl State {
         }
     }
 
-    /// Summary of any game update comparison: `(version pair, count of vanilla objects changed behind mods)`.
-    pub fn summary(&self) -> Option<(Option<(String, String)>, usize)> {
-        self.data.as_ref().map(|d| (d.versions.clone(), d.behind.len()))
+    /// Summary of any game update comparison: `(version pair, count of unaddressed vanilla objects changed behind mods)`.
+    pub fn summary(&self, library: &Library) -> Option<(Option<(String, String)>, usize)> {
+        self.data.as_ref().map(|d| {
+            let open = d.behind.iter().filter(|b| b.now.is_some() && !library.merged(&b.category, &b.key)).count();
+            (d.versions.clone(), open)
+        })
     }
 
     /// Compares the game's saved objects with the ones on disk, in the
@@ -3427,5 +3430,61 @@ mod tests {
 
         let _ = state.update(&mut library, Message::AiStream(0, 3, ai::Progress::Thinking("merging".into())));
         assert_eq!(state.ai_thinking.latest(), "merging");
+    }
+
+    #[test]
+    fn summary_excludes_merged_and_removed_objects() {
+        let mut library = library_without_disk();
+        let user_dir = std::env::temp_dir().join(format!("drukhal-behind-summary-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user_dir);
+        let target = drukhal_core::merge::patch::Target::new("test_patch", "Test");
+        let mut patch = drukhal_core::merge::patch::Patch::open(&user_dir, &target).unwrap();
+        patch
+            .save(&user_dir, None, "common/buildings", "b_done", "b_done = { cost = 2 }\n", Vec::new())
+            .unwrap();
+        library.patch = Some(patch);
+
+        let item = |key: &str, now: Option<&str>| drukhal_core::merge::base_game::Behind {
+            category: "common/buildings".into(),
+            key: key.into(),
+            mod_position: 0,
+            file: "common/buildings/b.txt".into(),
+            was: drukhal_core::merge::base_game::Saved {
+                file: "common/buildings/b.txt".into(),
+                text: format!("{key} = {{ cost = 1 }}"),
+            },
+            now: now.map(|t| drukhal_core::merge::base_game::Saved {
+                file: "common/buildings/b.txt".into(),
+                text: t.into(),
+            }),
+        };
+
+        let mut state = State::new();
+        state.data = Some(Arc::new(Data {
+            revision: 1,
+            versions: Some(("4.0".into(), "4.1".into())),
+            behind: vec![
+                item("b_done", Some("b_done = { cost = 2 }")),
+                item("b_open", Some("b_open = { cost = 2 }")),
+                item("b_removed", None),
+            ],
+            names: vec!["Mod".into()],
+            ids: vec!["mod/a.mod".into()],
+            roots: vec![None],
+            previous: None,
+            unreadable: 0,
+        }));
+
+        assert_eq!(state.summary(&library), Some((Some(("4.0".into(), "4.1".into())), 1)));
+
+        library
+            .patch
+            .as_mut()
+            .unwrap()
+            .save(&user_dir, None, "common/buildings", "b_open", "b_open = { cost = 2 }\n", Vec::new())
+            .unwrap();
+        assert_eq!(state.summary(&library), Some((Some(("4.0".into(), "4.1".into())), 0)));
+
+        let _ = std::fs::remove_dir_all(&user_dir);
     }
 }

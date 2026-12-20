@@ -2791,7 +2791,7 @@ impl App {
     }
 
     fn health_summary(&self) -> health_view::Summary<'_> {
-        let (update_versions, behind_count) = match self.conflicts.behind_summary() {
+        let (update_versions, behind_count) = match self.conflicts.behind_summary(&self.library) {
             Some((versions, count)) => (versions, Some(count)),
             None => (None, None),
         };
