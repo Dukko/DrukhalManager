@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 5.0.0-beta.2\n"
+"Project-Id-Version: DrukhalManager 5.0.0-beta.3\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-20 15:11+0000\n"
+"POT-Creation-Date: 2026-12-20 16:27+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -2727,7 +2727,7 @@ msgstr ""
 msgid "Patch"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Ignored"
 msgstr ""
 
@@ -2833,7 +2833,7 @@ msgstr[1] ""
 msgid "Inspect"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/script_check_view.rs
 msgid "Hide ignored"
 msgstr ""
 
@@ -2855,7 +2855,7 @@ msgstr ""
 msgid "Keep the existing merge as is and mark it up to date"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/housekeeping_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Ignore"
 msgstr ""
 
@@ -3569,7 +3569,7 @@ msgstr[1] ""
 msgid "Ignore…"
 msgstr ""
 
-#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
+#: src/conflicts_view/views.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs src/script_check_view.rs
 msgid "Show again"
 msgstr ""
 
@@ -7834,7 +7834,7 @@ msgstr ""
 msgid "Showing first {shown} of {total}"
 msgstr ""
 
-#: src/script_check_view.rs src/script_check_view.rs
+#: src/script_check_view.rs
 msgid "Show ignored"
 msgstr ""
 
@@ -7881,6 +7881,14 @@ msgid "The game's script documentation is from before its last update. Start Ste
 msgstr ""
 
 #: src/script_check_view.rs
+msgid "Hide addressed"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Show addressed"
+msgstr ""
+
+#: src/script_check_view.rs
 msgid "Script Problems"
 msgstr ""
 
@@ -7900,19 +7908,15 @@ msgstr[1] ""
 msgid "Write Bug Report"
 msgstr ""
 
-#: src/script_check_view.rs
-msgid "Stop ignoring this mod"
-msgstr ""
-
-#: src/script_check_view.rs
-msgid "Ignore this mod"
-msgstr ""
-
-#: src/script_check_view.rs src/script_check_view.rs src/main.rs
+#: src/script_check_view.rs src/main.rs
 msgid "{count} problem"
 msgid_plural "{count} problems"
 msgstr[0] ""
 msgstr[1] ""
+
+#: src/script_check_view.rs
+msgid "{key} · {problems}"
+msgstr ""
 
 #: src/script_check_view.rs
 msgid "{category} · {problems}"
@@ -7927,10 +7931,6 @@ msgid "Not used · {count}"
 msgstr ""
 
 #: src/script_check_view.rs
-msgid "{key} · {problems}"
-msgstr ""
-
-#: src/script_check_view.rs
 msgid "Probably from another mod · {count}"
 msgstr ""
 
@@ -7939,7 +7939,23 @@ msgid "Less certain · {count}"
 msgstr ""
 
 #: src/script_check_view.rs
+msgid "Ignore this mod"
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Stop ignoring this mod"
+msgstr ""
+
+#: src/script_check_view.rs
 msgid "Nothing found: the scripts use only names this game has."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "All script problems have been addressed."
+msgstr ""
+
+#: src/script_check_view.rs
+msgid "Addressed · {count}"
 msgstr ""
 
 #: src/script_check_view.rs

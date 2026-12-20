@@ -121,6 +121,10 @@ fn is_ignored(library: &Library, key: &str) -> bool {
     library.settings.ignored.contains(key)
 }
 
+fn finding_is_fixed(library: &Library, f: &Finding) -> bool {
+    f.object.as_ref().is_some_and(|(cat, key)| library.merged(cat, key)) || library.merged_file(&f.file)
+}
+
 /// What the check produced, from one scan.
 pub struct Data {
     pub revision: u64,
@@ -218,8 +222,8 @@ pub struct State {
     show_dead: bool,
     show_elsewhere: bool,
     show_less: bool,
-    /// Show findings ignored from this tool, so they can be unignored.
-    show_ignored: bool,
+    /// Show the collapsible Addressed section (fixed and ignored items) at the bottom of the list.
+    show_addressed: bool,
 }
 
 /// An editable fixed copy, next to the mod's own.
@@ -307,8 +311,8 @@ pub enum Message {
     Ignore(String),
     /// Show a finding or mod again.
     Unignore(String),
-    /// Show or hide findings ignored by this tool.
-    ToggleIgnored,
+    /// Show or hide the Addressed section (fixed and ignored items).
+    ToggleAddressed,
     SwitchTab(Tab),
     RunImpact,
     ImpactLoaded(u64, Arc<ImpactReport>),
@@ -364,7 +368,7 @@ impl State {
             show_dead: false,
             show_elsewhere: false,
             show_less: false,
-            show_ignored: false,
+            show_addressed: false,
         }
     }
 
@@ -402,7 +406,7 @@ impl State {
         self.report_cancel = None;
         self.error = None;
         self.busy = false;
-        self.show_ignored = false;
+        self.show_addressed = false;
     }
 
     /// Closes a bug report left open over the page.
@@ -719,8 +723,8 @@ impl State {
                 self.show_less = !self.show_less;
                 Task::none()
             }
-            Message::ToggleIgnored => {
-                self.show_ignored = !self.show_ignored;
+            Message::ToggleAddressed => {
+                self.show_addressed = !self.show_addressed;
                 Task::none()
             }
             Message::Ignore(key) => {
@@ -1008,16 +1012,15 @@ impl State {
         };
         let query = self.search.trim().to_lowercase();
         let matches = |haystack: &str| query.is_empty() || haystack.to_lowercase().contains(&query);
-        let mut out = Vec::new();
+        let mut active = Vec::new();
+        let mut addressed = Vec::new();
         for (gi, group) in data.groups.iter().enumerate() {
             if group.empty() {
                 continue;
             }
             let mod_name = data.names.get(group.position).map_or("", String::as_str);
             let mod_id = data.ids.get(group.position).map_or("", String::as_str);
-            if is_ignored(library, &mod_ignore_key(mod_id)) && !self.show_ignored {
-                continue;
-            }
+            let mod_ignored = is_ignored(library, &mod_ignore_key(mod_id));
             let mod_matches = matches(mod_name);
             if !mod_matches
                 && !group.objects.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file))
@@ -1033,57 +1036,66 @@ impl State {
                 if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
                     continue;
                 }
-                let key = object_ignore_key(mod_id, &object.category, &object.key);
-                if is_ignored(library, &key) && !self.show_ignored {
-                    continue;
+                let is_done = mod_ignored
+                    || is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key))
+                    || library.merged(&object.category, &object.key);
+                if is_done {
+                    addressed.push(Target::Object(gi, oi));
+                } else {
+                    active.push(Target::Object(gi, oi));
                 }
-                out.push(Target::Object(gi, oi));
             }
             for (li, f) in group.loose.iter().enumerate() {
                 if !(mod_matches || matches(&f.file) || matches(&f.name)) {
                     continue;
                 }
-                if is_ignored(library, &finding_ignore_key(mod_id, f)) && !self.show_ignored {
+                let is_done = mod_ignored || is_ignored(library, &finding_ignore_key(mod_id, f)) || finding_is_fixed(library, f);
+                if is_done {
+                    addressed.push(Target::Loose(gi, li));
+                } else {
+                    active.push(Target::Loose(gi, li));
+                }
+            }
+            for (di, object) in group.dead.iter().enumerate() {
+                if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
                     continue;
                 }
-                out.push(Target::Loose(gi, li));
-            }
-            if self.show_dead {
-                for (di, object) in group.dead.iter().enumerate() {
-                    if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
-                        continue;
-                    }
-                    let key = object_ignore_key(mod_id, &object.category, &object.key);
-                    if is_ignored(library, &key) && !self.show_ignored {
-                        continue;
-                    }
-                    out.push(Target::Dead(gi, di));
+                let is_done = mod_ignored
+                    || is_ignored(library, &object_ignore_key(mod_id, &object.category, &object.key))
+                    || library.merged(&object.category, &object.key);
+                if is_done {
+                    addressed.push(Target::Dead(gi, di));
+                } else if self.show_dead {
+                    active.push(Target::Dead(gi, di));
                 }
             }
-            if self.show_elsewhere {
-                for (ei, f) in group.elsewhere.iter().enumerate() {
-                    if !(mod_matches || matches(&f.file) || matches(&f.name)) {
-                        continue;
-                    }
-                    if is_ignored(library, &finding_ignore_key(mod_id, f)) && !self.show_ignored {
-                        continue;
-                    }
-                    out.push(Target::Elsewhere(gi, ei));
+            for (ei, f) in group.elsewhere.iter().enumerate() {
+                if !(mod_matches || matches(&f.file) || matches(&f.name)) {
+                    continue;
+                }
+                let is_done = mod_ignored || is_ignored(library, &finding_ignore_key(mod_id, f)) || finding_is_fixed(library, f);
+                if is_done {
+                    addressed.push(Target::Elsewhere(gi, ei));
+                } else if self.show_elsewhere {
+                    active.push(Target::Elsewhere(gi, ei));
                 }
             }
-            if self.show_less {
-                for (si, f) in group.less.iter().enumerate() {
-                    if !(mod_matches || matches(&f.file) || matches(&f.name)) {
-                        continue;
-                    }
-                    if is_ignored(library, &finding_ignore_key(mod_id, f)) && !self.show_ignored {
-                        continue;
-                    }
-                    out.push(Target::Less(gi, si));
+            for (si, f) in group.less.iter().enumerate() {
+                if !(mod_matches || matches(&f.file) || matches(&f.name)) {
+                    continue;
+                }
+                let is_done = mod_ignored || is_ignored(library, &finding_ignore_key(mod_id, f)) || finding_is_fixed(library, f);
+                if is_done {
+                    addressed.push(Target::Less(gi, si));
+                } else if self.show_less {
+                    active.push(Target::Less(gi, si));
                 }
             }
         }
-        out
+        if self.show_addressed || (!query.is_empty() && active.is_empty()) {
+            active.extend(addressed);
+        }
+        active
     }
 
     fn edit_by_hand(&mut self) -> Notice {
@@ -1697,16 +1709,16 @@ impl State {
             intro
         };
         let ignored = library.settings.ignored.iter().filter(|key| key.starts_with(IGNORE_PREFIX)).count();
-        let ignored_toggle = button(
+        let addressed_toggle = button(
             row![
-                icon(icons::HIDE, 14, p.muted),
-                text(if self.show_ignored { t!("Hide ignored") } else { t!("Show ignored") }).size(12)
+                icon(icons::OK, 14, p.success),
+                text(if self.show_addressed { t!("Hide addressed") } else { t!("Show addressed") }).size(12)
             ]
             .spacing(6)
             .align_y(iced::Center),
         )
         .padding([6, 10])
-        .on_press(Message::ToggleIgnored)
+        .on_press(Message::ToggleAddressed)
         .style(move |_, s| pill(p.container_high, p.on_window, s));
         let head = row![
             self.tab_bar(p),
@@ -1716,7 +1728,7 @@ impl State {
             } else {
                 space().into()
             },
-            ignored_toggle,
+            addressed_toggle,
             space().width(Fill),
             text(tnf!(
                 "{count} problem in {mods}",
@@ -1746,7 +1758,18 @@ impl State {
                 .style(move |_, s| ghost(p.muted, s))
                 .into()
         };
-        let mut list = column![].spacing(12);
+        let status_mark = |ignored: bool, fixed: bool| -> Element<'a, Message> {
+            if fixed {
+                chip(t!("Fixed"), p.success)
+            } else if ignored {
+                chip(t!("Ignored"), p.muted)
+            } else {
+                space().into()
+            }
+        };
+        let mut active_cards: Vec<Element<'a, Message>> = Vec::new();
+        let mut addressed_cards: Vec<Element<'a, Message>> = Vec::new();
+        let mut addressed_count = 0usize;
         for (gi, group) in data.groups.iter().enumerate() {
             if group.empty() {
                 continue;
@@ -1755,9 +1778,6 @@ impl State {
             let mod_id = data.ids.get(group.position).map_or("", String::as_str);
             let this_mod = mod_ignore_key(mod_id);
             let mod_ignored = is_ignored(library, &this_mod);
-            if mod_ignored && !self.show_ignored {
-                continue;
-            }
             let mod_matches = matches(&mod_name);
             if !mod_matches
                 && !group.objects.iter().any(|o| matches(&o.key) || matches(&o.category) || matches(&o.file))
@@ -1770,137 +1790,21 @@ impl State {
                 continue;
             }
             let reportable = group.reportable();
-            let report: Element<'a, Message> = if reportable.is_empty() {
-                space().into()
-            } else {
-                button(
-                    row![icon(icons::AI, 15, p.on_window), text(t!("Write Bug Report")).size(12)]
-                        .spacing(6)
-                        .align_y(iced::Center),
-                )
-                .padding([6, 10])
-                .on_press(Message::Report(gi))
-                .style(move |_, s| pill(p.container_high, p.on_window, s))
-                .into()
+            let make_report_btn = || -> Element<'a, Message> {
+                if reportable.is_empty() {
+                    space().into()
+                } else {
+                    button(
+                        row![icon(icons::AI, 15, p.on_window), text(t!("Write Bug Report")).size(12)]
+                            .spacing(6)
+                            .align_y(iced::Center),
+                    )
+                    .padding([6, 10])
+                    .on_press(Message::Report(gi))
+                    .style(move |_, s| pill(p.container_high, p.on_window, s))
+                    .into()
+                }
             };
-            let header_ignore = ignore_button(
-                if mod_ignored { t!("Stop ignoring this mod") } else { t!("Ignore this mod") },
-                this_mod.clone(),
-                mod_ignored,
-            );
-            let header: Element<'a, Message> = row![text(mod_name.clone()).size(15).width(Fill), header_ignore, report]
-                .spacing(8)
-                .align_y(iced::Center)
-                .into();
-            let mut rows = column![header].spacing(2);
-            for (oi, object) in group.objects.iter().enumerate() {
-                if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
-                    continue;
-                }
-                let key = object_ignore_key(mod_id, &object.category, &object.key);
-                let ignored = is_ignored(library, &key);
-                if ignored && !self.show_ignored {
-                    continue;
-                }
-                let target = Target::Object(gi, oi);
-                let open = self.open == Some(target);
-                let fixed = library.merged(&object.category, &object.key);
-                let problems = tnf!("{count} problem", "{count} problems", count = object.findings.len());
-                let subtitle = tf!("{category} · {problems}", category = object.category.as_str(), problems = problems);
-                let mark: Element<'a, Message> = if ignored {
-                    chip(t!("Ignored"), p.muted)
-                } else if fixed {
-                    chip(t!("Fixed"), p.success)
-                } else {
-                    space().into()
-                };
-                let open_button = button(
-                    row![
-                        column![text(object.key.as_str()).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))]
-                            .spacing(3)
-                            .width(Fill),
-                        mark,
-                        icon(icons::NEXT, 14, p.muted),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Center),
-                )
-                .width(Fill)
-                .padding([8, 10])
-                .on_press(Message::Open(target))
-                .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
-                let row: Element<'a, Message> = if ignored {
-                    row![open_button, ignore_button(t!("Show again"), key, true)].spacing(4).into()
-                } else {
-                    row![open_button, ignore_button(t!("Ignore"), key, false)].spacing(4).into()
-                };
-                rows = rows.push(row);
-            }
-            for f in &group.boms {
-                if !matches(&f.file) {
-                    continue;
-                }
-                let key = finding_ignore_key(mod_id, f);
-                let ignored = is_ignored(library, &key);
-                if ignored && !self.show_ignored {
-                    continue;
-                }
-                let fixed = library.merged_file(&f.file);
-                let save: Element<'a, Message> = if ignored || fixed {
-                    space().into()
-                } else {
-                    button(text(t!("Save Fixed Copy")).size(12))
-                        .padding([6, 12])
-                        .on_press(Message::SaveBom(f.mod_position, f.file.clone()))
-                        .style(move |_, s| pill(p.container_high, p.on_window, s))
-                        .into()
-                };
-                rows = rows.push(
-                    row![
-                        column![text(f.file.as_str()).font(MONO).size(12), text(describe(f)).size(11).color(c(p.muted))]
-                            .spacing(3)
-                            .width(Fill),
-                        save,
-                        ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Center),
-                );
-            }
-            for (li, f) in group.loose.iter().enumerate() {
-                if !(mod_matches || matches(&f.file) || matches(&f.name)) {
-                    continue;
-                }
-                let key = finding_ignore_key(mod_id, f);
-                let ignored = is_ignored(library, &key);
-                if ignored && !self.show_ignored {
-                    continue;
-                }
-                let target = Target::Loose(gi, li);
-                let open = self.open == Some(target);
-                let open_button = button(
-                    row![
-                        column![
-                            text(format!("{}:{}", f.file, f.line)).font(MONO).size(11),
-                            text(describe(f)).size(11).color(c(p.muted)),
-                        ]
-                        .spacing(2)
-                        .width(Fill),
-                        icon(icons::NEXT, 12, p.muted),
-                    ]
-                    .spacing(6)
-                    .align_y(iced::Center),
-                )
-                .width(Fill)
-                .padding([5, 8])
-                .on_press(Message::Open(target))
-                .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
-                rows = rows.push(
-                    row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),]
-                        .spacing(4)
-                        .align_y(iced::Center),
-                );
-            }
             let toggle = |label: String, open: bool, message: Message| -> Element<'a, Message> {
                 let glyph = if open { icons::DOWN_ARROW } else { icons::NEXT };
                 button(
@@ -1914,146 +1818,315 @@ impl State {
                 .style(move |_, s| ghost(p.on_window, s))
                 .into()
             };
-            let visible_dead: Vec<_> = group
-                .dead
-                .iter()
-                .enumerate()
-                .filter(|(_, o)| {
-                    (mod_matches || matches(&o.key) || matches(&o.category) || matches(&o.file)) && {
-                        let key = object_ignore_key(mod_id, &o.category, &o.key);
-                        !is_ignored(library, &key) || self.show_ignored
-                    }
-                })
-                .collect();
-            if !visible_dead.is_empty() {
-                rows = rows.push(toggle(
-                    tf!("Not used · {count}", count = visible_dead.len()),
+
+            let mut active_rows = column![].spacing(2);
+            let mut active_items = 0usize;
+            let mut addressed_rows = column![].spacing(2);
+            let mut group_addressed_items = 0usize;
+
+            let object_row = |target: Target, object: &'a ObjectGroup, key: String, ignored: bool, fixed: bool, compact: bool| -> Element<'a, Message> {
+                let open = self.open == Some(target);
+                let problems = tnf!("{count} problem", "{count} problems", count = object.findings.len());
+                let open_button = if compact {
+                    button(
+                        row![
+                            text(tf!("{key} · {problems}", key = object.key.as_str(), problems = problems))
+                                .font(MONO)
+                                .size(11)
+                                .color(if open { c(p.on_window) } else { c(p.muted) })
+                                .width(Fill),
+                            status_mark(ignored, fixed),
+                            icon(icons::NEXT, 12, p.muted),
+                        ]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                    )
+                    .width(Fill)
+                    .padding([5, 8])
+                    .on_press(Message::Open(target))
+                    .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                } else {
+                    let subtitle = tf!("{category} · {problems}", category = object.category.as_str(), problems = problems);
+                    button(
+                        row![
+                            column![text(object.key.as_str()).font(MONO).size(13), text(subtitle).size(11).color(c(p.muted))]
+                                .spacing(3)
+                                .width(Fill),
+                            status_mark(ignored, fixed),
+                            icon(icons::NEXT, 14, p.muted),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                    )
+                    .width(Fill)
+                    .padding([8, 10])
+                    .on_press(Message::Open(target))
+                    .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                };
+                row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored)]
+                    .spacing(4)
+                    .align_y(iced::Center)
+                    .into()
+            };
+
+            let finding_row = |target: Target, f: &'a Finding, key: String, ignored: bool, fixed: bool, show_desc: bool| -> Element<'a, Message> {
+                let open = self.open == Some(target);
+                let label: Element<'a, Message> = if show_desc {
+                    column![
+                        text(format!("{}:{}", f.file, f.line)).font(MONO).size(11),
+                        text(describe(f)).size(11).color(c(p.muted)),
+                    ]
+                    .spacing(2)
+                    .width(Fill)
+                    .into()
+                } else {
+                    text(format!("{}:{} · {}", f.file, f.line, f.name))
+                        .font(MONO)
+                        .size(11)
+                        .color(if open { c(p.on_window) } else { c(p.muted) })
+                        .width(Fill)
+                        .into()
+                };
+                let open_button = button(
+                    row![label, status_mark(ignored, fixed), icon(icons::NEXT, 12, p.muted)]
+                        .spacing(6)
+                        .align_y(iced::Center),
+                )
+                .width(Fill)
+                .padding([5, 8])
+                .on_press(Message::Open(target))
+                .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
+                row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored)]
+                    .spacing(4)
+                    .align_y(iced::Center)
+                    .into()
+            };
+
+            for (oi, object) in group.objects.iter().enumerate() {
+                if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
+                    continue;
+                }
+                let key = object_ignore_key(mod_id, &object.category, &object.key);
+                let ignored = is_ignored(library, &key);
+                let fixed = library.merged(&object.category, &object.key);
+                let row = object_row(Target::Object(gi, oi), object, key, ignored, fixed, false);
+                if mod_ignored || ignored || fixed {
+                    addressed_rows = addressed_rows.push(row);
+                    group_addressed_items += 1;
+                } else {
+                    active_rows = active_rows.push(row);
+                    active_items += 1;
+                }
+            }
+            for f in &group.boms {
+                if !(mod_matches || matches(&f.file)) {
+                    continue;
+                }
+                let key = finding_ignore_key(mod_id, f);
+                let ignored = is_ignored(library, &key);
+                let fixed = library.merged_file(&f.file);
+                let save: Element<'a, Message> = if mod_ignored || ignored || fixed {
+                    status_mark(ignored || mod_ignored, fixed)
+                } else {
+                    button(text(t!("Save Fixed Copy")).size(12))
+                        .padding([6, 12])
+                        .on_press(Message::SaveBom(f.mod_position, f.file.clone()))
+                        .style(move |_, s| pill(p.container_high, p.on_window, s))
+                        .into()
+                };
+                let row = row![
+                    column![text(f.file.as_str()).font(MONO).size(12), text(describe(f)).size(11).color(c(p.muted))]
+                        .spacing(3)
+                        .width(Fill),
+                    save,
+                    ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),
+                ]
+                .spacing(8)
+                .align_y(iced::Center);
+                if mod_ignored || ignored || fixed {
+                    addressed_rows = addressed_rows.push(row);
+                    group_addressed_items += 1;
+                } else {
+                    active_rows = active_rows.push(row);
+                    active_items += 1;
+                }
+            }
+            for (li, f) in group.loose.iter().enumerate() {
+                if !(mod_matches || matches(&f.file) || matches(&f.name)) {
+                    continue;
+                }
+                let key = finding_ignore_key(mod_id, f);
+                let ignored = is_ignored(library, &key);
+                let fixed = finding_is_fixed(library, f);
+                let row = finding_row(Target::Loose(gi, li), f, key, ignored, fixed, true);
+                if mod_ignored || ignored || fixed {
+                    addressed_rows = addressed_rows.push(row);
+                    group_addressed_items += 1;
+                } else {
+                    active_rows = active_rows.push(row);
+                    active_items += 1;
+                }
+            }
+
+            let mut active_dead = Vec::new();
+            for (di, object) in group.dead.iter().enumerate() {
+                if !(mod_matches || matches(&object.key) || matches(&object.category) || matches(&object.file)) {
+                    continue;
+                }
+                let key = object_ignore_key(mod_id, &object.category, &object.key);
+                let ignored = is_ignored(library, &key);
+                let fixed = library.merged(&object.category, &object.key);
+                if mod_ignored || ignored || fixed {
+                    addressed_rows = addressed_rows.push(object_row(Target::Dead(gi, di), object, key, ignored, fixed, true));
+                    group_addressed_items += 1;
+                } else {
+                    active_dead.push((di, object, key));
+                }
+            }
+            if !active_dead.is_empty() {
+                active_items += active_dead.len();
+                active_rows = active_rows.push(toggle(
+                    tf!("Not used · {count}", count = active_dead.len()),
                     self.show_dead,
                     Message::ToggleDead,
                 ));
                 if self.show_dead {
-                    for (di, object) in visible_dead {
-                        let key = object_ignore_key(mod_id, &object.category, &object.key);
-                        let ignored = is_ignored(library, &key);
-                        let target = Target::Dead(gi, di);
-                        let open = self.open == Some(target);
-                        let problems = tnf!("{count} problem", "{count} problems", count = object.findings.len());
-                        let open_button = button(
-                            row![
-                                text(tf!("{key} · {problems}", key = object.key.as_str(), problems = problems))
-                                    .font(MONO)
-                                    .size(11)
-                                    .color(if open { c(p.on_window) } else { c(p.muted) })
-                                    .width(Fill),
-                                icon(icons::NEXT, 12, p.muted),
-                            ]
-                            .spacing(6)
-                            .align_y(iced::Center),
-                        )
-                        .width(Fill)
-                        .padding([5, 8])
-                        .on_press(Message::Open(target))
-                        .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
-                        rows = rows.push(
-                            row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),]
-                                .spacing(4)
-                                .align_y(iced::Center),
-                        );
+                    for (di, object, key) in active_dead {
+                        active_rows = active_rows.push(object_row(Target::Dead(gi, di), object, key, false, false, true));
                     }
                 }
             }
-            let visible_elsewhere: Vec<_> = group
-                .elsewhere
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| {
-                    (mod_matches || matches(&f.file) || matches(&f.name)) && (!is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored)
-                })
-                .collect();
-            if !visible_elsewhere.is_empty() {
-                rows = rows.push(toggle(
-                    tf!("Probably from another mod · {count}", count = visible_elsewhere.len()),
+
+            let mut active_elsewhere = Vec::new();
+            for (ei, f) in group.elsewhere.iter().enumerate() {
+                if !(mod_matches || matches(&f.file) || matches(&f.name)) {
+                    continue;
+                }
+                let key = finding_ignore_key(mod_id, f);
+                let ignored = is_ignored(library, &key);
+                let fixed = finding_is_fixed(library, f);
+                if mod_ignored || ignored || fixed {
+                    addressed_rows = addressed_rows.push(finding_row(Target::Elsewhere(gi, ei), f, key, ignored, fixed, false));
+                    group_addressed_items += 1;
+                } else {
+                    active_elsewhere.push((ei, f, key));
+                }
+            }
+            if !active_elsewhere.is_empty() {
+                active_items += active_elsewhere.len();
+                active_rows = active_rows.push(toggle(
+                    tf!("Probably from another mod · {count}", count = active_elsewhere.len()),
                     self.show_elsewhere,
                     Message::ToggleElsewhere,
                 ));
                 if self.show_elsewhere {
-                    for (ei, f) in visible_elsewhere {
-                        let key = finding_ignore_key(mod_id, f);
-                        let ignored = is_ignored(library, &key);
-                        let target = Target::Elsewhere(gi, ei);
-                        let open = self.open == Some(target);
-                        let open_button = button(
-                            row![
-                                text(format!("{}:{} · {}", f.file, f.line, f.name))
-                                    .font(MONO)
-                                    .size(11)
-                                    .color(if open { c(p.on_window) } else { c(p.muted) })
-                                    .width(Fill),
-                                icon(icons::NEXT, 12, p.muted),
-                            ]
-                            .spacing(6)
-                            .align_y(iced::Center),
-                        )
-                        .width(Fill)
-                        .padding([5, 8])
-                        .on_press(Message::Open(target))
-                        .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
-                        rows = rows.push(
-                            row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),]
-                                .spacing(4)
-                                .align_y(iced::Center),
-                        );
+                    for (ei, f, key) in active_elsewhere {
+                        active_rows = active_rows.push(finding_row(Target::Elsewhere(gi, ei), f, key, false, false, false));
                     }
                 }
             }
-            let visible_less: Vec<_> = group
-                .less
-                .iter()
-                .enumerate()
-                .filter(|(_, f)| {
-                    (mod_matches || matches(&f.file) || matches(&f.name)) && (!is_ignored(library, &finding_ignore_key(mod_id, f)) || self.show_ignored)
-                })
-                .collect();
-            if !visible_less.is_empty() {
-                rows = rows.push(toggle(
-                    tf!("Less certain · {count}", count = visible_less.len()),
+
+            let mut active_less = Vec::new();
+            for (si, f) in group.less.iter().enumerate() {
+                if !(mod_matches || matches(&f.file) || matches(&f.name)) {
+                    continue;
+                }
+                let key = finding_ignore_key(mod_id, f);
+                let ignored = is_ignored(library, &key);
+                let fixed = finding_is_fixed(library, f);
+                if mod_ignored || ignored || fixed {
+                    addressed_rows = addressed_rows.push(finding_row(Target::Less(gi, si), f, key, ignored, fixed, false));
+                    group_addressed_items += 1;
+                } else {
+                    active_less.push((si, f, key));
+                }
+            }
+            if !active_less.is_empty() {
+                active_items += active_less.len();
+                active_rows = active_rows.push(toggle(
+                    tf!("Less certain · {count}", count = active_less.len()),
                     self.show_less,
                     Message::ToggleLess,
                 ));
                 if self.show_less {
-                    for (si, f) in visible_less {
-                        let key = finding_ignore_key(mod_id, f);
-                        let ignored = is_ignored(library, &key);
-                        let target = Target::Less(gi, si);
-                        let open = self.open == Some(target);
-                        let open_button = button(
-                            row![
-                                text(format!("{}:{} · {}", f.file, f.line, f.name))
-                                    .font(MONO)
-                                    .size(11)
-                                    .color(if open { c(p.on_window) } else { c(p.muted) })
-                                    .width(Fill),
-                                icon(icons::NEXT, 12, p.muted),
-                            ]
-                            .spacing(6)
-                            .align_y(iced::Center),
-                        )
-                        .width(Fill)
-                        .padding([5, 8])
-                        .on_press(Message::Open(target))
-                        .style(move |_, s| if open { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) });
-                        rows = rows.push(
-                            row![open_button, ignore_button(if ignored { t!("Show again") } else { t!("Ignore") }, key, ignored),]
-                                .spacing(4)
-                                .align_y(iced::Center),
-                        );
+                    for (si, f, key) in active_less {
+                        active_rows = active_rows.push(finding_row(Target::Less(gi, si), f, key, false, false, false));
                     }
                 }
             }
-            list = list.push(container(column![rows].spacing(2)).padding(10).style(move |_| crate::style::card(p)));
+
+            if active_items > 0 {
+                let header: Element<'a, Message> = row![
+                    text(mod_name.clone()).size(15).width(Fill),
+                    ignore_button(t!("Ignore this mod"), this_mod.clone(), false),
+                    make_report_btn(),
+                ]
+                .spacing(8)
+                .align_y(iced::Center)
+                .into();
+                active_cards.push(
+                    container(column![header, active_rows].spacing(4))
+                        .padding(10)
+                        .style(move |_| crate::style::card(p))
+                        .into(),
+                );
+            }
+            if mod_ignored || group_addressed_items > 0 {
+                addressed_count += group_addressed_items.max(usize::from(mod_ignored));
+                let header: Element<'a, Message> = row![
+                    text(mod_name).size(14).color(c(p.muted)).width(Fill),
+                    if mod_ignored { chip(t!("Ignored"), p.muted) } else { space().into() },
+                    if mod_ignored {
+                        ignore_button(t!("Stop ignoring this mod"), this_mod, true)
+                    } else {
+                        space().into()
+                    },
+                ]
+                .spacing(8)
+                .align_y(iced::Center)
+                .into();
+                addressed_cards.push(
+                    container(column![header, addressed_rows].spacing(4))
+                        .padding(10)
+                        .style(move |_| crate::style::card(p))
+                        .into(),
+                );
+            }
+        }
+
+        let mut list = column![].spacing(12);
+        let active_empty = active_cards.is_empty();
+        for card in active_cards {
+            list = list.push(card);
         }
         if data.groups.iter().all(|g| g.empty()) {
             list = list.push(text(t!("Nothing found: the scripts use only names this game has.")).size(13).color(c(p.muted)));
+        } else if active_empty && addressed_count > 0 && query.is_empty() {
+            list = list.push(text(t!("All script problems have been addressed.")).size(13).color(c(p.muted)));
+        }
+        if addressed_count > 0 {
+            let expanded = self.show_addressed || (!query.is_empty() && active_empty);
+            let glyph = if expanded { icons::DOWN_ARROW } else { icons::NEXT };
+            let header = button(
+                row![
+                    icon(glyph, 14, p.muted),
+                    icon(icons::OK, 13, p.success),
+                    text(tf!("Addressed · {count}", count = addressed_count)).size(13).color(c(p.muted)),
+                    space().width(Fill),
+                ]
+                .spacing(8)
+                .align_y(iced::Center),
+            )
+            .width(Fill)
+            .padding([8, 10])
+            .on_press(Message::ToggleAddressed)
+            .style(move |_, s| ghost(p.on_window, s));
+            list = list.push(header);
+            if expanded {
+                for card in addressed_cards {
+                    list = list.push(card);
+                }
+            }
         }
         container(
             column![
@@ -3286,5 +3359,61 @@ mod tests {
         assert!(state.review.is_some());
 
         let _ = std::fs::remove_dir_all(&mod_root);
+    }
+
+    #[test]
+    fn addressed_items_move_out_of_active_and_appear_when_expanded() {
+        let mut library = library_without_disk();
+        let user_dir = std::env::temp_dir().join(format!("drukhal-sc-addressed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user_dir);
+        let target = patch::Target::new("test_patch", "Test");
+        let mut merged_patch = patch::Patch::open(&user_dir, &target).unwrap();
+        merged_patch
+            .save(&user_dir, None, "common/x", "alpha", "alpha = { ok = yes }\n", Vec::new())
+            .unwrap();
+        library.patch = Some(merged_patch);
+
+        let findings = vec![
+            finding(0, "bad_a", Problem::Unknown, Some(("common/x", "alpha"))),
+            finding(0, "bad_b", Problem::Unknown, Some(("common/x", "beta"))),
+            finding(1, "bad_c", Problem::Unknown, Some(("common/y", "gamma"))),
+        ];
+        let groups = group(&findings);
+        let docs = script_docs::Docs {
+            effects: HashMap::new(),
+            triggers: HashMap::new(),
+            scopes: HashSet::new(),
+            modifiers: HashSet::new(),
+        };
+        let known = script_check::known(&docs, &[]);
+        let context: script_check::Context = serde_json::from_str(r#"{"version":"","anchors":{},"allowed":{}}"#).expect("empty script_check::Context");
+        let data = Data {
+            revision: 1,
+            names: vec!["Mod One".into(), "Mod Two".into()],
+            ids: vec!["mod/one.mod".into(), "mod/two.mod".into()],
+            roots: vec![None, None],
+            game_dir: PathBuf::new(),
+            docs_outdated: false,
+            findings,
+            groups,
+            context: Arc::new(context),
+            known: Arc::new(known),
+            docs: Arc::new(docs),
+        };
+
+        // `alpha` is fixed in the merged patch; ignore `beta`; only `gamma` remains active.
+        library.settings.ignored.insert(object_ignore_key("mod/one.mod", "common/x", "beta"));
+        let mut state = State::new();
+        state.data = Some(Arc::new(data));
+
+        assert_eq!(state.visible_targets(&library), vec![Target::Object(1, 0)]);
+
+        let _ = state.update(&mut library, Message::ToggleAddressed);
+        assert_eq!(
+            state.visible_targets(&library),
+            vec![Target::Object(1, 0), Target::Object(0, 0), Target::Object(0, 1)]
+        );
+
+        let _ = std::fs::remove_dir_all(&user_dir);
     }
 }
