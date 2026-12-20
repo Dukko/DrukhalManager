@@ -273,7 +273,7 @@ impl State {
         }
 
         let q = self.search.trim().to_ascii_lowercase();
-        let matching: Vec<&CatalogEntry> = idx
+        let all_matching: Vec<&CatalogEntry> = idx
             .entries_in(&self.category)
             .filter(|e| match self.filter {
                 ProvenanceFilter::All => true,
@@ -282,8 +282,9 @@ impl State {
                 ProvenanceFilter::Vanilla => e.is_vanilla,
             })
             .filter(|e| q.is_empty() || e.id.to_ascii_lowercase().contains(&q) || e.display_name.to_ascii_lowercase().contains(&q))
-            .take(200)
             .collect();
+        let total_matches = all_matching.len();
+        let matching = all_matching.into_iter().take(200);
 
         let mut list = column![].spacing(4);
         for e in matching {
@@ -306,6 +307,16 @@ impl State {
                 .padding([7, 10])
                 .on_press(Message::SelectEntry(e.folder.clone(), e.id.clone()))
                 .style(move |_, s| if is_sel { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) }),
+            );
+        }
+        if total_matches > 200 {
+            list = list.push(
+                container(
+                    text(tf!("Showing 200 of {total} — narrow your search", total = total_matches))
+                        .size(11)
+                        .color(c(p.muted)),
+                )
+                .padding([8, 10]),
             );
         }
         let list_pane = container(column![search, filters, scrollable(list).height(Fill)].spacing(8).height(Fill))

@@ -69,15 +69,40 @@ impl State {
             (View::Script, _) => self.script.view(library, p).map(Message::Script),
             (View::Lookup, _) => self.catalog.view(p).map(Message::Catalog),
             (View::Patches, _) => self.patches(library, p),
-            (_, None) => placeholder(
-                p,
-                if self.scanning { t!("Scanning your mods…") } else { t!("Not scanned yet") },
+            (_, None) => {
                 if self.scanning {
-                    t!("Reading every enabled mod's files. A big load order takes a minute the first time; later scans only read what changed.")
+                    placeholder(
+                        p,
+                        t!("Scanning your mods…"),
+                        t!("Reading every enabled mod's files. A big load order takes a minute the first time; later scans only read what changed."),
+                    )
                 } else {
-                    t!("Scan the load order to find where mods overwrite each other.")
-                },
-            ),
+                    container(
+                        column![
+                            text(t!("Not scanned yet")).size(20),
+                            text(t!("Scan the load order to find where mods overwrite each other."))
+                                .size(13)
+                                .color(c(p.muted)),
+                            button(centered(
+                                row![icon(icons::REFRESH, 15, p.on_accent), text(t!("Scan Conflicts")).size(13).color(c(p.on_accent))]
+                                    .spacing(6)
+                                    .align_y(iced::Center),
+                                36.0
+                            ))
+                            .padding([0, 16])
+                            .on_press(Message::Scan)
+                            .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                        ]
+                        .spacing(12)
+                        .max_width(560),
+                    )
+                    .padding(24)
+                    .width(Fill)
+                    .height(Fill)
+                    .style(move |_| card(p))
+                    .into()
+                }
+            }
             (View::Ignored, Some(_)) => self.ignored(library, p),
             (View::Queue, Some(a)) => row![self.queue_pane(library, p, a), self.detail(library, p, a)].spacing(10).into(),
         };
@@ -495,8 +520,8 @@ impl State {
             row![
                 icon(icons::WARNING, 14, p.warning),
                 text(tnf!(
-                    "{count} mod FIOS object loses to vanilla",
-                    "{count} mod FIOS objects lose to vanilla",
+                    "{count} mod object loses to vanilla (first-file rule)",
+                    "{count} mod objects lose to vanilla (first-file rule)",
                     count = count
                 ))
                 .size(12)
@@ -566,8 +591,8 @@ impl State {
         };
         let content = row![
             column![
-                text(title).font(MONO).size(12.5).wrapping(text::Wrapping::Glyph),
-                text(subtitle).size(11).color(c(p.muted)).wrapping(text::Wrapping::Glyph)
+                text(truncate_chars(title, 26)).font(MONO).size(12.5).wrapping(text::Wrapping::None),
+                text(truncate_chars(&subtitle, 34)).size(11).color(c(p.muted)).wrapping(text::Wrapping::None)
             ]
             .spacing(2)
             .width(Fill),
@@ -1152,13 +1177,12 @@ impl State {
             _ => row![name, info_chip(category.clone(), p)].spacing(8).align_y(iced::Center).into(),
         };
         let title_row = row![
-            container(
-                row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = mod_count), p), winner_pill]
-                    .spacing(8)
-                    .align_y(iced::Center)
-            )
-            .width(Fill)
-            .clip(true),
+            row![heading, info_chip(tnf!("{count} mod", "{count} mods", count = mod_count), p), winner_pill]
+                .spacing(8)
+                .align_y(iced::Center)
+                .wrap()
+                .vertical_spacing(4),
+            space().width(Fill),
             step(t!("Previous"), icons::PREVIOUS, -1),
             step(t!("Next"), icons::NEXT, 1),
         ]

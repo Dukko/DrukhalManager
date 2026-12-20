@@ -188,7 +188,7 @@ impl Editor {
         .padding([8, 14])
         .on_press(Message::AddRule)
         .style(move |_, s| pill(p.accent, p.on_accent, s));
-        let as_text = button(text(if self.as_text { t!("Show Rules") } else { t!("Edit as Text") }).size(13))
+        let as_text = button(text(if self.as_text { t!("Hide text editor") } else { t!("Edit as text") }).size(13))
             .padding([8, 14])
             .on_press(Message::AsText(!self.as_text))
             .style(move |_, s| {
@@ -207,8 +207,20 @@ impl Editor {
                 .padding([10, 12])
                 .height(160)
                 .style(move |_, s| crate::style::editor_field(p, s));
+            let example = |pattern: &'static str, meaning: String| -> Element<'a, Message> {
+                container(column![text(pattern).font(MONO).size(11).color(c(p.accent)), text(meaning).size(11).color(c(p.muted))].spacing(2))
+                    .padding([6, 10])
+                    .width(Fill)
+                    .style(move |_| surface(p.container, p.on_window, 8.0))
+                    .into()
+            };
             column![
-                text(t!("One rule per line. A file override matches by its path, an object conflict by its folder and name (common/buildings/building_lab), or by its files when they all match.\n* matches within a folder, ** across folders, and a folder alone matches everything in it. Add | won by Mod A to apply a rule only while Mod A's version is the one the game uses, or | Mod A | Mod B to apply it only when exactly those mods conflict. Start a line with ! to show conflicts again, or # for a comment. Later lines win.")).size(12).color(c(p.muted)),
+                row![
+                    example("common/tech", t!("Whole folder (or * / **)")),
+                    example("… | won by Mod A", t!("Only when Mod A wins")),
+                    example("!gfx/ui/**", t!("Show conflicts again")),
+                ]
+                .spacing(6),
                 editor,
             ]
             .spacing(8)

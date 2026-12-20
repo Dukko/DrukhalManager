@@ -33,8 +33,12 @@ const fn shortcut(keys: &'static str, label: fn() -> String) -> Shortcut {
 pub const GENERAL_SHORTCUTS: &[Shortcut] = &[
     shortcut("Ctrl+K", || t!("Command Palette")),
     shortcut("Ctrl+,", || t!("Preferences")),
+    shortcut("Ctrl+F", || t!("Focus Search")),
+    shortcut("Ctrl+J", || t!("Toggle Bottom Drawer")),
     shortcut("Ctrl+1", || t!("Load Order")),
     shortcut("Ctrl+2", || t!("Conflicts")),
+    shortcut("Ctrl+3", || t!("Health")),
+    shortcut("Ctrl+4", || t!("Game Encyclopedia")),
     shortcut("Esc", || t!("Close or Go Back")),
 ];
 
@@ -42,12 +46,16 @@ pub const LOAD_ORDER_SHORTCUTS: &[Shortcut] = &[
     shortcut("Ctrl+S", || t!("Save Load Order")),
     shortcut("Ctrl+Z", || t!("Undo")),
     shortcut("Ctrl+Shift+Z", || t!("Redo")),
+    shortcut("Ctrl+Up / Down", || t!("Select Previous / Next Mod")),
+    shortcut("Ctrl+Space", || t!("Toggle Selected Mod")),
+    shortcut("Alt+Up / Down", || t!("Move Selected Mod")),
     shortcut("F5", || t!("Reload Mods")),
     shortcut("Ctrl+Enter", || t!("Launch the Game")),
 ];
 
 /// The conflict page's keys, as `conflicts_view::chord` handles them.
 pub const CONFLICT_SHORTCUTS: &[Shortcut] = &[
+    shortcut("Ctrl+B", || t!("Toggle Queue Panel")),
     shortcut("Alt+Page Down", || t!("Next Conflict")),
     shortcut("Alt+Page Up", || t!("Previous Conflict")),
     shortcut("Alt+Left", || t!("Use the Left Version")),

@@ -337,7 +337,7 @@ impl State {
                     Some(0) => (
                         StepTone::Clear,
                         t!("No merged mod objects sit behind newer vanilla definitions."),
-                        t!("Open Behind"),
+                        t!("Review Game Changes"),
                         Message::Act(Action::OpenBehind),
                     ),
                     Some(n) => (
@@ -443,6 +443,16 @@ impl State {
         .spacing(2)
         .width(360);
 
+        let status_badge: Element<'a, Message> = if done == TOTAL_STEPS {
+            filled_chip(t!("All checks clear"), p.container.mix(p.success, 0.22), p.success)
+        } else {
+            let remaining = TOTAL_STEPS.saturating_sub(done);
+            filled_chip(
+                tnf!("{count} item needs review", "{count} items need review", count = remaining),
+                p.container.mix(p.warning, 0.22),
+                p.warning,
+            )
+        };
         container(
             row![
                 column![
@@ -459,18 +469,7 @@ impl State {
                 ]
                 .spacing(6)
                 .width(Fill),
-                button(centered(
-                    row![
-                        icon(icons::COLLECTIONS, 17, p.on_accent),
-                        text(t!("Snapshot Collection")).size(14).color(c(p.on_accent))
-                    ]
-                    .spacing(8)
-                    .align_y(iced::Center),
-                    42.0,
-                ))
-                .padding([0, 20])
-                .on_press(Message::Act(Action::SnapshotCollection))
-                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                status_badge,
             ]
             .spacing(16)
             .align_y(iced::Center),
@@ -531,10 +530,12 @@ impl State {
                     .padding([5, 10])
                     .style(move |_| surface(p.container.mix(p.warning, 0.22), p.warning, 999.0)),
                 column![
-                    text(t!("Vanilla wins FIOS overrides")).size(15),
+                    row![text(t!("Vanilla overrides mod (first-file rule)")).size(15), chip("FIOS", p.muted),]
+                        .spacing(8)
+                        .align_y(iced::Center),
                     text(tnf!(
-                        "{count} mod object sorts after vanilla in a first-wins folder, so vanilla silently wins.",
-                        "{count} mod objects sort after vanilla in first-wins folders, so vanilla silently wins.",
+                        "{count} mod object sorts after vanilla in a first-file-wins folder, so vanilla silently wins.",
+                        "{count} mod objects sort after vanilla in first-file-wins folders, so vanilla silently wins.",
                         count = count
                     ))
                     .size(12)

@@ -259,6 +259,14 @@ pub enum Mode {
     Health,
 }
 
+/// Which tab is active inside the collapsible bottom workbench drawer.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DrawerTab {
+    Logs,
+    ScriptProfile,
+    VanillaOverrides,
+}
+
 struct App {
     palette: Palette,
     fixed_palette: Option<PathBuf>,
@@ -296,6 +304,8 @@ struct App {
     /// Everything the status line said lately, behind the bell.
     history: notices::History,
     history_open: bool,
+    drawer_open: bool,
+    drawer_tab: DrawerTab,
     command: Option<CommandPalette>,
     /// The preferences sheet, while open.
     settings: Option<preferences_view::Draft>,
@@ -506,6 +516,7 @@ enum Message {
     OpenModsPage(mods_view::View),
     OpenEncyclopedia,
     JumpToMod(usize),
+    ToggleDrawer(Option<DrawerTab>),
     DismissNotice,
     CopyNotice,
     ToggleHistory,
@@ -599,6 +610,8 @@ impl App {
             notice: None,
             history: notices::History::default(),
             history_open: false,
+            drawer_open: false,
+            drawer_tab: DrawerTab::Logs,
             command: None,
             settings: None,
             cursor: iced::Point::ORIGIN,
@@ -760,6 +773,22 @@ impl App {
                 self.mode = Mode::Mods;
                 self.command = None;
                 self.mods.select_mod(&self.library, i);
+            }
+            Message::ToggleDrawer(tab) => {
+                match tab {
+                    Some(t) if !self.drawer_open || self.drawer_tab != t => {
+                        self.drawer_open = true;
+                        self.drawer_tab = t;
+                    }
+                    _ => self.drawer_open = !self.drawer_open,
+                }
+                if self.drawer_open {
+                    match self.drawer_tab {
+                        DrawerTab::Logs => self.logs.refresh(&self.library),
+                        DrawerTab::ScriptProfile => self.script.refresh(&self.library),
+                        DrawerTab::VanillaOverrides => {}
+                    }
+                }
             }
             Message::Modifiers(modifiers) => self.mods.modifiers(modifiers),
             Message::Conflicts(conflicts_view::Message::OpenProblems) => return self.update(Message::OpenFix),
@@ -1708,6 +1737,7 @@ impl App {
                 keyboard::Key::Character("2") if modifiers.command() => Some(Message::Mode(Mode::Conflicts)),
                 keyboard::Key::Character("3") if modifiers.command() => Some(Message::Mode(Mode::Health)),
                 keyboard::Key::Character("4") if modifiers.command() => Some(Message::OpenEncyclopedia),
+                keyboard::Key::Character("j") if modifiers.command() => Some(Message::ToggleDrawer(None)),
                 keyboard::Key::Named(keyboard::key::Named::Escape) => Some(Message::Escape),
                 _ => Some(Message::Key(key.clone(), modifiers)),
             }
@@ -1774,7 +1804,16 @@ impl App {
                 self.health.view(&summary, p).map(Message::Health)
             }
         };
-        let workspace = row![self.activity_bar(), container(body).width(Fill).height(Fill)].spacing(10).height(Fill);
+        let center: Element<'_, Message> = if self.drawer_open {
+            column![container(body).width(Fill).height(Fill), self.bottom_drawer()]
+                .spacing(8)
+                .width(Fill)
+                .height(Fill)
+                .into()
+        } else {
+            container(body).width(Fill).height(Fill).into()
+        };
+        let workspace = row![self.activity_bar(), center].spacing(10).height(Fill);
         let mut page = column![self.header()].spacing(8).padding([8, 10]);
         if self.restore {
             page = page.push(self.restore_banner());
@@ -2108,6 +2147,29 @@ impl App {
         .color(c(p.muted));
 
         let mut right = row![].spacing(8).align_y(iced::Center);
+        let fios_count = self
+            .conflicts
+            .vanilla_fios()
+            .iter()
+            .filter(|item| !self.library.merged(&item.category, &item.key))
+            .count();
+        let drawer_label = if fios_count > 0 {
+            tf!("Drawer · {count} override", count = fios_count)
+        } else {
+            t!("Drawer (Ctrl+J)")
+        };
+        right = right.push(
+            button(text(drawer_label).size(11).color(c(if self.drawer_open { p.on_window } else { p.muted })))
+                .padding([3, 8])
+                .on_press(Message::ToggleDrawer(None))
+                .style(move |_, s| {
+                    if self.drawer_open {
+                        pill(p.secondary, p.on_window, s)
+                    } else {
+                        ghost(p.on_window, s)
+                    }
+                }),
+        );
         if let Some((message, error)) = &self.notice {
             let tone = if *error { p.error } else { p.on_window };
             let notice_pill = container(
@@ -2152,6 +2214,98 @@ impl App {
                 );
         }
         row![summary, space().width(Fill), right].spacing(12).align_y(iced::Center).into()
+    }
+
+    /// Collapsible bottom workbench drawer for inspecting Game Logs, Script
+    /// Profile, or Vanilla Overrides without leaving Load Order or Conflicts.
+    fn bottom_drawer(&self) -> Element<'_, Message> {
+        let p = &self.palette;
+        let tab_btn = |tab: DrawerTab, label: String| -> Element<'_, Message> {
+            let on = self.drawer_tab == tab;
+            button(text(label).size(12).color(c(if on { p.on_window } else { p.muted })))
+                .padding([4, 10])
+                .on_press(Message::ToggleDrawer(Some(tab)))
+                .style(move |_, s| if on { pill(p.secondary, p.on_window, s) } else { ghost(p.on_window, s) })
+                .into()
+        };
+        let fios_items: Vec<&drukhal_core::merge::vanilla_fios::VanillaWinsFios> = self
+            .conflicts
+            .vanilla_fios()
+            .iter()
+            .filter(|item| !self.library.merged(&item.category, &item.key))
+            .collect();
+        let mut tabs = row![tab_btn(DrawerTab::Logs, t!("Game Logs"))].spacing(4).align_y(iced::Center);
+        if script_profile_view::profile_label(&self.library.user_dir).is_some() {
+            tabs = tabs.push(tab_btn(DrawerTab::ScriptProfile, t!("Script Profile")));
+        }
+        tabs = tabs.push(tab_btn(
+            DrawerTab::VanillaOverrides,
+            tf!("Vanilla Overrides ({count})", count = fios_items.len()),
+        ));
+
+        let head = row![
+            tabs,
+            space().width(Fill),
+            button(text(t!("Hide")).size(12).color(c(p.muted)))
+                .padding([4, 10])
+                .on_press(Message::ToggleDrawer(None))
+                .style(move |_, s| ghost(p.on_window, s)),
+        ]
+        .spacing(8)
+        .align_y(iced::Center);
+
+        let content: Element<'_, Message> = match self.drawer_tab {
+            DrawerTab::Logs => self.logs.view(&self.library, p).map(Message::Logs),
+            DrawerTab::ScriptProfile => self.script.view(&self.library, p).map(Message::Script),
+            DrawerTab::VanillaOverrides => {
+                if fios_items.is_empty() {
+                    container(
+                        text(t!("No mod objects are being overridden by vanilla in first-file-wins folders."))
+                            .size(12)
+                            .color(c(p.muted)),
+                    )
+                    .padding(12)
+                    .into()
+                } else {
+                    let rows = column(fios_items.iter().take(25).map(|item| {
+                        row![
+                            text(format!("{}/{}", item.category, item.key)).font(MONO).size(12).width(Fill),
+                            text(item.mod_name.as_str()).size(12).color(c(p.warning)),
+                            text(item.mod_file.as_str()).font(MONO).size(11).color(c(p.muted)),
+                        ]
+                        .spacing(10)
+                        .align_y(iced::Center)
+                        .into()
+                    }))
+                    .spacing(6);
+                    column![
+                        row![
+                            text(t!("Vanilla files load first in these folders, silently overriding the mod copy."))
+                                .size(12)
+                                .color(c(p.muted))
+                                .width(Fill),
+                            button(text(t!("Inspect & Fix")).size(12).color(c(p.on_accent)))
+                                .padding([5, 12])
+                                .on_press(Message::Health(health_view::Message::Act(health_view::Action::OpenVanillaFios)))
+                                .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                        ]
+                        .spacing(8)
+                        .align_y(iced::Center),
+                        iced::widget::scrollable(rows).height(Fill),
+                    ]
+                    .spacing(8)
+                    .padding(6)
+                    .into()
+                }
+            }
+        };
+
+        container(column![head, container(content).width(Fill).height(Fill)].spacing(6))
+            .padding([8, 10])
+            .width(Fill)
+            .height(220)
+            .style(move |_| card(p))
+            .into()
     }
 
     fn header(&self) -> Element<'_, Message> {
@@ -2555,6 +2709,12 @@ impl App {
         ];
 
         let global_list = vec![
+            Command {
+                category: t!("Global"),
+                name: t!("Toggle Bottom Drawer"),
+                keys: "Ctrl J",
+                run: Box::new(Message::ToggleDrawer(None)),
+            },
             Command {
                 category: t!("Global"),
                 name: t!("Settings"),
