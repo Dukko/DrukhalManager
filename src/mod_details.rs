@@ -292,7 +292,11 @@ pub fn inspector<'a>(
     } else {
         tf!("Name shown instead of “{name}”", name = real_name(library, i))
     };
-    let alias_saved = !alias.is_empty();
+    let saved_alias = library.settings.aliases.get(&m.id).map_or("", String::as_str);
+    let alias_saved = !saved_alias.is_empty();
+    let alias_dirty = alias.trim() != saved_alias;
+    let saved_note = library.settings.notes.get(&m.id).map_or("", String::as_str);
+    let note_dirty = note.text().trim() != saved_note;
     let mut actions = row![
         quiet(t!("Up"), icons::UP, pos.filter(|&p| p > 0).map(|_| Message::Up)),
         quiet(
@@ -346,11 +350,11 @@ pub fn inspector<'a>(
     if has_attention {
         body_items = body_items.push(text(t!("Needs attention")).size(14)).push(problems);
     }
+    let updated_label = m.updated().map_or_else(|| "–".to_owned(), ago);
     body_items = body_items
         .push(stats)
         .push(
             row![
-                fact(m.descriptor.game_version().to_owned(), t!("game version")),
                 fact(
                     if m.descriptor.version.is_empty() {
                         "–".to_owned()
@@ -360,10 +364,19 @@ pub fn inspector<'a>(
                     t!("mod version")
                 ),
                 fact(pos.map_or_else(|| "–".to_owned(), |pos| format!("#{}", pos + 1)), t!("in load order")),
+                fact(updated_label, t!("updated")),
             ]
             .spacing(12),
         )
-        .push(text(t!("Your name for it")).size(12).color(c(p.muted)))
+        .push(needs_list)
+        .push(
+            row![
+                text(t!("Your name for it")).size(12).color(c(p.muted)),
+                space().width(Fill),
+                (!alias_dirty && alias_saved).then(|| text(t!("Saved")).size(11).color(c(p.success))),
+            ]
+            .align_y(iced::Center),
+        )
         .push(
             row![
                 text_input(&alias_hint, alias)
@@ -373,19 +386,32 @@ pub fn inspector<'a>(
                     .padding([8, 12])
                     .width(Fill)
                     .style(move |_, s| input_field(p, s)),
-                button(text(t!("Save")).size(12).color(c(p.on_accent)))
+                button(text(t!("Save")).size(12).color(c(if alias_dirty { p.on_accent } else { p.muted })))
                     .padding([8, 12])
-                    .on_press(Message::SaveAlias)
-                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                    .on_press_maybe(alias_dirty.then_some(Message::SaveAlias))
+                    .style(move |_, s| {
+                        if alias_dirty {
+                            pill(p.accent, p.on_accent, s)
+                        } else {
+                            pill(p.container_high, p.muted, s)
+                        }
+                    }),
                 button(text(if alias_saved { t!("Reset") } else { t!("Mod's name") }).size(12))
                     .padding([8, 12])
-                    .on_press(Message::ClearAlias)
+                    .on_press_maybe((alias_saved || !alias.is_empty()).then_some(Message::ClearAlias))
                     .style(move |_, s| ghost(p.muted, s)),
             ]
             .spacing(6)
             .align_y(iced::Center),
         )
-        .push(text(t!("Notes on this mod")).size(12).color(c(p.muted)))
+        .push(
+            row![
+                text(t!("Notes on this mod")).size(12).color(c(p.muted)),
+                space().width(Fill),
+                (!note_dirty && !saved_note.is_empty()).then(|| text(t!("Saved")).size(11).color(c(p.success))),
+            ]
+            .align_y(iced::Center),
+        )
         .push(
             text_editor(note)
                 .id(NOTE_INPUT)
@@ -396,18 +422,23 @@ pub fn inspector<'a>(
         )
         .push(
             row![
-                button(text(t!("Save note")).size(12))
+                button(text(t!("Save note")).size(12).color(c(if note_dirty { p.on_accent } else { p.muted })))
                     .padding([6, 12])
-                    .on_press(Message::SaveNote)
-                    .style(move |_, s| pill(p.container_high, p.on_window, s)),
+                    .on_press_maybe(note_dirty.then_some(Message::SaveNote))
+                    .style(move |_, s| {
+                        if note_dirty {
+                            pill(p.accent, p.on_accent, s)
+                        } else {
+                            pill(p.container_high, p.muted, s)
+                        }
+                    }),
                 button(text(t!("Remove note")).size(12))
                     .padding([6, 12])
-                    .on_press(Message::RemoveNote)
+                    .on_press_maybe((!saved_note.is_empty() || !note.text().trim().is_empty()).then_some(Message::RemoveNote))
                     .style(move |_, s| ghost(p.muted, s)),
             ]
             .spacing(6),
-        )
-        .push(needs_list);
+        );
 
     container(
         column![

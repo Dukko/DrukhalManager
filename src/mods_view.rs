@@ -15,9 +15,7 @@ use drukhal_core::mods::{self, Source};
 use drukhal_core::paradox::steam::ItemState;
 use drukhal_core::paradox::{error_log, workshop};
 use drukhal_core::settings::DisabledOrder;
-use iced::widget::{
-    button, checkbox, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip,
-};
+use iced::widget::{button, column, container, mouse_area, opaque, pin, row, scrollable, space, stack, text, text_editor, text_input, toggler, tooltip};
 use iced::{Color, Element, Fill, Length, Point, Shadow, Task, Vector, keyboard, mouse};
 
 use crate::bulk_view;
@@ -50,15 +48,15 @@ struct Drag {
     over: Option<(usize, bool)>,
 }
 
-/// Which sort sheet is open over the load order.
+/// Which toolbar sheet is open over the load order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SortMenu {
-    Disabled,
     Collection,
+    Tools,
 }
 
 /// How tall a load order row is with its gap, to tell its top half from its bottom.
-const ROW_HEIGHT: f32 = 72.0;
+const ROW_HEIGHT: f32 = 56.0;
 
 pub struct State {
     /// The selected mod, by index into the library's mods.
@@ -253,6 +251,16 @@ pub enum Message {
     SectionTitleEdited(String),
     CommitSectionTitle,
     CancelSectionEdit,
+    /// Clear active search query and filter chip.
+    ClearFilters,
+    /// Step selection up/down through shown mods via keyboard.
+    SelectStep(isize),
+    /// Toggle the currently selected mod enabled/disabled via keyboard.
+    ToggleSelected,
+    /// Open Preferences from empty state (routed by app).
+    OpenPreferences,
+    /// Reload mods from empty state (routed by app).
+    ReloadMods,
     /// Workshop previews finished downloading; ids Steam actually saved.
     PreviewsReady(Vec<u64>),
     /// Zipped mods were unpacked in the background; how many were.
@@ -328,6 +336,40 @@ impl State {
     }
 
     /// Reads the selected mod's name and note into the editors.
+    /// Saves any unsaved alias or note edits for the currently selected mod
+    /// before switching focus, so edits are never silently discarded.
+    fn flush_details(&mut self, library: &mut Library) {
+        let Some(i) = self.selected.filter(|&i| i < library.state.mods.len()) else {
+            return;
+        };
+        let m = library.mod_at(i);
+        let (id, real) = (m.id.clone(), mods::display_name(m).trim().to_owned());
+        let saved_alias = library.settings.aliases.get(&id).map_or("", String::as_str).to_owned();
+        let draft_alias = self.alias.trim().to_owned();
+        let saved_note = library.settings.notes.get(&id).map_or("", String::as_str).to_owned();
+        let draft_note = self.note.text().trim().to_owned();
+        let mut changed = false;
+        if draft_alias != saved_alias {
+            if draft_alias.is_empty() || draft_alias == real {
+                library.settings.aliases.remove(&id);
+            } else {
+                library.settings.aliases.insert(id.clone(), draft_alias);
+            }
+            changed = true;
+        }
+        if draft_note != saved_note {
+            if draft_note.is_empty() {
+                library.settings.notes.remove(&id);
+            } else {
+                library.settings.notes.insert(id, draft_note);
+            }
+            changed = true;
+        }
+        if changed {
+            let _ = library.save_settings();
+        }
+    }
+
     fn sync_details(&mut self, library: &Library) {
         self.dismissed = None;
         let Some(i) = self.selected.filter(|&i| i < library.state.mods.len()) else {
@@ -533,19 +575,53 @@ impl State {
                 None
             }
             Message::Bulk(m) => {
+                self.sort_menu = None;
                 let effect = self.bulk.update(library, m, &self.shown);
                 if let Some(i) = effect.focus {
+                    self.flush_details(library);
                     self.selected = Some(i);
                     self.sync_details(library);
                 }
                 effect.notice
             }
             Message::Toggle(i, on) => {
+                self.flush_details(library);
                 library.state.set_enabled(i, on);
                 self.selected = Some(i);
                 self.sync_details(library);
                 None
             }
+            Message::ClearFilters => {
+                self.search.clear();
+                self.filter = filter::View::All;
+                None
+            }
+            Message::SelectStep(delta) => {
+                if self.shown.is_empty() {
+                    return (Task::none(), None);
+                }
+                let next_pos = match self.selected.and_then(|s| self.shown.iter().position(|&i| i == s)) {
+                    Some(pos) => (pos as isize + delta).clamp(0, self.shown.len() as isize - 1) as usize,
+                    None => 0,
+                };
+                let next_mod = self.shown[next_pos];
+                if self.selected != Some(next_mod) {
+                    self.flush_details(library);
+                    self.selected = Some(next_mod);
+                    self.bulk.clear();
+                    self.sync_details(library);
+                }
+                None
+            }
+            Message::ToggleSelected => {
+                let Some(i) = self.selected.filter(|&i| i < library.state.mods.len()) else {
+                    return (Task::none(), None);
+                };
+                let on = !library.state.enabled.contains(&i);
+                library.state.set_enabled(i, on);
+                None
+            }
+            Message::OpenPreferences | Message::ReloadMods => None,
             Message::MoveBy(pos, by) => {
                 let to = pos as isize + by;
                 if to >= 0
@@ -739,8 +815,14 @@ impl State {
             Message::Launch { resume } => done(library.launch(resume)),
             Message::SwitchCollection(name) => done(library.switch_collection(&name)),
             Message::NewCollection => done(library.new_collection()),
-            Message::FindPatches | Message::OutdatedMods => None,
-            Message::ToggleAll => toggle_all(&mut library.state).map(|done| (done, false)),
+            Message::FindPatches | Message::OutdatedMods => {
+                self.sort_menu = None;
+                None
+            }
+            Message::ToggleAll => {
+                self.sort_menu = None;
+                toggle_all(&mut library.state).map(|done| (done, false))
+            }
             Message::OpenFolder(i) => {
                 let folder = library.mod_at(i).content.clone();
                 match folder {
@@ -925,6 +1007,7 @@ impl State {
                 None
             }
             Message::WhatIf(m) => {
+                self.sort_menu = None;
                 let (t, n) = self.whatif.update(library, m);
                 task = t.map(Message::WhatIf);
                 if self.whatif.take_applied() {
@@ -1038,30 +1121,15 @@ impl State {
         }
     }
 
-    /// The sort choices sheet over the load order or the disabled list.
+    /// The sort and tools sheets over the load order.
     fn sort_menu_overlay<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Option<Element<'a, Message>> {
         let menu = self.sort_menu?;
         let title = match menu {
-            SortMenu::Disabled => t!("Sort Disabled Mods"),
-            SortMenu::Collection => t!("Sort Collection"),
+            SortMenu::Collection => t!("Sort Load Order"),
+            SortMenu::Tools => t!("Load Order Tools"),
         };
-        let current = match menu {
-            SortMenu::Disabled => Some(library.settings.disabled_order),
-            SortMenu::Collection => None,
-        };
+        let all_on = !library.state.mods.is_empty() && library.state.enabled.len() == library.state.mods.len();
         let choices: Vec<(String, String, Message)> = match menu {
-            SortMenu::Disabled => vec![
-                (
-                    t!("By name"),
-                    t!("Order mods not in the load order by name or alias"),
-                    Message::DisabledOrder(DisabledOrder::Name),
-                ),
-                (
-                    t!("Recently updated"),
-                    t!("Newest Workshop update first; mods without an update last"),
-                    Message::DisabledOrder(DisabledOrder::RecentlyUpdated),
-                ),
-            ],
             SortMenu::Collection => vec![
                 (
                     t!("Smart sort"),
@@ -1070,15 +1138,51 @@ impl State {
                 ),
                 (t!("A–Z"), t!("Sort by name, keeping dependencies in order"), Message::SortAlphabetical),
                 (t!("Dependencies"), t!("Move each mod after the mods it depends on"), Message::SortDependencies),
+                (
+                    t!("Disabled: By name"),
+                    t!("Order disabled mods alphabetically"),
+                    Message::DisabledOrder(DisabledOrder::Name),
+                ),
+                (
+                    t!("Disabled: Recently updated"),
+                    t!("Order disabled mods by newest Workshop update"),
+                    Message::DisabledOrder(DisabledOrder::RecentlyUpdated),
+                ),
+            ],
+            SortMenu::Tools => vec![
+                (
+                    t!("What-If & Disabled Risk…"),
+                    t!("Simulate toggling mods and review risk before launching"),
+                    Message::WhatIf(whatif_view::Message::Open),
+                ),
+                (
+                    t!("Find Compatibility Patches…"),
+                    t!("Search Steam Workshop for patches between enabled mods"),
+                    Message::FindPatches,
+                ),
+                (
+                    t!("Select All Shown"),
+                    t!("Select every mod matching the current search and filter"),
+                    Message::Bulk(bulk_view::Message::SelectShown),
+                ),
+                (
+                    if all_on { t!("Disable all mods") } else { t!("Enable all mods") },
+                    if all_on {
+                        t!("Turn off every mod in this collection (undoable with Ctrl+Z)")
+                    } else {
+                        t!("Turn on every installed mod in this collection")
+                    },
+                    Message::ToggleAll,
+                ),
             ],
         };
         let options = choices
             .into_iter()
             .map(|(label, tip, message)| {
-                let on = match (&message, current) {
-                    (Message::DisabledOrder(order), Some(chosen)) => *order == chosen,
-                    _ => false,
-                };
+                let on = matches!(
+                    &message,
+                    Message::DisabledOrder(order) if *order == library.settings.disabled_order
+                );
                 button(
                     row![
                         text(label).size(14).color(c(if on { p.on_window } else { p.muted })),
@@ -1704,7 +1808,19 @@ impl State {
             }
         }
         if !shown_any {
-            list = list.push(container(text(t!("Nothing matches.")).size(13).color(c(p.muted))).padding(20));
+            list = list.push(
+                container(
+                    column![
+                        text(t!("Nothing matches.")).size(13).color(c(p.muted)),
+                        button(text(t!("Clear filters")).size(12))
+                            .padding([6, 12])
+                            .on_press(Message::ClearFilters)
+                            .style(move |_, s| pill(p.secondary, p.on_window, s)),
+                    ]
+                    .spacing(10),
+                )
+                .padding(20),
+            );
         }
         let filters = row(filter::View::ALL.into_iter().map(|view| {
             let on = self.filter == view;
@@ -1727,8 +1843,8 @@ impl State {
         .spacing(6)
         .wrap();
         let sort = |label: String, message: Message, primary: bool| {
-            button(centered(text(label).size(14), 40.0))
-                .padding([0, 16])
+            button(centered(text(label).size(13), 34.0))
+                .padding([0, 12])
                 .on_press(message)
                 .style(move |_, s| {
                     if primary {
@@ -1738,7 +1854,11 @@ impl State {
                     }
                 })
         };
-        let all_on = !library.state.mods.is_empty() && library.state.enabled.len() == library.state.mods.len();
+        let section_anchor = self
+            .selected
+            .filter(|i| library.state.enabled.contains(i))
+            .or_else(|| library.state.enabled.first().copied())
+            .map(|i| library.state.mods[i].id.clone());
         let outdated = library
             .state
             .enabled
@@ -1751,16 +1871,16 @@ impl State {
                 .map_or_else(|| t!("this game"), |v| format!("v{}", drukhal_core::mods::game_update::major_minor(v)));
             button(centered(
                 text(tnf!(
-                    "{count} mod not updated for {version}…",
-                    "{count} mods not updated for {version}…",
+                    "{count} outdated ({version})…",
+                    "{count} outdated ({version})…",
                     count = outdated,
                     version = version
                 ))
-                .size(13)
+                .size(12)
                 .color(c(p.warning)),
-                40.0,
+                34.0,
             ))
-            .padding([0, 16])
+            .padding([0, 10])
             .on_press(Message::OutdatedMods)
             .style(move |_, s| ghost(p.warning, s))
         });
@@ -1792,31 +1912,10 @@ impl State {
             .spacing(8)
             .align_y(iced::Center),
             row![
-                sort(t!("Sort Collection…"), Message::OpenSortMenu(SortMenu::Collection), true),
-                (self.filter != filter::View::All || !self.search.trim().is_empty()).then(|| sort(
-                    t!("Select All Shown"),
-                    Message::Bulk(bulk_view::Message::SelectShown),
-                    false
-                )),
-                sort(t!("Sort Disabled…"), Message::OpenSortMenu(SortMenu::Disabled), false),
-                sort(t!("What-If & Risk…"), Message::WhatIf(whatif_view::Message::Open), false),
-                sort(
-                    t!("+ Section"),
-                    Message::AddSection(library.state.enabled.first().map(|&i| library.state.mods[i].id.clone())),
-                    false
-                ),
+                sort(t!("Sort ▾"), Message::OpenSortMenu(SortMenu::Collection), true),
+                sort(t!("+ Section"), Message::AddSection(section_anchor), false),
+                sort(t!("Tools ▾"), Message::OpenSortMenu(SortMenu::Tools), false),
                 outdated_button,
-                tooltip(
-                    checkbox(all_on)
-                        .label(t!("Enable All"))
-                        .size(16)
-                        .text_size(12)
-                        .on_toggle(|_| Message::ToggleAll),
-                    container(text(t!("Enable or disable every mod")).size(12))
-                        .padding([6, 10])
-                        .style(move |_| surface(p.container_high, p.on_window, 8.0)),
-                    tooltip::Position::Bottom,
-                ),
             ]
             .spacing(6)
             .align_y(iced::Center)
@@ -1824,7 +1923,7 @@ impl State {
             filters,
         ]
         .spacing(6)
-        .padding([4, 8]);
+        .padding([4, 6]);
         container(
             column![
                 head,
@@ -1953,12 +2052,18 @@ impl State {
                 title_el,
                 chip(count.to_string(), stripe),
                 space().width(Fill),
-                button(text(t!("Color")).size(11))
-                    .padding([3, 8])
-                    .on_press(Message::CycleSectionColor(sep.id.clone()))
-                    .style(move |_, s| ghost(stripe, s)),
-                button(text(t!("Delete")).size(11))
-                    .padding([3, 8])
+                tooltip(
+                    button(container(space().width(10).height(10)).style(move |_| surface(stripe, stripe, 999.0)))
+                        .padding(4)
+                        .on_press(Message::CycleSectionColor(sep.id.clone()))
+                        .style(move |_, s| ghost(stripe, s)),
+                    container(text(t!("Cycle section color")).size(12))
+                        .padding([5, 10])
+                        .style(move |_| surface(p.container_high, p.on_window, 8.0)),
+                    tooltip::Position::Top,
+                ),
+                button(text("✕").size(11))
+                    .padding([3, 7])
                     .on_press(Message::RemoveSection(sep.id.clone()))
                     .style(move |_, s| ghost(p.muted, s)),
             ]
@@ -2012,26 +2117,34 @@ impl State {
         if m.error.is_some() || m.content.is_none() {
             flags = flags.push(chip(t!("files missing"), p.error));
         }
-        // The handle starts a drag; the button around the row only selects.
-        // Not while searching or filtering: hidden rows would make a drop
-        // land unseen.
+        let has_error = issues.iter().any(|i| i.requirement.is_some()) || m.error.is_some() || m.content.is_none();
+        let has_warning = mismatched || issues.iter().any(|i| i.severity == Severity::Warning);
+        let status_dot: Element<'a, Message> = if has_error {
+            container(space().width(6).height(6)).style(move |_| surface(p.error, p.error, 999.0)).into()
+        } else if has_warning {
+            container(space().width(6).height(6))
+                .style(move |_| surface(p.warning, p.warning, 999.0))
+                .into()
+        } else {
+            space().width(6).height(6).into()
+        };
         let draggable = pos.is_some() && !drukhal_core::merge::patch::is_patch(&m.id) && self.search.trim().is_empty() && self.filter == filter::View::All;
-        let thumbnail: Element<'a, Message> = self.thumbnails.borrow_mut().widget(m, 48, p);
+        let thumbnail: Element<'a, Message> = self.thumbnails.borrow_mut().widget(m, 34, p);
         let handle: Element<'a, Message> = match pos {
-            Some(pos) if draggable => mouse_area(container(icon(icons::DRAG, 18, p.muted)).padding([8, 4]))
+            Some(pos) if draggable => mouse_area(container(icon(icons::DRAG, 16, p.muted)).padding([4, 2]))
                 .on_press(Message::DragStart(pos))
                 .interaction(mouse::Interaction::Grab)
                 .into(),
-            _ => container(icon(icons::DRAG, 18, if enabled { p.outline } else { p.window }))
-                .padding([8, 4])
+            _ => container(icon(icons::DRAG, 16, if enabled { p.outline } else { p.window }))
+                .padding([4, 2])
                 .into(),
         };
         let position: Element<'a, Message> = match pos {
-            Some(pos) => container(text((pos + 1).to_string()).font(MONO).size(13).color(c(p.muted)))
-                .center(34)
+            Some(pos) => container(text((pos + 1).to_string()).font(MONO).size(12).color(c(p.muted)))
+                .center(28)
                 .style(move |_| badge(p))
                 .into(),
-            None => space().width(34).height(34).into(),
+            None => space().width(28).height(28).into(),
         };
         let subtitle = match (m.source, m.descriptor.remote_file_id) {
             (Source::Workshop, Some(id)) => tf!("Workshop · {id}", id = id),
@@ -2041,8 +2154,8 @@ impl State {
         let mut marks = row![].spacing(6).align_y(iced::Center);
         if let Some(note) = library.settings.notes.get(&m.id) {
             marks = marks.push(hint(
-                container(icon(icons::SWAP, 14, p.on_window))
-                    .padding([6, 10])
+                container(icon(icons::SWAP, 13, p.on_window))
+                    .padding([4, 8])
                     .style(move |_| tile(p, true))
                     .into(),
                 note.clone(),
@@ -2051,11 +2164,16 @@ impl State {
         }
         let conflicts = self.conflict_counts.get(i).copied().unwrap_or(0);
         if conflicts > 0 {
-            marks = marks.push(hint(
-                chip(tnf!("{count} conflict", "{count} conflicts", count = conflicts), p.warning),
-                t!("These are counted from the last conflict scan."),
-                p,
-            ));
+            let label = tnf!("{count} conflict", "{count} conflicts", count = conflicts);
+            let badge_btn = button(text(label).size(11).color(c(p.warning)))
+                .padding([3, 8])
+                .on_press(Message::ShowConflicts(i))
+                .style(move |_, s| {
+                    let mut st = pill(p.container.mix(p.warning, 0.16), p.warning, s);
+                    st.border.radius = 999.0.into();
+                    st
+                });
+            marks = marks.push(hint(badge_btn.into(), t!("Click to filter Conflicts to this mod"), p));
         }
         let version: Element<'a, Message> = if supported.is_empty() || mismatched {
             space().width(0).into()
@@ -2063,32 +2181,33 @@ impl State {
             info_chip(supported.to_owned(), p)
         };
         let content = row![
+            status_dot,
             handle,
             position,
             thumbnail,
             column![
-                text(name(library, i)).size(15).color(c(fg)),
-                row![text(subtitle).size(12).color(c(p.muted)), version]
-                    .spacing(8)
+                text(name(library, i)).size(14).color(c(fg)),
+                row![text(subtitle).size(11).color(c(p.muted)), version]
+                    .spacing(6)
                     .align_y(iced::Center)
                     .wrap()
-                    .vertical_spacing(4)
+                    .vertical_spacing(2)
             ]
-            .spacing(3)
+            .spacing(2)
             .width(Fill),
             marks,
             flags,
             toggler(enabled)
                 .on_toggle(move |on| Message::Toggle(i, on))
-                .size(24)
+                .size(20)
                 .style(move |_, status| toggle_style(p, status)),
         ]
-        .spacing(12)
+        .spacing(8)
         .align_y(iced::Center);
         let dragged = self.is_dragged(library, i, pos);
         let row_button = button(content)
             .width(Fill)
-            .padding([8, 10])
+            .padding([6, 10])
             .on_press(Message::Bulk(bulk_view::Message::Row(i)))
             .style(move |_, s| {
                 let mut st = ghost(fg, s);
@@ -2096,7 +2215,7 @@ impl State {
                     // Where it was: an outline, so the gap reads as its old place.
                     st.text_color = alpha(p.on_window, 0.4);
                     st.border = iced::Border {
-                        radius: 999.0.into(),
+                        radius: crate::style::RADIUS_SM.into(),
                         width: 1.5,
                         color: c(p.outline),
                     };
@@ -2110,7 +2229,7 @@ impl State {
                 tile(p, selected)
             }
         });
-        let row_area = mouse_area(container(tiled).padding([4, 0]))
+        let row_area = mouse_area(container(tiled).padding([3, 0]))
             .on_right_press(Message::OpenMenu(i))
             .interaction(if self.drag.is_some() {
                 mouse::Interaction::Grabbing
@@ -2449,14 +2568,28 @@ fn empty<'a>(library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
         ),
     };
     container(
-        column![text(t!("No mods yet")).size(20), text(why).size(13).color(c(p.muted))]
-            .spacing(8)
-            .max_width(640),
+        column![
+            text(t!("No mods yet")).size(20),
+            text(why).size(13).color(c(p.muted)),
+            row![
+                button(text(t!("Open Preferences")).size(13).color(c(p.on_accent)))
+                    .padding([8, 14])
+                    .on_press(Message::OpenPreferences)
+                    .style(move |_, s| pill(p.accent, p.on_accent, s)),
+                button(text(t!("Reload Mods")).size(13))
+                    .padding([8, 14])
+                    .on_press(Message::ReloadMods)
+                    .style(move |_, s| pill(p.secondary, p.on_window, s)),
+            ]
+            .spacing(8),
+        ]
+        .spacing(12)
+        .max_width(640),
     )
-    .padding(20)
+    .padding(24)
     .width(Fill)
     .height(Fill)
-    .style(move |_| surface(p.container_low, p.on_window, 24.0))
+    .style(move |_| crate::style::card(p))
     .into()
 }
 

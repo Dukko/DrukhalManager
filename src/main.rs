@@ -999,10 +999,17 @@ impl App {
                     return self.launch(resume);
                 }
                 if matches!(m, mods_view::Message::FindPatches) {
+                    let _ = self.mods.update(&mut self.library, mods_view::Message::CloseSortMenu);
                     return self.update(Message::Patches(compat_patch_view::Message::Open));
                 }
                 if matches!(m, mods_view::Message::OutdatedMods) {
                     return self.update(Message::GameUpdate(game_update_view::Message::Open { after_update: false }));
+                }
+                if matches!(m, mods_view::Message::OpenPreferences) {
+                    return self.update(Message::OpenSettings);
+                }
+                if matches!(m, mods_view::Message::ReloadMods) {
+                    return self.update(Message::Patches(compat_patch_view::Message::ReloadMods));
                 }
                 if matches!(m, mods_view::Message::Details(mod_details::Message::ReviewMerges)) {
                     return self.update(Message::Mode(Mode::Conflicts));
@@ -1309,6 +1316,9 @@ impl App {
                         keyboard::Key::Character("z") if modifiers.shift() => Some(mods_view::Message::Redo),
                         keyboard::Key::Character("z") => Some(mods_view::Message::Undo),
                         keyboard::Key::Named(keyboard::key::Named::Enter) => Some(mods_view::Message::Launch { resume: false }),
+                        keyboard::Key::Named(keyboard::key::Named::ArrowUp) => Some(mods_view::Message::SelectStep(-1)),
+                        keyboard::Key::Named(keyboard::key::Named::ArrowDown) => Some(mods_view::Message::SelectStep(1)),
+                        keyboard::Key::Named(keyboard::key::Named::Space) => Some(mods_view::Message::ToggleSelected),
                         _ => None,
                     };
                     if let Some(message) = message {
