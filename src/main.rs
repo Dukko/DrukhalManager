@@ -952,18 +952,42 @@ impl App {
                             Task::none()
                         }
                     },
-                    Some(health_view::Action::PruneRedundant(entries)) => match self.library.remove_entries(&entries) {
-                        Ok(msg) => {
-                            self.health.set_patch_undo_available(true);
-                            self.conflicts.mark_patch_undo_available();
-                            self.say(msg, false);
-                            self.health.run_patch_check(&mut self.library).map(Message::Health)
+                    Some(health_view::Action::PruneRedundant(entries)) => {
+                        let acks: Vec<(String, String, Vec<drukhal_core::merge::patch::Print>)> = self
+                            .library
+                            .patch
+                            .as_ref()
+                            .map(|patch| {
+                                entries
+                                    .iter()
+                                    .filter_map(|(object, _)| {
+                                        let (cat, key) = object.as_ref()?;
+                                        let m = patch.get(cat, key)?;
+                                        if m.prints.iter().any(|p| p.mod_id == drukhal_core::merge::patch::VANILLA) {
+                                            Some((cat.clone(), key.clone(), m.prints.clone()))
+                                        } else {
+                                            None
+                                        }
+                                    })
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        match self.library.remove_entries(&entries) {
+                            Ok(msg) => {
+                                for (cat, key, prints) in acks {
+                                    let _ = self.library.ignore_with_prints(behind_view::ack_key(&cat, &key), prints);
+                                }
+                                self.health.set_patch_undo_available(true);
+                                self.conflicts.mark_patch_undo_available();
+                                self.say(msg, false);
+                                self.health.run_patch_check(&mut self.library).map(Message::Health)
+                            }
+                            Err(e) => {
+                                self.say(e, true);
+                                Task::none()
+                            }
                         }
-                        Err(e) => {
-                            self.say(e, true);
-                            Task::none()
-                        }
-                    },
+                    }
                     Some(health_view::Action::RemovePatchFinding { object, file }) => match self.library.remove_merge(object.as_ref(), &file) {
                         Ok(msg) => {
                             self.health.set_patch_undo_available(true);

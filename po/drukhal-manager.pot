@@ -6,9 +6,9 @@
 #, fuzzy
 msgid ""
 msgstr ""
-"Project-Id-Version: DrukhalManager 5.0.0-beta.4\n"
+"Project-Id-Version: DrukhalManager 5.0.0-beta.5\n"
 "Report-Msgid-Bugs-To: https://github.com/Dukko/DrukhalManager/issues\n"
-"POT-Creation-Date: 2026-12-20 19:59+0000\n"
+"POT-Creation-Date: 2026-12-20 20:29+0000\n"
 "PO-Revision-Date: YEAR-MO-DA HO:MI+ZONE\n"
 "Last-Translator: FULL NAME <EMAIL@ADDRESS>\n"
 "Language-Team: LANGUAGE <LL@li.org>\n"
@@ -990,11 +990,11 @@ msgstr ""
 msgid "Choose a merge tool in Preferences → Merging first"
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs
 msgid "This object was removed from Stellaris in this update."
 msgstr ""
 
-#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs
+#: src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs src/behind_view.rs
 msgid "The mod's copy couldn't be read, so it can't be updated here."
 msgstr ""
 
@@ -1012,6 +1012,10 @@ msgstr ""
 
 #: src/behind_view.rs src/conflicts_view.rs src/logs_view.rs src/script_check_view.rs
 msgid "This result failed validation. Use It Anyway to save it, or fix it by hand."
+msgstr ""
+
+#: src/behind_view.rs
+msgid "Kept the mod's copy as-is — no patch file needed"
 msgstr ""
 
 #: src/behind_view.rs
@@ -1044,6 +1048,10 @@ msgstr ""
 
 #: src/behind_view.rs
 msgid "In patch"
+msgstr ""
+
+#: src/behind_view.rs src/behind_view.rs
+msgid "Kept as-is"
 msgstr ""
 
 #: src/behind_view.rs src/conflicts_view/views.rs src/conflicts_view/views.rs src/health_view.rs src/logs_view.rs

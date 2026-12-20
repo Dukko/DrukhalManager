@@ -919,6 +919,7 @@ impl Library {
             .save_for_game(&user_dir, version.as_deref(), game_dir.as_deref(), category, key, script, prints)
             .map_err(|e| tf!("Could not save the merged patch: {error}", error = e))?;
         self.clear_ignored_key(&drukhal_core::merge::scan::object_key(category, key));
+        self.clear_ignored_key(&crate::behind_view::ack_key(category, key));
         self.check_stale();
         self.patch_saved()
     }
@@ -1062,10 +1063,14 @@ impl Library {
         self.save_settings()
     }
 
-    /// Clears every ignored conflict key and ignore rule (preserving script-check ignores), and saves the settings.
+    /// Clears every ignored conflict key and ignore rule (preserving script-check and game-update acknowledgments), and saves the settings.
     pub fn restore_all_ignored(&mut self) -> Result<(), String> {
-        self.settings.ignored.retain(|k| k.starts_with("script-check:"));
-        self.settings.ignored_prints.clear();
+        self.settings
+            .ignored
+            .retain(|k| k.starts_with("script-check:") || k.starts_with(crate::behind_view::ACK_PREFIX));
+        self.settings
+            .ignored_prints
+            .retain(|k, _| k.starts_with("script-check:") || k.starts_with(crate::behind_view::ACK_PREFIX));
         self.settings.ignore_rules.clear();
         self.save_settings()
     }
@@ -2096,10 +2101,14 @@ mod tests {
         assert!(library.settings.ignored_prints.contains_key(&file_key));
 
         library.settings.ignored.insert("script-check:finding:id:file.txt:1:missing_loc".to_owned());
+        let behind_key = crate::behind_view::ack_key("common/buildings", "farm");
+        let behind_print = Print::new(drukhal_core::merge::patch::VANILLA, "Vanilla", "common/buildings/b.txt", "farm = {}");
+        library.ignore_with_prints(behind_key.clone(), vec![behind_print.clone()]).unwrap();
         library.restore_all_ignored().unwrap();
-        assert_eq!(library.settings.ignored.len(), 1);
+        assert_eq!(library.settings.ignored.len(), 2);
         assert!(library.settings.ignored.contains("script-check:finding:id:file.txt:1:missing_loc"));
-        assert!(library.settings.ignored_prints.is_empty());
+        assert!(library.settings.ignored.contains(&behind_key));
+        assert_eq!(library.settings.ignored_prints.get(&behind_key), Some(&vec![behind_print]));
 
         std::fs::remove_dir_all(&root).unwrap();
     }

@@ -17,7 +17,7 @@ use drukhal_core::diff::{self, Diff};
 use drukhal_core::merge::ai::{self, CancelToken, Estimate, MergedScript, Price, Provider, Versions};
 use drukhal_core::merge::base_game::{self, Behind, Saved, Snapshot};
 use drukhal_core::merge::inline_scripts::{self, InlineScriptComparison};
-use drukhal_core::merge::patch::{Merge, Print, VANILLA};
+use drukhal_core::merge::patch::{self, Merge, Print, VANILLA};
 use drukhal_core::merge::scan::Analysis;
 use drukhal_core::merge::snapshot;
 use drukhal_core::merge::source::{self, Source};
@@ -36,6 +36,14 @@ use crate::palette::Palette;
 use crate::style::{MONO, alpha, c, chip, filled_chip, ghost, icon, icons, pill, surface};
 use crate::tool_ui::{self, AiThinking, code_pane, note, placeholder};
 
+/// Keys in the settings' ignore set that belong to this tool (versioned
+/// "Kept as-is" acknowledgments for vanilla objects changed behind mods).
+pub const ACK_PREFIX: &str = "behind:";
+
+pub fn ack_key(category: &str, key: &str) -> String {
+    format!("{ACK_PREFIX}:{category}:{key}")
+}
+
 /// Everything the view needs from a scan, worked out off the UI thread.
 #[derive(Debug, Default)]
 pub struct Data {
@@ -44,6 +52,8 @@ pub struct Data {
     pub ids: Vec<String>,
     pub roots: Vec<Option<PathBuf>>,
     pub behind: Vec<Behind>,
+    /// Precomputed `patch::fingerprint` for each `behind[i].now.text`.
+    pub now_hashes: Vec<Option<String>>,
     /// The game versions compared: the one the mods were written against,
     /// and the installed one.
     pub versions: Option<(String, String)>,
@@ -52,6 +62,42 @@ pub struct Data {
     /// The game's objects before the update, for the inline scripts a mod
     /// replaced and the game has since changed.
     pub previous: Option<Arc<Snapshot>>,
+}
+
+fn is_acknowledged(library: &Library, data: &Data, idx: usize) -> bool {
+    let Some(b) = data.behind.get(idx) else { return false };
+    let key = ack_key(&b.category, &b.key);
+    if !library.settings.ignored.contains(&key) {
+        return false;
+    }
+    if let Some(prints) = library.settings.ignored_prints.get(&key) {
+        let computed_now;
+        let now_hash = match data.now_hashes.get(idx).and_then(Option::as_deref) {
+            Some(h) => Some(h),
+            None => {
+                computed_now = b.now.as_ref().map(|s| patch::fingerprint(&s.text));
+                computed_now.as_deref()
+            }
+        };
+        if let Some(now_hash) = now_hash
+            && !prints.iter().any(|p| p.mod_id == VANILLA && p.hash == now_hash)
+        {
+            return false;
+        }
+        if let Some(mod_id) = data.ids.get(b.mod_position)
+            && !mod_id.is_empty()
+            && !prints.iter().any(|p| p.mod_id == *mod_id)
+        {
+            return false;
+        }
+    }
+    true
+}
+
+fn is_addressed(library: &Library, data: &Data, idx: usize) -> bool {
+    data.behind
+        .get(idx)
+        .is_some_and(|b| library.merged(&b.category, &b.key) || is_acknowledged(library, data, idx))
 }
 
 /// What one AI update produced, ready to review and save.
@@ -621,7 +667,12 @@ impl State {
     /// Summary of any game update comparison: `(version pair, count of unaddressed vanilla objects changed behind mods)`.
     pub fn summary(&self, library: &Library) -> Option<(Option<(String, String)>, usize)> {
         self.data.as_ref().map(|d| {
-            let open = d.behind.iter().filter(|b| b.now.is_some() && !library.merged(&b.category, &b.key)).count();
+            let open = d
+                .behind
+                .iter()
+                .enumerate()
+                .filter(|(i, b)| b.now.is_some() && !is_addressed(library, d, *i))
+                .count();
             (d.versions.clone(), open)
         })
     }
@@ -1000,12 +1051,12 @@ impl State {
             }
             Message::Save => {
                 if !self.busy {
-                    notice = self.save(library, false);
+                    notice = self.save(library);
                 }
                 Task::none()
             }
             Message::KeepAsIs => {
-                notice = self.save(library, true);
+                notice = self.keep_as_is(library);
                 Task::none()
             }
             Message::UpdateAll => {
@@ -1562,7 +1613,14 @@ impl State {
             return (Task::none(), Some((t!("Set up an AI provider in the settings first"), true)));
         };
         ai::set_instructions(&settings.ai_instructions);
-        let chosen = update_all::included(&data.behind, |category, key| library.merged(category, key));
+        let chosen = update_all::included(&data.behind, |category, key| {
+            library.merged(category, key)
+                || data
+                    .behind
+                    .iter()
+                    .position(|b| b.category == category && b.key == key)
+                    .is_some_and(|i| is_acknowledged(library, &data, i))
+        });
         if chosen.is_empty() {
             return (Task::none(), Some((t!("Every changed object is already in the patch"), false)));
         }
@@ -1634,9 +1692,8 @@ impl State {
         (task, None)
     }
 
-    /// Saves the editor's text, or with `keep` the mod's untouched copy, to
-    /// the merged patch.
-    fn save(&mut self, library: &mut Library, keep: bool) -> Notice {
+    /// Saves the editor's text to the merged patch.
+    fn save(&mut self, library: &mut Library) -> Notice {
         let (_, b) = self.current()?;
         let Some(now) = b.now.clone() else {
             return Some((t!("This object was removed from Stellaris in this update."), true));
@@ -1644,30 +1701,58 @@ impl State {
         let Some(mod_text) = self.mod_text.clone() else {
             return Some((t!("The mod's copy couldn't be read, so it can't be updated here."), true));
         };
-        let text = if keep {
-            mod_text.clone()
-        } else {
-            if self.problem.is_some() && !self.confirmed {
-                return Some((t!("This result failed validation. Use It Anyway to save it, or fix it by hand."), true));
-            }
-            let editor = self.editor.as_ref()?;
-            editor.text()
-        };
-        let scripts = if keep { &[][..] } else { &self.scripts[..] };
+        if self.problem.is_some() && !self.confirmed {
+            return Some((t!("This result failed validation. Use It Anyway to save it, or fix it by hand."), true));
+        }
+        let editor = self.editor.as_ref()?;
+        let text = editor.text();
+        let scripts = &self.scripts[..];
         let data = self.data.clone()?;
         let b = data.behind.get(self.selected)?;
         match save_update(library, &data, b, &now, &mod_text, &text, scripts) {
             Ok(message) => {
                 self.error = None;
                 self.initial = text.clone();
-                if keep {
-                    self.set_editor(&text);
-                    self.clear_ai();
-                }
                 Some((message, false))
             }
             Err(e) => Some((e, true)),
         }
+    }
+
+    /// Acknowledges keeping the mod's copy as-is against the current vanilla
+    /// version without writing a redundant patch file.
+    fn keep_as_is(&mut self, library: &mut Library) -> Notice {
+        let data = self.data.clone()?;
+        let b = data.behind.get(self.selected)?;
+        let Some(now) = b.now.clone() else {
+            return Some((t!("This object was removed from Stellaris in this update."), true));
+        };
+        let Some(mod_text) = self.mod_text.clone() else {
+            return Some((t!("The mod's copy couldn't be read, so it can't be updated here."), true));
+        };
+        let id = data.ids.get(b.mod_position).cloned().unwrap_or_default();
+        let name = data.names.get(b.mod_position).cloned().unwrap_or_default();
+        let prints = vec![Print::new(VANILLA, "Vanilla", &now.file, &now.text), Print::new(&id, &name, &b.file, &mod_text)];
+        if let Err(e) = library.ignore_with_prints(ack_key(&b.category, &b.key), prints) {
+            return Some((e, true));
+        }
+        let mod_hash = patch::fingerprint(&mod_text);
+        let redundant = library
+            .patch
+            .as_ref()
+            .and_then(|p| p.get(&b.category, &b.key))
+            .filter(|m| patch::fingerprint(&m.script) == mod_hash)
+            .map(|m| m.file.clone());
+        if let Some(existing_file) = redundant
+            && let Err(e) = library.remove_merge(Some(&(b.category.clone(), b.key.clone())), &existing_file)
+        {
+            return Some((e, true));
+        }
+        self.error = None;
+        self.initial = mod_text.clone();
+        self.set_editor(&mod_text);
+        self.clear_ai();
+        Some((t!("Kept the mod's copy as-is — no patch file needed"), false))
     }
 
     pub fn view<'a>(&'a self, library: &'a Library, p: &'a Palette) -> Element<'a, Message> {
@@ -1703,10 +1788,12 @@ impl State {
             let selected = i == self.selected;
             let mod_name = data.names.get(b.mod_position).cloned().unwrap_or_default();
             let saved = library.merged(&b.category, &b.key);
-            let status: Element<'a, Message> = match (&b.now, saved) {
-                (None, _) => chip(t!("Removed"), p.warning),
-                (Some(_), true) => chip(t!("In patch"), p.success),
-                (Some(_), false) => chip(t!("Open"), p.accent),
+            let acked = !saved && is_acknowledged(library, data, i);
+            let status: Element<'a, Message> = match (&b.now, saved, acked) {
+                (None, _, _) => chip(t!("Removed"), p.warning),
+                (Some(_), true, _) => chip(t!("In patch"), p.success),
+                (Some(_), false, true) => chip(t!("Kept as-is"), p.success),
+                (Some(_), false, false) => chip(t!("Open"), p.accent),
             };
             let subtitle = match &b.now {
                 Some(_) => format!("{} · {mod_name}", b.category),
@@ -1740,7 +1827,7 @@ impl State {
             .versions
             .as_ref()
             .map_or_else(String::new, |(old, new)| tf!("Stellaris {old} → {new}", old = old.as_str(), new = new.as_str()));
-        let left = data.behind.iter().any(|b| b.now.is_some() && !library.merged(&b.category, &b.key));
+        let left = data.behind.iter().enumerate().any(|(i, b)| b.now.is_some() && !is_addressed(library, data, i));
         let all = row![
             button(
                 row![icon(icons::AI, 18, p.on_accent), text(t!("Update All with AI")).size(14).color(c(p.on_accent))]
@@ -1791,6 +1878,7 @@ impl State {
             None => (String::new(), String::new()),
         };
         let saved = library.merged(&b.category, &b.key);
+        let acked = !saved && is_acknowledged(library, data, self.selected);
         let head = row![
             column![text(b.category.as_str()).size(12).color(c(p.accent)), text(b.key.as_str()).font(MONO).size(24)]
                 .spacing(2)
@@ -1800,6 +1888,8 @@ impl State {
             chip(tf!("Stellaris {version}", version = new_version.as_str()), p.success),
             if saved {
                 filled_chip(t!("Updated in the patch"), p.accent, p.on_accent)
+            } else if acked {
+                filled_chip(t!("Kept as-is"), p.success, p.on_success)
             } else {
                 space().into()
             },
@@ -2822,6 +2912,7 @@ fn build(analysis: &Analysis, game_dir: Option<PathBuf>, version: Option<String>
     let previous = Arc::new(previous);
     let (found, unreadable) = base_game::behind_counting_for_report(&previous, &current, &analysis.report, &analysis.roots);
     data.versions = Some((previous.version.clone(), version));
+    data.now_hashes = found.iter().map(|b| b.now.as_ref().map(|s| patch::fingerprint(&s.text))).collect();
     data.behind = found;
     data.unreadable = unreadable;
     data.previous = Some(previous);
@@ -2918,6 +3009,7 @@ mod tests {
             ids: vec!["mod/a.mod".into()],
             roots: Vec::new(),
             behind: Vec::new(),
+            now_hashes: Vec::new(),
             versions: Some(("v4.1".into(), "v4.2".into())),
             unreadable: 0,
             previous: None,
@@ -3473,6 +3565,7 @@ mod tests {
             roots: vec![None],
             previous: None,
             unreadable: 0,
+            now_hashes: Vec::new(),
         }));
 
         assert_eq!(state.summary(&library), Some((Some(("4.0".into(), "4.1".into())), 1)));
@@ -3486,5 +3579,80 @@ mod tests {
         assert_eq!(state.summary(&library), Some((Some(("4.0".into(), "4.1".into())), 0)));
 
         let _ = std::fs::remove_dir_all(&user_dir);
+    }
+
+    #[test]
+    fn keep_as_is_acknowledges_without_patch_and_reopens_on_vanilla_change() {
+        let mut library = library_without_disk();
+        let make_state = |now_text: &str, mod_id: &str| {
+            let b = Behind {
+                category: "common/buildings".into(),
+                key: "b_keep".into(),
+                mod_position: 0,
+                file: "common/buildings/b.txt".into(),
+                was: saved("b_keep = { cost = 1 }"),
+                now: Some(saved(now_text)),
+            };
+            let now_hash = patch::fingerprint(now_text);
+            let mut state = State::new();
+            state.data = Some(Arc::new(Data {
+                revision: 1,
+                versions: Some(("4.1".into(), "4.2".into())),
+                behind: vec![b],
+                now_hashes: vec![Some(now_hash)],
+                names: vec!["Mod".into()],
+                ids: vec![mod_id.into()],
+                roots: vec![None],
+                previous: None,
+                unreadable: 0,
+            }));
+            state.mod_text = Some("b_keep = { cost = 9 }".into());
+            state.set_editor("b_keep = { cost = 9 }");
+            state
+        };
+
+        let mut state = make_state("b_keep = { cost = 2 }", "mod/a.mod");
+        assert_eq!(state.summary(&library), Some((Some(("4.1".into(), "4.2".into())), 1)));
+
+        let (_, notice) = state.update(&mut library, Message::KeepAsIs);
+        assert!(matches!(notice, Some((_, false))));
+        assert!(library.patch.is_none());
+        assert!(!library.merged("common/buildings", "b_keep"));
+        assert!(library.settings.ignored.contains(&ack_key("common/buildings", "b_keep")));
+        assert_eq!(state.summary(&library), Some((Some(("4.1".into(), "4.2".into())), 0)));
+
+        // Re-opens when vanilla changes again.
+        let changed_vanilla = make_state("b_keep = { cost = 3 }", "mod/a.mod");
+        assert_eq!(changed_vanilla.summary(&library), Some((Some(("4.1".into(), "4.2".into())), 1)));
+
+        // Re-opens when a different mod wins the object.
+        let changed_winner = make_state("b_keep = { cost = 2 }", "mod/other.mod");
+        assert_eq!(changed_winner.summary(&library), Some((Some(("4.1".into(), "4.2".into())), 1)));
+
+        let _ = std::fs::remove_file(&library.settings_path);
+    }
+
+    #[test]
+    fn saving_merge_clears_behind_acknowledgment() {
+        let mut library = library_without_disk();
+        let user_dir = std::env::temp_dir().join(format!("drukhal-behind-clear-ack-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&user_dir);
+        library.user_dir = user_dir.clone();
+        library.backup_dir = user_dir.join("backups");
+        let key = ack_key("common/buildings", "b_keep");
+        let prints = vec![
+            Print::new(VANILLA, "Vanilla", "common/buildings/b.txt", "b_keep = { cost = 2 }"),
+            Print::new("mod/a.mod", "Mod", "common/buildings/b.txt", "b_keep = { cost = 9 }"),
+        ];
+        library.ignore_with_prints(key.clone(), prints).unwrap();
+        assert!(library.settings.ignored.contains(&key));
+        assert!(library.settings.ignored_prints.contains_key(&key));
+
+        library.save_merge("common/buildings", "b_keep", "b_keep = { cost = 10 }", Vec::new()).unwrap();
+        assert!(!library.settings.ignored.contains(&key));
+        assert!(!library.settings.ignored_prints.contains_key(&key));
+
+        let _ = std::fs::remove_dir_all(&user_dir);
+        let _ = std::fs::remove_file(&library.settings_path);
     }
 }

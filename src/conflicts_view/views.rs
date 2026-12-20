@@ -3337,14 +3337,16 @@ impl State {
                 changed_by_key.insert(key, (item, reasons.as_slice()));
             }
         }
+        let is_conflict_ignore_key = |k: &str| !k.starts_with("script-check:") && !k.starts_with(crate::behind_view::ACK_PREFIX);
+        let has_ignored_conflicts = library.settings.ignored.iter().any(|k| is_conflict_ignore_key(k));
         let mut list = column![].spacing(8);
-        for key in library.settings.ignored.iter().filter(|k| !k.starts_with("script-check:")) {
+        for key in library.settings.ignored.iter().filter(|k| is_conflict_ignore_key(k)) {
             if let Some(&(item, reasons)) = changed_by_key.get(key) {
                 let (label, detail) = describe_key(key);
                 list = list.push(changed_entry(label, detail, reasons, item, key.clone()));
             }
         }
-        for key in library.settings.ignored.iter().filter(|k| !k.starts_with("script-check:")) {
+        for key in library.settings.ignored.iter().filter(|k| is_conflict_ignore_key(k)) {
             if !changed_by_key.contains_key(key) {
                 let (label, detail) = describe_key(key);
                 list = list.push(entry(label, detail, Message::UnignoreKey(key.clone())));
@@ -3375,7 +3377,7 @@ impl State {
                 list = list.push(entry(label, tf!("Ignored by rule {line}", line = line + 1), Message::OpenRules));
             }
         }
-        if library.settings.ignored.is_empty() && rules.is_empty() {
+        if !has_ignored_conflicts && rules.is_empty() {
             list = list.push(
                 text(t!("Nothing ignored yet. Ignore a conflict from its action bar."))
                     .size(13)
@@ -3389,7 +3391,7 @@ impl State {
                     space().width(Fill),
                     button(text(t!("Restore all")).size(13))
                         .padding([8, 14])
-                        .on_press_maybe((!library.settings.ignored.is_empty() || !rules.is_empty()).then_some(Message::RestoreAllIgnored))
+                        .on_press_maybe((has_ignored_conflicts || !rules.is_empty()).then_some(Message::RestoreAllIgnored))
                         .style(move |_, s| pill(p.container_high, p.on_window, s)),
                     button(text(t!("Edit rules…")).size(13))
                         .padding([8, 14])
