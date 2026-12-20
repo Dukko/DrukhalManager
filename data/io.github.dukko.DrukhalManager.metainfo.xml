@@ -36,6 +36,17 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="5.0.0-beta.2" date="2026-12-20" type="development">
+      <description>
+        <p>Second beta of the v5.0.0 series with outdated-mod overrides, Script Check navigation and inline_script expansion, and Health checklist accuracy fixes.</p>
+        <ul>
+          <li>Added Mark as Fine for outdated mods in Mod Details, Outdated Mods, and the Load Order filter so verified mods clear warnings until Stellaris or the mod updates</li>
+          <li>Added Prev/Next issue and object navigation in Script Check with auto-scroll to the active finding line, clickable finding rows, and clickable Not used / Less certain / Probably from another mod / loose items</li>
+          <li>Expanded <code>inline_script</code> blocks in VFS load order before indexing event and scripted definitions so template-generated events no longer trigger false-positive missing-event warnings</li>
+          <li>Fixed the Health checklist's Sync vanilla objects step to count only unaddressed objects not yet saved to the merged patch</li>
+        </ul>
+      </description>
+    </release>
     <release version="5.0.0-beta.1" date="2026-12-20" type="development">
       <description>
         <p>First beta of the redesigned Stellaris Command desktop interface (Option B: 8px/12px/16px softer tonal surfaces, 52px Activity Bar, Command Omni-bar, collapsible bottom drawer, and accessibility/UX polish).</p>
