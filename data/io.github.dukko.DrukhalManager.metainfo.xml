@@ -36,6 +36,19 @@
     <control>keyboard</control>
   </supports>
   <releases>
+    <release version="5.0.0" date="2026-12-30">
+      <description>
+        <p>DrukhalManager 5.0 redesigns the desktop interface with a unified Activity Bar, Command Palette, and bottom workbench drawer, and rounds out Script Check, Conflict Resolution, Outdated Mods, and Patch Health workflows.</p>
+        <ul>
+          <li>Redesigned shell with a unified 52px Activity Bar, compact Command Header with collection switcher and clickable <code>Ctrl+K</code> omni-bar, arrow-navigable cross-mode Command Palette, and softer tonal surfaces with WCAG-safe semantic contrast</li>
+          <li>Compact 52px Load Order rows with leading status indicators, clickable conflict jump badges, <code>Ctrl+Up/Down/Space</code> navigation, auto-saved Alias &amp; Notes, and <em>Mark as Fine</em> overrides for outdated mods</li>
+          <li>Collapsible bottom workbench drawer (<code>Ctrl+J</code>) for Game Logs, Script Profile, and Vanilla Overrides without leaving your workspace</li>
+          <li>Script Check upgrades: <code>inline_script</code> expansion in VFS load order, Prev/Next issue navigation with auto-scroll, full Edit by Hand / Fix with AI / Save to Merged Patch across all finding categories, file-level override detection, and a collapsible <em>Addressed</em> section</li>
+          <li>Horizontally scrollable Conflict Resolution source tab strip and inline script pill bar, plus ellipsized queue rows and horizontal sub-tabs</li>
+          <li>Versioned <em>Keep As Is</em> game-update acknowledgments preserved across <em>Verify Patch Health</em> pruning, and accurate <em>Sync vanilla objects</em> counts</li>
+        </ul>
+      </description>
+    </release>
     <release version="5.0.0-beta.6" date="2026-12-20" type="development">
       <description>
         <p>Sixth beta of the v5.0.0 series eliminating the Keep As Is / Prune Redundant loop between game-update reviews and Patch Health.</p>
