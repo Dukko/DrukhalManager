@@ -215,6 +215,10 @@ Several algorithms and features (field-level 3-way/2-way Smart Merge, override s
 
 Most of DrukhalManager's code was written by Claude (Anthropic's AI model) working as a coding assistant: I chose what to build, reviewed it, and tested it with my own mods. Commits written with it are marked `Co-Authored-By: Claude`. AI merging is a separate feature that uses whichever provider you pick in Preferences.
 
+## Privacy
+
+DrukhalManager includes no telemetry or developer backend. See [PRIVACY.md](PRIVACY.md) for details on third-party AI/Workshop/GitHub requests, credential handling, local data retention and deletion, and user controls.
+
 ## License
 
 MIT, like Irony Mod Manager. See [LICENSE](LICENSE) and [NOTICE](NOTICE).
